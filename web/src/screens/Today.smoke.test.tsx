@@ -52,6 +52,7 @@ describe("the Today screen", () => {
     const html = draw();
     const ready = html.slice(html.indexOf('aria-label="Ready to connect"'), html.indexOf('aria-label="Reasons to write"'));
     expect(ready).toContain("Anna Berg");
+    expect(ready).toContain('title="Anna Berg" data-truncate=""');
     expect(ready).toContain("Request sent");
   });
 

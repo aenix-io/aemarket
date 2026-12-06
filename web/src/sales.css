@@ -2425,3 +2425,8 @@ span.sales-fill-2 {
   margin-top: 8px;
   font-size: 13px;
 }
+
+/* Wrapped People headers leave room between sorting and help controls. */
+.sales-table-fit th .help-tip {
+  margin-block: 0;
+}
