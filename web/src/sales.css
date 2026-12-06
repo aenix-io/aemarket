@@ -390,7 +390,6 @@
 }
 
 .sales-stage-company-parked {
-  opacity: 0.6;
   border-style: dashed;
   color: var(--muted);
 }
@@ -529,6 +528,8 @@
 
 /* ---- tables ---- */
 .sales-table-wrap {
+  /* Sticky headers must stay inside their horizontal scroll container. */
+  position: relative;
   overflow: auto;
   max-height: calc(100vh - 150px);
   border: 1px solid var(--line);
@@ -581,6 +582,7 @@
 }
 
 .sales-th-btn {
+  min-height: 24px;
   border: none;
   background: none;
   font: inherit;

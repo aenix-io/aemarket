@@ -235,3 +235,9 @@ li.sales-event-line {
   mix-blend-mode: multiply;
   outline: 1px solid var(--warn-line);
 }
+
+/* Keep adjacent signal controls distinct at the minimum pointer target size. */
+.sales-feed-actions .sales-icon-btn {
+  min-width: 24px;
+  min-height: 24px;
+}
