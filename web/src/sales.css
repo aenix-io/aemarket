@@ -240,6 +240,28 @@
   flex: 1;
 }
 
+.sales-main:focus {
+  outline: none;
+}
+
+/* The first stop of the keyboard: hidden until focused, then over the header. */
+.sales-skip {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--fg) !important;
+  border: 2px solid var(--accent);
+  font-weight: 600;
+}
+
+.sales-skip:focus {
+  top: 8px;
+}
+
 .sales-page {
   padding: 14px 18px 48px;
   max-width: 1480px;

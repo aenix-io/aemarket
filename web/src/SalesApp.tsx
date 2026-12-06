@@ -45,6 +45,9 @@ import "./help.css";
 
 const POLL_MS = 60_000;
 
+/** MAIN_ID: the id of <main>, where the skip link takes keyboard focus. */
+const MAIN_ID = "sales-main";
+
 type Load = { kind: "loading" } | { kind: "noaccess" } | { kind: "error"; detail: string } | { kind: "ok" };
 
 interface Toast extends ToastInput {
@@ -456,8 +459,18 @@ export function SalesApp() {
 
   return (
     <div className={`sales-app${feedbackMode ? " sales-app-fb" : ""}`}>
+      <a
+        href={`#${MAIN_ID}`}
+        className="sales-skip"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById(MAIN_ID)?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       {header}
-      <main className="sales-main" data-fb={`screen.${route.view}`}>
+      <main id={MAIN_ID} tabIndex={-1} className="sales-main" data-fb={`screen.${route.view}`}>
         {load.kind === "loading" && !state && (
           <p className="sales-center-note sales-muted" role="status">
             Loading…
