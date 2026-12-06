@@ -240,6 +240,28 @@
   flex: 1;
 }
 
+.sales-main:focus {
+  outline: none;
+}
+
+/* The first stop of the keyboard: hidden until focused, then over the header. */
+.sales-skip {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--fg) !important;
+  border: 2px solid var(--accent);
+  font-weight: 600;
+}
+
+.sales-skip:focus {
+  top: 8px;
+}
+
 .sales-page {
   padding: 14px 18px 48px;
   max-width: 1480px;
@@ -297,6 +319,7 @@
 
 .sales-section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -367,7 +390,6 @@
 }
 
 .sales-stage-company-parked {
-  opacity: 0.6;
   border-style: dashed;
   color: var(--muted);
 }
@@ -506,6 +528,8 @@
 
 /* ---- tables ---- */
 .sales-table-wrap {
+  /* Sticky headers must stay inside their horizontal scroll container. */
+  position: relative;
   overflow: auto;
   max-height: calc(100vh - 150px);
   border: 1px solid var(--line);
@@ -558,6 +582,7 @@
 }
 
 .sales-th-btn {
+  min-height: 24px;
   border: none;
   background: none;
   font: inherit;
@@ -579,7 +604,7 @@
 }
 
 .sales-row-dim td {
-  opacity: 0.6;
+  background: var(--bg-soft);
 }
 
 .sales-row-warn td {
@@ -618,6 +643,7 @@
    tables of neighbouring companies aligned. */
 .sales-people-rows .sales-table {
   table-layout: fixed;
+  min-width: 760px;
 }
 
 .sales-people-rows .sales-col-name { width: 17%; }
@@ -2366,4 +2392,63 @@ span.sales-fill-2 {
   stroke: var(--bg);
   stroke-width: 3px;
   stroke-linejoin: round;
+}
+
+/* A wide table that wraps its text to fit the page instead of scrolling
+   sideways (People at 1280 px); numbers, buttons and truncated cells stay on one line. */
+.sales-table-fit .sales-table th,
+.sales-table-fit .sales-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 4px;
+}
+
+.sales-table-fit .sales-table .sales-num,
+.sales-table-fit .sales-table .sales-actions {
+  white-space: nowrap;
+}
+
+.sales-table-fit .sales-table td.sales-ellipsis {
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.sales-table-fit .sales-next {
+  min-width: 110px;
+}
+
+.sales-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+/* Wrapped People headers leave room between sorting and help controls. */
+.sales-table-fit th .help-tip {
+  margin-block: 0;
+}
+
+/* Anchor navigation accounts for the header as it wraps and finishes loading. */
+:root {
+  scroll-padding-top: var(--sales-header-height, 0px);
+}
+
+.sales-people-rows th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sales-people-rows th .help-tip {
+  margin-block: 0;
+}
+
+.sales-table-fit .sales-table {
+  min-width: 1100px;
+}
+
+.sales-table-fit .sales-th-btn {
+  white-space: nowrap;
 }

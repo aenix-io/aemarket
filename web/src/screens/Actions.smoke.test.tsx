@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { SalesProvider } from "../context";
 import { salesCtx, salesState } from "../fixture";
 import type { Route } from "../routes";
-import { ActionsScreen, filterActions } from "./Actions";
+import type { ActionGroup } from "../types";
+import { ActionsScreen, filterActions, splitIdle } from "./Actions";
 
 function draw(query: Route["query"] = {}, state = salesState()) {
   return renderToStaticMarkup(
@@ -17,9 +18,9 @@ function draw(query: Route["query"] = {}, state = salesState()) {
 // Actions is the landing tab: the server's groups in its order, each counted,
 // each row saying why and what its button records; one category at a time.
 describe("the Actions screen", () => {
-  it("lists the groups in the server's order with their counts", () => {
+  it("lists the groups with work in the server's order with their counts, the empty ones on one line below", () => {
     const html = draw({ cat: "all" });
-    const order = ["Hand over", "Write", "Connect", "Invite as a guest", "Share the piece made for them", "Ping", "Like or comment", "Start warming", "React to news", "Update data"];
+    const order = ["Hand over", "Write", "Connect", "Like or comment", "Start warming", "React to news", "Update data"];
     let at = -1;
     for (const t of order) {
       const i = html.indexOf(`>${t} <span class="sales-count">`);
@@ -27,7 +28,28 @@ describe("the Actions screen", () => {
       at = i;
     }
     expect(html).toContain('data-fb="actions.group.engage"');
-    expect(html).toContain("nothing to do");
+    const idle = html.indexOf('data-fb="actions.idle"');
+    expect(idle).toBeGreaterThan(at);
+    expect(idle).toBeLessThan(html.indexOf('data-fb="actions.batch"'));
+    const line = html.slice(idle, html.indexOf("</p>", idle));
+    for (const t of ["Nothing to do today:", "Invite as a guest", "Share the piece made for them", "Ping"]) {
+      expect(line).toContain(t);
+    }
+    expect(html).not.toContain(">Ping <span class=\"sales-count\">");
+  });
+
+  it("puts Start warming above an empty Like or comment", () => {
+    const s = salesState();
+    const html = draw({ cat: "all" }, { ...s, actions: s.actions.map((g) => (g.kind === "engage" ? { ...g, items: [] } : g)) });
+    expect(html.indexOf(">Start warming <span")).toBeGreaterThan(-1);
+    expect(html.indexOf(">Start warming <span")).toBeLessThan(html.indexOf("Like or comment"));
+  });
+
+  it("keeps each group's help mark on its heading line but out of the heading", () => {
+    const html = draw({ cat: "all" });
+    const head = html.slice(html.indexOf('id="sales-act-start-h"'));
+    expect(head.slice(0, head.indexOf("</h2>"))).not.toContain("help-tip");
+    expect(head.slice(head.indexOf("</h2>"), head.indexOf("</div>"))).toContain('data-help="actions.group.start"');
   });
 
   it("shows the reasons and what each button records", () => {
@@ -88,5 +110,21 @@ describe("the Actions screen", () => {
     const s = salesState();
     const groups = filterActions(s.actions.map((g) => ({ ...g, items: g.items.map((i, n) => ({ ...i, owner: n === 0 ? "kvaps" : "tym83" })) })), "all", "kvaps");
     expect(groups.flatMap((g) => g.items).every((i) => i.owner === "kvaps")).toBe(true);
+  });
+});
+
+describe("splitIdle", () => {
+  const g = (kind: string, n: number) => ({ kind, title: kind, items: Array.from({ length: n }, () => ({ category: "dream100", reasons: [] })) }) as unknown as ActionGroup;
+
+  it("keeps the order of the groups with work and moves the empty ones aside", () => {
+    const { busy, idle } = splitIdle([g("act_now", 1), g("engage", 0), g("start", 3), g("ping", 0)], new Set());
+    expect(busy.map((x) => x.kind)).toEqual(["act_now", "start"]);
+    expect(idle.map((x) => x.kind)).toEqual(["engage", "ping"]);
+  });
+
+  it("keeps a group whose rows were all done in this visit where it was, for its undo", () => {
+    const { busy, idle } = splitIdle([g("engage", 0), g("start", 1)], new Set(["engage"]));
+    expect(busy.map((x) => x.kind)).toEqual(["engage", "start"]);
+    expect(idle).toEqual([]);
   });
 });

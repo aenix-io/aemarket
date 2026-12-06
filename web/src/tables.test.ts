@@ -10,6 +10,8 @@ import {
   filterPeople,
   filterSignals,
   lastLeft,
+  pageParam,
+  pageWindow,
   passedToday,
   personSortValue,
   searchSales,
@@ -331,5 +333,34 @@ describe("mapCompanies", () => {
       person({ id: "w", name: "A", attention: ["write"] }),
     ];
     expect(byAttention(people).map((p) => p.id)).toEqual(["w", "conn", "cold"]);
+  });
+});
+
+// People has thousands of rows; it shows one page of them at a time.
+describe("pageWindow", () => {
+  it("slices a page and counts the pages", () => {
+    expect(pageWindow(250, 0, 100)).toEqual({ index: 0, pages: 3, start: 0, end: 100 });
+    expect(pageWindow(250, 2, 100)).toEqual({ index: 2, pages: 3, start: 200, end: 250 });
+  });
+
+  it("shows the last page for a page past the end, the first for one before it", () => {
+    expect(pageWindow(250, 9, 100)).toEqual({ index: 2, pages: 3, start: 200, end: 250 });
+    expect(pageWindow(250, -1, 100).index).toBe(0);
+  });
+
+  it("is one empty page without rows", () => {
+    expect(pageWindow(0, 3, 100)).toEqual({ index: 0, pages: 1, start: 0, end: 0 });
+  });
+});
+
+describe("pageParam", () => {
+  it("reads a 1-based page from the query and falls back to the first", () => {
+    expect(pageParam("3")).toBe(2);
+    expect(pageParam("1")).toBe(0);
+    expect(pageParam(undefined)).toBe(0);
+    expect(pageParam("x")).toBe(0);
+    expect(pageParam("3x")).toBe(0);
+    expect(pageParam("2.5")).toBe(0);
+    expect(pageParam("-4")).toBe(0);
   });
 });

@@ -1,14 +1,15 @@
 // The sales module's shell at /: the board's header look with the
-// module's tabs and search, the state from GET /api/state (on load, on
-// window focus and every minute, and after every mutation), the in-module
-// routing through history, and the toasts.
+// module's tabs and search, the state from GET /api/state (on load, every
+// minute, on window focus when the last fetch is a minute old, and after
+// every mutation; with a timeout and a retry), the in-module routing through
+// history, and the toasts.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
-import { isNoAccess, salesApi, SalesError } from "./api";
+import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { ADMIN_TABS, companyHref, panelValue, parseRoute, SALES_BASE, personHref, routeHref, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
@@ -43,6 +44,9 @@ import "./v3.css";
 import "./help.css";
 
 const POLL_MS = 60_000;
+
+/** MAIN_ID: the id of <main>, where the skip link takes keyboard focus. */
+const MAIN_ID = "sales-main";
 
 type Load = { kind: "loading" } | { kind: "noaccess" } | { kind: "error"; detail: string } | { kind: "ok" };
 
@@ -242,6 +246,20 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
 
 export function SalesApp() {
   useAppearance();
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--sales-header-height", `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--sales-header-height");
+    };
+  }, []);
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -280,8 +298,15 @@ export function SalesApp() {
     [dismiss],
   );
 
+  // When the last fetch started and whether one is running: a return to the
+  // window does not download the whole state again within a minute.
+  const lastFetch = useRef<number | null>(null);
+  const inFlight = useRef(false);
+
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
+    lastFetch.current = Date.now();
+    inFlight.current = true;
     try {
       const s = await salesApi.state();
       if (mine === seq.current) {
@@ -298,12 +323,25 @@ export function SalesApp() {
       }
       const detail = e instanceof SalesError ? e.detail : "The sales state could not be loaded.";
       setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "error", detail }));
+    } finally {
+      if (mine === seq.current) {
+        inFlight.current = false;
+      }
     }
   }, []);
 
+  const retry = useCallback(() => {
+    setLoad({ kind: "loading" });
+    void refresh();
+  }, [refresh]);
+
   useEffect(() => {
     void refresh();
-    const onFocus = () => void refresh();
+    const onFocus = () => {
+      if (refetchOnFocus(lastFetch.current, inFlight.current, Date.now())) {
+        void refresh();
+      }
+    };
     window.addEventListener("focus", onFocus);
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") {
@@ -390,13 +428,13 @@ export function SalesApp() {
     );
   };
   const header = (
-    <header className="app-header sales-header" data-fb="header">
+    <header ref={headerRef} className="app-header sales-header" data-fb="header">
       <div className="brand">
         <a href={`${SALES_BASE}/`} className="sales-brand" onClick={(e) => { e.preventDefault(); navigate(`${SALES_BASE}/`); }}>
           <Logo className="brand-logo" />
         </a>
       </div>
-      {load.kind === "ok" && (
+      {load.kind !== "noaccess" && (
         <nav className="sales-tabs" aria-label="aemarket" data-fb="tabs">
           {TABS.filter((t) => !ADMIN_TABS.has(t.tab)).map((t) => tabLink(t))}
           {(() => {
@@ -435,9 +473,25 @@ export function SalesApp() {
 
   return (
     <div className={`sales-app${feedbackMode ? " sales-app-fb" : ""}`}>
+      <a
+        href={`#${MAIN_ID}`}
+        className="sales-skip"
+        onClick={(e) => {
+          e.preventDefault();
+          const main = document.getElementById(MAIN_ID);
+          main?.focus({ preventScroll: true });
+          main?.scrollIntoView({ block: "start" });
+        }}
+      >
+        Skip to content
+      </a>
       {header}
-      <main className="sales-main" data-fb={`screen.${route.view}`}>
-        {load.kind === "loading" && !state && <p className="sales-center-note sales-muted">Loading…</p>}
+      <main id={MAIN_ID} tabIndex={-1} className="sales-main" data-fb={`screen.${route.view}`}>
+        {load.kind === "loading" && !state && (
+          <p className="sales-center-note sales-muted" role="status">
+            Loading…
+          </p>
+        )}
         {load.kind === "noaccess" && (
           <div className="sales-center-note">
             <p>This account has no access to sales.</p>
@@ -447,10 +501,10 @@ export function SalesApp() {
           </div>
         )}
         {load.kind === "error" && !state && (
-          <div className="sales-center-note">
-            <p>{load.detail}</p>
-            <button type="button" className="btn" onClick={() => void refresh()}>
-              Try again
+          <div className="sales-center-note" role="alert">
+            <p>The data could not be loaded. {load.detail}</p>
+            <button type="button" className="btn btn-primary" onClick={retry}>
+              Retry
             </button>
           </div>
         )}

@@ -105,11 +105,15 @@ describe("HelpTip", () => {
     expect(renderToStaticMarkup(<HelpTip id="a.missing" table={TABLE} />)).toBe("");
   });
 
-  it("draws a focusable mark labelled with the text, closed", () => {
+  it("draws a focusable mark named Help and described by the text, closed", () => {
     const html = renderToStaticMarkup(<HelpTip id="a.b" table={TABLE} />);
     expect(html).toContain('role="button"');
     expect(html).toContain('tabindex="0"');
-    expect(html).toContain('aria-label="First paragraph. Second one."');
+    expect(html).toContain('aria-label="Help"');
+    expect(html).not.toContain('aria-label="First paragraph');
+    const desc = /aria-describedby="([^"]+)"/.exec(html)?.[1];
+    expect(desc).toBeTruthy();
+    expect(html).toContain(`<span id="${desc}" hidden="">First paragraph. Second one.</span>`);
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('data-help="a.b"');
     expect(html).not.toContain('role="tooltip"');

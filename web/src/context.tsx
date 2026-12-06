@@ -64,11 +64,13 @@ export function Link({
   className,
   children,
   title,
+  "data-truncate": truncate,
 }: {
   href: string;
   className?: string;
   children: ReactNode;
   title?: string;
+  "data-truncate"?: string;
 }) {
   const { navigate } = useSales();
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -79,7 +81,7 @@ export function Link({
     navigate(href);
   };
   return (
-    <a href={href} className={className} onClick={onClick} title={title}>
+    <a href={href} className={className} onClick={onClick} title={title} data-truncate={truncate}>
       {children}
     </a>
   );

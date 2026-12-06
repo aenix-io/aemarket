@@ -96,10 +96,10 @@ function PersonLine({ person }: { person: Person }) {
   const co = person.company_id ? companies.get(person.company_id) : undefined;
   return (
     <div className="sales-line-who">
-      <Link href={personHref(person.id)} className="sales-strong">
+      <Link href={personHref(person.id)} className="sales-strong" title={person.name} data-truncate="">
         {person.name}
       </Link>
-      <span className="sales-muted">
+      <span className="sales-muted" title={co?.name ?? person.employer} data-truncate="">
         {co ? (
           <Link href={companyHref(co.id)} className="sales-quiet-link">
             {co.name}

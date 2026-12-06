@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { SalesError, isNoAccess, isPipedriveOff, normalizeProgress, normalizeState, problemOf, request } from "./api";
+import { REFOCUS_MIN_MS, SalesError, isNoAccess, isPipedriveOff, normalizeProgress, normalizeState, problemOf, refetchOnFocus, request } from "./api";
 import { salesState } from "./fixture";
 import type { Progress, SalesState } from "./types";
 
@@ -48,6 +48,28 @@ describe("request", () => {
       status: 403,
       detail: "no seat",
     });
+  });
+
+  it("gives up after its timeout with a timeout SalesError", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = vi.fn(
+        (_path: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      ) as unknown as typeof fetch;
+      const out = request("GET", "/api/state", undefined, f, 30_000);
+      const seen = expect(out).rejects.toMatchObject({ status: 0, code: "timeout", detail: "The server did not answer within 30 seconds." });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await seen;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not time out an answer that came in time", async () => {
+    await expect(request("GET", "/x", undefined, respond(200, '{"a":1}'), 30_000)).resolves.toEqual({ a: 1 });
   });
 
   it("turns a network failure into a SalesError too", async () => {
@@ -111,5 +133,22 @@ describe("normalizeProgress", () => {
     expect(p.weeks[0].activity.offers).toBe(2);
     expect(p.weeks[0].activity.meetings).toBe(0);
     expect(p.weeks[0].companies).toEqual({});
+  });
+});
+
+// Coming back to the window refetches only a state at least a minute old, and never twice at once.
+describe("refetchOnFocus", () => {
+  it("fetches when nothing was fetched yet", () => {
+    expect(refetchOnFocus(null, false, 1_000)).toBe(true);
+  });
+
+  it("skips a state fetched less than a minute ago", () => {
+    expect(refetchOnFocus(100_000, false, 100_000 + REFOCUS_MIN_MS - 1)).toBe(false);
+    expect(refetchOnFocus(100_000, false, 100_000 + REFOCUS_MIN_MS)).toBe(true);
+  });
+
+  it("skips while a fetch is running", () => {
+    expect(refetchOnFocus(null, true, 1_000)).toBe(false);
+    expect(refetchOnFocus(0, true, 10 * REFOCUS_MIN_MS)).toBe(false);
   });
 });

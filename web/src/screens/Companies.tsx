@@ -57,9 +57,10 @@ export function CompaniesScreen() {
     {
       key: "name",
       label: "Company",
+      title: (c) => c.name,
       sort: (c) => companySortValue(c, "name"),
       render: (c) => (
-        <Link href={companyHref(c.id)} className="sales-strong">
+        <Link href={companyHref(c.id)} className="sales-strong" title={c.name}>
           {c.name}
         </Link>
       ),
@@ -128,6 +129,7 @@ export function CompaniesScreen() {
     {
       key: "signal", help: "companies.col.signal",
       label: "Latest signal",
+      title: (c) => c.last_signal ? `${c.last_signal.at} · ${c.last_signal.title}` : "—",
       className: "sales-ellipsis",
       sort: (c) => companySortValue(c, "signal"),
       render: (c) =>

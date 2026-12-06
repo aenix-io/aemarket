@@ -1,15 +1,16 @@
 /* The help mark (HelpTip) and its popover, and the Help page. */
 
+/* The target is 24 px square (WCAG 2.5.8); the circle drawn inside is 16 px.
+   Negative vertical margins keep the line as tall as it was with a 14 px mark. */
 .help-tip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 14px;
-  height: 14px;
-  margin: 0 4px;
-  border: 1px solid var(--faint);
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  margin: -5px 0;
   color: var(--muted);
   font-size: 10px;
   font-weight: 600;
@@ -17,20 +18,30 @@
   vertical-align: middle;
   cursor: help;
   user-select: none;
-  opacity: 0.75;
+  border-radius: 50%;
+}
+
+.help-tip::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--faint);
+  border-radius: 50%;
 }
 
 .help-tip:hover,
 .help-tip-on {
-  opacity: 1;
   color: var(--accent);
+}
+
+.help-tip:hover::before,
+.help-tip-on::before {
   border-color: var(--accent);
 }
 
 .help-tip:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
-  opacity: 1;
+  outline-offset: -1px;
 }
 
 .help-pop {

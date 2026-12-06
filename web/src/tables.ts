@@ -415,3 +415,27 @@ export function byAttention(people: readonly Person[]): Person[] {
       a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
   );
 }
+
+/** The rows of one page of a long table. */
+export interface PageWindow {
+  /** index: the page shown, 0-based, clamped to the pages there are. */
+  index: number;
+  pages: number;
+  /** start and end: the slice of the rows on the page (end exclusive). */
+  start: number;
+  end: number;
+}
+
+/** pageWindow: which rows a page shows — a page past the end shows the last one,
+ *  a page before the start the first; no rows is one empty page. Pure. */
+export function pageWindow(total: number, index: number, size: number): PageWindow {
+  const pages = Math.max(1, Math.ceil(total / size));
+  const at = Math.min(pages - 1, Math.max(0, Number.isFinite(index) ? Math.floor(index) : 0));
+  return { index: at, pages, start: at * size, end: Math.min(total, (at + 1) * size) };
+}
+
+/** pageParam: the 0-based page of a 1-based ?page= value; anything else is the first page. Pure. */
+export function pageParam(value: string | undefined): number {
+  const n = /^\d+$/.test(value ?? "") ? Number(value) : 0;
+  return Number.isSafeInteger(n) && n > 1 ? n - 1 : 0;
+}

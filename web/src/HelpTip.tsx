@@ -6,7 +6,10 @@
 //
 // The trigger is a span with role="button", not a <button>: marks sit inside
 // <label>s (where a button would become the label's control) and next to
-// sort buttons in table headers.
+// sort buttons in table headers. Its accessible name is the short "Help" and
+// the text is its description, so a heading or a label that holds a mark is
+// not read out with the whole explanation. The target is 24 px square (WCAG
+// 2.5.8) around a smaller drawn circle.
 
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
@@ -61,6 +64,9 @@ export interface Box {
   bottom: number;
 }
 
+/** HELP_NAME: the accessible name of every mark; the text itself is the mark's description. */
+export const HELP_NAME = "Help";
+
 /** TIP_GAP: the space between the mark and the popover, and the popover and the viewport's edge. */
 export const TIP_GAP = 8;
 
@@ -103,6 +109,7 @@ export function HelpTip({ id, table = HELP, className }: { id: string; table?: R
   const pop = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const popId = `help-${useId().replace(/:/g, "")}`;
+  const descId = `${popId}-d`;
 
   // Escape and a click elsewhere close it; Escape is taken before the
   // screen's own handlers (the side panel closes on Escape too).
@@ -198,9 +205,9 @@ export function HelpTip({ id, table = HELP, className }: { id: string; table?: R
         role="button"
         tabIndex={0}
         className={`help-tip${state.open ? " help-tip-on" : ""}${className ? ` ${className}` : ""}`}
-        aria-label={paragraphs.join(" ")}
+        aria-label={HELP_NAME}
         aria-expanded={state.open}
-        aria-describedby={state.open ? popId : undefined}
+        aria-describedby={descId}
         data-help={id}
         onClick={click}
         onKeyDown={key}
@@ -210,6 +217,9 @@ export function HelpTip({ id, table = HELP, className }: { id: string; table?: R
         onBlur={() => dispatch("blur")}
       >
         ?
+      </span>
+      <span id={descId} hidden>
+        {paragraphs.join(" ")}
       </span>
       {popover}
     </>

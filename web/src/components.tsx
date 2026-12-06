@@ -15,7 +15,7 @@ import { useSales } from "./context";
 import { HelpTip } from "./HelpTip";
 import { absoluteDate, relativeDay } from "./format";
 import { attentionLabel, stageLabel } from "./kinds";
-import { sortRows, type Dir, type SortValue } from "./tables";
+import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from "./tables";
 import type { Attention, CompanyStage, PersonStage } from "./types";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
@@ -347,6 +347,8 @@ export interface Column<T> {
   key: string;
   label: string;
   render: (row: T) => ReactNode;
+  /** Full text for a cell that can be truncated. */
+  title?: (row: T) => string | undefined;
   sort?: (row: T) => SortValue;
   numeric?: boolean;
   className?: string;
@@ -397,6 +399,8 @@ export function DataTable<T>({
   sort,
   empty,
   rowClass,
+  page,
+  className,
 }: {
   rows: readonly T[];
   columns: readonly Column<T>[];
@@ -405,14 +409,20 @@ export function DataTable<T>({
   sort?: { key: string; dir: Dir; set: (key: string) => void };
   empty?: ReactNode;
   rowClass?: (row: T) => string | undefined;
+  /** page: show the sorted rows a page at a time (index 0-based), with a pager below. */
+  page?: { index: number; size: number; set: (index: number) => void };
+  /** className: an extra class on the table's wrapper. */
+  className?: string;
 }) {
   const col = sort ? columns.find((c) => c.key === sort.key && c.sort) : undefined;
-  const sorted = col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows;
+  const all = col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows;
+  const win = page ? pageWindow(all.length, page.index, page.size) : null;
+  const sorted = win ? all.slice(win.start, win.end) : all;
   if (rows.length === 0 && empty) {
     return <div className="sales-table-empty">{empty}</div>;
   }
-  return (
-    <div className="sales-table-wrap">
+  const table = (
+    <div className={`sales-table-wrap${className ? ` ${className}` : ""}`}>
       <table className="sales-table">
         <thead>
           <tr>
@@ -424,6 +434,8 @@ export function DataTable<T>({
                   className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}
                   aria-sort={active ? (sort?.dir === "asc" ? "ascending" : "descending") : undefined}
                   scope="col"
+                  title={c.label || undefined}
+                  data-truncate={c.label ? "" : undefined}
                   data-fb={`col.${c.key}`}
                 >
                   {c.sort && sort ? (
@@ -457,7 +469,7 @@ export function DataTable<T>({
               }
             >
               {columns.map((c) => (
-                <td key={c.key} className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}>
+                <td key={c.key} title={c.title?.(r)} data-truncate={c.title ? "" : undefined} className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}>
                   {c.render(r)}
                 </td>
               ))}
@@ -466,6 +478,32 @@ export function DataTable<T>({
         </tbody>
       </table>
     </div>
+  );
+  if (!win || !page || win.pages < 2) {
+    return table;
+  }
+  return (
+    <>
+      {table}
+      <Pager win={win} total={all.length} set={page.set} />
+    </>
+  );
+}
+
+/** Pager: the previous and next page of a long table, and which rows are shown. */
+function Pager({ win, total, set }: { win: PageWindow; total: number; set: (index: number) => void }) {
+  return (
+    <nav className="sales-pager" aria-label="Pages" data-fb="table.pager">
+      <button type="button" className="btn sales-btn-sm" disabled={win.index === 0} onClick={() => set(win.index - 1)}>
+        Previous
+      </button>
+      <span className="sales-muted" aria-live="polite">
+        {(win.start + 1).toLocaleString("en-GB")}–{win.end.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {win.index + 1} of {win.pages}
+      </span>
+      <button type="button" className="btn sales-btn-sm" disabled={win.index >= win.pages - 1} onClick={() => set(win.index + 1)}>
+        Next
+      </button>
+    </nav>
   );
 }
 

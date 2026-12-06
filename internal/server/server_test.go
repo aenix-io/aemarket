@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -60,6 +61,30 @@ func TestStandalonePaths(t *testing.T) {
 		}
 	}
 }
+
+// GET /api/state is the UI's one big read; it travels compressed.
+func TestStateIsGzipped(t *testing.T) {
+	h := newHarness(t, "dev")
+	req, _ := http.NewRequest("GET", h.srv.URL+"/api/state", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := h.srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	zr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(zr).Decode(&out); err != nil || out["me"] != "dev" {
+		t.Fatalf("state: %v %v", err, out["me"])
+	}
+}
+
 func TestForwardedIdentityIsNotAuthentication(t *testing.T) {
 	h := newHarness(t, "")
 	hd := http.Header{"X-Aeman-Identity": {"untrusted"}, "X-Aeman-Forge-Token": {"secret"}}

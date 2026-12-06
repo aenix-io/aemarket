@@ -8,9 +8,36 @@
   background: var(--bg);
 }
 
+/* A group's heading and its help mark share one line; the mark stays outside
+   the h2 so the heading is read without the help text. */
+.sales-act-headrow {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
 .sales-act-head {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 15px;
+}
+
+/* The groups with nothing to do, on one line below the others. */
+.sales-act-idle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  margin: 4px 0 10px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sales-act-idle-item {
+  display: inline-flex;
+  align-items: center;
 }
 
 .sales-act-head button {
