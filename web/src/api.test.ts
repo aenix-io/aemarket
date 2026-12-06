@@ -68,6 +68,29 @@ describe("request", () => {
     }
   });
 
+  it("lets a slow body finish once the answer has started", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = vi.fn(async (_path: string, init: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+            setTimeout(() => {
+              c.enqueue(new TextEncoder().encode('{"a":1}'));
+              c.close();
+            }, 45_000);
+          },
+        });
+        return new Response(body, { status: 200 });
+      }) as unknown as typeof fetch;
+      const out = request("GET", "/api/state", undefined, f, 30_000);
+      await vi.advanceTimersByTimeAsync(45_000);
+      await expect(out).resolves.toEqual({ a: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not time out an answer that came in time", async () => {
     await expect(request("GET", "/x", undefined, respond(200, '{"a":1}'), 30_000)).resolves.toEqual({ a: 1 });
   });

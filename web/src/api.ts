@@ -78,8 +78,10 @@ function timeoutError(ms: number): SalesError {
   return new SalesError(0, "Timed out", `The server did not answer within ${Math.round(ms / 1000)} seconds.`, "timeout");
 }
 
-/** request: one call to the API. With timeoutMs, a call that has not
- *  finished (body included) by then is aborted and throws a "timeout" SalesError. */
+/** request: one call to the API. With timeoutMs, a call whose answer has not
+ *  started by then is aborted and throws a "timeout" SalesError. Once the
+ *  headers are in, the body may take as long as the link needs: on a slow
+ *  connection the state is still on its way, not lost. */
 export async function request<T>(
   method: string,
   path: string,
@@ -112,6 +114,9 @@ export async function request<T>(
         throw timeoutError(timeoutMs ?? 0);
       }
       throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The server did not answer.", "network");
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer);
     }
     let text: string;
     try {
