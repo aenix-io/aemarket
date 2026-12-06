@@ -246,6 +246,20 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
 
 export function SalesApp() {
   useAppearance();
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--sales-header-height", `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--sales-header-height");
+    };
+  }, []);
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -414,7 +428,7 @@ export function SalesApp() {
     );
   };
   const header = (
-    <header className="app-header sales-header" data-fb="header">
+    <header ref={headerRef} className="app-header sales-header" data-fb="header">
       <div className="brand">
         <a href={`${SALES_BASE}/`} className="sales-brand" onClick={(e) => { e.preventDefault(); navigate(`${SALES_BASE}/`); }}>
           <Logo className="brand-logo" />
@@ -464,7 +478,9 @@ export function SalesApp() {
         className="sales-skip"
         onClick={(e) => {
           e.preventDefault();
-          document.getElementById(MAIN_ID)?.focus();
+          const main = document.getElementById(MAIN_ID);
+          main?.focus({ preventScroll: true });
+          main?.scrollIntoView({ block: "start" });
         }}
       >
         Skip to content

@@ -2430,3 +2430,25 @@ span.sales-fill-2 {
 .sales-table-fit th .help-tip {
   margin-block: 0;
 }
+
+/* Anchor navigation accounts for the header as it wraps and finishes loading. */
+:root {
+  scroll-padding-top: var(--sales-header-height, 0px);
+}
+
+.sales-people-rows th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sales-people-rows th .help-tip {
+  margin-block: 0;
+}
+
+.sales-table-fit .sales-table {
+  min-width: 1100px;
+}
+
+.sales-table-fit .sales-th-btn {
+  white-space: nowrap;
+}
