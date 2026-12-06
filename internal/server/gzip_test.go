@@ -12,6 +12,7 @@ import (
 func TestAcceptsGzip(t *testing.T) {
 	for header, want := range map[string]bool{
 		"gzip": true, "gzip, deflate, br": true, "br;q=1.0, gzip;q=0.8": true, "*": true,
+		"gzip;q=0, *;q=1": false, "*;q=1, gzip;q=0": false, "*;q=0, gzip": true,
 		"": false, "br": false, "identity": false, "gzip;q=0": false, "gzip; q=0.0, br": false,
 	} {
 		if got := acceptsGzip(header); got != want {
@@ -72,7 +73,7 @@ func TestGzipCompressesJSON(t *testing.T) {
 	if got := body(t, resp); got != big {
 		t.Fatalf("round trip: %d bytes", len(got))
 	}
-	if plain := serveWith(h, "GET", "/api/state", ""); plain.Header().Get("Content-Encoding") != "" || body(t, plain) != big {
+	if plain := serveWith(h, "GET", "/api/state", ""); plain.Header().Get("Content-Encoding") != "" || plain.Header().Get("Vary") != "Accept-Encoding" || body(t, plain) != big {
 		t.Fatal("a client without gzip must get the plain body")
 	}
 }

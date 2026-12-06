@@ -29,6 +29,7 @@ func compressible(contentType string) bool {
 // acceptsGzip reports whether a request's Accept-Encoding allows gzip
 // (named or "*", and not with q=0).
 func acceptsGzip(header string) bool {
+	wildcard := false
 	for _, part := range strings.Split(header, ",") {
 		fields := strings.Split(part, ";")
 		name := strings.ToLower(strings.TrimSpace(fields[0]))
@@ -44,11 +45,12 @@ func acceptsGzip(header string) bool {
 				}
 			}
 		}
-		if !zero {
-			return true
+		if name == "gzip" {
+			return !zero
 		}
+		wildcard = !zero
 	}
-	return false
+	return wildcard
 }
 
 var gzipPool = sync.Pool{New: func() any {
@@ -79,7 +81,6 @@ func (g *gzipWriter) decide(status int) {
 	}
 	h.Del("Content-Length")
 	h.Set("Content-Encoding", "gzip")
-	h.Add("Vary", "Accept-Encoding")
 	g.gz = gzipPool.Get().(*gzip.Writer)
 	g.gz.Reset(g.ResponseWriter)
 }
@@ -129,6 +130,7 @@ func (g *gzipWriter) close() {
 // streams events and HEAD has no body, so both pass through untouched.
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept-Encoding")
 		if r.Method == http.MethodHead || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return
