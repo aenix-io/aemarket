@@ -24,7 +24,7 @@ import { CategoryBar, useCategory } from "../category";
 import { PERSON_STAGES, ROLES, kindLabel, roleLabel, segmentLabel, stageLabel } from "../kinds";
 import { QuickLog } from "../QuickLog";
 import { companyHref, personHref } from "../routes";
-import { companyName, filterPeople, lastLeft, personSortValue, sortRows } from "../tables";
+import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
 
@@ -49,9 +49,14 @@ function LastTouchCell({ p }: { p: Person }) {
   );
 }
 
+/** PEOPLE_PAGE: the rows People draws at once; the whole list (thousands) made the page slow and its checks time out. */
+export const PEOPLE_PAGE = 100;
+
 export function PeopleScreen() {
-  const { state, companies, route, setQuery, canWrite, openPanel } = useSales();
+  const { state, companies, route, setQuery: setRoute, canWrite, openPanel } = useSales();
   const q = route.query;
+  // A new filter starts again from the first page.
+  const setQuery = (patch: Record<string, string | undefined>) => setRoute({ ...patch, page: "" });
   const sort = useSort("name");
   const [adding, setAdding] = useState(false);
   const [cat, setCat] = useCategory(false);
@@ -102,7 +107,7 @@ export function PeopleScreen() {
 
   return (
     <div className="sales-page">
-      <CategoryBar value={cat} onChange={setCat} counts={counts} />
+      <CategoryBar value={cat} onChange={(value) => { setCat(value); setRoute({ page: "" }); }} counts={counts} />
       <div className="sales-filters" data-fb="people.filters">
         <HelpTip id="nav.people" className="help-screen" />
         <select aria-label="Stage" value={q.stage ?? ""} onChange={(e) => setQuery({ stage: e.target.value })}>
@@ -154,7 +159,9 @@ export function PeopleScreen() {
         rows={rows}
         columns={columns}
         rowKey={(p) => p.id}
-        sort={sort}
+        sort={{ ...sort, set: (key) => { sort.set(key); setRoute({ page: "" }); } }}
+        className="sales-table-fit"
+        page={{ index: pageParam(q.page), size: PEOPLE_PAGE, set: (i) => setRoute({ page: i > 0 ? String(i + 1) : "" }) }}
         onRowClick={(p) => openPanel("person", p.id)}
         empty={<Empty>{state.people.length === 0 ? "No people yet." : `No people in ${segmentLabel(cat)} match these filters.`}</Empty>}
       />

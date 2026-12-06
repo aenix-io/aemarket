@@ -2389,3 +2389,35 @@ span.sales-fill-2 {
   stroke-width: 3px;
   stroke-linejoin: round;
 }
+
+/* A wide table that wraps its text to fit the page instead of scrolling
+   sideways (People at 1280 px); numbers, buttons and truncated cells stay on one line. */
+.sales-table-fit .sales-table th,
+.sales-table-fit .sales-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 4px;
+}
+
+.sales-table-fit .sales-table .sales-num,
+.sales-table-fit .sales-table .sales-actions {
+  white-space: nowrap;
+}
+
+.sales-table-fit .sales-table td.sales-ellipsis {
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.sales-table-fit .sales-next {
+  min-width: 110px;
+}
+
+.sales-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 13px;
+}
