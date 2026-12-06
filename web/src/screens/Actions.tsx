@@ -1,7 +1,8 @@
 // Actions: the landing tab — one prioritised to-do list for today, grouped by
 // kind (the server's order and rows), each group collapsible and counted,
 // each row one click to do (and log, with an eight-second undo) or to open.
-// Below the groups, today's research batch.
+// Groups with nothing to do share one line below the others, so the work
+// starts on the first screen. Below the groups, today's research batch.
 
 import { useState, type KeyboardEvent } from "react";
 
@@ -57,6 +58,17 @@ export function filterActions(groups: readonly ActionGroup[], cat: string, owner
     ...g,
     items: g.items.filter((i) => (cat === ALL || !i.category || i.category === cat) && (!owner || i.owner === owner)),
   }));
+}
+
+/** splitIdle: the groups with work (or with rows done in this visit) in the server's order,
+ *  and the groups with nothing to do, which share one line below them. Pure. */
+export function splitIdle(groups: readonly ActionGroup[], doneKinds: ReadonlySet<string>): { busy: ActionGroup[]; idle: ActionGroup[] } {
+  const busy: ActionGroup[] = [];
+  const idle: ActionGroup[] = [];
+  for (const g of groups) {
+    (g.items.length > 0 || doneKinds.has(g.kind) ? busy : idle).push(g);
+  }
+  return { busy, idle };
 }
 
 function rowKey(kind: string, item: ActionItem): string {
@@ -211,16 +223,18 @@ function Group({
   const id = `sales-act-${group.kind}`;
   return (
     <section className={`sales-act-group${empty ? " sales-act-empty" : ""}`} aria-labelledby={`${id}-h`} data-fb={`actions.group.${group.kind}`}>
-      <h2 id={`${id}-h`} className="sales-act-head">
-        <button type="button" aria-expanded={open && !empty} aria-controls={id} onClick={onToggle} disabled={empty}>
-          <span className="sales-act-caret" aria-hidden="true">
-            {open && !empty ? "▾" : "▸"}
-          </span>
-          {group.title} <span className="sales-count">{rows.length}</span>
-          {empty && <span className="sales-muted sales-act-none"> · nothing to do</span>}
-        </button>
+      <div className="sales-act-headrow">
+        <h2 id={`${id}-h`} className="sales-act-head">
+          <button type="button" aria-expanded={open && !empty} aria-controls={id} onClick={onToggle} disabled={empty}>
+            <span className="sales-act-caret" aria-hidden="true">
+              {open && !empty ? "▾" : "▸"}
+            </span>
+            {group.title} <span className="sales-count">{rows.length}</span>
+            {empty && <span className="sales-muted sales-act-none"> · nothing to do</span>}
+          </button>
+        </h2>
         <HelpTip id={`actions.group.${group.kind}`} />
-      </h2>
+      </div>
       {open && !empty && (
         <ul id={id} className="sales-act-rows">
           {shown.map((item) => (
@@ -278,6 +292,7 @@ export function ActionsScreen() {
     setQuery({ closed: [...next].join(",") });
   };
   const total = groups.reduce((n, g) => n + g.items.length, 0);
+  const { busy, idle } = splitIdle(groups, new Set(Object.keys(done).filter((k) => (done[k] ?? []).length > 0)));
   const batch = state.today.batch.map((id) => companies.get(id)).filter((c): c is Company => !!c);
   const batchShown = cat === ALL ? batch : batch.filter((c) => c.segment === cat);
   const batchOpen = route.query.batch === "open";
@@ -301,7 +316,7 @@ export function ActionsScreen() {
           <HelpTip id="actions.rows" />
         </span>
       </div>
-      {groups.map((g) => (
+      {busy.map((g) => (
         <Group
           key={g.kind}
           group={g}
@@ -320,21 +335,34 @@ export function ActionsScreen() {
           onPush={setPushing}
         />
       ))}
+      {idle.length > 0 && (
+        <p className="sales-act-idle" data-fb="actions.idle">
+          <span className="sales-muted">Nothing to do today:</span>
+          {idle.map((g) => (
+            <span key={g.kind} className="sales-act-idle-item" data-fb={`actions.group.${g.kind}`}>
+              {g.title}
+              <HelpTip id={`actions.group.${g.kind}`} />
+            </span>
+          ))}
+        </p>
+      )}
       <section className="sales-section sales-act-batch" aria-label="Today's batch" data-fb="actions.batch">
-        <h2 className="sales-act-head">
-          <button type="button" aria-expanded={batchOpen} onClick={() => setQuery({ batch: batchOpen ? "" : "open" })}>
-            <span className="sales-act-caret" aria-hidden="true">
-              {batchOpen ? "▾" : "▸"}
-            </span>
-            Today's batch <span className="sales-count">{batchShown.length}</span>
-            <span className="sales-muted sales-act-none">
-              {" "}
-              · every company due for its weekly pass, with its people
-              {state.today.due_total > batch.length && ` · ${state.today.due_total} due in all`}
-            </span>
-          </button>
+        <div className="sales-act-headrow">
+          <h2 className="sales-act-head">
+            <button type="button" aria-expanded={batchOpen} onClick={() => setQuery({ batch: batchOpen ? "" : "open" })}>
+              <span className="sales-act-caret" aria-hidden="true">
+                {batchOpen ? "▾" : "▸"}
+              </span>
+              Today's batch <span className="sales-count">{batchShown.length}</span>
+              <span className="sales-muted sales-act-none">
+                {" "}
+                · every company due for its weekly pass, with its people
+                {state.today.due_total > batch.length && ` · ${state.today.due_total} due in all`}
+              </span>
+            </button>
+          </h2>
           <HelpTip id="actions.batch" />
-        </h2>
+        </div>
         {batchOpen &&
           (batchShown.length === 0 ? (
             <Empty>No companies of this category are due today.</Empty>
