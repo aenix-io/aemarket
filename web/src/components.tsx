@@ -347,6 +347,8 @@ export interface Column<T> {
   key: string;
   label: string;
   render: (row: T) => ReactNode;
+  /** Full text for a cell that can be truncated. */
+  title?: (row: T) => string | undefined;
   sort?: (row: T) => SortValue;
   numeric?: boolean;
   className?: string;
@@ -432,6 +434,8 @@ export function DataTable<T>({
                   className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}
                   aria-sort={active ? (sort?.dir === "asc" ? "ascending" : "descending") : undefined}
                   scope="col"
+                  title={c.label || undefined}
+                  data-truncate={c.label ? "" : undefined}
                   data-fb={`col.${c.key}`}
                 >
                   {c.sort && sort ? (
@@ -465,7 +469,7 @@ export function DataTable<T>({
               }
             >
               {columns.map((c) => (
-                <td key={c.key} className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}>
+                <td key={c.key} title={c.title?.(r)} data-truncate={c.title ? "" : undefined} className={`${c.numeric ? "sales-num " : ""}${c.className ?? ""}`}>
                   {c.render(r)}
                 </td>
               ))}

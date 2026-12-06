@@ -319,6 +319,7 @@
 
 .sales-section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -640,6 +641,7 @@
    tables of neighbouring companies aligned. */
 .sales-people-rows .sales-table {
   table-layout: fixed;
+  min-width: 760px;
 }
 
 .sales-people-rows .sales-col-name { width: 17%; }

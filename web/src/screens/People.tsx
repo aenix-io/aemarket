@@ -76,7 +76,7 @@ export function PeopleScreen() {
       ),
     },
     { key: "company", label: "Company", sort: sv("company"), render: (p) => <CompanyCell p={p} /> },
-    { key: "title", label: "Title", className: "sales-ellipsis", sort: sv("title"), render: (p) => <span title={p.title}>{p.title}</span> },
+    { key: "title", label: "Title", title: (p) => p.title, className: "sales-ellipsis", sort: sv("title"), render: (p) => <span title={p.title}>{p.title}</span> },
     { key: "role", help: "people.col.role", label: "Role", sort: sv("role"), render: (p) => roleLabel(p.role) },
     { key: "stage", help: "people.col.stage", label: "Stage", sort: sv("stage"), render: (p) => <StageChip stage={p.stage} /> },
     { key: "attention", help: "people.col.attention", label: "Attention", sort: sv("attention"), render: (p) => <AttentionMark attention={p.attention} /> },

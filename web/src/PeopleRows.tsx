@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { DataTable, LinkedInIcon, Quiet, StageChip, TouchCount, type Column } from "./components";
 import { Link, useSales } from "./context";
-import { roleLabel } from "./kinds";
+import { roleLabel, stageLabel } from "./kinds";
 import { QuickLog } from "./QuickLog";
 import { personHref } from "./routes";
 import type { Person } from "./types";
@@ -28,23 +28,25 @@ export function PeopleRows({
     {
       key: "name",
       label: "Name",
+      title: (p) => p.name,
       render: (p) => (
-        <Link href={personHref(p.id)} className="sales-strong">
+        <Link href={personHref(p.id)} className="sales-strong" title={p.name}>
           {p.name}
         </Link>
       ),
     },
-    { key: "title", label: "Title", className: "sales-ellipsis", render: (p) => <span title={p.title}>{p.title}</span> },
-    ...(showRole ? [{ key: "role", label: "Role", render: (p: Person) => roleLabel(p.role) }] : []),
-    { key: "stage", label: "Stage", render: (p) => <StageChip stage={p.stage} /> },
+    { key: "title", label: "Title", title: (p) => p.title, className: "sales-ellipsis", render: (p) => <span title={p.title}>{p.title}</span> },
+    ...(showRole ? [{ key: "role", label: "Role", title: (p: Person) => roleLabel(p.role), render: (p: Person) => roleLabel(p.role) }] : []),
+    { key: "stage", label: "Stage", title: (p) => stageLabel(p.stage), render: (p) => <StageChip stage={p.stage} /> },
     {
       key: "touches",
       label: "Ours / theirs",
+      title: (p) => `${p.our_touches} / ${p.their_reactions}`,
       numeric: true,
       render: (p) => <TouchCount ours={p.our_touches} theirs={p.their_reactions} />,
     },
-    { key: "next", label: "Next step", className: "sales-next", render: (p) => p.next_step },
-    { key: "quiet", label: "Quiet", numeric: true, render: (p) => <Quiet days={p.quiet_days} /> },
+    { key: "next", label: "Next step", title: (p) => p.next_step, className: "sales-next", render: (p) => p.next_step },
+    { key: "quiet", label: "Quiet", title: (p) => p.quiet_days == null ? "—" : `${p.quiet_days} d`, numeric: true, render: (p) => <Quiet days={p.quiet_days} /> },
     {
       key: "act",
       label: "",
