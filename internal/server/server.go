@@ -87,7 +87,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
-	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
@@ -95,7 +95,7 @@ func New(cfg Config, svc *service.Service) *Server {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})
+	}))
 	return s
 }
 

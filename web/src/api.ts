@@ -70,34 +70,85 @@ export function problemOf(status: number, statusText: string, body: string): Sal
 
 type Fetch = typeof fetch;
 
+/** STATE_TIMEOUT_MS: how long the UI waits for GET /api/state before it says so and offers a retry. */
+export const STATE_TIMEOUT_MS = 30_000;
+
+/** timeoutError: what a request that ran out of time throws. */
+function timeoutError(ms: number): SalesError {
+  return new SalesError(0, "Timed out", `The server did not answer within ${Math.round(ms / 1000)} seconds.`, "timeout");
+}
+
+/** request: one call to the API. With timeoutMs, a call that has not
+ *  finished (body included) by then is aborted and throws a "timeout" SalesError. */
 export async function request<T>(
   method: string,
   path: string,
   body?: unknown,
   fetchImpl: Fetch = fetch,
+  timeoutMs?: number,
 ): Promise<T> {
   const init: RequestInit = { method, headers: { Accept: "application/json" }, credentials: "same-origin" };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
     init.headers = { ...init.headers, "Content-Type": "application/json" };
   }
-  let res: Response;
+  const abort = timeoutMs ? new AbortController() : null;
+  let timedOut = false;
+  const timer = abort
+    ? setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, timeoutMs)
+    : undefined;
+  if (abort) {
+    init.signal = abort.signal;
+  }
   try {
-    res = await fetchImpl(path, init);
-  } catch (e) {
-    throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The server did not answer.", "network");
+    let res: Response;
+    try {
+      res = await fetchImpl(path, init);
+    } catch (e) {
+      if (timedOut) {
+        throw timeoutError(timeoutMs ?? 0);
+      }
+      throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The server did not answer.", "network");
+    }
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (timedOut) {
+        throw timeoutError(timeoutMs ?? 0);
+      }
+      throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The answer was cut off.", "network");
+    }
+    if (!res.ok) {
+      throw problemOf(res.status, res.statusText, text);
+    }
+    return (text ? JSON.parse(text) : undefined) as T;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
   }
-  const text = await res.text();
-  if (!res.ok) {
-    throw problemOf(res.status, res.statusText, text);
+}
+
+/** REFOCUS_MIN_MS: returning to the window refetches the state only when the last fetch is at least this old. */
+export const REFOCUS_MIN_MS = 60_000;
+
+/** refetchOnFocus: whether coming back to the window should fetch the state again —
+ *  not while a fetch is running, and not when the last one started less than minMs ago. Pure. */
+export function refetchOnFocus(lastStartedAt: number | null, inFlight: boolean, now: number, minMs = REFOCUS_MIN_MS): boolean {
+  if (inFlight) {
+    return false;
   }
-  return (text ? JSON.parse(text) : undefined) as T;
+  return lastStartedAt === null || now - lastStartedAt >= minMs;
 }
 
 const enc = encodeURIComponent;
 
 export const salesApi = {
-  state: () => request<SalesState>("GET", "/api/state").then(normalizeState),
+  state: () => request<SalesState>("GET", "/api/state", undefined, fetch, STATE_TIMEOUT_MS).then(normalizeState),
 
   createCompany: (body: CompanyInput) => request<unknown>("POST", "/api/companies", body),
   updateCompany: (id: string, body: CompanyInput) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),
