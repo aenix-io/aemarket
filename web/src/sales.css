@@ -601,7 +601,7 @@
 }
 
 .sales-row-dim td {
-  opacity: 0.6;
+  background: var(--bg-soft);
 }
 
 .sales-row-warn td {

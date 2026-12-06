@@ -22,7 +22,7 @@
   border: none;
   background: none;
   padding: 0;
-  color: var(--link, #0969da);
+  color: var(--accent);
   cursor: pointer;
   font: inherit;
   text-align: left;

@@ -1,3 +1,19 @@
+/* Urgency text and surfaces are paired for AA contrast in each theme. */
+:root {
+  --urg-now-fg: #a83c00;
+  --urg-now-bg: #fff0e6;
+  --urg-touch-fg: #765600;
+  --urg-touch-bg: #fff8e1;
+  --urg-row-bg: #fffaf6;
+}
+:root[data-theme="dark"] {
+  --urg-now-fg: #ffb77c;
+  --urg-now-bg: #442510;
+  --urg-touch-fg: #e3b341;
+  --urg-touch-bg: #332b12;
+  --urg-row-bg: #1d1814;
+}
+
 /* Signals v4: urgency marks, person chips, tenders, events and integrators,
    and the quote of a feedback comment. */
 
@@ -20,18 +36,18 @@
 .sales-urg-3 {
   padding: 0 8px 0 5px;
   border-radius: 999px;
-  background: #fff0e6;
+  background: var(--urg-now-bg);
 }
 .sales-urg-2 {
   padding: 0 8px 0 5px;
   border-radius: 999px;
-  background: #fff8e1;
+  background: var(--urg-touch-bg);
 }
 .sales-urg-3 {
-  color: #e8590c;
+  color: var(--urg-now-fg);
 }
 .sales-urg-2 {
-  color: var(--amber);
+  color: var(--urg-touch-fg);
   --sales-urg-core: var(--bg);
 }
 .sales-urg-dot {
@@ -42,7 +58,7 @@
 }
 .sales-urg-row-3 {
   box-shadow: inset 4px 0 0 #e8590c;
-  background: #fffaf6;
+  background: var(--urg-row-bg);
 }
 .sales-feed-item.sales-urg-row-3,
 .sales-tl-item.sales-urg-row-3 {
@@ -111,7 +127,7 @@ a.sales-person-chip:hover {
   color: var(--danger);
 }
 .sales-deadline-warn {
-  color: var(--amber);
+  color: var(--urg-touch-fg);
 }
 .sales-deadline-calm {
   color: var(--muted);
