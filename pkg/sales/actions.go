@@ -131,7 +131,10 @@ func BuildActions(v View, now time.Time) []ActionGroup {
 		b.companies[c.ID] = c
 	}
 	for _, p := range v.People {
-		b.people[p.ID] = p
+		// A snoozed person has no row until the date.
+		if !p.SnoozedNow {
+			b.people[p.ID] = p
+		}
 	}
 	b.actNow()
 	b.cfp()
@@ -184,7 +187,12 @@ func companyItem(c CompanyView, touch TouchKind, reasons ...string) ActionItem {
 
 // sortedPeople is the view's people in an order.
 func (b *actionBuilder) sortedPeople(less func(a, c PersonView) bool) []PersonView {
-	out := append([]PersonView(nil), b.v.People...)
+	out := make([]PersonView, 0, len(b.people))
+	for _, p := range b.v.People {
+		if _, ok := b.people[p.ID]; ok {
+			out = append(out, p)
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
 	return out
 }
@@ -397,7 +405,8 @@ func StartPick(people []PersonView) []PersonView {
 func (b *actionBuilder) start() {
 	byCompany := map[string][]PersonView{}
 	for _, p := range b.v.People {
-		if p.CompanyID != "" && !p.Alumni && p.Stage == StageCold && p.LastTouch == nil && !b.shownPeople[p.ID] && !b.seen["p:"+p.ID] {
+		// A snoozed person frees their place for the next of the company.
+		if p.CompanyID != "" && !p.Alumni && !p.SnoozedNow && p.Stage == StageCold && p.LastTouch == nil && !b.shownPeople[p.ID] && !b.seen["p:"+p.ID] {
 			byCompany[p.CompanyID] = append(byCompany[p.CompanyID], p)
 		}
 	}

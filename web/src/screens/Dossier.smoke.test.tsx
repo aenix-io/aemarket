@@ -83,3 +83,35 @@ describe("the person dossier and the assistant's prep", () => {
     expect(html).not.toContain(">Exclude</button>");
   });
 });
+
+/** snoozed: the fixture with Arno Diaz (Acme Cloud) snoozed until 15 Dec by leonella. */
+function snoozed() {
+  const s = salesState();
+  return {
+    ...s,
+    people: s.people.map((p) =>
+      p.id === "p2" ? { ...p, snoozed_now: true, snoozed: { until: "2026-12-15", reason: "quiet_linkedin" as const, note: "No posts this year", by: "leonella" } } : p,
+    ),
+  };
+}
+
+describe("a snoozed person in the dossiers", () => {
+  it("shows the snooze, who set it and Unsnooze in the person's dossier", () => {
+    const html = person("p2", snoozed());
+    expect(html).toContain(">Snoozed</span>");
+    expect(html).toContain("Snoozed until 15 Dec · Quiet on LinkedIn · by leonella");
+    expect(html).toContain("No posts this year");
+    expect(html).toContain(">Unsnooze</button>");
+    expect(html).not.toContain(">Snooze</button>");
+  });
+
+  it("offers Snooze to a person who is not snoozed", () => {
+    expect(person("p2")).toContain(">Snooze</button>");
+  });
+
+  it("keeps a snoozed person among the company's people with a badge", () => {
+    const html = company("c1", snoozed());
+    expect(html).toContain("Arno Diaz");
+    expect(html).toContain('title="Snoozed until 15 Dec · Quiet on LinkedIn · by leonella"');
+  });
+});

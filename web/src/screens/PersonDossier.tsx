@@ -7,13 +7,13 @@ import { salesApi } from "../api";
 import { AsyncButton, Chip, Empty, ExternalLink, Quiet, RelDate, linkedinUrl } from "../components";
 import { Link, useSales } from "../context";
 import { absoluteDate } from "../format";
-import { ExcludeForm, MoveForm, PersonForm } from "../forms";
+import { ExcludeForm, MoveForm, PersonForm, SnoozeForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { EventsSection } from "../DossierV4";
 import { HelpTip } from "../HelpTip";
 import { PERSON_STAGES, roleLabel, segmentLabel, seniorityLabel, stageLabel } from "../kinds";
 import { QuickLog } from "../QuickLog";
-import { exclusionLabel } from "../prep";
+import { exclusionLabel, snoozeLine } from "../prep";
 import { PostEditor } from "../PrepParts";
 import { companyHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
@@ -41,7 +41,7 @@ const BEFORE_CONNECTED = new Set<PersonStage>(["cold", "warming", "ready", "invi
 
 export function PersonDossier({ id }: { id: string }) {
   const { state, people, companies, canWrite, run, toast } = useSales();
-  const [open, setOpen] = useState<null | "edit" | "move" | "exclude">(null);
+  const [open, setOpen] = useState<null | "edit" | "move" | "exclude" | "snooze">(null);
   const [editPost, setEditPost] = useState(false);
   const person = people.get(id);
   if (!person) {
@@ -65,6 +65,7 @@ export function PersonDossier({ id }: { id: string }) {
           <h1>{person.name}</h1>
           <HelpTip id="nav.person" className="help-screen" />
           {person.excluded && <Chip>Excluded</Chip>}
+          {person.snoozed_now && <Chip>Snoozed</Chip>}
           {person.alumni && <Chip>Alumni</Chip>}
           {person.role && <Chip>{roleLabel(person.role)}</Chip>}
           <Chip title={person.segment ? "Their own category" : "Their company's category"}>{segmentLabel(person.category)}</Chip>
@@ -131,6 +132,27 @@ export function PersonDossier({ id }: { id: string }) {
             <HelpTip id="person.exclude" />
           </div>
         )}
+        {!person.excluded && snoozeLine(person, state.today.date) && (
+          <div className="sales-dossier-meta sales-snoozed" data-fb="person.snoozed">
+            <span>
+              <strong>{snoozeLine(person, state.today.date)}</strong>
+              {person.snoozed?.note && ` · ${person.snoozed.note}`}
+            </span>
+            {canWrite && (
+              <AsyncButton
+                className="btn sales-btn-sm"
+                onClick={async () => {
+                  if ((await run(() => salesApi.unsnoozePerson(person.id))).ok) {
+                    toast({ text: `Back in the work: ${person.name}` });
+                  }
+                }}
+              >
+                Unsnooze
+              </AsyncButton>
+            )}
+            <HelpTip id="person.snooze" />
+          </div>
+        )}
         <div className="sales-dossier-actions" data-fb="person.actions">
           <QuickLog personId={person.id} companyId={person.company_id} name={person.name} />
           <HelpTip id="person.quick_log" />
@@ -149,6 +171,14 @@ export function PersonDossier({ id }: { id: string }) {
                     Exclude
                   </button>
                   <HelpTip id="person.exclude" />
+                  {!person.snoozed_now && (
+                    <>
+                      <button type="button" className="btn" onClick={() => setOpen("snooze")}>
+                        Snooze
+                      </button>
+                      <HelpTip id="person.snooze" />
+                    </>
+                  )}
                 </>
               )}
             </>
@@ -269,6 +299,7 @@ export function PersonDossier({ id }: { id: string }) {
       {open === "edit" && <PersonForm person={person} onClose={() => setOpen(null)} />}
       {open === "move" && <MoveForm person={person} onClose={() => setOpen(null)} />}
       {open === "exclude" && <ExcludeForm person={person} onClose={() => setOpen(null)} />}
+      {open === "snooze" && <SnoozeForm person={person} onClose={() => setOpen(null)} />}
     </div>
   );
 }

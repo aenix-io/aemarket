@@ -2,10 +2,11 @@
 
 import type { ReactNode } from "react";
 
-import { DataTable, LinkedInIcon, Quiet, StageChip, TouchCount, type Column } from "./components";
+import { Chip, DataTable, LinkedInIcon, Quiet, StageChip, TouchCount, type Column } from "./components";
 import { Link, useSales } from "./context";
 import { roleLabel, stageLabel } from "./kinds";
 import { QuickLog } from "./QuickLog";
+import { snoozeLine } from "./prep";
 import { personHref } from "./routes";
 import type { Person } from "./types";
 
@@ -23,16 +24,19 @@ export function PeopleRows({
   extra?: (p: Person) => ReactNode;
   empty?: ReactNode;
 }) {
-  const { navigate } = useSales();
+  const { navigate, state } = useSales();
   const columns: Column<Person>[] = [
     {
       key: "name",
       label: "Name",
       title: (p) => p.name,
       render: (p) => (
-        <Link href={personHref(p.id)} className="sales-strong" title={p.name}>
-          {p.name}
-        </Link>
+        <>
+          <Link href={personHref(p.id)} className="sales-strong" title={p.name}>
+            {p.name}
+          </Link>
+          {p.snoozed_now && <Chip title={snoozeLine(p, state.today.date)}>Snoozed</Chip>}
+        </>
       ),
     },
     { key: "title", label: "Title", title: (p) => p.title, className: "sales-ellipsis", render: (p) => <span title={p.title}>{p.title}</span> },

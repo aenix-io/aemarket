@@ -11,13 +11,13 @@ import { ALL, CategoryBar, useCategory } from "../category";
 import { AsyncButton, Empty, ExternalLink, Segmented } from "../components";
 import { Link, useSales } from "../context";
 import { absoluteDate } from "../format";
-import { ExcludeForm, PushForm } from "../forms";
+import { ExcludeForm, PushForm, SnoozeForm, ToPersonForm } from "../forms";
 import { HelpTip } from "../HelpTip";
 import { eventDates } from "../events";
 import { categoryLabel, kindLabel, segmentLabel } from "../kinds";
 import { eventHref } from "../routes";
 import { EventPresence, UrgencyMark } from "../SignalParts";
-import { commentRow, prepTarget, preparedCounts, preparedFor, preparedLine } from "../prep";
+import { commentRow, linkedInPost, prepTarget, preparedCounts, preparedFor, preparedLine } from "../prep";
 import { PostEditor, ReadyToggle } from "../PrepParts";
 import { UNDO_MS } from "../QuickLog";
 import type { ActionGroup, ActionItem, ActionKind, Company, Person } from "../types";
@@ -107,7 +107,7 @@ function Who({ item, name, where }: { item: ActionItem; name: string; where: str
   );
 }
 
-/** What a row prepares the owner's day with: the person to exclude (a company's row picks among its people). */
+/** What a row prepares the owner's day with: the person to exclude or snooze (a company's row picks among its people). */
 type Exclude = { person?: Person; people?: Person[] };
 
 function Row({
@@ -131,6 +131,8 @@ function Row({
   const { state, people, companies, canWrite, run, toast } = useSales();
   const [editPost, setEditPost] = useState(false);
   const [exclude, setExclude] = useState<Exclude | null>(null);
+  const [snooze, setSnooze] = useState<Exclude | null>(null);
+  const [toPerson, setToPerson] = useState(false);
   const person = item.person_id ? people.get(item.person_id) : undefined;
   const company = item.company_id ? companies.get(item.company_id) : undefined;
   const signal = item.signal ? state.signals.find((s) => s.id === item.signal?.id) : undefined;
@@ -150,6 +152,8 @@ function Row({
   const post = comment ? item.post : undefined;
   const target = prepTarget(item);
   const companyPeople = company ? state.people.filter((p) => p.company_id === company.id && !p.alumni) : [];
+  // News that is a person's LinkedIn post belongs in the person's row.
+  const personPost = group.kind === "news" && !!item.signal && companyPeople.length > 0 && !!linkedInPost(signal?.url ?? item.url);
   const label = item.touch ? (group.kind === "linkedin_task" ? `Done: ${kindLabel(item.touch)}` : `Log: ${DO_LABEL[group.kind] ?? kindLabel(item.touch)}`) : "";
   if (group.kind === "approve" && item.draft_id) {
     return <DraftRow item={item} name={name} where={where} onDone={(what) => onDone({ key: rowKey(group.kind, item), name, what })} />;
@@ -235,11 +239,28 @@ function Row({
             Exclude
           </button>
         )}
+        {canWrite && group.kind === "start" && person && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setSnooze({ person })}>
+            Snooze
+          </button>
+        )}
+        {canWrite && group.kind === "start" && person && firstInGroup && <HelpTip id="actions.row.snooze" />}
         {canWrite && group.kind === "update" && companyPeople.length > 0 && (
           <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setExclude({ people: companyPeople })}>
             Exclude a person…
           </button>
         )}
+        {canWrite && group.kind === "update" && companyPeople.some((p) => !p.snoozed_now) && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setSnooze({ people: companyPeople })}>
+            Snooze a person…
+          </button>
+        )}
+        {canWrite && personPost && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setToPerson(true)}>
+            To person's row
+          </button>
+        )}
+        {canWrite && personPost && <HelpTip id="actions.row.to_person" />}
         {canWrite && target && <ReadyToggle target={target} prepared={item.prepared} forWho={prepFor} />}
         {canWrite && target && first && <HelpTip id="actions.row.ready" />}
       </div>
@@ -249,6 +270,8 @@ function Row({
         </div>
       )}
       {exclude && <ExcludeForm person={exclude.person} people={exclude.people} onClose={() => setExclude(null)} />}
+      {snooze && <SnoozeForm person={snooze.person} people={snooze.people} onClose={() => setSnooze(null)} />}
+      {toPerson && item.signal && <ToPersonForm signalId={item.signal.id} url={signal?.url ?? item.url} people={companyPeople} onClose={() => setToPerson(false)} />}
     </li>
   );
 }

@@ -46,6 +46,7 @@ export function SettingsScreen() {
     t_offers: String(s.weekly_targets?.offers ?? 0),
     t_meetings: String(s.weekly_targets?.meetings ?? 0),
     people_per_company: String(s.people_per_company ?? 4),
+    snooze_returns_per_day: String(s.snooze_returns_per_day ?? 3),
     m_daily_cap: String(s.mail.daily_cap),
     m_ramp_start: String(s.mail.ramp_start),
     m_ramp_per_day: String(s.mail.ramp_per_day),
@@ -86,6 +87,7 @@ export function SettingsScreen() {
     }
     const body: Partial<Settings> = {
       people_per_company: num(v.people_per_company),
+      snooze_returns_per_day: num(v.snooze_returns_per_day),
       stale_days: num(v.stale_days),
       connect_after_touches: num(v.connect_after_touches),
       connect_after_reactions: num(v.connect_after_reactions),
@@ -159,6 +161,7 @@ export function SettingsScreen() {
         {numField("Offer window, days", "offer_window_days", 1, "settings.offer_window_days")}
         {numField("Event lookahead, days", "event_lookahead_days", 1, "settings.event_lookahead_days")}
         {numField("People to warm up per company", "people_per_company", 1, "settings.people_per_company")}
+        {numField("Snoozed people back per day (0 = no limit)", "snooze_returns_per_day", 0, "settings.snooze_returns_per_day")}
 
         <h2 className="sales-h2 sales-field-wide">
           Weekly targets

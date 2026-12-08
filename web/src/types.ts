@@ -193,6 +193,17 @@ export interface Prep {
   at?: string;
 }
 
+export type SnoozeReason = "quiet_linkedin" | "other";
+
+/** A person put off until a day: out of the day's work, back by itself on the date. */
+export interface Snooze {
+  until: string;
+  reason: SnoozeReason;
+  note?: string;
+  by?: string;
+  at?: string;
+}
+
 export interface PrepItem {
   kind: "person" | "company";
   id: string;
@@ -221,6 +232,8 @@ export interface Person {
   created_at?: string;
   created_by?: string;
   excluded?: Exclusion; // out of every list (state.excluded_people)
+  snoozed?: Snooze; // the snooze on record; it holds while snoozed_now
+  snoozed_now?: boolean; // out of the day's work until snoozed.until
   post?: PostPick;
   prepared?: Prep;
   // derived
@@ -338,6 +351,7 @@ export interface Settings {
   };
   weekly_targets: { touches: number; connections: number; guest_invites: number; offers: number; meetings: number };
   people_per_company: number;
+  snooze_returns_per_day?: number; // snoozed people back on one day at most; 0 no limit
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
 }

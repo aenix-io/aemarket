@@ -502,13 +502,20 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 			return t, err
 		}
 		t.PersonID, t.CompanyID, label = p.ID, p.CompanyID, p.Name
+		changed := false
 		// A comment uses up the post picked for them; the touch keeps its
 		// address.
 		if model.CommentTouch(t.Kind) && p.Post != nil {
 			if t.URL == "" {
 				t.URL = p.Post.URL
 			}
-			p.Post = nil
+			p.Post, changed = nil, true
+		}
+		// Any touch with a snoozed person brings them back.
+		if p.Snoozed != nil {
+			p.Snoozed, changed = nil, true
+		}
+		if changed {
 			ch.People = []model.Person{p}
 		}
 	case in.CompanyID != "":
@@ -642,9 +649,12 @@ func duplicate(have []model.Signal, x model.Signal) bool {
 	return false
 }
 
-// SignalResult says what happened to each signal of a batch.
+// SignalResult says what happened to each signal of a batch. Posts are the
+// LinkedIn posts of people on record: each went to the person's row as the
+// post to comment on, not among the signals.
 type SignalResult struct {
 	Added   []model.Signal `json:"added"`
+	Posts   []PostRouted   `json:"posts"`
 	Skipped []string       `json:"skipped"` // "<title>: <why>"
 }
 
@@ -652,12 +662,36 @@ type SignalResult struct {
 // skipped with the reason, so an agent may re-run a batch.
 func (s *Service) AddSignals(actor, source string, ins []SignalInput) (SignalResult, error) {
 	d := s.store.Data()
-	res := SignalResult{Added: []model.Signal{}, Skipped: []string{}}
+	res := SignalResult{Added: []model.Signal{}, Posts: []PostRouted{}, Skipped: []string{}}
 	have := append([]model.Signal(nil), d.Signals...)
+	posted := map[string]int{} // person id → index in ch.People
+	ch := store.Change{}
 	for _, in := range ins {
 		x, err := s.signalFrom(d, actor, source, in)
 		if err != nil {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", in.Title, err))
+			continue
+		}
+		// A person's LinkedIn post is the post to comment on in their row,
+		// never company news.
+		if i := postOwner(d.People, x); i >= 0 {
+			p := d.People[i]
+			if j, ok := posted[p.ID]; ok {
+				p = ch.People[j]
+			}
+			pick, err := postPick(x.URL, aboutLine(x.Title), actor, s.stamp())
+			if err != nil {
+				res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", x.Title, err))
+				continue
+			}
+			p.Post = pick
+			if j, ok := posted[p.ID]; ok {
+				ch.People[j] = p
+			} else {
+				posted[p.ID] = len(ch.People)
+				ch.People = append(ch.People, p)
+			}
+			res.Posts = append(res.Posts, PostRouted{PersonID: p.ID, Name: p.Name, URL: pick.URL, About: pick.About})
 			continue
 		}
 		if duplicate(have, x) {
@@ -667,10 +701,15 @@ func (s *Service) AddSignals(actor, source string, ins []SignalInput) (SignalRes
 		have = append(have, x)
 		res.Added = append(res.Added, x)
 	}
-	if len(res.Added) == 0 {
+	if len(res.Added)+len(res.Posts) == 0 {
 		return res, nil
 	}
-	return res, s.store.Apply(actor, fmt.Sprintf("record %d signal(s)", len(res.Added)), store.Change{Signals: res.Added})
+	ch.Signals = res.Added
+	what := fmt.Sprintf("record %d signal(s)", len(res.Added))
+	if len(res.Posts) > 0 {
+		what += fmt.Sprintf(", %d post(s) to comment on", len(res.Posts))
+	}
+	return res, s.store.Apply(actor, what, ch)
 }
 
 // UpdateSignal replaces a signal's fields.

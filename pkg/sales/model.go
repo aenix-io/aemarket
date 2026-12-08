@@ -197,8 +197,11 @@ type Person struct {
 	Post *PostPick `yaml:"post,omitempty" json:"post,omitempty"`
 	// Prepared marks the person's row of today's Actions as prepared for
 	// someone; it applies only on its date.
-	Prepared *Prep          `yaml:"prepared,omitempty" json:"prepared,omitempty"`
-	Extra    map[string]any `yaml:",inline" json:"-"`
+	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
+	// Snoozed puts the person off until a day: out of the day's work, back
+	// by itself on the date.
+	Snoozed *Snooze        `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
+	Extra   map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.
@@ -587,6 +590,10 @@ type Settings struct {
 	// PeoplePerCompany is how many people of a company the method works
 	// on; coverage is measured against it.
 	PeoplePerCompany int `yaml:"people_per_company" json:"people_per_company"`
+	// SnoozeReturnsPerDay is how many snoozed people come back on one day
+	// at most, so a batch snoozed together returns a few a day; 0 is no
+	// limit.
+	SnoozeReturnsPerDay int `yaml:"snooze_returns_per_day" json:"snooze_returns_per_day"`
 	// Mail are the sending rules of the sequences; Enrichment the credit
 	// budget and the Clay routines.
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
@@ -630,6 +637,7 @@ func DefaultSettings() Settings {
 		Pipedrive:             PipedriveSettings{DealTitleSuffix: "Cozystack", Targets: DefaultPipedriveTargets()},
 		WeeklyTargets:         WeeklyTargets{Touches: 60, Connections: 5, GuestInvites: 2, Offers: 3, Meetings: 1},
 		PeoplePerCompany:      4,
+		SnoozeReturnsPerDay:   DefaultSnoozeReturnsPerDay,
 		Mail:                  MailDefaults(),
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
 	}
@@ -649,6 +657,9 @@ func (s Settings) Normalized() Settings {
 	}
 	if s.BatchSize < 0 {
 		s.BatchSize = 0
+	}
+	if s.SnoozeReturnsPerDay < 0 {
+		s.SnoozeReturnsPerDay = d.SnoozeReturnsPerDay
 	}
 	if s.ResearchCycleDays <= 0 {
 		s.ResearchCycleDays = d.ResearchCycleDays

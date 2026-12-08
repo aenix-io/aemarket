@@ -23,6 +23,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 	"gopkg.in/yaml.v3"
 
 	model "github.com/aenix-io/aemarket/pkg/sales"
@@ -365,7 +366,17 @@ func (c Change) empty() bool {
 }
 
 // Apply writes a change as one commit by actor and applies it to the cache.
+// A failed write is logged: the caller only shows the error to whoever
+// asked.
 func (s *Store) Apply(actor, summary string, c Change) error {
+	err := s.apply(actor, summary, c)
+	if err != nil {
+		s.log.Warn("sales: a write failed", "summary", summary, "actor", actor, "err", err)
+	}
+	return err
+}
+
+func (s *Store) apply(actor, summary string, c Change) error {
 	if c.empty() {
 		return nil
 	}
@@ -456,7 +467,10 @@ func (s *Store) Apply(actor, summary string, c Change) error {
 		return err
 	}
 	writes = append(writes, v3...)
-	if _, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes); err != nil {
+	if err := s.reindexed("commit", func() error {
+		_, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes)
+		return err
+	}); err != nil {
 		return fmt.Errorf("sales: commit: %w", err)
 	}
 	s.applyLocked(c, newPaths)
@@ -554,27 +568,60 @@ func (s *Store) Err() error {
 func (s *Store) Sync(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	tip, changed, err := s.repo.Fetch(ctx, s.remote)
-	if err != nil {
+	var tip plumbing.Hash
+	var changed bool
+	if err := s.reindexed("fetch", func() (err error) {
+		tip, changed, err = s.repo.Fetch(ctx, s.remote)
+		return err
+	}); err != nil {
 		return err
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if changed {
-		if _, err := s.repo.Rebase(tip); err != nil {
+		if err := s.reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
 			return fmt.Errorf("replay onto %s: %w", tip, err)
 		}
-		if err := s.reload(); err != nil {
+		if err := s.reindexed("reload", s.reload); err != nil {
 			return err
 		}
 	}
 	if s.repo.Head() == s.repo.RemoteTip() {
 		return nil
 	}
-	if err := s.repo.Push(ctx, s.remote); err != nil {
+	return s.reindexed("push", func() error { return s.repo.Push(ctx, s.remote) })
+}
+
+// reindexed runs a git operation and, when it fails on an object that reads
+// as missing, rebuilds the storer's pack index and runs it once more. The
+// deployment repacks the clone from outside (git repack -a -d) and deletes
+// the packs it replaced, while go-git caches its pack index for the life of
+// the process: every object of a deleted pack then reads as missing until
+// the index is built again. aeman's gitstore.Repo.Maintain does the same
+// after its own repack; the server image has no git to run that in-process.
+func (s *Store) reindexed(op string, f func() error) error {
+	err := f()
+	if !objectMissing(err) {
 		return err
 	}
-	return nil
+	s.log.Warn("sales: an object reads as missing, likely after an outside repack; rebuilding the pack index and retrying", "op", op, "err", err)
+	if rs, ok := s.repo.Storer().(interface{ Reindex() }); ok {
+		rs.Reindex()
+	}
+	return f()
+}
+
+// objectMissing reports an error of an object or pack the storer could not
+// find, also when a layer wrapped it without %w.
+func objectMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, plumbing.ErrObjectNotFound) || errors.Is(err, dotgit.ErrPackfileNotFound) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, plumbing.ErrObjectNotFound.Error()) || strings.Contains(msg, dotgit.ErrPackfileNotFound.Error())
 }
 
 // Head is the commit the cache was read at — for tests and health.

@@ -127,6 +127,8 @@ export interface PeopleFilters {
   ready?: string;
   reasons?: string;
   alumni?: string;
+  /** snoozed: "1" keeps only the people snoozed today (they are listed either way). */
+  snoozed?: string;
   q?: string;
 }
 
@@ -149,6 +151,7 @@ export function filterPeople(
       (!on(f.quiet) || p.quiet) &&
       (!on(f.ready) || p.ready_to_connect) &&
       (!on(f.reasons) || p.offer_reasons.length > 0) &&
+      (!on(f.snoozed) || !!p.snoozed_now) &&
       wants(p.attention, f.attn) &&
       (!q || has(p.name, q) || has(p.title, q) || has(companyName(p, companies), q))
     );

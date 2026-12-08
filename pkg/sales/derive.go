@@ -124,6 +124,9 @@ type PersonView struct {
 	Size     float64 `json:"size"`
 	// SuggestPiece: warm, loud, and no content piece made for them yet.
 	SuggestPiece bool `json:"suggest_piece"`
+	// SnoozedNow says the person's snooze holds today: they count in their
+	// company's reach and warmth but are in no list of work.
+	SnoozedNow bool `json:"snoozed_now,omitempty"`
 }
 
 // CompanyView is a company with everything derived about it.
@@ -330,6 +333,9 @@ func Derive(d Dataset, today string) View {
 		pv.Warmth = PersonWarmth(pv.Stage, pv.OurTouches, pv.TheirReactions, pv.QuietDays, st.StaleDays, co != nil && co.Pipedrive != nil)
 		pv.Interest = Interest(sigByPerson[p.ID], now)
 		pv.SuggestPiece = pv.Warmth >= suggestWarmth && pv.Interest >= suggestInterest && !targeted(d.Content, p.ID)
+		if p.Snoozed.Active(today) {
+			snoozedView(&pv)
+		}
 		people = append(people, pv)
 	}
 
@@ -357,6 +363,17 @@ func Derive(d Dataset, today string) View {
 	v.Actions = BuildActions(v, now)
 	v.Segments = SegmentInfos()
 	return v
+}
+
+// snoozedView is a snoozed person: their scores stay, as their company's
+// reach and warmth count them, and nothing is to be done with them until
+// the date.
+func snoozedView(pv *PersonView) {
+	pv.SnoozedNow = true
+	pv.Quiet, pv.ReadyToConnect, pv.SuggestPiece = false, false, false
+	pv.OfferReasons = []string{}
+	pv.Attention = []string{}
+	pv.NextStep = "Snoozed until " + pv.Snoozed.Until
 }
 
 // excludedView is an excluded person as their dossier shows them: their

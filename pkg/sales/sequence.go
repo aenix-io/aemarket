@@ -167,8 +167,8 @@ func levelRank(s Seniority) int {
 
 // SwitchOrder is the order a sequence works through a company's people: by
 // the playbook's roles in order, then everyone else; within each, the most
-// senior first, then by name. Alumni, people who left, and the excluded
-// (tried, declined, bounced, the current one) are skipped.
+// senior first, then by name. Alumni, people who left, the snoozed and the
+// excluded (tried, declined, bounced, the current one) are skipped.
 func SwitchOrder(roles []Role, people []PersonView, companyID string, exclude ...[]string) []PersonView {
 	skip := map[string]bool{}
 	for _, xs := range exclude {
@@ -178,7 +178,7 @@ func SwitchOrder(roles []Role, people []PersonView, companyID string, exclude ..
 	}
 	var pool []PersonView
 	for _, p := range people {
-		if p.CompanyID == companyID && !p.Alumni && !skip[p.ID] {
+		if p.CompanyID == companyID && !p.Alumni && !p.SnoozedNow && !skip[p.ID] {
 			pool = append(pool, p)
 		}
 	}
