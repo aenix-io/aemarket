@@ -105,6 +105,14 @@ func TestMCPAssistantPrepares(t *testing.T) {
 		t.Fatalf("restore: %v", out)
 	}
 
+	up, isErr := callTool(t, leo, "sales_update_company", map[string]any{"company_id": co.ID, "owner": "tym83", "tier": 1, "industry": "Telecom", "parked": false})
+	if isErr || up["owner"] != "tym83" || up["tier"].(float64) != 1 || up["industry"] != "Telecom" || up["name"] != "Acme" {
+		t.Fatalf("update company: %v", up)
+	}
+	if _, isErr := callTool(t, leo, "sales_update_company", map[string]any{"company_id": co.ID, "segment": "nope"}); !isErr {
+		t.Fatal("an unknown segment is refused")
+	}
+
 	reader := connectMCP(t, f, service.Visitor{Login: "ro", CanRead: true})
 	for name, args := range map[string]map[string]any{
 		"sales_exclude_person": {"person_id": bo.ID, "reason": "other"},
@@ -113,6 +121,7 @@ func TestMCPAssistantPrepares(t *testing.T) {
 		"sales_clear_post":     {"person_id": bo.ID},
 		"sales_prepare":        {"person_ids": []string{bo.ID}},
 		"sales_unprepare":      {"person_ids": []string{bo.ID}},
+		"sales_update_company": {"company_id": co.ID, "notes": "x"},
 	} {
 		if _, isErr := callTool(t, reader, name, args); !isErr {
 			t.Fatalf("a reader cannot call %s", name)

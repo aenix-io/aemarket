@@ -11,8 +11,8 @@ import (
 )
 
 // addPrep adds the tools an assistant prepares the owner's day with:
-// excluding people, the post to comment on and rows prepared for someone.
-// Design: docs/design/assistant-prep.md.
+// excluding people, the post to comment on, rows prepared for someone, and
+// editing a company. Design: docs/design/assistant-prep.md.
 func addPrep(s *mcp.Server, t *tools) {
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_exclude_person", Description: "Take a person out of every list, with a reason: broken_account (the LinkedIn profile is gone or empty), wrong_person, not_relevant, duplicate or other, and a note of what was found. The person leaves Actions, Today, the sequences, the map and every count; their touches stay, and an Apollo import or enrichment never brings them back. sales_restore_person undoes it. LinkedIn is checked by a person by hand; this only records what they found."}, t.excludePerson)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_restore_person", Description: "Bring an excluded person back into the work."}, t.restorePerson)
@@ -20,6 +20,7 @@ func addPrep(s *mcp.Server, t *tools) {
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_clear_post", Description: "Forget the post picked for a person to comment on."}, t.clearPost)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_prepare", Description: "Mark rows of today's Actions as prepared for someone (for: a login; by default the person's owner, else the company's, else tym83). Give person_ids for the rows about people and company_ids for the rows about companies (news, update data, act now about a company). A mark counts only today; sales_actions with view prepared and for lists what was prepared."}, t.prepare)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_unprepare", Description: "Take today's prepared mark off rows of the Actions: person_ids and company_ids."}, t.unprepare)
+	mcp.AddTool(s, &mcp.Tool{Name: "sales_update_company", Description: "Edit a company by company_id: the fields given change (name, domain, linkedin, segment, tier, owner, tags, notes, parked, employees, revenue_usd, industry, country, integrators), the rest stay; \"\" clears a text field. Returns the company."}, t.updateCompany)
 }
 
 type excludeIn struct {
@@ -128,6 +129,26 @@ func (t *tools) unprepare(ctx context.Context, _ *mcp.CallToolRequest, in unprep
 		return nil, nil, err
 	}
 	return nil, res, nil
+}
+
+type updateCompanyIn struct {
+	CompanyID string `json:"company_id"`
+	service.CompanyInput
+}
+
+func (t *tools) updateCompany(ctx context.Context, _ *mcp.CallToolRequest, in updateCompanyIn) (*mcp.CallToolResult, any, error) {
+	v, err := t.visitor(ctx, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.CompanyID == "" {
+		return nil, nil, errors.New("give the company's company_id")
+	}
+	c, err := t.svc.UpdateCompany(v.Login, in.CompanyID, in.CompanyInput)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, c, nil
 }
 
 // viewIn is how sales_today and sales_actions narrow to the prepared rows.
