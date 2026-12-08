@@ -142,6 +142,14 @@ describe("normalizeState", () => {
     expect(s.settings.weekly_targets.touches).toBe(0);
   });
 
+  it("reads an older server's state without excluded people, and fills an excluded person's lists", () => {
+    const base = salesState();
+    const { excluded_people: _, ...old } = base;
+    expect(normalizeState(old as SalesState).excluded_people).toEqual([]);
+    const s = normalizeState({ ...base, excluded_people: [{ ...base.excluded_people[0], attention: null }] } as unknown as SalesState);
+    expect(s.excluded_people[0].attention).toEqual([]);
+  });
+
   it("keeps what the server sent", () => {
     const s = normalizeState(salesState());
     expect(s.companies.map((c) => c.attention)).toEqual(salesState().companies.map((c) => c.attention));

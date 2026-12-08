@@ -105,6 +105,7 @@ export function AsyncButton({
   title,
   pendingText,
   fb,
+  pressed,
 }: {
   onClick: () => Promise<unknown>;
   children: ReactNode;
@@ -114,6 +115,8 @@ export function AsyncButton({
   pendingText?: string;
   /** fb: the element's id for feedback mode (data-fb). */
   fb?: string;
+  /** pressed: a toggle's state (aria-pressed); undefined for a plain button. */
+  pressed?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const alive = useRef(true);
@@ -144,6 +147,7 @@ export function AsyncButton({
       onClick={click}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
+      aria-pressed={pressed}
       title={title}
       data-fb={fb}
     >

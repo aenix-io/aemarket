@@ -3,15 +3,18 @@
 
 import { useState } from "react";
 
-import { Chip, Empty, ExternalLink, Quiet, RelDate, linkedinUrl } from "../components";
+import { salesApi } from "../api";
+import { AsyncButton, Chip, Empty, ExternalLink, Quiet, RelDate, linkedinUrl } from "../components";
 import { Link, useSales } from "../context";
 import { absoluteDate } from "../format";
-import { MoveForm, PersonForm } from "../forms";
+import { ExcludeForm, MoveForm, PersonForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { EventsSection } from "../DossierV4";
 import { HelpTip } from "../HelpTip";
 import { PERSON_STAGES, roleLabel, segmentLabel, seniorityLabel, stageLabel } from "../kinds";
 import { QuickLog } from "../QuickLog";
+import { exclusionLabel } from "../prep";
+import { PostEditor } from "../PrepParts";
 import { companyHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { PersonStage } from "../types";
@@ -37,8 +40,9 @@ export function StageStepper({ stage }: { stage: PersonStage }) {
 const BEFORE_CONNECTED = new Set<PersonStage>(["cold", "warming", "ready", "invited"]);
 
 export function PersonDossier({ id }: { id: string }) {
-  const { state, people, companies, canWrite } = useSales();
-  const [open, setOpen] = useState<null | "edit" | "move">(null);
+  const { state, people, companies, canWrite, run, toast } = useSales();
+  const [open, setOpen] = useState<null | "edit" | "move" | "exclude">(null);
+  const [editPost, setEditPost] = useState(false);
   const person = people.get(id);
   if (!person) {
     return (
@@ -60,6 +64,7 @@ export function PersonDossier({ id }: { id: string }) {
         <div className="sales-dossier-title">
           <h1>{person.name}</h1>
           <HelpTip id="nav.person" className="help-screen" />
+          {person.excluded && <Chip>Excluded</Chip>}
           {person.alumni && <Chip>Alumni</Chip>}
           {person.role && <Chip>{roleLabel(person.role)}</Chip>}
           <Chip title={person.segment ? "Their own category" : "Their company's category"}>{segmentLabel(person.category)}</Chip>
@@ -102,6 +107,30 @@ export function PersonDossier({ id }: { id: string }) {
             ))}
           </div>
         )}
+        {person.excluded && (
+          <div className="sales-dossier-meta sales-excluded" data-fb="person.excluded">
+            <span>
+              <strong>{`Excluded: ${exclusionLabel(person.excluded.reason)}`}</strong>
+              {person.excluded.note && ` · ${person.excluded.note}`}
+            </span>
+            <span className="sales-muted">
+              {[person.excluded.by && `by ${person.excluded.by}`, person.excluded.at && `on ${absoluteDate(person.excluded.at.slice(0, 10))}`].filter(Boolean).join(" ")}
+            </span>
+            {canWrite && (
+              <AsyncButton
+                className="btn sales-btn-sm"
+                onClick={async () => {
+                  if ((await run(() => salesApi.restorePerson(person.id))).ok) {
+                    toast({ text: `Restored: ${person.name}` });
+                  }
+                }}
+              >
+                Restore
+              </AsyncButton>
+            )}
+            <HelpTip id="person.exclude" />
+          </div>
+        )}
         <div className="sales-dossier-actions" data-fb="person.actions">
           <QuickLog personId={person.id} companyId={person.company_id} name={person.name} />
           <HelpTip id="person.quick_log" />
@@ -114,6 +143,14 @@ export function PersonDossier({ id }: { id: string }) {
                 Left the company
               </button>
               <HelpTip id="person.left" />
+              {!person.excluded && (
+                <>
+                  <button type="button" className="btn" onClick={() => setOpen("exclude")}>
+                    Exclude
+                  </button>
+                  <HelpTip id="person.exclude" />
+                </>
+              )}
             </>
           )}
         </div>
@@ -161,6 +198,40 @@ export function PersonDossier({ id }: { id: string }) {
         </div>
       </div>
 
+      {(person.post || canWrite) && (
+        <section className="sales-section" aria-label="The post to comment on" data-fb="person.post">
+          <h2 className="sales-h2">
+            The post to comment on
+            <HelpTip id="person.post" />
+          </h2>
+          {editPost ? (
+            <PostEditor personId={person.id} post={person.post} onDone={() => setEditPost(false)} />
+          ) : person.post ? (
+            <p className="sales-dossier-meta">
+              <ExternalLink href={person.post.url}>{person.post.about || person.post.url}</ExternalLink>
+              {person.post.by && <span className="sales-muted">{`picked by ${person.post.by}`}</span>}
+              {canWrite && (
+                <>
+                  <button type="button" className="btn sales-btn-sm" onClick={() => setEditPost(true)}>
+                    Replace
+                  </button>
+                  <AsyncButton className="btn sales-btn-sm" onClick={async () => void (await run(() => salesApi.clearPost(person.id)))}>
+                    Clear
+                  </AsyncButton>
+                </>
+              )}
+            </p>
+          ) : (
+            <p className="sales-dossier-meta">
+              <span className="sales-muted">None picked.</span>
+              <button type="button" className="btn sales-btn-sm" onClick={() => setEditPost(true)}>
+                Add post
+              </button>
+            </p>
+          )}
+        </section>
+      )}
+
       {person.offer_reasons.length > 0 && (
         <section className="sales-section" aria-label="Reasons to write">
           <h2 className="sales-h2">
@@ -197,6 +268,7 @@ export function PersonDossier({ id }: { id: string }) {
 
       {open === "edit" && <PersonForm person={person} onClose={() => setOpen(null)} />}
       {open === "move" && <MoveForm person={person} onClose={() => setOpen(null)} />}
+      {open === "exclude" && <ExcludeForm person={person} onClose={() => setOpen(null)} />}
     </div>
   );
 }

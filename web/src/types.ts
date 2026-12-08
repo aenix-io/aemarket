@@ -137,6 +137,7 @@ export interface Company {
   sequence?: SequenceBrief; // the company's account sequence
   integrators?: IntegratorLink[]; // the integrators it bought through
   customers?: Customer[]; // derived, an integrator's: the companies that name it
+  prepared?: Prep; // its rows of today's Actions, prepared for someone
 }
 
 /** An integrator a company bought through: tracked (company_id) or by name. */
@@ -164,6 +165,39 @@ export interface Employment {
   until?: string;
 }
 
+// ---- assistant prep (pkg/sales/prep.go) ----
+
+export type ExclusionReason = "broken_account" | "wrong_person" | "not_relevant" | "duplicate" | "other";
+
+/** Why a person left every list, who decided and when; their touches stay. */
+export interface Exclusion {
+  reason: ExclusionReason;
+  note?: string;
+  by?: string;
+  at?: string;
+}
+
+/** The post of a person to comment on next. */
+export interface PostPick {
+  url: string;
+  about?: string;
+  by?: string;
+  at?: string;
+}
+
+/** A row of today's Actions marked as prepared for someone; it counts only on its date. */
+export interface Prep {
+  for: string;
+  date: string;
+  by?: string;
+  at?: string;
+}
+
+export interface PrepItem {
+  kind: "person" | "company";
+  id: string;
+}
+
 export interface Person {
   id: string;
   name: string;
@@ -186,6 +220,9 @@ export interface Person {
   source?: string; // where the person was found: a URL or "apollo"
   created_at?: string;
   created_by?: string;
+  excluded?: Exclusion; // out of every list (state.excluded_people)
+  post?: PostPick;
+  prepared?: Prep;
   // derived
   stage: PersonStage;
   our_touches: number;
@@ -384,6 +421,8 @@ export interface ActionItem {
   draft_id?: string; // an approve row's draft
   sequence?: string; // a task row's company
   event_id?: string; // a CFP row's event
+  prepared?: Prep; // today's mark: the person's, else the company's
+  post?: PostPick; // the post picked for the row's person
 }
 export interface ActionGroup {
   kind: ActionKind;
@@ -420,6 +459,7 @@ export interface SalesState {
   settings: Settings;
   companies: Company[];
   people: Person[];
+  excluded_people: Person[]; // out of every list, kept for their dossier and the People toggle
   touches: Touch[];
   signals: Signal[];
   events: SalesEvent[];

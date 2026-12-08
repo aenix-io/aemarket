@@ -8,17 +8,19 @@ import { useState, type KeyboardEvent } from "react";
 
 import { salesApi } from "../api";
 import { ALL, CategoryBar, useCategory } from "../category";
-import { AsyncButton, Empty, ExternalLink } from "../components";
+import { AsyncButton, Empty, ExternalLink, Segmented } from "../components";
 import { Link, useSales } from "../context";
 import { absoluteDate } from "../format";
-import { PushForm } from "../forms";
+import { ExcludeForm, PushForm } from "../forms";
 import { HelpTip } from "../HelpTip";
 import { eventDates } from "../events";
 import { categoryLabel, kindLabel, segmentLabel } from "../kinds";
 import { eventHref } from "../routes";
 import { EventPresence, UrgencyMark } from "../SignalParts";
+import { commentRow, prepTarget, preparedCounts, preparedFor, preparedLine } from "../prep";
+import { PostEditor, ReadyToggle } from "../PrepParts";
 import { UNDO_MS } from "../QuickLog";
-import type { ActionGroup, ActionItem, ActionKind, Company } from "../types";
+import type { ActionGroup, ActionItem, ActionKind, Company, Person } from "../types";
 import { BatchCompany } from "./Today";
 import { DraftRow } from "../DraftRow";
 
@@ -105,8 +107,27 @@ function Who({ item, name, where }: { item: ActionItem; name: string; where: str
   );
 }
 
-function Row({ group, item, onDone, onPush }: { group: ActionGroup; item: ActionItem; onDone: (d: Done) => void; onPush: (c: Company) => void }) {
+/** What a row prepares the owner's day with: the person to exclude (a company's row picks among its people). */
+type Exclude = { person?: Person; people?: Person[] };
+
+function Row({
+  group,
+  item,
+  onDone,
+  onPush,
+  prepFor,
+  first,
+}: {
+  group: ActionGroup;
+  item: ActionItem;
+  onDone: (d: Done) => void;
+  onPush: (c: Company) => void;
+  prepFor: string;
+  first: boolean;
+}) {
   const { state, people, companies, canWrite, run, toast } = useSales();
+  const [editPost, setEditPost] = useState(false);
+  const [exclude, setExclude] = useState<Exclude | null>(null);
   const person = item.person_id ? people.get(item.person_id) : undefined;
   const company = item.company_id ? companies.get(item.company_id) : undefined;
   const signal = item.signal ? state.signals.find((s) => s.id === item.signal?.id) : undefined;
@@ -122,6 +143,10 @@ function Row({ group, item, onDone, onPush }: { group: ActionGroup; item: Action
       : signal && !company
         ? categoryLabel(signal.category)
         : segmentLabel(item.category || "other");
+  const comment = commentRow(group.kind, item);
+  const post = comment ? item.post : undefined;
+  const target = prepTarget(item);
+  const companyPeople = company ? state.people.filter((p) => p.company_id === company.id && !p.alumni) : [];
   const label = item.touch ? (group.kind === "linkedin_task" ? `Done: ${kindLabel(item.touch)}` : `Log: ${DO_LABEL[group.kind] ?? kindLabel(item.touch)}`) : "";
   if (group.kind === "approve" && item.draft_id) {
     return <DraftRow item={item} name={name} where={where} onDone={(what) => onDone({ key: rowKey(group.kind, item), name, what })} />;
@@ -156,12 +181,18 @@ function Row({ group, item, onDone, onPush }: { group: ActionGroup; item: Action
             <UrgencyMark signal={signal} /> {signal.event_id ? <EventPresence signal={signal} /> : categoryLabel(signal.category)}
           </li>
         )}
+        {post?.about && <li className="sales-act-post">{post.about}</li>}
         {item.reasons.map((r, i) => (
           <li key={i}>{r}</li>
         ))}
         {group.kind === "update" && item.research && <li className="sales-muted">Research: the agent's, through MCP</li>}
       </ul>
       <div className="sales-act-buttons">
+        {post && (
+          <ExternalLink href={post.url} className="btn btn-primary sales-btn-sm" title="The post picked to comment on; opens in a new tab">
+            The post
+          </ExternalLink>
+        )}
         {item.url && (
           <ExternalLink href={item.url} className="btn sales-btn-sm" title="Opens in a new tab">
             {urlLabel(group.kind, item)}
@@ -190,7 +221,31 @@ function Row({ group, item, onDone, onPush }: { group: ActionGroup; item: Action
             People checked
           </AsyncButton>
         )}
+        {canWrite && comment && person && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setEditPost((x) => !x)} aria-expanded={editPost}>
+            {item.post ? "Change post" : "Add post"}
+          </button>
+        )}
+        {canWrite && comment && person && first && <HelpTip id="actions.row.add_post" />}
+        {canWrite && group.kind === "start" && person && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setExclude({ person })}>
+            Exclude
+          </button>
+        )}
+        {canWrite && group.kind === "update" && companyPeople.length > 0 && (
+          <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setExclude({ people: companyPeople })}>
+            Exclude a person…
+          </button>
+        )}
+        {canWrite && target && <ReadyToggle target={target} prepared={item.prepared} forWho={prepFor} />}
+        {canWrite && target && first && <HelpTip id="actions.row.ready" />}
       </div>
+      {editPost && person && (
+        <div className="sales-act-postedit">
+          <PostEditor personId={person.id} post={item.post} onDone={() => setEditPost(false)} />
+        </div>
+      )}
+      {exclude && <ExcludeForm person={exclude.person} people={exclude.people} onClose={() => setExclude(null)} />}
     </li>
   );
 }
@@ -206,6 +261,8 @@ function Group({
   onDone,
   onUndo,
   onPush,
+  prepFor,
+  first,
 }: {
   group: ActionGroup;
   done: Done[];
@@ -214,6 +271,9 @@ function Group({
   onDone: (d: Done) => void;
   onUndo: (d: Done) => void;
   onPush: (c: Company) => void;
+  prepFor: string;
+  /** first: the page's first group, whose first row carries the row help marks. */
+  first: boolean;
 }) {
   const doneKeys = new Set(done.map((d) => d.key));
   const rows = group.items.filter((i) => !doneKeys.has(rowKey(group.kind, i)));
@@ -237,8 +297,8 @@ function Group({
       </div>
       {open && !empty && (
         <ul id={id} className="sales-act-rows">
-          {shown.map((item) => (
-            <Row key={rowKey(group.kind, item)} group={group} item={item} onDone={onDone} onPush={onPush} />
+          {shown.map((item, i) => (
+            <Row key={rowKey(group.kind, item)} group={group} item={item} onDone={onDone} onPush={onPush} prepFor={prepFor} first={first && i === 0} />
           ))}
           {rows.length > shown.length && (
             <li className="sales-act-more">
@@ -265,17 +325,27 @@ function Group({
   );
 }
 
+/** The view switch: every row, or only those prepared today for the signed-in user. */
+const VIEWS = [
+  { value: "all", label: "All" },
+  { value: "prepared", label: "Prepared for me" },
+] as const;
+
 export function ActionsScreen() {
-  const { state, route, setQuery, companies, run, toast } = useSales();
+  const { state, route, setQuery, companies, canWrite, run, toast } = useSales();
   const [cat, setCat] = useCategory(true);
   const owner = route.query.owner ?? "";
+  const prepared = route.query.view === "prepared";
+  const prepFor = route.query.prepfor ?? "";
+  const source = prepared ? preparedFor(state.actions, state.me) : state.actions;
   const [closed, setClosed] = useState<Set<string>>(() => new Set((route.query.closed ?? "").split(",").filter(Boolean)));
   const [done, setDone] = useState<Record<string, Done[]>>({});
   const [pushing, setPushing] = useState<Company | null>(null);
-  const groups = filterActions(state.actions, cat, owner);
+  const groups = filterActions(source, cat, owner);
   const owners = [...new Set(state.actions.flatMap((g) => g.items.map((i) => i.owner)).filter((o): o is string => !!o))].sort();
+  const prepOwners = [...new Set([state.me, "tym83", ...owners])].filter(Boolean).sort();
   const counts: Record<string, number> = { [ALL]: 0 };
-  for (const g of filterActions(state.actions, ALL, owner)) {
+  for (const g of filterActions(source, ALL, owner)) {
     for (const i of g.items) {
       counts[i.category] = (counts[i.category] ?? 0) + 1;
       counts[ALL]++;
@@ -292,6 +362,7 @@ export function ActionsScreen() {
     setQuery({ closed: [...next].join(",") });
   };
   const total = groups.reduce((n, g) => n + g.items.length, 0);
+  const prepLine = preparedLine(preparedCounts(filterActions(state.actions, ALL, owner)));
   const { busy, idle } = splitIdle(groups, new Set(Object.keys(done).filter((k) => (done[k] ?? []).length > 0)));
   const batch = state.today.batch.map((id) => companies.get(id)).filter((c): c is Company => !!c);
   const batchShown = cat === ALL ? batch : batch.filter((c) => c.segment === cat);
@@ -311,8 +382,20 @@ export function ActionsScreen() {
           ))}
         </select>
         <HelpTip id="actions.filter.owner" />
+        <Segmented label="View" value={prepared ? "prepared" : "all"} options={VIEWS} onChange={(v) => setQuery({ view: v === "prepared" ? "prepared" : "" })} />
+        <HelpTip id="actions.view.prepared" />
+        {canWrite && (
+          <select aria-label="Prepare for" value={prepFor} onChange={(e) => setQuery({ prepfor: e.target.value })} title="Who the Ready mark prepares a row for">
+            <option value="">Ready for each row's owner</option>
+            {prepOwners.map((o) => (
+              <option key={o} value={o}>
+                Ready for {o}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="sales-filters-end sales-muted">
-          {total} to do today · {absoluteDate(state.today.date)}
+          {`${total} to do today${prepLine ? ` · ${prepLine}` : ""} · ${absoluteDate(state.today.date)}`}
           <HelpTip id="actions.rows" />
         </span>
       </div>
@@ -333,8 +416,11 @@ export function ActionsScreen() {
             });
           }}
           onPush={setPushing}
+          prepFor={prepFor}
+          first={g === busy[0]}
         />
       ))}
+      {prepared && total === 0 && <Empty>{`Nothing is prepared for ${state.me} today.`}</Empty>}
       {idle.length > 0 && (
         <p className="sales-act-idle" data-fb="actions.idle">
           <span className="sales-muted">Nothing to do today:</span>

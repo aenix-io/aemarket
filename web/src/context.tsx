@@ -53,7 +53,8 @@ export function useSales(): SalesCtx {
 export function indexState(state: SalesState): Pick<SalesCtx, "companies" | "people"> {
   return {
     companies: new Map(state.companies.map((c) => [c.id, c])),
-    people: new Map(state.people.map((p) => [p.id, p])),
+    // The excluded are in no list but keep their names and dossiers.
+    people: new Map([...state.people, ...(state.excluded_people ?? [])].map((p) => [p.id, p])),
   };
 }
 

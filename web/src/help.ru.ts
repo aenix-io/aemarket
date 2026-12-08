@@ -300,4 +300,13 @@ export const HELP: Record<string, string> = {
   "signal_form.urgency": "«Act now» — писать сегодня, «Worth a touch» — хороший повод, «Background» — фон. Тендер с близким сроком и близкое мероприятие поднимают срочность сами.",
   "signal_form.person": "Привяжите сигнал к человеку из наших списков: тогда он поднимет его интерес и станет поводом написать. Имя без привязки сопоставляется автоматически, если в компании такой человек один.",
   "event_form.role": "Если мы организуем мероприятие, выступаем или стоим со стендом, за 30 дней до начала оно становится поводом написать всем, кто с нами на связи. Участие и «рассматриваем» повода не дают.",
+
+  // ---- assistant prep (docs/design/assistant-prep.md) ----
+  // TODO(owner): the Russian texts of these keys are written by the owner's side; the English below is a placeholder.
+  "actions.view.prepared": "TODO: All shows every row of today; Prepared for me shows only the rows an assistant marked Ready for you today, in the same groups and categories.",
+  "actions.row.ready": "TODO: Marks the row as prepared for today, for the person chosen in the toolbar (by default the row's owner, else tym83). A mark counts only today.",
+  "actions.row.add_post": "TODO: Records the post to comment on: its address and one line about it. The row then links to the post; logging a comment uses it up.",
+  "person.exclude": "TODO: Takes the person out of every list with a reason (broken account, wrong person, not relevant, duplicate, other). Their touches stay, and an import never brings them back. Restore undoes it.",
+  "person.post": "TODO: The post of theirs to comment on next, found on LinkedIn by hand. Logging a comment on them uses it up.",
+  "people.toggle.excluded": "TODO: Adds the people excluded from the work to the list.",
 };

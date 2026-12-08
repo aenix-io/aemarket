@@ -135,6 +135,44 @@
   margin-top: 22px;
 }
 
+/* assistant prep: the post to comment on, the Ready mark, excluding */
+.sales-act-post {
+  font-style: italic;
+}
+
+.sales-act-postedit {
+  grid-column: 1 / -1;
+}
+
+.sales-post-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.sales-post-form input[type="url"] {
+  flex: 2 1 260px;
+}
+
+.sales-post-form input:not([type]) {
+  flex: 3 1 260px;
+}
+
+.sales-post-problem {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.sales-btn-quiet {
+  color: var(--muted);
+}
+
+.sales-ready-on {
+  border-color: var(--accent);
+  color: var(--accent-emphasis);
+}
+
 .sales-target-seg {
   min-width: 90px;
   align-self: center;

@@ -57,3 +57,29 @@ describe("the dossiers in v2", () => {
     expect(response(piece, ["p1"], [{ id: "x", at: "2026-11-30", kind: "content_engaged", person_id: "p9", content_id: "k1" }]).engaged).toBe(false);
   });
 });
+
+describe("the person dossier and the assistant's prep", () => {
+  it("shows the post to comment on with Replace and Clear", () => {
+    const html = person("g1");
+    expect(html).toContain('data-fb="person.post"');
+    expect(html).toContain('href="https://www.linkedin.com/posts/gretaholm-sovereign-1"');
+    expect(html).toContain("On sovereign cloud in the Nordics");
+    expect(html).toContain(">Replace</button>");
+    expect(html).toContain(">Clear</button>");
+    expect(html).toContain(">Exclude</button>");
+  });
+
+  it("offers Add post when none is picked", () => {
+    expect(person("p2")).toContain(">Add post</button>");
+  });
+
+  it("shows an excluded person's reason, who and when, and Restore", () => {
+    const html = person("x1");
+    expect(html).toContain(">Excluded</span>");
+    expect(html).toContain("Excluded: Broken account");
+    expect(html).toContain("The profile is empty");
+    expect(html).toContain("by leonella");
+    expect(html).toContain(">Restore</button>");
+    expect(html).not.toContain(">Exclude</button>");
+  });
+});
