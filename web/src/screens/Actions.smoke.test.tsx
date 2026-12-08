@@ -179,3 +179,29 @@ describe("splitIdle", () => {
     expect(html).toContain(">The post</a>");
   });
 });
+
+describe("snoozing and a person's post in the Actions", () => {
+  it("offers Snooze next to Exclude in Start warming and Snooze a person on Update data", () => {
+    const html = draw({ cat: "all" });
+    const start = html.slice(html.indexOf('data-fb="actions.group.start"'), html.indexOf('data-fb="actions.group.news"'));
+    expect(start.indexOf(">Exclude</button>")).toBeLessThan(start.indexOf(">Snooze</button>"));
+    expect(start).toContain('data-help="actions.row.snooze"');
+    const update = html.slice(html.indexOf('data-fb="actions.group.update"'), html.indexOf('data-fb="actions.batch"'));
+    expect(update).toContain("Snooze a person…");
+  });
+
+  it("offers To person's row on news that is a person's LinkedIn post, and only there", () => {
+    expect(draw({ cat: "all" })).not.toContain("To person&#x27;s row");
+    const s = salesState();
+    const state = { ...s, signals: s.signals.map((x) => (x.id === "s1" ? { ...x, url: "https://www.linkedin.com/posts/anna_sovereign-ai-activity-1" } : x)) };
+    const html = draw({ cat: "all" }, state);
+    const news = html.slice(html.indexOf('data-fb="actions.group.news"'), html.indexOf('data-fb="actions.group.update"'));
+    expect(news).toContain("To person&#x27;s row</button>");
+    expect(news).toContain('data-help="actions.row.to_person"');
+  });
+
+  it("leaves Snooze out for a reader", () => {
+    const html = draw({ cat: "all" }, { ...salesState(), can_write: false });
+    expect(html).not.toContain(">Snooze</button>");
+  });
+});

@@ -18,6 +18,7 @@ import type {
   PersonInput,
   PipelineReport,
   PrepItem,
+  Snooze,
   Progress,
   ProgressActivity,
   PushInput,
@@ -173,6 +174,11 @@ export const salesApi = {
   restorePerson: (id: string) => request<Person>("POST", `/api/people/${enc(id)}/restore`),
   setPost: (id: string, body: { url: string; about?: string }) => request<Person>("PUT", `/api/people/${enc(id)}/post`, body),
   clearPost: (id: string) => request<Person>("DELETE", `/api/people/${enc(id)}/post`),
+  snoozePerson: (id: string, body: { days: number; reason: Snooze["reason"]; note?: string }) =>
+    request<Person>("POST", `/api/people/${enc(id)}/snooze`, body),
+  unsnoozePerson: (id: string) => request<Person>("POST", `/api/people/${enc(id)}/unsnooze`),
+  /** signalToPerson: move a signal that is a person's LinkedIn post into the person's row (the post to comment on); the signal goes. */
+  signalToPerson: (signalId: string, personId: string) => request<Person>("POST", `/api/signals/${enc(signalId)}/to-person`, { person_id: personId }),
   /** prepare: mark rows of today's Actions as prepared for someone ("" = each row's owner, else tym83). */
   prepare: (forWho: string, items: PrepItem[]) =>
     request<{ prepared: string[]; skipped: string[] }>("POST", "/api/prepare", { for: forWho, items }),

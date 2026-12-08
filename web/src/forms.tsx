@@ -7,7 +7,7 @@ import { salesApi } from "./api";
 import { AsyncButton, Dialog, ExternalLink, Field, StageChip } from "./components";
 import { useSales } from "./context";
 import { HelpTip } from "./HelpTip";
-import { EXCLUSION_REASONS } from "./prep";
+import { EXCLUSION_REASONS, SNOOZE_LENGTHS, SNOOZE_REASONS, postOwnerGuess, shortDate } from "./prep";
 import { companyHref, dealUrl, personHref } from "./routes";
 import {
   APPEARANCE_FORMATS,
@@ -36,6 +36,7 @@ import type {
   Company,
   CompanyInput,
   ExclusionReason,
+  SnoozeReason,
   ContentInput,
   ContentKind,
   Seniority,
@@ -690,6 +691,97 @@ export function MoveForm({ person, onClose }: { person: Person; onClose: () => v
           <input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       )}
+    </FormDialog>
+  );
+}
+
+/** SnoozeForm: put a person off for a while — the person given, or one picked from people (a company's row). They come back by themselves, a few a day. */
+export function SnoozeForm({ person, people, onClose }: { person?: Person; people?: readonly Person[]; onClose: () => void }) {
+  const { state, run, toast } = useSales();
+  const choices = person ? [person] : [...(people ?? [])].filter((p) => !p.snoozed_now).sort((a, b) => a.name.localeCompare(b.name));
+  const [id, setId] = useState(choices[0]?.id ?? "");
+  const [days, setDays] = useState(SNOOZE_LENGTHS[0].days);
+  const [reason, setReason] = useState<SnoozeReason>("quiet_linkedin");
+  const [note, setNote] = useState("");
+  const who = choices.find((p) => p.id === id);
+  const submit = async () => {
+    if (!who) {
+      return false;
+    }
+    const res = await run(() => salesApi.snoozePerson(who.id, { days, reason, note: note.trim() || undefined }));
+    if (res.ok) {
+      const until = res.value?.snoozed?.until;
+      toast({ text: until ? `Snoozed until ${shortDate(until, state.today.date)}: ${who.name}` : `Snoozed: ${who.name}` });
+    }
+    return res.ok;
+  };
+  return (
+    <FormDialog title={person ? `Snooze ${person.name}` : "Snooze a person"} submitLabel="Snooze" onClose={onClose} onSubmit={submit}>
+      {!person && (
+        <Field label="Person" wide>
+          <select value={id} onChange={(e) => setId(e.target.value)} data-autofocus>
+            {choices.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.title ? ` · ${p.title}` : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <fieldset className="sales-radios sales-field-wide">
+        <legend className="sales-field-label">For</legend>
+        {SNOOZE_LENGTHS.map((l, i) => (
+          <label key={l.days}>
+            <input type="radio" name="snooze-days" checked={days === l.days} onChange={() => setDays(l.days)} data-autofocus={person && i === 0 ? true : undefined} />
+            {l.label}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="sales-radios sales-field-wide">
+        <legend className="sales-field-label">Reason</legend>
+        {SNOOZE_REASONS.map((r) => (
+          <label key={r.value}>
+            <input type="radio" name="snooze-reason" checked={reason === r.value} onChange={() => setReason(r.value)} />
+            {r.label}
+          </label>
+        ))}
+      </fieldset>
+      <Field label="Note" wide>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you found" />
+      </Field>
+    </FormDialog>
+  );
+}
+
+/** ToPersonForm: move news that is a person's LinkedIn post into the person's row as the post to comment on; the news goes. */
+export function ToPersonForm({ signalId, url, people, onClose }: { signalId: string; url?: string; people: readonly Person[]; onClose: () => void }) {
+  const { run, toast } = useSales();
+  const choices = [...people].sort((a, b) => a.name.localeCompare(b.name));
+  const [id, setId] = useState(postOwnerGuess(choices, url) || choices[0]?.id || "");
+  const who = choices.find((p) => p.id === id);
+  const submit = async () => {
+    if (!who) {
+      return false;
+    }
+    const ok = (await run(() => salesApi.signalToPerson(signalId, who.id))).ok;
+    if (ok) {
+      toast({ text: `The post is in ${who.name}'s row` });
+    }
+    return ok;
+  };
+  return (
+    <FormDialog title="To the person's row" submitLabel="Move the post" onClose={onClose} onSubmit={submit}>
+      <Field label="Whose post" wide>
+        <select value={id} onChange={(e) => setId(e.target.value)} data-autofocus>
+          {choices.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+              {p.title ? ` · ${p.title}` : ""}
+            </option>
+          ))}
+        </select>
+      </Field>
     </FormDialog>
   );
 }

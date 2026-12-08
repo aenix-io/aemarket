@@ -22,6 +22,7 @@ import { PersonForm } from "../forms";
 import { HelpTip } from "../HelpTip";
 import { CategoryBar, useCategory } from "../category";
 import { PERSON_STAGES, ROLES, kindLabel, roleLabel, segmentLabel, stageLabel } from "../kinds";
+import { snoozeLine } from "../prep";
 import { QuickLog } from "../QuickLog";
 import { companyHref, personHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
@@ -77,6 +78,7 @@ export function PeopleScreen() {
             {p.name}
           </Link>
           {p.excluded && <Chip title={p.excluded.note}>Excluded</Chip>}
+          {!p.excluded && p.snoozed_now && <Chip title={snoozeLine(p, state.today.date)}>Snoozed</Chip>}
         </>
       ),
     },
@@ -140,6 +142,7 @@ export function PeopleScreen() {
         <Toggle label="Has reasons" help="people.filter.reasons" on={q.reasons === "1"} onChange={(on) => setQuery({ reasons: on ? "1" : "" })} />
         <Toggle label="Alumni" help="people.filter.alumni" on={q.alumni === "1"} onChange={(on) => setQuery({ alumni: on ? "1" : "" })} />
         <Toggle label="Excluded" help="people.toggle.excluded" on={q.excluded === "1"} onChange={(on) => setQuery({ excluded: on ? "1" : "" })} />
+        <Toggle label="Snoozed" help="people.toggle.snoozed" on={q.snoozed === "1"} onChange={(on) => setQuery({ snoozed: on ? "1" : "" })} />
         <input
           type="search"
           className="sales-filter-text"

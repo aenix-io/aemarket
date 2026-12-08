@@ -68,3 +68,20 @@ describe("the People screen", () => {
     expect(html).toContain(">Excluded</span>");
   });
 });
+
+describe("snoozed people in People", () => {
+  const snoozed = (): SalesState => {
+    const s = salesState();
+    return { ...s, people: s.people.map((p) => (p.id === "p2" ? { ...p, snoozed_now: true, snoozed: { until: "2026-12-15", reason: "quiet_linkedin" as const, by: "leonella" } } : p)) };
+  };
+
+  it("lists snoozed people with a badge, and the Snoozed toggle keeps only them", () => {
+    const all = draw({ cat: "dream100" }, snoozed());
+    expect(all).toContain("Arno Diaz");
+    expect(all).toContain("Anna Berg");
+    expect(all).toContain(">Snoozed</span>");
+    const only = draw({ cat: "dream100", snoozed: "1" }, snoozed());
+    expect(only).toContain("Arno Diaz");
+    expect(only).not.toContain("Anna Berg");
+  });
+});

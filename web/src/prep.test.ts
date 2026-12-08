@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { commentRow, exclusionLabel, postProblem, prepTarget, preparedCounts, preparedFor, preparedLine } from "./prep";
-import type { ActionGroup, ActionItem } from "./types";
+import {
+  SNOOZE_LENGTHS,
+  commentRow,
+  exclusionLabel,
+  linkedInHandle,
+  linkedInPost,
+  postOwnerGuess,
+  postProblem,
+  prepTarget,
+  preparedCounts,
+  preparedFor,
+  preparedLine,
+  snoozeLine,
+} from "./prep";
+import type { ActionGroup, ActionItem, Person } from "./types";
 
 const item = (over: Partial<ActionItem>): ActionItem => ({ category: "dream100", reasons: [], warmth: 0, interest: 0, ...over });
 const today = "2026-12-01";
@@ -59,4 +72,28 @@ describe("the post to comment on", () => {
 it("names the reasons for excluding", () => {
   expect(exclusionLabel("broken_account")).toBe("Broken account");
   expect(exclusionLabel("mystery")).toBe("mystery");
+});
+
+describe("snoozing and LinkedIn posts", () => {
+  it("says a snooze in a line, the date short within the year", () => {
+    const p = { snoozed_now: true, snoozed: { until: "2026-12-22", reason: "quiet_linkedin" as const, by: "leonella" } };
+    expect(snoozeLine(p, "2026-12-08")).toBe("Snoozed until 22 Dec · Quiet on LinkedIn · by leonella");
+    expect(snoozeLine({ ...p, snoozed: { ...p.snoozed, until: "2027-01-05" } }, "2026-12-08")).toBe("Snoozed until 5 Jan 2027 · Quiet on LinkedIn · by leonella");
+    expect(snoozeLine({ ...p, snoozed_now: false }, "2026-12-08")).toBe("");
+    expect(SNOOZE_LENGTHS[0].days).toBe(14);
+  });
+
+  it("reads a LinkedIn post's address and guesses whose it is", () => {
+    expect(linkedInPost("https://www.linkedin.com/posts/bobbykgeorge_sovereign-ai-activity-1")).toEqual({ handle: "bobbykgeorge" });
+    expect(linkedInPost("https://www.linkedin.com/feed/update/urn:li:activity:7/")).toEqual({ handle: "" });
+    expect(linkedInPost("https://www.linkedin.com/in/anna")).toBeNull();
+    expect(linkedInPost("https://example.com/posts/anna_x")).toBeNull();
+    expect(linkedInHandle("linkedin.com/in/BobbyKGeorge/")).toBe("bobbykgeorge");
+    const people = [
+      { id: "a", linkedin: "https://www.linkedin.com/in/anna" },
+      { id: "b", linkedin: "https://www.linkedin.com/in/bobbykgeorge" },
+    ] as Person[];
+    expect(postOwnerGuess(people, "https://www.linkedin.com/posts/bobbykgeorge_x")).toBe("b");
+    expect(postOwnerGuess(people, "https://www.linkedin.com/feed/update/urn:li:activity:7/")).toBe("");
+  });
 });
