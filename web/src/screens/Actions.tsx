@@ -117,13 +117,16 @@ function Row({
   onPush,
   prepFor,
   first,
+  firstInGroup,
 }: {
   group: ActionGroup;
   item: ActionItem;
   onDone: (d: Done) => void;
   onPush: (c: Company) => void;
   prepFor: string;
+  /** first: the page's first row; firstInGroup: its group's. They carry the row help marks. */
   first: boolean;
+  firstInGroup: boolean;
 }) {
   const { state, people, companies, canWrite, run, toast } = useSales();
   const [editPost, setEditPost] = useState(false);
@@ -226,7 +229,7 @@ function Row({
             {item.post ? "Change post" : "Add post"}
           </button>
         )}
-        {canWrite && comment && person && first && <HelpTip id="actions.row.add_post" />}
+        {canWrite && comment && person && firstInGroup && <HelpTip id="actions.row.add_post" />}
         {canWrite && group.kind === "start" && person && (
           <button type="button" className="btn sales-btn-sm sales-btn-quiet" onClick={() => setExclude({ person })}>
             Exclude
@@ -298,7 +301,7 @@ function Group({
       {open && !empty && (
         <ul id={id} className="sales-act-rows">
           {shown.map((item, i) => (
-            <Row key={rowKey(group.kind, item)} group={group} item={item} onDone={onDone} onPush={onPush} prepFor={prepFor} first={first && i === 0} />
+            <Row key={rowKey(group.kind, item)} group={group} item={item} onDone={onDone} onPush={onPush} prepFor={prepFor} first={first && i === 0} firstInGroup={i === 0} />
           ))}
           {rows.length > shown.length && (
             <li className="sales-act-more">

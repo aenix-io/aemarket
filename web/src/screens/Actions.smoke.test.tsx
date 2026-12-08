@@ -148,6 +148,7 @@ describe("splitIdle", () => {
     const update = html.slice(html.indexOf('data-fb="actions.group.update"'), html.indexOf('data-fb="actions.batch"'));
     expect(update).toContain("Exclude a person…");
     expect(html).toContain('data-help="actions.row.ready"');
+    expect(engage).toContain('data-help="actions.row.add_post"');
     expect(html).toContain('data-help="actions.view.prepared"');
   });
 

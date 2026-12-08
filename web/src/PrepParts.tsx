@@ -39,6 +39,7 @@ export function PostEditor({ personId, post, onDone }: { personId: string; post?
       <button type="button" className="btn sales-btn-sm" onClick={onDone}>
         Cancel
       </button>
+      <button type="submit" hidden />
       {problem && (
         <span className="sales-post-problem" role="alert">
           {problem}
