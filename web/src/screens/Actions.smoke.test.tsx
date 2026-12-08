@@ -127,4 +127,55 @@ describe("splitIdle", () => {
     expect(busy.map((x) => x.kind)).toEqual(["engage", "start"]);
     expect(idle).toEqual([]);
   });
+
+  it("shows the post to comment on first, its line among the reasons, and the activity as a second link", () => {
+    const html = draw({ cat: "all" });
+    const row = html.slice(html.indexOf('data-fb="actions.group.start"'), html.indexOf('data-fb="actions.group.news"'));
+    expect(row).toContain('href="https://www.linkedin.com/posts/gretaholm-sovereign-1"');
+    expect(row).toContain(">The post</a>");
+    expect(row).toContain("On sovereign cloud in the Nordics");
+    expect(row.indexOf(">The post</a>")).toBeLessThan(row.indexOf("Their activity on LinkedIn"));
+    expect(row).toContain(">Change post</button>");
+    expect(row).toContain(">Exclude</button>");
+    expect(row).toContain("✓ Ready for tym83");
+  });
+
+  it("offers Ready on every person's and company's row, Add post on comment rows, and Exclude a person on Update data", () => {
+    const html = draw({ cat: "all" });
+    expect(html).toContain(">Ready</button>");
+    const engage = html.slice(html.indexOf('data-fb="actions.group.engage"'), html.indexOf('data-fb="actions.group.start"'));
+    expect(engage).toContain(">Add post</button>");
+    const update = html.slice(html.indexOf('data-fb="actions.group.update"'), html.indexOf('data-fb="actions.batch"'));
+    expect(update).toContain("Exclude a person…");
+    expect(html).toContain('data-help="actions.row.ready"');
+    expect(engage).toContain('data-help="actions.row.add_post"');
+    expect(html).toContain('data-help="actions.view.prepared"');
+  });
+
+  it("says how many rows are prepared for whom today", () => {
+    expect(draw({ cat: "all" })).toContain("to do today · 2 prepared for tym83 today ·");
+  });
+
+  it("shows only the rows prepared for the signed-in user in the prepared view, groups and categories kept", () => {
+    const html = draw({ cat: "all", view: "prepared" });
+    expect(html).toContain('aria-pressed="true">Prepared for me</button>');
+    expect(html).toContain(">Start warming <span class=\"sales-count\">1</span>");
+    expect(html).toContain(">Update data <span class=\"sales-count\">1</span>");
+    expect(html).not.toContain(">Write <span");
+    expect(html).not.toContain("Anna Berg");
+    expect(html).toContain("2 to do today");
+  });
+
+  it("says so when nothing is prepared for the signed-in user", () => {
+    const html = draw({ cat: "all", view: "prepared" }, { ...salesState(), me: "leonella" });
+    expect(html).toContain("Nothing is prepared for leonella today.");
+  });
+
+  it("leaves the prep controls out for a reader", () => {
+    const html = draw({ cat: "all" }, { ...salesState(), can_write: false });
+    expect(html).not.toContain(">Ready</button>");
+    expect(html).not.toContain(">Add post</button>");
+    expect(html).not.toContain(">Exclude</button>");
+    expect(html).toContain(">The post</a>");
+  });
 });

@@ -62,6 +62,10 @@ type ActionItem struct {
 	Sequence string `json:"sequence,omitempty"`
 	// EventID is the event a CFP row is about.
 	EventID string `json:"event_id,omitempty"`
+	// Prepared is the row's mark of today (the person's, else the
+	// company's); Post the post picked for the row's person.
+	Prepared *Prep     `json:"prepared,omitempty"`
+	Post     *PostPick `json:"post,omitempty"`
 }
 
 // ActionGroup is one kind of action with its rows in order.
@@ -143,6 +147,7 @@ func BuildActions(v View, now time.Time) []ActionGroup {
 	b.start()
 	b.news()
 	b.update()
+	b.attachPrep()
 	out := make([]ActionGroup, 0, len(actionTitles))
 	for _, g := range actionTitles {
 		out = append(out, ActionGroup{Kind: g.kind, Title: g.title, Items: orEmpty(b.groups[g.kind])})

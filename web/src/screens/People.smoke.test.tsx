@@ -60,4 +60,11 @@ describe("the People screen", () => {
   it("wraps the table to fit the page", () => {
     expect(draw({}, many(3))).toContain('class="sales-table-wrap sales-table-fit"');
   });
+
+  it("hides the excluded people until the Excluded toggle is on", () => {
+    expect(draw({ cat: "dream100" }, salesState())).not.toContain("Xena Gone");
+    const html = draw({ cat: "dream100", excluded: "1" }, salesState());
+    expect(html).toContain("Xena Gone");
+    expect(html).toContain(">Excluded</span>");
+  });
 });

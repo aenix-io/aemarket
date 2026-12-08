@@ -11,10 +11,13 @@ import type {
   EventInput,
   ImportInput,
   ImportResult,
+  Exclusion,
+  Person,
   MoveInput,
   PassInput,
   PersonInput,
   PipelineReport,
+  PrepItem,
   Progress,
   ProgressActivity,
   PushInput,
@@ -165,6 +168,15 @@ export const salesApi = {
   updatePerson: (id: string, body: PersonInput) => request<unknown>("PATCH", `/api/people/${enc(id)}`, body),
   deletePerson: (id: string) => request<unknown>("DELETE", `/api/people/${enc(id)}`),
   movePerson: (id: string, body: MoveInput) => request<unknown>("POST", `/api/people/${enc(id)}/move`, body),
+  excludePerson: (id: string, body: { reason: Exclusion["reason"]; note?: string }) =>
+    request<Person>("POST", `/api/people/${enc(id)}/exclude`, body),
+  restorePerson: (id: string) => request<Person>("POST", `/api/people/${enc(id)}/restore`),
+  setPost: (id: string, body: { url: string; about?: string }) => request<Person>("PUT", `/api/people/${enc(id)}/post`, body),
+  clearPost: (id: string) => request<Person>("DELETE", `/api/people/${enc(id)}/post`),
+  /** prepare: mark rows of today's Actions as prepared for someone ("" = each row's owner, else tym83). */
+  prepare: (forWho: string, items: PrepItem[]) =>
+    request<{ prepared: string[]; skipped: string[] }>("POST", "/api/prepare", { for: forWho, items }),
+  unprepare: (items: PrepItem[]) => request<{ prepared: string[]; skipped: string[] }>("DELETE", "/api/prepare", { items }),
 
   logTouch: (body: TouchInput) => request<Touch>("POST", "/api/touches", body),
   deleteTouch: (id: string) => request<unknown>("DELETE", `/api/touches/${enc(id)}`),
@@ -243,6 +255,21 @@ const list = <T,>(v: readonly T[] | null | undefined): T[] => (Array.isArray(v) 
 
 const NO_TARGETS: SalesState["settings"]["weekly_targets"] = { touches: 0, connections: 0, guest_invites: 0, offers: 0, meetings: 0 };
 
+function normalizePerson(p: Person): Person {
+  return {
+    ...p,
+    attention: list(p.attention),
+    offer_reasons: list(p.offer_reasons),
+    history: p.history ?? undefined,
+    guest_invited: !!p.guest_invited,
+    category: p.category ?? "other",
+    warmth: p.warmth ?? 0,
+    interest: p.interest ?? 0,
+    size: p.size ?? 25,
+    suggest_piece: !!p.suggest_piece,
+  };
+}
+
 /** normalizeState: the state with every list present, so a screen never
  *  trips over a missing one. Values are the server's; nothing is derived. */
 export function normalizeState(s: SalesState): SalesState {
@@ -269,18 +296,8 @@ export function normalizeState(s: SalesState): SalesState {
       coverage_target: c.coverage_target ?? 4,
       suggest_piece: !!c.suggest_piece,
     })),
-    people: list(s.people).map((p) => ({
-      ...p,
-      attention: list(p.attention),
-      offer_reasons: list(p.offer_reasons),
-      history: p.history ?? undefined,
-      guest_invited: !!p.guest_invited,
-      category: p.category ?? "other",
-      warmth: p.warmth ?? 0,
-      interest: p.interest ?? 0,
-      size: p.size ?? 25,
-      suggest_piece: !!p.suggest_piece,
-    })),
+    people: list(s.people).map(normalizePerson),
+    excluded_people: list(s.excluded_people).map(normalizePerson),
     touches: list(s.touches),
     signals: list(s.signals),
     events: list(s.events),

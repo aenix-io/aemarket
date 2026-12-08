@@ -7,6 +7,7 @@ import { salesApi } from "./api";
 import { AsyncButton, Dialog, ExternalLink, Field, StageChip } from "./components";
 import { useSales } from "./context";
 import { HelpTip } from "./HelpTip";
+import { EXCLUSION_REASONS } from "./prep";
 import { companyHref, dealUrl, personHref } from "./routes";
 import {
   APPEARANCE_FORMATS,
@@ -34,6 +35,7 @@ import {
 import type {
   Company,
   CompanyInput,
+  ExclusionReason,
   ContentInput,
   ContentKind,
   Seniority,
@@ -688,6 +690,54 @@ export function MoveForm({ person, onClose }: { person: Person; onClose: () => v
           <input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
       )}
+    </FormDialog>
+  );
+}
+
+/** ExcludeForm: take a person out of every list with a reason — the person given, or one picked from people (a company's row). */
+export function ExcludeForm({ person, people, onClose }: { person?: Person; people?: readonly Person[]; onClose: () => void }) {
+  const { run, toast } = useSales();
+  const choices = person ? [person] : [...(people ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const [id, setId] = useState(choices[0]?.id ?? "");
+  const [reason, setReason] = useState<ExclusionReason>("broken_account");
+  const [note, setNote] = useState("");
+  const who = choices.find((p) => p.id === id);
+  const submit = async () => {
+    if (!who) {
+      return false;
+    }
+    const ok = (await run(() => salesApi.excludePerson(who.id, { reason, note: note.trim() || undefined }))).ok;
+    if (ok) {
+      toast({ text: `Excluded: ${who.name}` });
+    }
+    return ok;
+  };
+  return (
+    <FormDialog title={person ? `Exclude ${person.name}` : "Exclude a person"} submitLabel="Exclude" onClose={onClose} onSubmit={submit}>
+      {!person && (
+        <Field label="Person" wide>
+          <select value={id} onChange={(e) => setId(e.target.value)} data-autofocus>
+            {choices.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.title ? ` · ${p.title}` : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <fieldset className="sales-radios sales-field-wide">
+        <legend className="sales-field-label">Reason</legend>
+        {EXCLUSION_REASONS.map((r, i) => (
+          <label key={r.value}>
+            <input type="radio" name="exclude-reason" checked={reason === r.value} onChange={() => setReason(r.value)} data-autofocus={person && i === 0 ? true : undefined} />
+            {r.label}
+          </label>
+        ))}
+      </fieldset>
+      <Field label="Note" wide>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you found" />
+      </Field>
     </FormDialog>
   );
 }

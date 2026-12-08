@@ -347,7 +347,8 @@ func ScoreHistory(d Dataset, today, companyID, personID string, weeks int) []Sco
 		v := asOf(slice, end)
 		p := ScorePoint{WeekStart: from, WeekEnd: to, Touches: []string{}, Signals: []string{}}
 		if personID != "" {
-			pv := v.People[0]
+			// An excluded person's lines are drawn as well.
+			pv := append(v.People, v.Excluded...)[0]
 			p.Warmth, p.Interest = pv.Warmth, pv.Interest
 		} else {
 			cv := v.Companies[0]

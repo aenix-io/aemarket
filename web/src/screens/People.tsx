@@ -60,7 +60,9 @@ export function PeopleScreen() {
   const sort = useSort("name");
   const [adding, setAdding] = useState(false);
   const [cat, setCat] = useCategory(false);
-  const rows = filterPeople(state.people, companies, { ...q, segment: cat });
+  // The excluded are in no list unless asked for, like the alumni.
+  const pool = q.excluded === "1" ? [...state.people, ...state.excluded_people] : state.people;
+  const rows = filterPeople(pool, companies, { ...q, segment: cat });
   const counts = Object.fromEntries(state.segments.map((x) => [x.id, state.people.filter((p) => !p.alumni && p.category === x.id).length]));
   const sv = (key: string) => (p: Person) => personSortValue(p, key, companies);
 
@@ -70,9 +72,12 @@ export function PeopleScreen() {
       label: "Name",
       sort: sv("name"),
       render: (p) => (
-        <Link href={personHref(p.id)} className="sales-strong">
-          {p.name}
-        </Link>
+        <>
+          <Link href={personHref(p.id)} className="sales-strong">
+            {p.name}
+          </Link>
+          {p.excluded && <Chip title={p.excluded.note}>Excluded</Chip>}
+        </>
       ),
     },
     { key: "company", label: "Company", sort: sv("company"), render: (p) => <CompanyCell p={p} /> },
@@ -134,6 +139,7 @@ export function PeopleScreen() {
         <Toggle label="Ready to connect" help="people.filter.ready" on={q.ready === "1"} onChange={(on) => setQuery({ ready: on ? "1" : "" })} />
         <Toggle label="Has reasons" help="people.filter.reasons" on={q.reasons === "1"} onChange={(on) => setQuery({ reasons: on ? "1" : "" })} />
         <Toggle label="Alumni" help="people.filter.alumni" on={q.alumni === "1"} onChange={(on) => setQuery({ alumni: on ? "1" : "" })} />
+        <Toggle label="Excluded" help="people.toggle.excluded" on={q.excluded === "1"} onChange={(on) => setQuery({ excluded: on ? "1" : "" })} />
         <input
           type="search"
           className="sales-filter-text"
@@ -145,7 +151,7 @@ export function PeopleScreen() {
         <HelpTip id="people.filter.search" />
         <span className="sales-filters-end">
           <Chip>
-            {rows.length} of {state.people.length}
+            {rows.length} of {pool.length}
           </Chip>
           {canWrite && (
             <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>

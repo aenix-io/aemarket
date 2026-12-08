@@ -333,6 +333,10 @@ func NameKey(s string) string {
 	return strings.Join(words, " ")
 }
 
+// ReasonExcludedEarlier is the import's reason for skipping a person who was
+// excluded from the work.
+const ReasonExcludedEarlier = "excluded earlier"
+
 // importIndex finds records on file by every key an import matches on.
 type importIndex struct {
 	companyByApollo, companyByDomain, companyByLinkedIn, companyByName map[string]int
@@ -592,6 +596,12 @@ func (pl *planner) person(r PersonRecord) {
 		return
 	}
 	p := &pl.persons[pi]
+	// An excluded person stays out: an import never brings them back.
+	if p.Excluded != nil {
+		pl.plan.Rows = append(pl.plan.Rows, ImportRow{Action: "skip", Kind: "person", Name: p.Name, Company: companyName, Reason: ReasonExcludedEarlier})
+		pl.plan.Skipped++
+		return
+	}
 	var changes []string
 	fillBlank(&changes, "title", &p.Title, r.Title)
 	fillBlank(&changes, "email", &p.Email, strings.TrimSpace(r.Email))
