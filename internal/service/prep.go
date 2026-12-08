@@ -54,7 +54,7 @@ func (s *Service) RestorePerson(actor, id string) (model.Person, error) {
 
 // PostInput is the post of a person to comment on next.
 type PostInput struct {
-	URL   string `json:"url" jsonschema:"the post's address, http or https"`
+	URL   string `json:"url,omitempty" jsonschema:"the post's address, http or https"`
 	About string `json:"about,omitempty" jsonschema:"one line, at most 200 characters: what the post is about"`
 }
 

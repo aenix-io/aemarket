@@ -502,13 +502,20 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 			return t, err
 		}
 		t.PersonID, t.CompanyID, label = p.ID, p.CompanyID, p.Name
+		changed := false
 		// A comment uses up the post picked for them; the touch keeps its
 		// address.
 		if model.CommentTouch(t.Kind) && p.Post != nil {
 			if t.URL == "" {
 				t.URL = p.Post.URL
 			}
-			p.Post = nil
+			p.Post, changed = nil, true
+		}
+		// Any touch with a snoozed person brings them back.
+		if p.Snoozed != nil {
+			p.Snoozed, changed = nil, true
+		}
+		if changed {
 			ch.People = []model.Person{p}
 		}
 	case in.CompanyID != "":

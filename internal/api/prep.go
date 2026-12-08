@@ -34,6 +34,17 @@ func (h *Handler) registerPrep(mux *http.ServeMux) {
 		p, err := h.svc.ClearPost(v.Login, r.PathValue("id"))
 		reply(w, http.StatusOK, p, err)
 	}))
+	mux.HandleFunc("POST "+Prefix+"/people/{id}/snooze", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in service.SnoozeInput
+		if decode(w, r, &in) {
+			p, err := h.svc.SnoozePerson(v.Login, r.PathValue("id"), in)
+			reply(w, http.StatusOK, p, err)
+		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/people/{id}/unsnooze", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		p, err := h.svc.UnsnoozePerson(v.Login, r.PathValue("id"))
+		reply(w, http.StatusOK, p, err)
+	}))
 	mux.HandleFunc("POST "+Prefix+"/prepare", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			For   string             `json:"for"`

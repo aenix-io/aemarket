@@ -81,6 +81,9 @@ type brief struct {
 	// today, when the person's row is prepared for someone.
 	Post     *model.PostPick `json:"post,omitempty"`
 	Prepared *model.Prep     `json:"prepared,omitempty"`
+	// Snoozed is the snooze that holds today: the person is out of the
+	// work until its date.
+	Snoozed *model.Snooze `json:"snoozed,omitempty"`
 }
 
 func companyNames(v model.View) map[string]string {
@@ -97,7 +100,15 @@ func briefOf(p model.PersonView, names map[string]string, today string) brief {
 		co = p.Employer
 	}
 	return brief{ID: p.ID, Name: p.Name, Title: p.Title, Company: co, LinkedIn: p.LinkedIn, Stage: string(p.Stage),
-		QuietDays: p.QuietDays, NextStep: p.NextStep, Reasons: p.OfferReasons, Post: p.Post, Prepared: p.Prepared.On(today)}
+		QuietDays: p.QuietDays, NextStep: p.NextStep, Reasons: p.OfferReasons, Post: p.Post, Prepared: p.Prepared.On(today),
+		Snoozed: snoozedNow(p)}
+}
+
+func snoozedNow(p model.PersonView) *model.Snooze {
+	if p.SnoozedNow {
+		return p.Snoozed
+	}
+	return nil
 }
 
 func (t *tools) today(ctx context.Context, _ *mcp.CallToolRequest, in viewIn) (*mcp.CallToolResult, any, error) {
@@ -143,7 +154,8 @@ func (t *tools) today(ctx context.Context, _ *mcp.CallToolRequest, in viewIn) (*
 			b := batchCo{ID: c.ID, Name: c.Name, Stage: string(c.Stage), ResearchedAt: c.ResearchedAt, PeopleAt: c.PeopleCheckedAt,
 				Prepared: c.Prepared.On(day), People: []brief{}}
 			for _, p := range v.People {
-				if x := briefOf(p, names, day); p.CompanyID == c.ID && keep(x) {
+				// A snoozed person is out of today's work.
+				if x := briefOf(p, names, day); p.CompanyID == c.ID && !p.SnoozedNow && keep(x) {
 					b.People = append(b.People, x)
 				}
 			}
