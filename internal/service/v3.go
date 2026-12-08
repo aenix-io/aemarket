@@ -142,6 +142,9 @@ func (s *Service) EnrichCompany(ctx context.Context, actor, companyID, source st
 type Candidate struct {
 	connectors.Candidate
 	OnRecord string `json:"on_record,omitempty"` // the person's id
+	// Excluded says the person on record was excluded from the work: an
+	// import skips them.
+	Excluded bool `json:"excluded,omitempty"`
 }
 
 // FindPeopleResult is a search at a company: nothing is written.
@@ -177,7 +180,7 @@ func (s *Service) FindPeople(ctx context.Context, actor, companyID, source strin
 		for _, p := range d.People {
 			if (x.ExternalID != "" && p.ApolloID == x.ExternalID) || (x.LinkedIn != "" && model.LinkedInKey(p.LinkedIn) == model.LinkedInKey(x.LinkedIn)) ||
 				(p.CompanyID == c.ID && model.NameKey(p.Name) == model.NameKey(x.Name)) {
-				cand.OnRecord = p.ID
+				cand.OnRecord, cand.Excluded = p.ID, p.Excluded != nil
 			}
 		}
 		res.Candidates = append(res.Candidates, cand)
@@ -203,6 +206,8 @@ type EnrichPeopleResult struct {
 	Credits   int        `json:"credits"`
 	People    []Enriched `json:"people"`
 	Unmatched []string   `json:"unmatched"`
+	// Skipped are the people left alone: "<name>: excluded earlier".
+	Skipped []string `json:"skipped"`
 }
 
 // EnrichPeople fills the email, LinkedIn, title and level of people on
@@ -216,10 +221,15 @@ func (s *Service) EnrichPeople(ctx context.Context, actor string, personIDs []st
 	}
 	var people []model.Person
 	var qs []connectors.PersonQuery
+	var skipped []string
 	for _, id := range personIDs {
 		p, err := s.person(d, id)
 		if err != nil {
 			return EnrichPeopleResult{}, err
+		}
+		if p.Excluded != nil {
+			skipped = append(skipped, p.Name+": "+model.ReasonExcludedEarlier)
+			continue
 		}
 		domain := ""
 		if c, err := s.company(d, p.CompanyID); err == nil {
@@ -228,7 +238,10 @@ func (s *Service) EnrichPeople(ctx context.Context, actor string, personIDs []st
 		people = append(people, p)
 		qs = append(qs, connectors.PersonQuery{ExternalID: p.ApolloID, Email: p.Email, LinkedIn: p.LinkedIn, Name: p.Name, Domain: domain})
 	}
-	res := EnrichPeopleResult{DryRun: dryRun, Source: e.Name(), Credits: e.Cost(connectors.OpEnrichPerson, len(people)), People: []Enriched{}, Unmatched: []string{}}
+	res := EnrichPeopleResult{DryRun: dryRun, Source: e.Name(), Credits: e.Cost(connectors.OpEnrichPerson, len(people)), People: []Enriched{}, Unmatched: []string{}, Skipped: orEmptyStrings(skipped)}
+	if len(people) == 0 && len(skipped) > 0 {
+		return res, nil
+	}
 	if len(people) == 0 {
 		return res, invalid("give the people to enrich")
 	}
@@ -965,4 +978,11 @@ func (s *Service) FakeReply(ctx context.Context, draftID, kind, text string) (se
 	}
 	s.V3.FakeHub.Deliver(m.Email, in)
 	return s.Tick(ctx)
+}
+
+func orEmptyStrings(xs []string) []string {
+	if xs == nil {
+		return []string{}
+	}
+	return xs
 }

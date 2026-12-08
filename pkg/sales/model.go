@@ -131,6 +131,9 @@ type Company struct {
 	Integrators []IntegratorLink `yaml:"integrators,omitempty" json:"integrators,omitempty"`
 	// Provenance names the enrichment each enriched field came from.
 	Provenance map[string]Provenance `yaml:"provenance,omitempty" json:"provenance,omitempty"`
+	// Prepared marks the company's rows of today's Actions as prepared for
+	// someone; it applies only on its date.
+	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
 	// Extra keeps the keys this version does not know, so a rewrite by an
 	// older server never drops a newer writer's fields.
 	Extra map[string]any `yaml:",inline" json:"-"`
@@ -187,7 +190,15 @@ type Person struct {
 	CreatedBy string       `yaml:"created_by,omitempty" json:"created_by,omitempty"`
 	// Provenance names the enrichment each enriched field came from.
 	Provenance map[string]Provenance `yaml:"provenance,omitempty" json:"provenance,omitempty"`
-	Extra      map[string]any        `yaml:",inline" json:"-"`
+	// Excluded takes the person out of every list with a reason; their
+	// touches stay.
+	Excluded *Exclusion `yaml:"excluded,omitempty" json:"excluded,omitempty"`
+	// Post is the post of theirs to comment on next.
+	Post *PostPick `yaml:"post,omitempty" json:"post,omitempty"`
+	// Prepared marks the person's row of today's Actions as prepared for
+	// someone; it applies only on its date.
+	Prepared *Prep          `yaml:"prepared,omitempty" json:"prepared,omitempty"`
+	Extra    map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.

@@ -192,6 +192,9 @@ type View struct {
 	Today     Today         `json:"today"`
 	// Actions is today's prioritised to-do list, grouped by kind.
 	Actions []ActionGroup `json:"actions"`
+	// Excluded are the people taken out of the work: in no list, count,
+	// score or action, with their touches kept.
+	Excluded []PersonView `json:"excluded_people"`
 	// v3: the sequences, their playbooks and templates, the drafts, the
 	// mailboxes and the month's enrichment credits.
 	Playbooks []Playbook     `json:"playbooks"`
@@ -295,8 +298,13 @@ func Derive(d Dataset, today string) View {
 	}
 
 	people := make([]PersonView, 0, len(d.People))
+	excluded := []PersonView{}
 	for _, p := range d.People {
 		pv := derivePerson(p, byPerson[p.ID], st, now)
+		if p.Excluded != nil {
+			excluded = append(excluded, excludedView(pv, companies[p.CompanyID]))
+			continue
+		}
 		var co *Company
 		if p.CompanyID != "" {
 			co = companies[p.CompanyID]
@@ -343,11 +351,30 @@ func Derive(d Dataset, today string) View {
 		Content:   orEmpty(d.Content),
 		Feedback:  orEmpty(d.Feedback),
 		Today:     deriveToday(views, people, st, now),
+		Excluded:  excluded,
 	}
 	deriveV3(&v, d, st, today, now)
 	v.Actions = BuildActions(v, now)
 	v.Segments = SegmentInfos()
 	return v
+}
+
+// excludedView is an excluded person as their dossier shows them: their
+// stage and touches, nothing to do.
+func excludedView(pv PersonView, co *Company) PersonView {
+	pv.Quiet, pv.ReadyToConnect = false, false
+	pv.NextStep = "Excluded"
+	pv.Attention = []string{}
+	pv.Category = pv.Segment
+	if pv.Category == "" && co != nil {
+		pv.Category = co.Segment
+	}
+	if !pv.Category.Valid() {
+		pv.Category = SegmentOther
+	}
+	pv.Level, pv.LevelInferred = PersonLevel(pv.Person)
+	pv.Size = SenioritySize(pv.Level)
+	return pv
 }
 
 // A piece is suggested for a target warm enough to be past the connection

@@ -494,6 +494,7 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 		t.At = in.At[:10]
 	}
 	label := ""
+	ch := store.Change{}
 	switch {
 	case in.PersonID != "":
 		p, err := s.person(d, in.PersonID)
@@ -501,6 +502,15 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 			return t, err
 		}
 		t.PersonID, t.CompanyID, label = p.ID, p.CompanyID, p.Name
+		// A comment uses up the post picked for them; the touch keeps its
+		// address.
+		if model.CommentTouch(t.Kind) && p.Post != nil {
+			if t.URL == "" {
+				t.URL = p.Post.URL
+			}
+			p.Post = nil
+			ch.People = []model.Person{p}
+		}
 	case in.CompanyID != "":
 		c, err := s.company(d, in.CompanyID)
 		if err != nil {
@@ -519,7 +529,8 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 		}
 		t.ContentID = in.ContentID
 	}
-	return t, s.store.Apply(actor, fmt.Sprintf("%s: %s", label, t.Kind), store.Change{Touches: []model.Touch{t}})
+	ch.Touches = []model.Touch{t}
+	return t, s.store.Apply(actor, fmt.Sprintf("%s: %s", label, t.Kind), ch)
 }
 
 // DeleteTouch undoes a touch logged by mistake.

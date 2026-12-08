@@ -22,7 +22,7 @@ type Who func(ctx context.Context) (service.Visitor, error)
 // against the caller's rights on the sales repository.
 func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	t := &tools{svc: svc, who: who}
-	mcp.AddTool(s, &mcp.Tool{Name: "sales_today", Description: "The sales module's work for today: the batch of companies due for their weekly pass (with each company's people and stages), the people ready for a LinkedIn connection request, the people with a reason to receive an offer (and the reasons), and the people who have gone quiet. Start here when asked what to do in sales today."}, t.today)
+	mcp.AddTool(s, &mcp.Tool{Name: "sales_today", Description: "The sales module's work for today: the batch of companies due for their weekly pass (with each company's people and stages), the people ready for a LinkedIn connection request, the people with a reason to receive an offer (and the reasons), and the people who have gone quiet. Start here when asked what to do in sales today. Each person carries post (the post picked to comment on) and prepared (today's mark, when prepared for someone); view prepared with for (default: the caller) keeps only what was prepared for them."}, t.today)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_research_batch", Description: "The companies due for research today, each with its domain, LinkedIn, people (name, title, LinkedIn), the URLs already on record (skip those) and recent signal titles, plus the research rules to follow. To process the batch: research each company and its key people on the web within the rules, record findings with sales_add_signals (a talk, podcast, article or interview is category appearance with format and venue, attached to person_id when the person is tracked, else person_name), check the tender platforms as the tenders field says (category tender), then close every company with sales_mark_researched — also when nothing new was found."}, t.researchBatch)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_add_signals", Description: "Record market signals, public appearances and tenders in bulk. Duplicates (same URL for the same company, or the same tender notice on the same platform) are skipped and reported, so a batch can be re-run safely. Each signal needs company_id, category, title and preferably url, a one-sentence summary of why it matters, relevance 1–3 (1 background, 2 worth a touch, 3 act now) and the day it happened (at). A person_name without person_id is linked to the tracked person of that company whose full name matches. A tender (category tender) adds deadline, buyer, platform, notice_id, value and lots; with a buyer it needs no company_id, and a deadline within 14 days makes it act now. That a tracked company or person will be at an event (sales_list_events) is a signal with event_id and presence (speaking, exhibiting, sponsoring, attending): its category is event, the title defaults to the presence and the event, and its urgency follows the event date (a tracked person speaking is act now within 30 days and worth a touch within 90; any other presence is worth a touch within 30 days, else background); sales_match_event_attendees does this for a whole programme."}, t.addSignals)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_mark_researched", Description: "Close today's research pass for companies, each with a one-line note of what was found (or that nothing was)."}, t.markResearched)
@@ -34,7 +34,7 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_add_event", Description: "Add an event we care about: one of ours (kind ours, the default) or a conference, exhibition, meetup or webinar of others, with our role (organising, speaking, exhibiting, attending, considering), the call for papers (cfp_deadline, cfp_url), the region (na, eu, me, other), the cost and the companies and people of our list there (company_ids, person_ids; what each does goes in notes). An upcoming event of ours, or one where we organise, speak or exhibit, gives connected people a reason to hear from us; a call for papers closing within 21 days is listed among the actions."}, t.addEvent)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_progress", Description: "How the outreach moves, week by week (12 weeks by default), for one segment (dream100, integrator, foundation, industry, science, other) or all: people and companies by stage as each week ended, the week's activity (touches, reactions, connections, guest invitations, offers, meetings, hand-overs), who moved up this week, and this week's pace against the weekly targets."}, t.progress)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_pipeline", Description: "The Pipedrive pipeline report: open and weighted pipeline, new pipeline, won and lost (churn), win rate, forecast by close month, stages, deals moved this week, overdue deals and deals that came from the sales module."}, t.pipeline)
-	mcp.AddTool(s, &mcp.Tool{Name: "sales_actions", Description: "Today's prioritised to-do list, grouped: hand over to Pipedrive, write (with the reasons), connect, invite as a guest, share the piece made for them, ping the quiet, like or comment (warming people with no public touch of ours for a week, the most interested first), start warming (the first comment to up to three cold people of each company in today's batch, deciders first), react to company news, update data (today's research batch). Each row names the person or company, the reason and the touch the action records. Optional segment filter."}, t.actions)
+	mcp.AddTool(s, &mcp.Tool{Name: "sales_actions", Description: "Today's prioritised to-do list, grouped: hand over to Pipedrive, write (with the reasons), connect, invite as a guest, share the piece made for them, ping the quiet, like or comment (warming people with no public touch of ours for a week, the most interested first), start warming (the first comment to up to three cold people of each company in today's batch, deciders first), react to company news, update data (today's research batch). Each row names the person or company, the reason and the touch the action records, the post picked to comment on (post) and today's mark (prepared: for whom, by whom). Optional segment filter; view prepared with for (default: the caller) keeps only the rows prepared today for them, in the same groups."}, t.actions)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_add_content", Description: "Record a content piece made for particular people or companies (an article, post, episode, webinar or video), with its URL, channel (habr, blog, linkedin, youtube, podcast), published_at and the targets' ids. Once published, the Actions list asks to share it with each person it was made for; sharing is logged as a content_shared touch with content_id, their reaction as content_engaged."}, t.addContent)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_content", Description: "List the content pieces, newest first; with target (a person's or a company's id), only those made for it."}, t.content)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_feedback_list", Description: "The sales team's comments on the interface, newest first: the element (its nearest data-fb anchor, or page, and a short CSS path below it), the screen route, the label the element showed, the quote (the text selected, when the comment is on part of a text), the text, the author, the status (open, done, wontfix) and the replies. Default: open ones. Read them to improve the UI, then close each with sales_feedback_close naming the change."}, t.feedbackList)
@@ -43,6 +43,7 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_push_to_pipedrive", Description: "Hand a company over to Pipedrive: organisation, the chosen people and a deal with the history as a note. Refused until a person there has answered commercially (booked a meeting or asked for a proposal). Confirm with the user before calling."}, t.push)
 	addV3(s, t)
 	addV4(s, t)
+	addPrep(s, t)
 }
 
 type tools struct {
@@ -76,6 +77,10 @@ type brief struct {
 	QuietDays *int     `json:"quiet_days,omitempty"`
 	NextStep  string   `json:"next_step,omitempty"`
 	Reasons   []string `json:"reasons,omitempty"`
+	// Post is the post picked to comment on next; Prepared the mark of
+	// today, when the person's row is prepared for someone.
+	Post     *model.PostPick `json:"post,omitempty"`
+	Prepared *model.Prep     `json:"prepared,omitempty"`
 }
 
 func companyNames(v model.View) map[string]string {
@@ -86,32 +91,41 @@ func companyNames(v model.View) map[string]string {
 	return m
 }
 
-func briefOf(p model.PersonView, names map[string]string) brief {
+func briefOf(p model.PersonView, names map[string]string, today string) brief {
 	co := names[p.CompanyID]
 	if co == "" {
 		co = p.Employer
 	}
 	return brief{ID: p.ID, Name: p.Name, Title: p.Title, Company: co, LinkedIn: p.LinkedIn, Stage: string(p.Stage),
-		QuietDays: p.QuietDays, NextStep: p.NextStep, Reasons: p.OfferReasons}
+		QuietDays: p.QuietDays, NextStep: p.NextStep, Reasons: p.OfferReasons, Post: p.Post, Prepared: p.Prepared.On(today)}
 }
 
-func (t *tools) today(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
-	if _, err := t.visitor(ctx, false); err != nil {
+func (t *tools) today(ctx context.Context, _ *mcp.CallToolRequest, in viewIn) (*mcp.CallToolResult, any, error) {
+	vis, err := t.visitor(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	who, err := in.preparedFor(vis.Login)
+	if err != nil {
 		return nil, nil, err
 	}
 	v := t.svc.View()
+	day := v.Today.Date
+	// keep: every brief, or with the prepared view only those prepared for who.
+	keep := func(b brief) bool { return who == "" || (b.Prepared != nil && b.Prepared.For == who) }
 	names := companyNames(v)
 	people := map[string]model.PersonView{}
 	for _, p := range v.People {
 		people[p.ID] = p
 	}
 	type batchCo struct {
-		ID           string  `json:"id"`
-		Name         string  `json:"name"`
-		Stage        string  `json:"stage"`
-		ResearchedAt string  `json:"researched_at,omitempty"`
-		PeopleAt     string  `json:"people_checked_at,omitempty"`
-		People       []brief `json:"people"`
+		ID           string      `json:"id"`
+		Name         string      `json:"name"`
+		Stage        string      `json:"stage"`
+		ResearchedAt string      `json:"researched_at,omitempty"`
+		PeopleAt     string      `json:"people_checked_at,omitempty"`
+		Prepared     *model.Prep `json:"prepared,omitempty"`
+		People       []brief     `json:"people"`
 	}
 	out := struct {
 		Date     string    `json:"date"`
@@ -126,26 +140,35 @@ func (t *tools) today(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mc
 			if c.ID != id {
 				continue
 			}
-			b := batchCo{ID: c.ID, Name: c.Name, Stage: string(c.Stage), ResearchedAt: c.ResearchedAt, PeopleAt: c.PeopleCheckedAt, People: []brief{}}
+			b := batchCo{ID: c.ID, Name: c.Name, Stage: string(c.Stage), ResearchedAt: c.ResearchedAt, PeopleAt: c.PeopleCheckedAt,
+				Prepared: c.Prepared.On(day), People: []brief{}}
 			for _, p := range v.People {
-				if p.CompanyID == c.ID {
-					b.People = append(b.People, briefOf(p, names))
+				if x := briefOf(p, names, day); p.CompanyID == c.ID && keep(x) {
+					b.People = append(b.People, x)
 				}
 			}
-			out.Batch = append(out.Batch, b)
+			if who == "" || len(b.People) > 0 || (b.Prepared != nil && b.Prepared.For == who) {
+				out.Batch = append(out.Batch, b)
+			}
 		}
 	}
 	for _, id := range v.Today.Ready {
-		out.Ready = append(out.Ready, briefOf(people[id], names))
+		if x := briefOf(people[id], names, day); keep(x) {
+			out.Ready = append(out.Ready, x)
+		}
 	}
 	for _, o := range v.Today.Offers {
-		out.Offers = append(out.Offers, briefOf(people[o.PersonID], names))
+		if x := briefOf(people[o.PersonID], names, day); keep(x) {
+			out.Offers = append(out.Offers, x)
+		}
 	}
-	for i, id := range v.Today.Quiet {
-		if i == 30 {
+	for _, id := range v.Today.Quiet {
+		if len(out.Quiet) == 30 {
 			break
 		}
-		out.Quiet = append(out.Quiet, briefOf(people[id], names))
+		if x := briefOf(people[id], names, day); keep(x) {
+			out.Quiet = append(out.Quiet, x)
+		}
 	}
 	return nil, out, nil
 }
@@ -303,7 +326,7 @@ func (t *tools) find(ctx context.Context, _ *mcp.CallToolRequest, in findIn) (*m
 	}
 	for _, p := range v.People {
 		if match(p.Name, p.Title, p.LinkedIn, p.Email, p.Employer) {
-			out.People = append(out.People, briefOf(p, names))
+			out.People = append(out.People, briefOf(p, names, v.Today.Date))
 		}
 	}
 	return nil, out, nil
@@ -324,7 +347,7 @@ func (t *tools) dossier(ctx context.Context, _ *mcp.CallToolRequest, in dossierI
 	var signals []model.SignalView
 	switch {
 	case in.PersonID != "":
-		for _, p := range v.People {
+		for _, p := range append(append([]model.PersonView{}, v.People...), v.Excluded...) {
 			if p.ID != in.PersonID {
 				continue
 			}
@@ -359,7 +382,7 @@ func (t *tools) dossier(ctx context.Context, _ *mcp.CallToolRequest, in dossierI
 			in := map[string]bool{}
 			for _, p := range v.People {
 				if p.CompanyID == c.ID {
-					people = append(people, briefOf(p, names))
+					people = append(people, briefOf(p, names, v.Today.Date))
 					in[p.ID] = true
 				}
 			}
@@ -523,13 +546,22 @@ func (t *tools) progress(ctx context.Context, _ *mcp.CallToolRequest, in progres
 
 type actionsIn struct {
 	Segment string `json:"segment,omitempty" jsonschema:"only this category (dream100, integrator, industry, science, foundation, community, other); all when empty"`
+	viewIn
 }
 
 func (t *tools) actions(ctx context.Context, _ *mcp.CallToolRequest, in actionsIn) (*mcp.CallToolResult, any, error) {
-	if _, err := t.visitor(ctx, false); err != nil {
+	vis, err := t.visitor(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	who, err := in.preparedFor(vis.Login)
+	if err != nil {
 		return nil, nil, err
 	}
 	v := t.svc.View()
+	if who != "" {
+		v.Actions = model.PreparedFor(v.Actions, who)
+	}
 	names := companyNames(v)
 	people := map[string]string{}
 	for _, p := range v.People {
