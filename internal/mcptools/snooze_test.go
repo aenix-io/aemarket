@@ -57,6 +57,13 @@ func TestMCPSnoozeAndBatches(t *testing.T) {
 		t.Fatalf("the single form still works: %v", out)
 	}
 
+	out, isErr = callTool(t, leo, "sales_add_signals", map[string]any{"signals": []map[string]any{
+		{"company_id": co.ID, "category": "post", "title": "Bobby on sovereign AI", "url": "https://www.linkedin.com/posts/bobbykgeorge_x-activity-1", "relevance": 2},
+	}})
+	if isErr || out["added"].(float64) != 0 || len(out["posts_to_person_rows"].([]any)) != 1 {
+		t.Fatalf("a person's post goes to the row: %v", out)
+	}
+
 	reader := connectMCP(t, f, service.Visitor{Login: "ro", CanRead: true})
 	for name, args := range map[string]map[string]any{
 		"sales_snooze_person":   {"person_ids": ids},

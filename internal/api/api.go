@@ -242,6 +242,9 @@ func (h *Handler) registerRecords(mux *http.ServeMux) {
 		switch {
 		case err != nil:
 			writeErr(w, err)
+		case len(res.Posts) > 0:
+			// A person's LinkedIn post went to the person's row.
+			writeJSON(w, http.StatusOK, map[string]any{"post": res.Posts[0]})
 		case len(res.Added) == 0:
 			detail := "not recorded"
 			if len(res.Skipped) > 0 {

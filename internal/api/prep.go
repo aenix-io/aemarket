@@ -45,6 +45,15 @@ func (h *Handler) registerPrep(mux *http.ServeMux) {
 		p, err := h.svc.UnsnoozePerson(v.Login, r.PathValue("id"))
 		reply(w, http.StatusOK, p, err)
 	}))
+	mux.HandleFunc("POST "+Prefix+"/signals/{id}/to-person", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			PersonID string `json:"person_id"`
+		}
+		if decode(w, r, &in) {
+			p, err := h.svc.SignalToPerson(v.Login, r.PathValue("id"), in.PersonID)
+			reply(w, http.StatusOK, p, err)
+		}
+	}))
 	mux.HandleFunc("POST "+Prefix+"/prepare", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			For   string             `json:"for"`
