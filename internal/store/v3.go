@@ -163,13 +163,18 @@ func applyV3(d *model.Dataset, c Change) {
 func (s *Store) File(name string) (string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	c, err := s.repo.CommitObject(s.repo.Head())
-	if err != nil {
-		return "", err
-	}
-	f, err := c.File(name)
-	if err != nil {
-		return "", err
-	}
-	return f.Contents()
+	var out string
+	err := s.reindexed("read "+name, func() error {
+		c, err := s.repo.CommitObject(s.repo.Head())
+		if err != nil {
+			return err
+		}
+		f, err := c.File(name)
+		if err != nil {
+			return err
+		}
+		out, err = f.Contents()
+		return err
+	})
+	return out, err
 }
