@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -17,7 +18,12 @@ func (s *Store) Policy() (access.Policy, error) {
 	var p access.Policy
 	head := s.repo.Head()
 	if s.policyHead != head {
-		raw, err := s.readPolicyLocked()
+		var raw []byte
+		err := s.reindexed("read policy", func() error {
+			var err error
+			raw, err = s.readPolicyLocked()
+			return err
+		})
 		if err != nil {
 			return p, err
 		}
@@ -51,18 +57,18 @@ func (s *Store) SetPolicy(actor string, p access.Policy) error {
 func (s *Store) readPolicyLocked() ([]byte, error) {
 	commit, err := s.repo.CommitObject(s.repo.Head())
 	if err != nil {
-		return nil, errors.New("cannot read access policy")
+		return nil, fmt.Errorf("cannot read access policy: %w", err)
 	}
 	file, err := commit.File("access/policy.yaml")
 	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, errors.New("cannot read access policy")
+		return nil, fmt.Errorf("cannot read access policy: %w", err)
 	}
 	raw, err := file.Contents()
 	if err != nil {
-		return nil, errors.New("cannot read access policy")
+		return nil, fmt.Errorf("cannot read access policy: %w", err)
 	}
 	return []byte(raw), nil
 }

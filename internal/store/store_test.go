@@ -100,3 +100,39 @@ func TestAWriteSurvivesAnOutsideRepack(t *testing.T) {
 		t.Fatalf("the remote has %d companies, want 4", n)
 	}
 }
+
+// Sign-in reads the access policy at the head; after a write and an outside
+// repack that read must still succeed, or every sign-in is refused.
+func TestThePolicyReadsAfterAnOutsideRepack(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git program to repack with")
+	}
+	f := salestest.New(t)
+	dir := filepath.Join(t.TempDir(), "clone")
+	st, err := store.Open(context.Background(), dir, f.Remote,
+		gitstore.Options{Committer: gitstore.Identity{Name: "t", Email: "t@test"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Policy(); err != nil {
+		t.Fatalf("policy before: %v", err)
+	}
+	for i, id := range []string{"acme", "globex"} {
+		if err := st.Apply("t", "add "+id, store.Change{Companies: []model.Company{{ID: id, Name: id}}}); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		if err := st.Sync(context.Background()); err != nil {
+			t.Fatalf("sync %d: %v", i, err)
+		}
+		if out, err := exec.Command(gitBin, "-c", "safe.directory=*", "-C", dir, "repack", "-a", "-d").CombinedOutput(); err != nil {
+			t.Fatalf("repack: %v: %s", err, out)
+		}
+		if _, err := st.Policy(); err != nil {
+			t.Fatalf("policy after repack %d: %v", i, err)
+		}
+		if _, err := st.File("sales.yaml"); err != nil {
+			t.Fatalf("file after repack %d: %v", i, err)
+		}
+	}
+}
