@@ -11,6 +11,7 @@ import { Chip, EmptyState, ErrorState, Icon, IconButton, Kbd, Modal, Popover, Sa
 import { formsApi, type DealOption } from "./formsApi";
 import { mailApi, type MailboxView, type ThreadBrief, type ThreadDetail, type ThreadMessage, type ThreadQuery } from "./mailApi";
 import { addressOf, bodyDoc, fileSize, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
+import { clearDraft, loadDraft, NEW_DRAFT_KEY, saveDraft, settleOutcome, threadDraftKey } from "./mailDrafts";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
@@ -765,10 +766,14 @@ interface Draft {
   body: string;
 }
 
+/** SEND_CONFIRM_MS: how long the composer waits for the server to say a
+ * held message went, a server restart included. */
+const SEND_CONFIRM_MS = 3 * 60_000;
+
 function useSender() {
   const toast = useToast();
   return useCallback(
-    async (input: Parameters<typeof mailApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void) => {
+    async (input: Parameters<typeof mailApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void, draftKey?: string) => {
       try {
         const p = await mailApi.sendMail(input);
         let cancelled = false;
@@ -800,27 +805,43 @@ function useSender() {
           if (cancelled) {
             return;
           }
-          for (let i = 0; i < 6; i++) {
+          // The server may restart while the message is held: it keeps the
+          // message and sends it on time, so the polls go on for a while
+          // before the outcome counts as unknown.
+          const seen: (string | null)[] = [];
+          const started = Date.now();
+          while (Date.now() - started < SEND_CONFIRM_MS) {
+            let s: Awaited<ReturnType<typeof mailApi.pendingMail>> | null = null;
             try {
-              const s = await mailApi.pendingMail(p.pending_id);
-              if (s.status === "sent") {
-                delivered?.();
-                toast.toast({ tone: "success", text: "The email is sent.", ms: 3000 });
-                return;
-              }
-              if (s.status === "failed") {
-                restore();
-                toast.toast({ tone: "error", text: `The email was not sent: ${s.error ?? "the mailbox refused it"}. The draft is back.` });
-                return;
-              }
-              if (s.status === "cancelled") {
-                return;
-              }
+              s = await mailApi.pendingMail(p.pending_id);
             } catch {
-              // the status is checked again below
+              s = null;
             }
-            await new Promise((r) => window.setTimeout(r, 1500));
+            seen.push(s?.status ?? null);
+            const outcome = settleOutcome(seen);
+            if (outcome === "sent") {
+              if (draftKey) {
+                clearDraft(draftKey);
+              }
+              delivered?.();
+              toast.toast({ tone: "success", text: "The email is sent.", ms: 3000 });
+              return;
+            }
+            if (outcome === "failed") {
+              restore();
+              toast.toast({ tone: "error", text: `The email was not sent: ${s?.error ?? "the mailbox refused it"}. The draft is back.` });
+              return;
+            }
+            if (outcome === "cancelled") {
+              return;
+            }
+            await new Promise((r) => window.setTimeout(r, Date.now() - started < 30_000 ? 1500 : 5000));
           }
+          restore();
+          toast.toast({
+            tone: "error",
+            text: "The server did not confirm that the email went out. Check your Sent folder before sending it again; the draft is kept.",
+          });
         }, UNDO_SEND_MS + 500);
       } catch (e) {
         // The draft was put away on send; a refusal brings it back.
@@ -914,15 +935,22 @@ function Composer({
     const fwd = mode === "forward" && last ? `\n\n---------- Forwarded message ----------\nFrom: ${last.from}\nDate: ${longDate(last.at)}\nSubject: ${thread.subject}\n\n${snippetFull(last)}` : "";
     return { from: mb?.id ?? "", to: r.to.join(", "), cc: r.cc.join(", "), subject: mode === "forward" ? `Fwd: ${thread.subject}` : replySubject(thread.subject), body: fwd };
   }, [thread, mode, own, boxes]);
-  const [d, setD] = useState<Draft>(initial ?? init);
+  const key = threadDraftKey(thread.id, mode);
+  const [d, setD] = useState<Draft>(() => initial ?? loadDraft(key) ?? init);
   const [err, setErr] = useState("");
-  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Draft>) =>
+    setD((x) => {
+      const next = { ...x, ...p };
+      saveDraft(key, next);
+      return next;
+    });
   const submit = () => {
     const e = checkDraft(d);
     setErr(e);
     if (e) {
       return;
     }
+    saveDraft(key, d);
     const last = thread.messages[thread.messages.length - 1];
     const keep = d;
     void send(
@@ -941,6 +969,7 @@ function Composer({
       () => onRestore(keep),
       onSent,
       onDelivered,
+      key,
     );
   };
   useShortcut("mod+enter", submit, { label: "Send", group: "Mail", allowInInput: true, id: "mail:send-reply" });
@@ -956,7 +985,14 @@ function Composer({
         <button type="button" className="ui-btn ui-btn-primary" onClick={submit}>
           <Icon name="send" size={14} /> Send <Kbd keys="mod+enter" />
         </button>
-        <button type="button" className="ui-btn ui-btn-ghost" onClick={onClose}>
+        <button
+          type="button"
+          className="ui-btn ui-btn-ghost"
+          onClick={() => {
+            clearDraft(key);
+            onClose();
+          }}
+        >
           Discard
         </button>
         <span className="fm-hint">You have ten seconds to undo after sending.</span>
@@ -971,16 +1007,30 @@ function snippetFull(m: ThreadMessage): string {
 
 function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClose: () => void; onSent: () => void }) {
   const send = useSender();
-  const [d, setD] = useState<Draft>({ from: boxes.find((b) => b.can_send)?.id ?? "", to: "", cc: "", subject: "", body: "" });
+  const [d, setD] = useState<Draft>(() => {
+    const kept = loadDraft(NEW_DRAFT_KEY);
+    const from = boxes.find((b) => b.can_send)?.id ?? "";
+    return kept ? { ...kept, from: boxes.some((b) => b.id === kept.from && b.can_send) ? kept.from : from } : { from, to: "", cc: "", subject: "", body: "" };
+  });
   const [err, setErr] = useState("");
   const [hidden, setHidden] = useState(false);
-  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Draft>) =>
+    setD((x) => {
+      const next = { ...x, ...p };
+      saveDraft(NEW_DRAFT_KEY, next);
+      return next;
+    });
+  const discard = () => {
+    clearDraft(NEW_DRAFT_KEY);
+    onClose();
+  };
   const submit = () => {
     const e = checkDraft(d);
     setErr(e);
     if (e) {
       return;
     }
+    saveDraft(NEW_DRAFT_KEY, d);
     const keep = d;
     setHidden(true);
     void send(
@@ -993,6 +1043,7 @@ function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClo
         window.setTimeout(() => setHidden((h) => (h ? (onClose(), h) : h)), UNDO_SEND_MS + 200);
       },
       onSent,
+      NEW_DRAFT_KEY,
     );
   };
   return (
@@ -1004,7 +1055,7 @@ function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClo
       footer={
         <>
           <span className="fm-hint ml-footer-hint">Ten seconds to undo after sending.</span>
-          <button type="button" className="ui-btn" onClick={onClose}>
+          <button type="button" className="ui-btn" onClick={discard}>
             Discard
           </button>
           <button type="button" className="ui-btn ui-btn-primary" onClick={submit}>

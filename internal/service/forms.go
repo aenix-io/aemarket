@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -48,7 +49,40 @@ func (s *Service) FormBySlug(slug string) (model.Form, bool) {
 // written. A form with a deadline ahead gives every submission a private
 // edit link (EditToken on the returned submission). The notifications are
 // mailed from the service mailbox by the reminders loop, which this kicks.
+//
+// When the store cannot write (a full volume, a broken clone), the
+// submission goes to a durable queue on the data volume instead and the
+// visitor sees the usual thank-you; the queue is applied when writing
+// works again (forms_queue.go).
 func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any, meta forms.SubmissionMeta) (model.Submission, error) {
+	if meta.At.IsZero() {
+		meta.At = s.Now()
+	}
+	sub, err := s.submit(f, answers, meta, "", "")
+	var we writeFailed
+	if errors.As(err, &we) && s.StateDir != "" {
+		if qerr := s.queueSubmission(f, answers, meta, sub.ID, sub.EditKey, we.err); qerr != nil {
+			slog.Error("forms: a submission could neither be stored nor queued", "form", f.Slug, "err", err, "queue_err", qerr)
+			return sub, err
+		}
+		return sub, nil
+	}
+	return sub, err
+}
+
+// writeFailed is a store write that failed, as opposed to a submission
+// the rules refused.
+type writeFailed struct{ err error }
+
+func (e writeFailed) Error() string { return e.err.Error() }
+func (e writeFailed) Unwrap() error { return e.err }
+
+// submit stores a submission under id (a new one when empty), screened
+// and processed by the rules above; editKey is the hash of an edit link
+// already given out (a queued submission's), empty to make a new one. A
+// store that cannot write is a writeFailed error, with the submission as
+// it would have been stored (its EditKey and EditToken included).
+func (s *Service) submit(f model.Form, answers map[string]any, meta forms.SubmissionMeta, id, editKey string) (model.Submission, error) {
 	now := meta.At
 	if now.IsZero() {
 		now = s.Now()
@@ -56,7 +90,10 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 	if answers == nil {
 		answers = map[string]any{}
 	}
-	sub := model.Submission{ID: newID(now), FormID: f.ID, At: now.UTC().Format(time.RFC3339), Answers: answers, UTM: meta.UTM,
+	if id == "" {
+		id = newID(now)
+	}
+	sub := model.Submission{ID: id, FormID: f.ID, At: now.UTC().Format(time.RFC3339), Answers: answers, UTM: meta.UTM,
 		Page: meta.Page, Referrer: meta.Referrer, IP: meta.IP, UserAgent: meta.UserAgent, Origin: meta.Origin, Note: meta.Note,
 		Status: model.SubmissionNew}
 	signals := append([]string(nil), meta.Signals...)
@@ -70,21 +107,30 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 	}
 	sub.SpamReason = strings.Join(dedupe(signals), ", ")
 	// The token itself is returned once and never kept, not even in the
-	// store's cache: only its hash is.
+	// store's cache or the queue: only its hash is. A queued submission
+	// brings the hash it was given (editKey), so the link the visitor got
+	// works once the queue is applied.
 	token := ""
 	if verdict != model.SubmissionSpam && model.FormEditable(f, now) {
-		token = newToken()
-		sub.EditKey = model.EditKey(token)
+		if editKey == "" {
+			token = newToken()
+			editKey = model.EditKey(token)
+		}
+		sub.EditKey = editKey
 	}
 	switch verdict {
 	case model.SubmissionSpam:
 		sub.Status = model.SubmissionSpam
-		return sub, s.store.Apply(model.FormBy, "form "+f.Slug+": spam", store.Change{CRM: store.CRMChange{Submissions: []model.Submission{sub}}})
+		if err := s.store.Apply(model.FormBy, "form "+f.Slug+": spam", store.Change{CRM: store.CRMChange{Submissions: []model.Submission{sub}}}); err != nil {
+			return sub, writeFailed{err}
+		}
+		return sub, nil
 	case model.SubmissionHeld:
 		sub.Status = model.SubmissionHeld
 		ch := store.Change{CRM: store.CRMChange{Submissions: []model.Submission{sub}, Notifications: s.heldNotifications(s.store.Data(), f, sub, now)}}
 		if err := s.store.Apply(model.FormBy, "form "+f.Slug+": held for review", ch); err != nil {
-			return sub, err
+			sub.EditToken = token
+			return sub, writeFailed{err}
 		}
 		s.kickNotifier()
 		sub.EditToken = token
@@ -98,7 +144,8 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 		return sub, err
 	}
 	if err := s.store.Apply(model.FormBy, "form "+f.Slug+": submission from "+who, ch); err != nil {
-		return sub, err
+		sub.EditToken = token
+		return sub, writeFailed{err}
 	}
 	s.kickNotifier()
 	sub.EditToken = token

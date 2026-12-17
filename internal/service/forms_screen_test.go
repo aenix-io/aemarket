@@ -238,7 +238,7 @@ func newCFP(t *testing.T) *cfpWorld {
 		model.FormField{Key: "company", Label: "Company", Type: model.FieldText, MapsTo: "company.name"})
 	form.Deadline = salestest.Today.Add(48 * time.Hour).Format(time.RFC3339)
 	form = salestest.Must[service.FormView](t)(f.Svc.CreateForm("tim", form)).Form
-	w := &cfpWorld{f: f, form: form, petr: vis("petr@beta.io"), tim: admin("tim"), kv: vis("kvaps")}
+	w := &cfpWorld{f: f, form: form, petr: vis("petr@beta.io"), tim: adminVis("tim"), kv: vis("kvaps")}
 	var err error
 	if w.ann, err = f.Svc.Submit(ctx, form, map[string]any{"name": "Ann Berg", "email": "ann@acme.io", "company": "Acme", "talk": "Etcd at scale"}, forms.SubmissionMeta{}); err != nil {
 		t.Fatal(err)

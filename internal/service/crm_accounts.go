@@ -349,7 +349,8 @@ func (s *Service) BulkCompanies(actor string, in BulkInput) (BulkResult, error) 
 	if len(ch.Companies) == 0 {
 		return BulkResult{}, nil
 	}
-	return BulkResult{Changed: len(ch.Companies)}, s.store.Apply(actor, "edit "+plural(len(ch.Companies), "company", "companies"), ch)
+	return BulkResult{Changed: len(ch.Companies)}, s.applyUndoable(actor, "edit "+plural(len(ch.Companies), "company", "companies")+bulkWhat(in),
+		undoMeta{kind: model.UndoBulk, entity: "company"}, d, ch)
 }
 
 // BulkPeople applies one edit to many people in one commit; an unknown id
@@ -397,7 +398,8 @@ func (s *Service) BulkPeople(actor string, in BulkInput) (BulkResult, error) {
 	if len(ch.People) == 0 {
 		return BulkResult{}, nil
 	}
-	return BulkResult{Changed: len(ch.People)}, s.store.Apply(actor, "edit "+plural(len(ch.People), "person", "people"), ch)
+	return BulkResult{Changed: len(ch.People)}, s.applyUndoable(actor, "edit "+plural(len(ch.People), "person", "people")+bulkWhat(in),
+		undoMeta{kind: model.UndoBulk, entity: "person"}, d, ch)
 }
 
 // Views are the saved views of a list the login sees: the shared ones and

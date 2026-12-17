@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -124,6 +125,11 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				WriteProblem(w, http.StatusRequestEntityTooLarge, "tooLarge", "a picture is at most 20 MB")
+				return
+			}
+			if spoolFailed(err) {
+				slog.Error("an upload could not be spooled to the temporary directory (AEMARKET_TMP)", "err", err)
+				WriteProblem(w, http.StatusServiceUnavailable, "uploadNotStored", "the server could not keep the upload while receiving it: nothing was saved; try again, and if it repeats an admin should check the files volume")
 				return
 			}
 			WriteProblem(w, http.StatusBadRequest, "badForm", "the body is not a multipart form with a picture: "+err.Error())

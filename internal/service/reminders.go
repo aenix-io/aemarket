@@ -82,6 +82,8 @@ func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
 	defer t.Stop()
 	kick := s.kicker()
 	for {
+		s.drainFormQueueQuietly()
+		s.pruneUndo()
 		if _, err := s.RemindTick(ctx); err != nil {
 			slog.Warn("crm: reminders tick failed; will retry", "err", err)
 		}
@@ -108,6 +110,7 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 		deals[x.ID] = x
 	}
 	ch := store.Change{}
+	missed := missedReminders{}
 	for _, a := range d.CRM.Activities {
 		if a.Done || a.RemindedAt != "" {
 			continue
@@ -124,6 +127,7 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 		}
 		if owner == "" || now.Sub(at) > staleReminder {
 			res.Stale++
+			missed.add(owner, activityTitle(a), at)
 			continue
 		}
 		res.Reminded++
@@ -147,6 +151,9 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 		}
 		if owner == "" || owner == model.FormBy || now.Sub(at) > staleReminder {
 			res.Stale++
+			if owner != model.FormBy {
+				missed.add(owner, x.NextStep+" — "+x.Title, at)
+			}
 			continue
 		}
 		res.NextSteps++
@@ -158,6 +165,7 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 			At: stamp, Subject: step + " — " + x.Title, Body: s.nextStepBody(d, x), DealID: x.ID, CompanyID: x.CompanyID,
 			PersonIDs: x.PersonIDs, Mail: mailOn})
 	}
+	ch.CRM.Notifications = append(ch.CRM.Notifications, missed.notifications(now, mailOn, s.PublicURL)...)
 	if len(ch.CRM.Activities)+len(ch.CRM.Deals) > 0 {
 		summary := fmt.Sprintf("reminders: %d activities, %d next steps", len(ch.CRM.Activities), len(ch.CRM.Deals))
 		if err := s.store.Apply(RemindActor, summary, ch); err != nil {
@@ -167,6 +175,61 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 	mailed, failed, err := s.mailPending(ctx)
 	res.Mailed, res.MailFailed = mailed, failed
 	return res, err
+}
+
+// missedReminders gathers, per owner, the reminders that came due longer
+// than staleReminder ago (a long downtime, an import): instead of one
+// notification each, the owner gets one that lists them.
+type missedReminders map[string][]missedReminder
+
+type missedReminder struct {
+	title string
+	at    time.Time
+}
+
+func (m missedReminders) add(owner, title string, at time.Time) {
+	if owner == "" {
+		return
+	}
+	m[owner] = append(m[owner], missedReminder{title: strings.TrimSpace(strings.TrimPrefix(title, " — ")), at: at})
+}
+
+// maxMissedListed bounds the reminders a summary lists by name.
+const maxMissedListed = 30
+
+// notifications are the summaries, one per owner, in login order.
+func (m missedReminders) notifications(now time.Time, mail bool, publicURL string) []model.Notification {
+	logins := make([]string, 0, len(m))
+	for l := range m {
+		logins = append(logins, l)
+	}
+	sort.Strings(logins)
+	stamp := now.Format(time.RFC3339)
+	var out []model.Notification
+	for _, login := range logins {
+		xs := m[login]
+		sort.SliceStable(xs, func(i, j int) bool { return xs[i].at.Before(xs[j].at) })
+		var b strings.Builder
+		fmt.Fprintf(&b, "These reminders came due more than %d hours ago and were not shown one by one:\n", int(staleReminder.Hours()))
+		for i, x := range xs {
+			if i == maxMissedListed {
+				fmt.Fprintf(&b, "…and %d more.\n", len(xs)-maxMissedListed)
+				break
+			}
+			fmt.Fprintf(&b, "- %s (due %s)\n", x.title, x.at.Format("2006-01-02 15:04"))
+		}
+		b.WriteString("They stay on your task list.")
+		if publicURL != "" {
+			b.WriteString(" " + strings.TrimRight(publicURL, "/") + "/crm/tasks")
+		}
+		subject := "1 overdue reminder was not shown on time"
+		if len(xs) > 1 {
+			subject = fmt.Sprintf("%d overdue reminders were not shown on time", len(xs))
+		}
+		out = append(out, model.Notification{ID: newID(now), Login: login, Kind: model.NotifyReminder, At: stamp,
+			Subject: subject, Body: b.String(), Mail: mail})
+	}
+	return out
 }
 
 func activityTitle(a model.Activity) string {
@@ -293,18 +356,38 @@ func (s *Service) serviceBox(d model.Dataset) (box connectors.Mailbox, token, wh
 	return s.V3.Reg.Mail.Open(mb.Email, tok), tok, "", true
 }
 
-// mailPending sends the notifications still to be mailed, each recorded in
-// a commit of its own right after it went, so a crash sends none twice.
+// mailInterrupted is the error a notification gets whose mail was being
+// sent when the server stopped.
+const mailInterrupted = "the server stopped while this mail was being sent; it may have gone and is not sent again"
+
+// mailPending sends the notifications still to be mailed. Each is marked
+// as being sent in a commit before the mailbox gets it, and recorded as
+// mailed in another right after, so a crash sends none twice: one found
+// marked but not mailed (the server stopped in between; the reminders
+// tick holds remindMu, so none is in flight here) is settled as
+// interrupted instead of being mailed again.
 func (s *Service) mailPending(ctx context.Context) (mailed, failed int, err error) {
 	d := s.store.Data()
-	var pending []model.Notification
+	var pending, stuck []model.Notification
 	for _, n := range d.CRM.Notifications {
-		if n.MailPending(mailAttempts) {
+		switch {
+		case n.MailInterrupted():
+			n.Mail, n.MailError = false, mailInterrupted
+			stuck = append(stuck, n)
+		case n.MailPending(mailAttempts):
 			pending = append(pending, n)
 		}
 	}
+	if len(stuck) > 0 {
+		slog.Warn("crm: notification mails were being sent when the server stopped; not sent again", "count", len(stuck))
+		if err := s.store.Apply(RemindActor, fmt.Sprintf("notifications: %d mails interrupted", len(stuck)),
+			store.Change{CRM: store.CRMChange{Notifications: stuck}}); err != nil {
+			return 0, len(stuck), err
+		}
+		failed += len(stuck)
+	}
 	if len(pending) == 0 {
-		return 0, 0, nil
+		return 0, failed, nil
 	}
 	sort.SliceStable(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
 	box, token, why, retry := s.serviceBox(d)
@@ -317,7 +400,7 @@ func (s *Service) mailPending(ctx context.Context) (mailed, failed int, err erro
 			}
 			pending[i].MailError = why
 		}
-		failed = len(pending)
+		failed += len(pending)
 		return 0, failed, s.store.Apply(RemindActor, fmt.Sprintf("notifications: %d not mailed", failed),
 			store.Change{CRM: store.CRMChange{Notifications: pending}})
 	}
@@ -331,10 +414,15 @@ func (s *Service) mailPending(ctx context.Context) (mailed, failed int, err erro
 			if s.PublicURL != "" {
 				body += "\n\n" + strings.TrimRight(s.PublicURL, "/") + "/"
 			}
+			n.MailSendingAt = s.Now().UTC().Format(time.RFC3339)
+			if err := s.store.Apply(RemindActor, "notification mailing to "+n.Login, store.Change{CRM: store.CRMChange{Notifications: []model.Notification{n}}}); err != nil {
+				return mailed, failed, err
+			}
 			sctx, cancel := context.WithTimeout(ctx, mailTimeout)
 			_, serr := box.Send(sctx, connectors.Message{FromName: "aemarket", To: to, Subject: "[aemarket] " + n.Subject, Body: body})
 			cancel()
 			if serr != nil {
+				n.MailSendingAt = ""
 				n.MailAttempts++
 				n.MailError = connectors.Redact(serr.Error(), token)
 				failed++

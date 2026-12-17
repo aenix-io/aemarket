@@ -110,7 +110,7 @@ func TestSubmissionsAndBlindReviews(t *testing.T) {
 		list[0].Answers["name"] != nil || list[0].Answers["email"] != nil || list[0].Answers["talk"] != "Etcd at scale" || list[0].PersonID != "" {
 		t.Fatalf("by score, the speakers hidden while the review is open: %+v", list)
 	}
-	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(admin("tim"), service.SubmissionFilter{Form: "cfp"})); list[0].Person != "" {
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(adminVis("tim"), service.SubmissionFilter{Form: "cfp"})); list[0].Person != "" {
 		t.Fatalf("even from an admin: %+v", list[0])
 	}
 	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Query: "Ann Berg"})); len(list) != 0 {
@@ -251,6 +251,6 @@ func vis(login string) service.Visitor {
 	return service.Visitor{Login: login, CanRead: true, CanWrite: true}
 }
 
-func admin(login string) service.Visitor {
+func adminVis(login string) service.Visitor {
 	return service.Visitor{Login: login, CanRead: true, CanWrite: true, CanAdmin: true}
 }

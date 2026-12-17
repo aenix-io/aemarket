@@ -339,6 +339,8 @@ export const RECIPIENT_LABEL: Record<string, string> = {
   complained: "Complained",
   unsubscribed: "Unsubscribed",
   failed: "Failed",
+  sending: "Sending",
+  unknown: "May have gone",
 };
 
 /** pct: a share as a percentage with one decimal, "–" without a base. */
