@@ -155,5 +155,3 @@ func (s *Service) drainFormQueueQuietly() {
 		slog.Warn("forms queue: not applied yet", "applied", n, "waiting", s.QueuedSubmissions(), "err", err)
 	}
 }
-
-

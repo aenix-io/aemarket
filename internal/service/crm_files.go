@@ -128,5 +128,6 @@ func (s *Service) DeleteFile(actor, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete file "+f.Name, store.Change{CRM: store.CRMChange{DeleteFiles: []string{id}}})
+	return s.applyUndoable(actor, "delete file "+f.Name, undoMeta{model.UndoDelete, "file", id, f.Name}, s.store.Data(),
+		store.Change{CRM: store.CRMChange{DeleteFiles: []string{id}}})
 }

@@ -83,6 +83,9 @@ type Service struct {
 	// of form submissions the store could not take (forms_queue.go) and
 	// the latest backup report (status.go). Empty keeps neither.
 	StateDir string
+	// Ops are the operations settings (status.go).
+	Ops OpsDeps
+	ops opsState
 	// crm holds the reminders loop's and the form engine's state.
 	crm crmState
 	// Campaigns is what the newsletter service sends with; CRMMail the
@@ -288,7 +291,7 @@ func (s *Service) DeleteCompany(actor, id string) error {
 			ch.DeleteSignals = append(ch.DeleteSignals, x.ID)
 		}
 	}
-	return s.store.Apply(actor, "delete company "+c.Name, ch)
+	return s.applyUndoable(actor, "delete company "+c.Name, undoMeta{model.UndoDelete, "company", id, c.Name}, d, ch)
 }
 
 // Pass records today's pass over a company: the research (an agent's) or
@@ -463,7 +466,7 @@ func (s *Service) DeletePerson(actor, id string) error {
 			ch.Signals = append(ch.Signals, x)
 		}
 	}
-	return s.store.Apply(actor, "delete person "+p.Name, ch)
+	return s.applyUndoable(actor, "delete person "+p.Name, undoMeta{model.UndoDelete, "person", id, p.Name}, d, ch)
 }
 
 // MoveInput says where a person went.
@@ -781,9 +784,10 @@ func (s *Service) UpdateSignal(actor, id string, in SignalInput) (model.Signal, 
 
 // DeleteSignal removes a signal.
 func (s *Service) DeleteSignal(actor, id string) error {
-	for _, x := range s.store.Data().Signals {
+	d := s.store.Data()
+	for _, x := range d.Signals {
 		if x.ID == id {
-			return s.store.Apply(actor, "delete signal "+x.Title, store.Change{DeleteSignals: []string{id}})
+			return s.applyUndoable(actor, "delete signal "+x.Title, undoMeta{model.UndoDelete, "signal", id, x.Title}, d, store.Change{DeleteSignals: []string{id}})
 		}
 	}
 	return NotFound("signal", id)

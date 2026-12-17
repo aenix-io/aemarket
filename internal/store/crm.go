@@ -200,6 +200,8 @@ func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, t
 			paths[pathKey(top, id)] = name
 		}
 		return true, err
+	case top == undoDir:
+		return true, loadUndo(d, paths, name, id, raw)
 	case top == submissionsDir:
 		var x model.Submission
 		err := yaml.Unmarshal(raw, &x)
@@ -230,6 +232,7 @@ func sortCRM(d *model.Dataset) {
 	sort.Slice(c.Forms, func(i, j int) bool { return c.Forms[i].ID < c.Forms[j].ID })
 	sort.Slice(c.Submissions, func(i, j int) bool { return c.Submissions[i].ID < c.Submissions[j].ID })
 	sort.Slice(c.Notifications, func(i, j int) bool { return c.Notifications[i].ID < c.Notifications[j].ID })
+	sortUndo(d)
 }
 
 // copyCRM gives a caller its own slices of the CRM records.
@@ -246,6 +249,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Forms = append([]model.Form(nil), c.Forms...)
 	c.Submissions = append([]model.Submission(nil), c.Submissions...)
 	c.Notifications = append([]model.Notification(nil), c.Notifications...)
+	c.Undo = append([]model.UndoEntry(nil), c.Undo...)
 	copyCampaigns(&c)
 	return c
 }
@@ -284,13 +288,18 @@ type CRMChange struct {
 	Senders         *[]model.SenderIdentity
 	Suppressions    *[]model.Suppression
 	MailSync        *[]model.MailboxSync
+
+	// Undo are reversible changes to put, DeleteUndo the expired ones to
+	// remove (undo.go).
+	Undo       []model.UndoEntry
+	DeleteUndo []string
 }
 
 func (c CRMChange) empty() bool {
 	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil && c.Views == nil &&
 		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
-			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0 && c.emptyCampaigns()
+			len(c.DeleteForms)+len(c.DeleteSubmissions)+len(c.Undo)+len(c.DeleteUndo) == 0 && c.emptyCampaigns()
 }
 
 // writesCRM are the file writes of a change's CRM records; newPaths gets
@@ -394,6 +403,9 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 	if err := s.writesCampaignsTo(c, &writes); err != nil {
 		return nil, err
 	}
+	if err := s.writesUndo(c, newPaths, &writes); err != nil {
+		return nil, err
+	}
 	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
 	for _, id := range c.DeleteDeals {
 		del(dealPath(id))
@@ -423,6 +435,7 @@ func orNone[T any](xs []T) []T {
 // applyCRM mirrors a committed CRM change in the cache.
 func (s *Store) applyCRM(c CRMChange) {
 	s.applyCampaigns(c)
+	s.applyUndo(c)
 	d := &s.data.CRM
 	if c.Pipelines != nil {
 		d.Config.Pipelines = append([]model.Pipeline(nil), *c.Pipelines...)

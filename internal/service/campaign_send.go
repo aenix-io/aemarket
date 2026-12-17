@@ -163,7 +163,11 @@ func (s *Service) RunCampaigns(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if err := s.SendCampaigns(ctx); err != nil && ctx.Err() == nil {
+		err := s.SendCampaigns(ctx)
+		if ctx.Err() == nil {
+			s.noteCampaignRound(err)
+		}
+		if err != nil && ctx.Err() == nil {
 			s.campaignLog().Warn("campaigns: a sending round failed", "err", err)
 		}
 		select {

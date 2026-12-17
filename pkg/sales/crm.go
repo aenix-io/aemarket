@@ -748,4 +748,7 @@ type CRMData struct {
 	MailSync []MailboxSync
 	// Views are the saved views of the record lists (crm/views.yaml).
 	Views []SavedView
+	// Undo are the reversible changes: deletes (the Trash) and bulk edits
+	// (the activity log), undo/<yyyy>/<mm>/<id>.yaml (undo.go).
+	Undo []UndoEntry
 }
