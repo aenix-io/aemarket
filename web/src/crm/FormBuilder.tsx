@@ -297,7 +297,16 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
         </div>
         <div className="fb-stage" data-dark={dark || undefined}>
           {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-          <div className="fb-canvas" ref={canvasRef} tabIndex={0} onKeyDown={onKey} aria-label="Form fields. Arrow keys select, / adds a field." style={{ width: DEVICE_W[device] ? `${DEVICE_W[device]}px` : undefined }}>
+          <div
+            className="fb-canvas"
+            ref={canvasRef}
+            role="group"
+            tabIndex={0}
+            onKeyDown={onKey}
+            aria-label="Form fields"
+            aria-description="Arrow keys select a field, Alt with an arrow moves it, / adds a field."
+            aria-keyshortcuts="ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown /"
+            style={{ width: DEVICE_W[device] ? `${DEVICE_W[device]}px` : undefined }}>
             {html ? <SandboxFrame doc={previewDoc(html, dark)} title="The form as visitors see it" width={DEVICE_W[device]} minHeight={320} onLayout={layout} /> : <div className="fb-wait" />}
             <div className="fb-layer" data-drop-id="canvas">
               {boxes.map((b) => {
@@ -332,6 +341,8 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
                     )}
                     {!readOnly && selected === b.key && (
                       <span className="fb-actions">
+                        <IconButton icon="arrow-up" label="Move the field up" shortcut="alt+up" disabled={fields[0]?.key === b.key} onClick={() => move(b.key, -1)} size={14} />
+                        <IconButton icon="arrow-down" label="Move the field down" shortcut="alt+down" disabled={fields[fields.length - 1]?.key === b.key} onClick={() => move(b.key, 1)} size={14} />
                         <IconButton icon="copy" label="Duplicate the field" shortcut="mod+d" onClick={() => dup(b.key)} size={14} />
                         <IconButton icon="trash" label="Remove the field" shortcut="backspace" onClick={() => remove(b.key)} size={14} />
                       </span>

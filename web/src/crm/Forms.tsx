@@ -3,6 +3,7 @@
 // with the builder, its settings, the embed code, its submissions and, for
 // a call for papers, the review.
 
+import { usePageTitle } from "../ui/AppShell";
 import { useCreateCommand } from "./commands";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -446,6 +447,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   };
 
   const dirty = !!(draft && saved.data && !sameForm(draft, saved.data));
+  usePageTitle(saved.data?.title);
 
   const publish = async () => {
     if (!draft || !saved.data) {

@@ -123,6 +123,12 @@ export function Tabs({ items, value, onChange, label, idBase }: { items: TabItem
   const auto = useId();
   const base = idBase ?? auto;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // aria-controls only names a panel that is on the page: the open tab's,
+  // when the screen draws it with tabPanelProps
+  const [panel, setPanel] = useState(false);
+  useEffect(() => {
+    setPanel(!!document.getElementById(`${base}-panel-${value}`));
+  });
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const i = items.findIndex((t) => t.id === value);
     let next = -1;
@@ -153,7 +159,7 @@ export function Tabs({ items, value, onChange, label, idBase }: { items: TabItem
           role="tab"
           id={`${base}-tab-${t.id}`}
           aria-selected={t.id === value}
-          aria-controls={`${base}-panel-${t.id}`}
+          aria-controls={t.id === value && panel ? `${base}-panel-${t.id}` : undefined}
           tabIndex={t.id === value ? 0 : -1}
           className={`ui-tab${t.id === value ? " ui-tab-on" : ""}`}
           onClick={() => onChange(t.id)}
@@ -292,11 +298,33 @@ export function ErrorState({ text, code, onRetry }: { text: string; code?: strin
 }
 
 /** StatusDot: verified / pending / failed, always with its text label. */
-export function StatusDot({ status, label }: { status: "ok" | "pending" | "failed"; label: string }) {
+export function StatusDot({ status, label, word }: { status: "ok" | "pending" | "failed"; label: string; word?: string }) {
   return (
     <span className={`ui-status ui-status-${status}`}>
       <span className="ui-status-dot" aria-hidden="true" />
+      {word && <strong className="ui-status-word">{word}:</strong>}
       {label}
     </span>
+  );
+}
+
+/** SkipLink: a link that shows on keyboard focus and moves focus to the
+ *  first control inside target (the record's composer, crm-ux.md 7.1),
+ *  so it is not dozens of Tab presses away. */
+export function SkipLink({ target, children }: { target: string; children: ReactNode }) {
+  return (
+    <a
+      href={`#${target}`}
+      className="ui-skip-inline"
+      onClick={(e) => {
+        e.preventDefault();
+        const t = document.getElementById(target);
+        const f = t?.querySelector<HTMLElement>("textarea, input:not([type=hidden]), button, [tabindex='0']") ?? t;
+        t?.scrollIntoView?.({ block: "nearest" });
+        f?.focus({ preventScroll: true });
+      }}
+    >
+      {children}
+    </a>
   );
 }

@@ -32,6 +32,7 @@ import {
   Tabs,
   useDrag,
   useShortcut,
+  usePageTitle,
   usePendingDeletes,
   useToast,
 } from "../ui";
@@ -241,6 +242,7 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
   const senders = useLoad(() => campaignsApi.senders(), []);
   const [aiOpen, setAiOpen] = useState(false);
   const c = camp.data;
+  usePageTitle(c?.name);
   const editable = canWrite && !!c && (c.status === "draft" || c.status === "test" || c.status === "cancelled");
   const defaultTab: EditTab = c && (c.status === "sent" || c.status === "sending") ? "results" : "content";
   const tab = (route.query.tab as EditTab) || defaultTab;
@@ -1508,7 +1510,7 @@ function SendingSetup() {
           <ul className="cm-other-checks">
             {other.map((c) => (
               <li key={c.id}>
-                <StatusDot status={c.status === "ok" ? "ok" : c.status === "warn" ? "pending" : "failed"} label={c.title} />
+                <StatusDot status={c.status === "ok" ? "ok" : c.status === "warn" ? "pending" : "failed"} word={c.status === "ok" ? "Passed" : c.status === "warn" ? "Warning" : "Failed"} label={c.title} />
                 {c.status !== "ok" && <span className="fm-hint">{c.explanation}</span>}
               </li>
             ))}

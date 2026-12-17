@@ -2684,3 +2684,9 @@ span.sales-outer {
 .sales-chart-blank text {
   visibility: hidden;
 }
+
+/* the chart's Table/Chart switch: a 24 px target (WCAG 2.5.8) */
+.sales-chart-head .sales-link-btn {
+  min-height: 24px;
+  padding: 0 4px;
+}

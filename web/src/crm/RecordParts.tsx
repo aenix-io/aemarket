@@ -317,7 +317,11 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
 
   return (
     <div className="crm-activity">
-      {canWrite && <Composer recordKey={target.recordKey} today={today} mailboxes={mailboxes.map((m) => m.email ?? m.id)} onConnectMailbox={() => navigate("/mailboxes")} defaultTo={target.defaultTo} kinds={[...kinds]} onSubmit={submit} />}
+      {canWrite && (
+        <div id="record-composer">
+          <Composer recordKey={target.recordKey} today={today} mailboxes={mailboxes.map((m) => m.email ?? m.id)} onConnectMailbox={() => navigate("/mailboxes")} defaultTo={target.defaultTo} kinds={[...kinds]} onSubmit={submit} />
+        </div>
+      )}
       {tl.error ? (
         <ErrorState text={`The timeline could not be loaded: ${tl.error}`} onRetry={() => void tl.reload()} />
       ) : !tl.entries ? (

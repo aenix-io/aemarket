@@ -4,6 +4,8 @@
 // and amount; and the timeline merged from the company, its people and its
 // deals. Full page at /crm/accounts/<id>, one column in the side panel.
 
+import { usePageTitle } from "../ui/AppShell";
+import { SkipLink } from "../ui/primitives";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Link, useSales } from "../context";
@@ -188,6 +190,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
     [d, everyone],
   );
 
+  usePageTitle(mode === "page" ? d?.company.name : undefined);
   if (cfgError || acc.error) {
     if (acc.error?.status === 404) {
       return (
@@ -314,6 +317,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
 
   return (
     <div className="crm-record" data-fb="crm.company">
+      {canWrite && <SkipLink target="record-composer">Skip to the composer</SkipLink>}
       <header className="crm-rec-head">
         <Link href={crmHref("accounts")} className="crm-back">
           <Icon name="chevron-left" size={14} /> Companies

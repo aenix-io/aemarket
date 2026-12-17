@@ -17,7 +17,8 @@ import { Icon } from "../ui/icons";
 import { CURRENCIES, formatMoney, formatNumber } from "../ui/money";
 import { MoneyInput } from "../ui/MoneyInput";
 import { Menu, Popover, Tooltip, type MenuItem } from "../ui/Overlay";
-import { Avatar, Chip, EmptyState, ErrorState, Skeleton, Tabs, tabPanelProps } from "../ui/primitives";
+import { Avatar, Chip, EmptyState, ErrorState, Skeleton, SkipLink, Tabs, tabPanelProps } from "../ui/primitives";
+import { usePageTitle } from "../ui/AppShell";
 import { RecordFields } from "../ui/RecordFields";
 import { MultiSelect, Select } from "../ui/Select";
 import { useShortcut } from "../ui/Shortcuts";
@@ -114,6 +115,7 @@ export function DealPage({ id }: { id: string }) {
   const dialogs = useDialogs();
   const { navigate } = useSales();
   const deal = crm.data.deals.find((d) => d.id === id);
+  usePageTitle(deal?.title);
   if (crm.loading) {
     return (
       <div className="sales-page dl-record" aria-busy="true">
@@ -141,6 +143,7 @@ export function DealPage({ id }: { id: string }) {
   }
   return (
     <div className="sales-page dl-record" data-fb="crm.deal">
+      {crm.canWrite && <SkipLink target="record-composer">Skip to the composer</SkipLink>}
       <DealHeader deal={deal} dialogs={dialogs} full />
       <div className="dl-record-cols">
         <aside className="dl-record-left" aria-label="Fields">
@@ -1552,6 +1555,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         {tab === "activity" && lead}
         {extra.find((x) => x.id === tab)?.node}
         {!ro && (tab === "activity" || tab === "notes" || tab === "tasks") && (
+          <div id="record-composer">
           <Composer
             key={composerKind ? `${composerKind.kind}-${composerKind.n}` : "c"}
             recordKey={`deal.${deal.id}`}
@@ -1564,6 +1568,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
             onSubmit={submit}
             {...connect}
           />
+          </div>
         )}
         {tl.error && !tl.entries && (tab === "activity" || tab === "mail" || tab === "tasks" || tab === "notes" || tab === "files") && (
           <ErrorState text={`The timeline could not be loaded. ${tl.error}`} onRetry={() => void tl.reload()} />
