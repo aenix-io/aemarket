@@ -176,6 +176,25 @@ func TestDeadline(t *testing.T) {
 	}
 }
 
+func TestDeadlineTextInEveryLanguage(t *testing.T) {
+	at := time.Date(2027, 3, 2, 11, 59, 0, 0, time.UTC) // 1 March, 23:59 AoE
+	for _, c := range []struct{ lang, want, closed string }{
+		{"en", "1 March 2027, 23:59 AoE", "This form closed on 1 March 2027, 23:59 AoE and takes no more submissions."},
+		{"", "1 March 2027, 23:59 AoE", "This form closed on 1 March 2027, 23:59 AoE and takes no more submissions."},
+		{"ru", "1 марта 2027, 23:59 AoE", "Приём заявок закрыт 1 марта 2027, 23:59 AoE."},
+		{"de", "1. März 2027, 23:59 AoE", "Dieses Formular wurde am 1. März 2027, 23:59 AoE geschlossen und nimmt keine Einsendungen mehr an."},
+		{"FR", "1 mars 2027 à 23:59 AoE", "Ce formulaire a été clos le 1 mars 2027 à 23:59 AoE et n'accepte plus de réponses."},
+		{"xx", "1 March 2027, 23:59 AoE", "This form closed on 1 March 2027, 23:59 AoE and takes no more submissions."},
+	} {
+		if got := DeadlineText(at, c.lang); got != c.want {
+			t.Errorf("%q: %q", c.lang, got)
+		}
+		if got := ClosedMessage(Form{Deadline: at.Format(time.RFC3339), Language: c.lang}); got != c.closed {
+			t.Errorf("%q closed: %q", c.lang, got)
+		}
+	}
+}
+
 func TestCoSpeakersOf(t *testing.T) {
 	stored := []any{map[string]any{"name": "Bo", "email": "bo@x.org"}, map[string]any{"name": " "}, map[any]any{"name": "Cy", "bio": "SRE"}}
 	if got := CoSpeakersOf(stored); !reflect.DeepEqual(got, []CoSpeaker{{Name: "Bo", Email: "bo@x.org"}, {Name: "Cy", Bio: "SRE"}}) {

@@ -799,3 +799,19 @@ func TestScriptRefusesOtherSites(t *testing.T) {
 		}
 	}
 }
+
+// The edit link's text names the deadline the way the form's language
+// writes a date.
+func TestEditTextFollowsTheLanguage(t *testing.T) {
+	for lang, want := range map[string]string{
+		"en": "You can change your answers until 1 March 2027, 23:59 AoE at this private link.",
+		"ru": "До 1 марта 2027, 23:59 AoE ответы можно изменить",
+		"de": "Bis zum 1. März 2027, 23:59 AoE können Sie",
+		"fr": "Jusqu'au 1 mars 2027 à 23:59 AoE, vous pouvez",
+	} {
+		got := editText(sales.Form{Deadline: "2027-03-01T23:59:00-12:00", Language: lang})
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%s: %q", lang, got)
+		}
+	}
+}

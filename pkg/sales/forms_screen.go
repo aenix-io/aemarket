@@ -355,9 +355,33 @@ func FormEditable(f Form, now time.Time) bool {
 // aoe is Anywhere on Earth, UTC-12, the zone of conference deadlines.
 var aoe = time.FixedZone("AoE", -12*3600)
 
-// DeadlineText is the deadline as a visitor reads it, in AoE.
-func DeadlineText(t time.Time) string {
-	return t.In(aoe).Format("2 January 2006, 15:04") + " AoE"
+// monthNames are the months as a date names them in each form language
+// (Russian in the genitive: "2 января").
+var monthNames = map[string][12]string{
+	"en": {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
+	"ru": {"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"},
+	"de": {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+	"fr": {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
+}
+
+// DeadlineText is the deadline as a visitor reads it, in AoE, written the
+// way the form's language writes a date (English for an unknown one).
+// Pure.
+func DeadlineText(t time.Time, lang string) string {
+	t = t.In(aoe)
+	lang = strings.ToLower(lang)
+	months, ok := monthNames[lang]
+	if !ok {
+		lang, months = "en", monthNames["en"]
+	}
+	day, month, year, clock := t.Day(), months[t.Month()-1], t.Year(), t.Format("15:04")
+	switch lang {
+	case "de":
+		return fmt.Sprintf("%d. %s %d, %s AoE", day, month, year, clock)
+	case "fr":
+		return fmt.Sprintf("%d %s %d à %s AoE", day, month, year, clock)
+	}
+	return fmt.Sprintf("%d %s %d, %s AoE", day, month, year, clock)
 }
 
 // closedWords are the default messages of a closed form.
@@ -379,7 +403,7 @@ func ClosedMessage(f Form) string {
 	if !ok {
 		w = closedWords["en"]
 	}
-	return fmt.Sprintf(w, DeadlineText(t))
+	return fmt.Sprintf(w, DeadlineText(t, f.Language))
 }
 
 // EditKey is the stored form of an edit link's token: its SHA-256.

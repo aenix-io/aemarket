@@ -25,7 +25,7 @@ var uiWords = map[string]map[string]string{
 		"editGone": "Эта ссылка для изменения больше не работает: форма закрыта или ссылка неверна.", "notSetUp": "Эта форма не настроена для этого сайта.",
 		"speaker": "Содокладчик %d", "name": "Имя", "email": "Почта", "bio": "О себе", "editing": "Вы меняете свои ответы."},
 	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank! Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
-		"edit": "Bis %s können Sie Ihre Antworten über diesen privaten Link ändern. Geben Sie ihn nicht weiter:", "save": "Änderungen speichern", "saved": "Ihre Änderungen sind gespeichert.",
+		"edit": "Bis zum %s können Sie Ihre Antworten über diesen privaten Link ändern. Geben Sie ihn nicht weiter:", "save": "Änderungen speichern", "saved": "Ihre Änderungen sind gespeichert.",
 		"editGone": "Dieser Link zum Ändern funktioniert nicht mehr: Das Formular ist geschlossen oder der Link ist falsch.", "notSetUp": "Dieses Formular ist für diese Website nicht eingerichtet.",
 		"speaker": "Ko-Referent %d", "name": "Name", "email": "E-Mail", "bio": "Kurzbiografie", "editing": "Sie ändern Ihre Antworten."},
 }
@@ -34,7 +34,7 @@ var uiWords = map[string]map[string]string{
 // deadline.
 func editText(f sales.Form) string {
 	t, _ := sales.FormDeadline(f)
-	return fmt.Sprintf(word(f.Language, "edit"), sales.DeadlineText(t))
+	return fmt.Sprintf(word(f.Language, "edit"), sales.DeadlineText(t, f.Language))
 }
 
 func word(lang, key string) string {
