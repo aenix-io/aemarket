@@ -261,11 +261,6 @@ export function isNoAccess(e: unknown): boolean {
   return e instanceof SalesError && (e.status === 403 || e.status === 404);
 }
 
-/** isPipedriveOff: the pipeline answer that means Pipedrive is not connected. */
-export function isPipedriveOff(e: unknown): boolean {
-  return e instanceof SalesError && (e.status === 409 || e.status === 412) && e.code === "pipedriveNotConfigured";
-}
-
 // ---- tolerance: a list the server left out (or sent as null) is an empty one ----
 
 const list = <T,>(v: readonly T[] | null | undefined): T[] => (Array.isArray(v) ? [...v] : []);

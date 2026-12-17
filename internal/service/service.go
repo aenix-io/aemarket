@@ -1015,40 +1015,6 @@ func historyNote(c model.CompanyView, people []model.PersonView, d model.Dataset
 	return b.String()
 }
 
-// Report reads Pipedrive and derives the pipeline report, cached.
-func (s *Service) Report(ctx context.Context, refresh bool) (model.Report, error) {
-	if s.pd == nil || !s.pd.Configured() {
-		return model.Report{}, ErrNotConfigured
-	}
-	s.reportMu.Lock()
-	defer s.reportMu.Unlock()
-	if !refresh && s.report != nil && s.Now().Sub(s.reportAt) < s.reportTTL {
-		return *s.report, nil
-	}
-	pipelines, err := s.pd.Pipelines(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	stages, err := s.pd.Stages(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	deals, err := s.pd.Deals(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	d := s.store.Data()
-	from := map[int64]string{}
-	for _, c := range d.Companies {
-		if c.Pipedrive != nil && c.Pipedrive.DealID != 0 {
-			from[c.Pipedrive.DealID] = c.ID
-		}
-	}
-	r := model.BuildReport(pipelines, stages, deals, d.Settings.Normalized(), s.Now().UTC(), from, s.pd.DealURL)
-	s.report, s.reportAt = &r, s.Now()
-	return r, nil
-}
-
 // AsError unwraps a refusal of this package.
 func AsError(err error) (*Error, bool) {
 	var e *Error

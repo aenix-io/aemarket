@@ -11,12 +11,14 @@ import {
   type ReactNode,
 } from "react";
 
-import { useSales } from "./context";
+import { Link, useSales } from "./context";
 import { HelpTip } from "./HelpTip";
 import { absoluteDate, relativeDay } from "./format";
 import { attentionLabel, stageLabel } from "./kinds";
 import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from "./tables";
-import type { Attention, CompanyStage, PersonStage } from "./types";
+import { crmHref } from "./routes";
+import type { Attention, Company, CompanyStage, PersonStage } from "./types";
+import { formatNumber } from "./ui/format";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
   return (
@@ -502,7 +504,7 @@ function Pager({ win, total, set }: { win: PageWindow; total: number; set: (inde
         Previous
       </button>
       <span className="sales-muted" aria-live="polite">
-        {(win.start + 1).toLocaleString("en-GB")}–{win.end.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {win.index + 1} of {win.pages}
+        {formatNumber(win.start + 1)}–{formatNumber(win.end)} of {formatNumber(total)} · page {formatNumber(win.index + 1)} of {formatNumber(win.pages)}
       </span>
       <button type="button" className="btn sales-btn-sm" disabled={win.index >= win.pages - 1} onClick={() => set(win.index + 1)}>
         Next
@@ -518,4 +520,26 @@ export function TouchCount({ ours, theirs }: { ours: number; theirs: number }) {
       {ours} / {theirs}
     </span>
   );
+}
+
+/** CompanyDealLink: "In CRM" for a company whose deal is open in the CRM,
+ *  linking the deal; a company handed to Pipedrive before the move links
+ *  its CRM record, where the imported deal is listed. Nothing otherwise. */
+export function CompanyDealLink({ company, className }: { company: Company; className?: string }) {
+  const dealId = company.pipedrive?.crm_deal_id;
+  if (dealId) {
+    return (
+      <Link href={crmHref("deals", dealId)} className={className}>
+        In CRM
+      </Link>
+    );
+  }
+  if (company.pipedrive?.deal_id) {
+    return (
+      <Link href={crmHref("accounts", company.id)} className={className}>
+        In CRM
+      </Link>
+    );
+  }
+  return null;
 }

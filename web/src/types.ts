@@ -904,7 +904,7 @@ export interface PushResult {
   deal_url?: string;
 }
 
-// The Pipedrive report (GET /api/pipeline).
+// The pipeline report (GET /api/pipeline), computed from the CRM's deals; url is the deal's page in the CRM (/crm/deals/<id>).
 export interface ReportDeal {
   id: number;
   title: string;
