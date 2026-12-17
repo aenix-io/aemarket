@@ -88,7 +88,11 @@ type serveConfig struct {
 	RepoURL string
 	DataDir string
 	// FilesDir holds the CRM's file bytes, addressed by SHA-256.
-	FilesDir  string
+	FilesDir string
+	// TmpDir is where uploads larger than the memory limit are spooled
+	// while they are read: a writable volume, since the root file system
+	// of the container is read-only.
+	TmpDir    string
 	DevLogin  string
 	GitToken  string
 	Auth      server.Config
@@ -158,6 +162,7 @@ Environment (secrets are read from the environment only):
                             the relay campaigns are sent through, e.g. Amazon SES (optional)
   AEMARKET_UNSUBSCRIBE_SECRET  signs the unsubscribe links, 32 characters or more
                             (default: derived from AEMARKET_SECRET_KEY)
+  AEMARKET_TMP                 where uploads are spooled while read; default <files-dir>/tmp
   AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
                             switches POST /hooks/ses on
 ` + contentUsage + `
@@ -200,6 +205,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	}
 	if c.FilesDir = strings.TrimSpace(c.FilesDir); c.FilesDir == "" {
 		c.FilesDir = filepath.Join(c.DataDir, "files")
+	}
+	if c.TmpDir = strings.TrimSpace(env("AEMARKET_TMP")); c.TmpDir == "" {
+		c.TmpDir = filepath.Join(c.FilesDir, "tmp")
 	}
 	var err error
 	if c.Committer, err = parseCommitter(*committer); err != nil {
@@ -307,8 +315,27 @@ func gitAuth(repoURL, token string) *gitstore.Remote {
 	return r
 }
 
+// useTmpDir makes dir the process's temporary directory: Go's multipart
+// parser spools large parts to os.TempDir, which reads TMPDIR. The
+// directory must be writable, checked by a file written and removed.
+func useTmpDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("AEMARKET_TMP: %w", err)
+	}
+	f, err := os.CreateTemp(dir, "probe-*")
+	if err != nil {
+		return fmt.Errorf("AEMARKET_TMP %s is not writable: %w", dir, err)
+	}
+	_ = f.Close()
+	_ = os.Remove(f.Name())
+	return os.Setenv("TMPDIR", dir)
+}
+
 func serve(c serveConfig) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := useTmpDir(c.TmpDir); err != nil {
+		return err
+	}
 	opts := gitstore.Options{Committer: c.Committer}
 	if c.AuthorEmail != "" {
 		tpl := c.AuthorEmail

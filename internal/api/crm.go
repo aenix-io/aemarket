@@ -2,6 +2,8 @@ package api
 
 import (
 	"errors"
+	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -284,6 +286,15 @@ func (h *Handler) registerActivities(mux *http.ServeMux) {
 // images only, nothing that runs or renders markup.
 var inlineTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
 
+// spoolFailed reports a multipart parse that failed on the server's side:
+// a part larger than the memory limit is written to the temporary
+// directory, and a directory that cannot be written (a read-only root, a
+// full volume) is not the client's fault.
+func spoolFailed(err error) bool {
+	var pe *fs.PathError
+	return errors.As(err, &pe)
+}
+
 func (h *Handler) registerFiles(mux *http.ServeMux) {
 	read, write := h.read, h.write
 
@@ -293,6 +304,11 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				WriteProblem(w, http.StatusRequestEntityTooLarge, "tooLarge", "a file is at most 50 MB")
+				return
+			}
+			if spoolFailed(err) {
+				slog.Error("an upload could not be spooled to the temporary directory (AEMARKET_TMP)", "err", err)
+				WriteProblem(w, http.StatusServiceUnavailable, "uploadNotStored", "the server could not keep the upload while receiving it: nothing was saved; try again, and if it repeats an admin should check the files volume")
 				return
 			}
 			WriteProblem(w, http.StatusBadRequest, "badForm", "the body is not a multipart form with a file: "+err.Error())
