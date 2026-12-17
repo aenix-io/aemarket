@@ -245,16 +245,16 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 		return RevertResult{}, NotFound("change", id)
 	}
 	if owner, hidden := s.privateIn(v, d, e); hidden {
-		return RevertResult{}, errf(http.StatusForbidden, "privateThread", "this change holds an email thread private to %s: only %s or an admin restores it", ownerName(owner), ownerName(owner))
+		return RevertResult{}, errf(http.StatusForbidden, "privateThread", "This change holds an email thread private to %s, so only %s or an administrator can restore it.", ownerName(owner), ownerName(owner))
 	}
 	if e.Kind == model.UndoBulk && !v.CanAdmin {
-		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "only an admin reverts a bulk edit")
+		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "Only an administrator can undo a change made to many records at once.")
 	}
 	if e.RevertedAt != "" {
-		return RevertResult{}, errf(http.StatusConflict, "alreadyReverted", "this change was already undone by %s", e.RevertedBy)
+		return RevertResult{}, errf(http.StatusConflict, "alreadyReverted", "This change was already undone by %s.", e.RevertedBy)
 	}
 	if !e.Reversible(s.Now()) {
-		return RevertResult{}, errf(http.StatusGone, "undoExpired", "this change is older than %d days and can no longer be undone", int(e.Keep().Hours()/24))
+		return RevertResult{}, errf(http.StatusGone, "undoExpired", "This change is older than %d days and can no longer be undone.", int(e.Keep().Hours()/24))
 	}
 	cur := model.RecordSet{Companies: d.Companies, People: d.People, Signals: d.Signals, Touches: d.Touches, Deals: d.CRM.Deals,
 		Activities: d.CRM.Activities, Notes: d.CRM.Notes, Mail: d.CRM.Mail, Files: d.CRM.Files}
@@ -272,7 +272,7 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 		res.Skipped = []string{}
 	}
 	if p.Len() == 0 {
-		return res, errf(http.StatusConflict, "nothingToRestore", "nothing could be put back: %s", strings.Join(plan.Skipped, "; "))
+		return res, errf(http.StatusConflict, "nothingToRestore", "Nothing could be put back. %s", Sentence(strings.Join(plan.Skipped, "; ")))
 	}
 	return res, s.store.Apply(actor, fmt.Sprintf("%s: %s", verb, e.Summary), ch)
 }

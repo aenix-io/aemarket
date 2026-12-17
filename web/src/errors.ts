@@ -32,6 +32,8 @@ export const CODE_TEXT: Record<string, string> = {
   pipedriveNotConfigured: "Pipedrive is not connected to this server. An administrator needs to connect it.",
   relayNotConfigured: "Campaign mail cannot be sent yet: the server has no outgoing mail server set up. An administrator needs to configure it.",
   unsubscribeNotConfigured: "The server has no secret key for unsubscribe links yet. An administrator needs to configure it.",
+  mailNotHeld: "The server could not keep the message for sending, so nothing was sent. Try again.",
+  noStateDir: "The server has no place to keep this history. Ask an administrator to set it up.",
   publicURLMissing: "The server does not know its public address, so unsubscribe links cannot be built. An administrator needs to configure it.",
 };
 

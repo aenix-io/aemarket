@@ -221,7 +221,7 @@ func (s *Service) ReportBackup(in BackupReport) error {
 		return invalid("status is ok or failed")
 	}
 	if s.backupPath() == "" {
-		return errf(http.StatusServiceUnavailable, "noStateDir", "the server keeps no state directory")
+		return &Error{Status: http.StatusServiceUnavailable, Code: "noStateDir", Detail: "The server has no place to keep this history. Ask an administrator to set it up.", Debug: "the server runs without a state directory (--data)"}
 	}
 	in.At = s.stamp()
 	b, err := s.readBackup()

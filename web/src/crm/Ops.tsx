@@ -9,31 +9,30 @@ import { EmptyState, ErrorState, Skeleton, StatusDot } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 import { bannerText, daysLeft, ENTITY_LABEL, opsApi, revertText, type OpsStatus, type StatusState, type UndoEntry } from "./opsApi";
 import { errorText, useLoad } from "./useLoad";
+import { count, formatDateTime, withZone } from "../ui/format";
+import { userName } from "../users";
 
 import "./forms.css";
 
 const DOT: Record<StatusState, "ok" | "pending" | "failed"> = { ok: "ok", warn: "pending", red: "failed" };
 
+/** when: an instant in the workspace's locale and zone, the zone named. */
 function when(iso?: string): string {
-  if (!iso) {
-    return "";
-  }
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return iso ? withZone(formatDateTime(iso)) : "";
 }
 
 /** StatusSection lists what the server reports about itself. */
 export function StatusSection() {
   const st = useLoad(() => opsApi.status(), []);
   if (st.error) {
-    return <ErrorState text={`The status could not be loaded: ${errorText(st.error)}`} onRetry={() => void st.reload()} />;
+    return <ErrorState text={`The status could not be loaded. ${errorText(st.error)}`} onRetry={() => void st.reload()} />;
   }
   if (!st.data) {
     return <Skeleton shape="row" count={5} columns={2} delay={0} />;
   }
   return (
     <div className="crm-set-section">
-      <p className="ui-faint crm-set-lead">What the server reports about its data, its sending and its backups. A red line also shows as a bar above every screen for admins.</p>
+      <p className="ui-faint crm-set-lead">What the server reports about its data, its sending and its backups. A red line also shows as a bar above every screen for administrators.</p>
       <table className="fm-table">
         <thead>
           <tr>
@@ -68,21 +67,21 @@ function UndoList({ kind }: { kind: "delete" | "bulk" }) {
   const list = useLoad(() => (kind === "delete" ? opsApi.trash() : opsApi.activityLog()), [kind]);
   const [busy, setBusy] = useState<string | null>(null);
   const now = new Date();
-  const verb = kind === "delete" ? "Restore" : "Revert";
+  const verb = kind === "delete" ? "Restore" : "Undo";
   const run = async (e: UndoEntry) => {
     setBusy(e.id);
     try {
       const r = await opsApi.revert(e.id);
-      toast.toast({ tone: "success", text: revertText(r, kind === "delete" ? "Restored" : "Reverted"), ms: r.skipped.length ? 10_000 : 4000 });
+      toast.toast({ tone: "success", text: revertText(r, kind === "delete" ? "Restored" : "Undone"), ms: r.skipped.length ? 10_000 : 4000 });
       await list.reload();
     } catch (err) {
-      toast.toast({ tone: "error", text: `${verb} failed: ${errorText(err)}` });
+      toast.toast({ tone: "error", text: `${kind === "delete" ? "The record was not restored" : "The change was not undone"}. ${errorText(err)}` });
     } finally {
       setBusy(null);
     }
   };
   if (list.error) {
-    return <ErrorState text={`The list could not be loaded: ${errorText(list.error)}`} onRetry={() => void list.reload()} />;
+    return <ErrorState text={`The list could not be loaded. ${errorText(list.error)}`} onRetry={() => void list.reload()} />;
   }
   if (!list.data) {
     return <Skeleton shape="row" count={6} columns={4} delay={0} />;
@@ -91,7 +90,7 @@ function UndoList({ kind }: { kind: "delete" | "bulk" }) {
     return (
       <EmptyState
         icon={kind === "delete" ? "trash" : "undo"}
-        text={kind === "delete" ? "Nothing was deleted in the last 30 days." : "No bulk edits in the last 7 days."}
+        text={kind === "delete" ? "Nothing was deleted in the last 30 days." : "Nobody changed many records at once in the last 7 days."}
       />
     );
   }
@@ -117,15 +116,15 @@ function UndoList({ kind }: { kind: "delete" | "bulk" }) {
                 {kind === "delete" ? (
                   <>
                     <span className="fm-muted">{ENTITY_LABEL[e.entity ?? ""] ?? e.entity}</span> {e.title || e.summary}
-                    {e.count > 1 && <span className="fm-muted"> with {e.count - 1} linked {e.count - 1 === 1 ? "record" : "records"}</span>}
+                    {e.count > 1 && <span className="fm-muted"> with {count(e.count - 1, "linked record")}</span>}
                   </>
                 ) : (
                   e.summary
                 )}
               </td>
-              <td>{e.by}</td>
+              <td>{userName(e.by)}</td>
               <td className="fm-muted">{when(e.at)}</td>
-              <td className="fm-muted">{e.reverted_at ? `${kind === "delete" ? "Restored" : "Reverted"} by ${e.reverted_by}` : left === 1 ? "1 more day" : `${left} more days`}</td>
+              <td className="fm-muted">{e.reverted_at ? `${kind === "delete" ? "Restored" : "Undone"} by ${userName(e.reverted_by ?? "")}` : `${count(left, "more day")}`}</td>
               <td>
                 {e.reversible && (
                   <button type="button" className="ui-btn" disabled={busy !== null} onClick={() => void run(e)}>
@@ -146,7 +145,7 @@ export function TrashSection() {
   return (
     <div className="crm-set-section">
       <p className="ui-faint crm-set-lead">
-        Deleted companies, people, deals, activities, notes, files and signals stay here for 30 days. Restore puts the record back with the links the delete removed; a linked record someone changed since is left as it is.
+        Deleted companies, people, deals, tasks, notes, files and signals stay here for 30 days. Restore puts the record back with the links the delete removed; a linked record someone changed since is left as it is.
       </p>
       <UndoList kind="delete" />
     </div>
@@ -157,7 +156,7 @@ export function TrashSection() {
 export function ActivitySection() {
   return (
     <div className="crm-set-section">
-      <p className="ui-faint crm-set-lead">Bulk edits of companies and people can be undone for 7 days. Revert puts back the values each record had before; a record someone edited since is left as it is.</p>
+      <p className="ui-faint crm-set-lead">Changes made to many companies or people at once can be undone for 7 days. Undo puts back the values each record had before; a record someone edited since is left as it is.</p>
       <UndoList kind="bulk" />
     </div>
   );

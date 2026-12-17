@@ -27,3 +27,11 @@ describe("error sentences (R9-8, R9-9)", () => {
     expect(humanError(0, "", "")).toBe(CODE_TEXT.network);
   });
 });
+
+describe("the reliability codes", () => {
+  it("say what happened without server internals", () => {
+    expect(humanError(503, "mailNotHeld", "mail journal: open /var/x: permission denied")).toBe("The server could not keep the message for sending, so nothing was sent. Try again.");
+    expect(humanError(503, "noStateDir", "the server keeps no state directory")).toMatch(/^The server has no place/);
+    expect(humanError(410, "undoExpired", "This change is older than 7 days and can no longer be undone.")).toBe("This change is older than 7 days and can no longer be undone.");
+  });
+});

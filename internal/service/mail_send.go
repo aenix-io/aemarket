@@ -170,7 +170,7 @@ func (s *Service) SendMail(actor string, in MailSendInput) (PendingMail, error) 
 	if err := s.journal(p); err != nil {
 		st.mu.Unlock()
 		s.mailLog().Error("mail: the held message could not be written to the journal", "by", actor, "err", err)
-		return PendingMail{}, errf(http.StatusServiceUnavailable, "mailNotHeld", "the server could not keep the message for sending (%v): nothing was sent, try again", err)
+		return PendingMail{}, failed(http.StatusServiceUnavailable, "mailNotHeld", "The server could not keep the message for sending, so nothing was sent. Try again.", err)
 	}
 	st.pending[p.ID] = p
 	p.timer = time.AfterFunc(s.undoDelay(), func() { s.deliverPending(p.ID) })
