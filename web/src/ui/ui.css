@@ -327,7 +327,7 @@ button.ui-section-tab { border: 0; border-bottom: 2px solid transparent; backgro
 .ui-search-button span:not(.ui-kbd-group) { flex: 1; text-align: left; }
 .ui-search-button:hover { border-color: var(--line-strong); color: var(--fg-muted); }
 .ui-bell { position: relative; }
-.ui-bell-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--danger); color: #fff; font: 700 10px/14px var(--font-sans); }
+.ui-bell-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--danger-emphasis); color: #fff; font: 700 10px/14px var(--font-sans); }
 .ui-shell-content { flex: 1; min-width: 0; outline: none; }
 /* Below 1200 px the search is an icon button, so the tabs keep their room */
 @media (max-width: 1199px) {
@@ -606,8 +606,8 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-dropzone.ui-composer-drop { height: auto; min-height: 96px; padding: var(--s-3); gap: var(--s-2); font: var(--t-ui); color: var(--fg-muted); border-width: 1px; border-color: var(--line-strong); }
 .ui-dropzone.ui-composer-drop.ui-dropzone-hot { border-color: var(--accent); background: var(--accent-soft); transform: none; }
 .ui-tl-showmore { align-self: center; margin: var(--s-2) auto; display: flex; }
-.ui-btn.ui-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
-.ui-btn.ui-btn-danger:hover { background: var(--danger-emphasis); }
+.ui-btn.ui-btn-danger { background: var(--danger-emphasis); border-color: var(--danger-emphasis); color: var(--on-accent); }
+.ui-btn.ui-btn-danger:hover { background: var(--danger-emphasis); filter: brightness(0.92); }
 /* chips in a grid cell stay on one line; the cell clips the rest */
 .ui-gc .ui-chips { flex-wrap: nowrap; overflow: hidden; }
 
@@ -623,4 +623,5 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 
 /* ---------- skip link inside a page ---------- */
 .ui-skip-inline { position: absolute; left: -9999px; top: auto; z-index: 20; padding: var(--s-1) var(--s-2); border-radius: var(--r-1); background: var(--bg-raised); color: var(--fg); border: 2px solid var(--accent); font: var(--t-ui); font-weight: 600; }
-.ui-skip-inline:focus { position: static; display: inline-block; margin: var(--s-1) 0; }
+.ui-skip-inline:focus { position: static; display: inline-block; width: max-content; align-self: flex-start; margin: var(--s-1) 0; }
+.ui-search-kbd::before { content: attr(data-kbd); }

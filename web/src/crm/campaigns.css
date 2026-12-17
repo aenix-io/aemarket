@@ -108,7 +108,7 @@
 .cm-step { counter-increment: step; display: flex; align-items: center; gap: var(--s-2); font: var(--t-ui); color: var(--fg-muted); padding: 4px var(--s-3) 4px 4px; border-radius: 16px; background: var(--bg-subtle); }
 .cm-step::before { content: counter(step); width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font: var(--t-micro); background: var(--bg-raised); border: 1px solid var(--line); }
 .cm-step-done { color: var(--fg); }
-.cm-step-done::before { content: "✓"; background: var(--success); border-color: var(--success); color: #fff; }
+.cm-step-done::before { content: "✓"; background: var(--success-emphasis); border-color: var(--success-emphasis); color: #fff; }
 .cm-step-doing { color: var(--fg); font-weight: 600; }
 .cm-step-doing::before { border-color: var(--accent); color: var(--accent-fg); }
 .cm-senders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }

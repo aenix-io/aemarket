@@ -296,7 +296,7 @@
 }
 
 .dl-step-won.dl-step-current button {
-  background: var(--success);
+  background: var(--success-emphasis);
 }
 
 .dl-step-lost button {
@@ -304,7 +304,7 @@
 }
 
 .dl-step-lost.dl-step-current button {
-  background: var(--danger);
+  background: var(--danger-emphasis);
   color: var(--on-accent);
 }
 

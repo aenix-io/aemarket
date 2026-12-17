@@ -132,3 +132,10 @@
 .sales-stepper-row .sales-stepper {
   flex: 1;
 }
+
+/* contents links: a 24 px target (WCAG 2.5.8) */
+.help-toc a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}

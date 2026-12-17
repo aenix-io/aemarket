@@ -11,7 +11,8 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 
 import { CommandPaletteProvider, useCommands, usePalette } from "./CommandPalette";
 import { Icon, type IconName } from "./icons";
-import { Kbd, Menu, Popover, Tooltip, type MenuItem } from "./Overlay";
+import { Menu, platformMac, Popover, Tooltip, type MenuItem } from "./Overlay";
+import { formatKeys } from "./keys";
 import type { Command } from "./palette";
 import { ShortcutProvider, useShortcut, useShortcutRegistry } from "./Shortcuts";
 import { ToastProvider } from "./Toast";
@@ -405,7 +406,9 @@ export function AppShell(p: AppShellProps) {
             <button type="button" className="ui-search-button" onClick={() => palette?.open()} aria-keyshortcuts="Meta+K Control+K" aria-label="Search or run a command">
               <Icon name="search" size={14} />
               <span className="ui-search-label">Search or run a command</span>
-              <Kbd keys="mod+k" className="ui-search-kbd" />
+              {/* drawn by CSS from data-kbd: no text node, so the button's
+                  name stays exactly its visible label (WCAG 2.5.3) */}
+              <span aria-hidden="true" className="ui-kbd ui-search-kbd" data-kbd={formatKeys("mod+k", platformMac()).join(" ")} />
             </button>
           </Tooltip>
           {p.bell}

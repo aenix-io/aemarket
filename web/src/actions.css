@@ -248,3 +248,8 @@
   list-style: none;
   padding: 6px 0 2px;
 }
+
+/* the help marks keep their full 24 px here: the items wrap onto rows */
+.sales-act-idle .help-tip {
+  margin: 0;
+}

@@ -553,7 +553,23 @@ export function RecordFields(p: RecordFieldsProps) {
         </div>
       )}
       {menu?.kind === "section" && <Menu open onClose={() => setMenu(null)} anchor={{ current: sectionMenuRefs.current.get(menu.i) ?? null }} items={sectionItems(menu.i)} label="Section menu" />}
-      {menu?.kind === "field" && <Menu open onClose={() => setMenu(null)} anchor={{ current: fieldMenuRefs.current.get(menu.key) ?? null }} items={fieldItems(menu.key)} label="Field menu" />}
+      {menu?.kind === "field" && (
+        <Menu
+          open
+          onClose={() => {
+            const key = menu.key;
+            setMenu(null);
+            // the menu button is not a tab stop: focus goes back to its row
+            requestAnimationFrame(() => {
+              if (document.activeElement === fieldMenuRefs.current.get(key) || document.activeElement === document.body) {
+                rowRefs.current.get(key)?.focus();
+              }
+            });
+          }}
+          anchor={{ current: fieldMenuRefs.current.get(menu.key) ?? null }} items={fieldItems(menu.key)}
+          label="Field menu"
+        />
+      )}
     </div>
   );
 

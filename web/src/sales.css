@@ -2690,3 +2690,10 @@ span.sales-outer {
   min-height: 24px;
   padding: 0 4px;
 }
+
+/* links inside running text are underlined, not told apart by colour alone (WCAG 1.4.1) */
+.sales-tl-body a,
+.sales-app p a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

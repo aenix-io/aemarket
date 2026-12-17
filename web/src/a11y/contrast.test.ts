@@ -55,13 +55,17 @@ describe.each([
     }
   });
 
-  it("keeps the text of primary buttons at 4.5:1", () => {
+  it("keeps white text on filled accent, danger and success at 4.5:1", () => {
     expect(contrast(t["--on-accent"], t["--accent-fill"])).toBeGreaterThanOrEqual(4.5);
+    const danger = t["--danger-emphasis"] ?? t["--danger"];
+    const success = t["--success-emphasis"] ?? t["--success"];
+    expect(contrast("#ffffff", danger), "on --danger-emphasis").toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#ffffff", success), "on --success-emphasis").toBeGreaterThanOrEqual(4.5);
   });
 });
 
 it("gives the dark theme the same values whether chosen or from the system", () => {
-  for (const k of ["--fg-faint", "--line-control", "--accent-fill", "--accent-fg", "--fg-muted", "--bg"]) {
+  for (const k of ["--fg-faint", "--line-control", "--accent-fill", "--accent-fg", "--fg-muted", "--bg", "--danger-emphasis", "--success-emphasis"]) {
     expect(SYSTEM_DARK[k], k).toBe(DARK[k]);
   }
 });

@@ -177,6 +177,7 @@
   --line-soft: var(--bg-hover);
   --accent-emphasis: var(--accent);
   --danger-emphasis: var(--danger);
+  --success-emphasis: var(--success);
   --card-border: var(--line);
 }
 
@@ -211,6 +212,7 @@
   --scrim-ui: rgba(0, 0, 0, 0.55);
   --accent-emphasis: #2170e0;
   --danger-emphasis: #c9372c;
+  --success-emphasis: #17803f;
 
   --opt-gray-bg: #262b35;
   --opt-gray-fg: #c3c9d3;
@@ -260,6 +262,8 @@
     --accent: #3b8cf0;
     --accent-fill: #2170e0;
     --accent-emphasis: #2170e0;
+    --danger-emphasis: #c9372c;
+    --success-emphasis: #17803f;
     --accent-fg: #5aa2f7;
     --accent-soft: #16263d;
     --success: #3fbf77;
