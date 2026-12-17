@@ -81,6 +81,14 @@ func (in StageInput) apply(st *model.Stage) error {
 	return nil
 }
 
+// countOf says a count with its noun: "1 deal", "2 deals".
+func countOf(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
 // dealsIn counts the deals in a pipeline, or in one of its stages.
 func dealsIn(d model.Dataset, pipelineID, stageID string) int {
 	n := 0
@@ -134,7 +142,7 @@ func (s *Service) applyStages(d model.Dataset, p *model.Pipeline, ins []StageInp
 	for _, st := range p.Stages {
 		if !kept[st.ID] {
 			if n := dealsIn(d, p.ID, st.ID); n > 0 {
-				return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %d deals: move them first", st.Name, n)
+				return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %s: move them first", st.Name, countOf(n, "deal", "deals"))
 			}
 		}
 	}
@@ -212,7 +220,7 @@ func (s *Service) DeletePipeline(actor, id string) error {
 	}
 	p := d.CRM.Config.Pipelines[i]
 	if n := dealsIn(d, id, ""); n > 0 {
-		return errf(http.StatusConflict, "pipelineHasDeals", "pipeline %s holds %d deals: move them or archive the pipeline", p.Name, n)
+		return errf(http.StatusConflict, "pipelineHasDeals", "pipeline %s holds %s: move them or archive the pipeline", p.Name, countOf(n, "deal", "deals"))
 	}
 	ps := slices.Delete(d.CRM.Config.Pipelines, i, i+1)
 	return s.putPipelines(actor, "delete pipeline "+p.Name, ps)
@@ -279,7 +287,7 @@ func (s *Service) DeleteStage(actor, pipelineID, stageID string) error {
 		return NotFound("stage", stageID)
 	}
 	if n := dealsIn(d, pipelineID, stageID); n > 0 {
-		return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %d deals: move them first", st.Name, n)
+		return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %s: move them first", st.Name, countOf(n, "deal", "deals"))
 	}
 	if len(p.Stages) == 1 {
 		return invalid("a pipeline keeps at least one stage")
@@ -447,7 +455,7 @@ func (s *Service) UpdateField(actor, entity, key string, in FieldInput) (model.F
 	}
 	values := fieldValues(d, e, key)
 	if f.Type != old.Type && len(values) > 0 {
-		return f, errf(http.StatusConflict, "fieldHasValues", "%d records hold a value of %s: its type cannot change", len(values), f.Label)
+		return f, errf(http.StatusConflict, "fieldHasValues", "%s hold a value of %s: its type cannot change", countOf(len(values), "record", "records"), f.Label)
 	}
 	if in.Options != nil {
 		kept := map[string]bool{}
@@ -463,7 +471,7 @@ func (s *Service) UpdateField(actor, entity, key string, in FieldInput) (model.F
 			}
 		}
 		for opt, n := range used {
-			return f, errf(http.StatusConflict, "optionInUse", "option %q of %s is used by %d records", opt, f.Label, n)
+			return f, errf(http.StatusConflict, "optionInUse", "option %q of %s is used by %s", opt, f.Label, countOf(n, "record", "records"))
 		}
 	}
 	fs := d.CRM.Config.Fields
@@ -485,7 +493,7 @@ func (s *Service) DeleteField(actor, entity, key string) error {
 	}
 	f := d.CRM.Config.Fields[i]
 	if n := len(fieldValues(d, e, key)); n > 0 {
-		return errf(http.StatusConflict, "fieldHasValues", "%d records hold a value of %s: archive the field instead", n, f.Label)
+		return errf(http.StatusConflict, "fieldHasValues", "%s hold a value of %s: archive the field instead", countOf(n, "record", "records"), f.Label)
 	}
 	fs := slices.Delete(d.CRM.Config.Fields, i, i+1)
 	return s.putFields(actor, "delete "+string(e)+" field "+f.Label, fs)

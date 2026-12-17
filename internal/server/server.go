@@ -89,7 +89,11 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			limit := int64(maxBody)
+			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" {
+				limit = api.MaxUploadBody // a file upload
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && !s.guardAPI(w, r) {
 			return

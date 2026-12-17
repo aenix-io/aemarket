@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,6 +25,13 @@ func TestServeNeedsARepositoryAndASecret(t *testing.T) {
 	}), io.Discard)
 	if err != nil || c.Listen != "127.0.0.1:8790" || c.PipedriveToken != "pd" || !c.PipedriveReadOnly || c.Location.String() != "Europe/Prague" {
 		t.Fatalf("cfg %+v err %v", c, err)
+	}
+	if c.FilesDir != filepath.Join("data", "files") {
+		t.Fatalf("the files live under the data directory by default: %s", c.FilesDir)
+	}
+	c, err = parseServe([]string{"--data-repo", "/tmp/sales.git", "--dev-login", "tim", "--files-dir", "/srv/files"}, envOf(map[string]string{"AEMARKET_FILES_DIR": "/elsewhere"}), io.Discard)
+	if err != nil || c.FilesDir != "/srv/files" {
+		t.Fatalf("the flag wins: %+v %v", c.FilesDir, err)
 	}
 }
 

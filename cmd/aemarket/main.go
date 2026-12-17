@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/pipedrive"
 	"github.com/aenix-io/aemarket/internal/secretbox"
 	"github.com/aenix-io/aemarket/internal/server"
@@ -77,9 +78,11 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 
 // serveConfig is everything serve needs, flags and environment read.
 type serveConfig struct {
-	Listen    string
-	RepoURL   string
-	DataDir   string
+	Listen  string
+	RepoURL string
+	DataDir string
+	// FilesDir holds the CRM's file bytes, addressed by SHA-256.
+	FilesDir  string
 	DevLogin  string
 	GitToken  string
 	Auth      server.Config
@@ -155,6 +158,7 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	fs.StringVar(&c.Listen, "listen", pick("AEMARKET_LISTEN", "127.0.0.1:8790"), "address to listen on (AEMARKET_LISTEN)")
 	fs.StringVar(&c.RepoURL, "data-repo", pick("AEMARKET_REPO", ""), "the private sales data repository, HTTPS clone URL (AEMARKET_REPO)")
 	fs.StringVar(&c.DataDir, "data", pick("AEMARKET_DATA", "data"), "where the clone lives (AEMARKET_DATA)")
+	fs.StringVar(&c.FilesDir, "files-dir", pick("AEMARKET_FILES_DIR", ""), "where the CRM's file bytes live, by SHA-256; default <data>/files (AEMARKET_FILES_DIR)")
 	fs.StringVar(&c.DevLogin, "dev-login", "", "skip sign-in and grant this login admin access (loopback --listen only; a local demo)")
 	committer := fs.String("committer", pick("AEMARKET_COMMITTER", "aemarket <aemarket@localhost>"), "the commits' committer, \"Name <email>\" (AEMARKET_COMMITTER)")
 	fs.StringVar(&c.AuthorEmail, "author-email", pick("AEMARKET_AUTHOR_EMAIL", ""), "a commit author's address, {login} replaced (AEMARKET_AUTHOR_EMAIL)")
@@ -174,6 +178,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	}
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	if c.FilesDir = strings.TrimSpace(c.FilesDir); c.FilesDir == "" {
+		c.FilesDir = filepath.Join(c.DataDir, "files")
 	}
 	var err error
 	if c.Committer, err = parseCommitter(*committer); err != nil {
@@ -291,6 +298,9 @@ func serve(c serveConfig) error {
 	}
 	svc := service.NewService(st, pd)
 	svc.Location = c.Location
+	if svc.Files, err = blobstore.New(c.FilesDir); err != nil {
+		return err
+	}
 	svc.PipedriveReadOnly = c.PipedriveReadOnly
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return err
