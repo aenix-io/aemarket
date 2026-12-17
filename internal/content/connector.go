@@ -103,6 +103,20 @@ type Publisher interface {
 	Publish(ctx context.Context, r Request) (Published, error)
 }
 
+// Follower finishes a publication that was handed off to a later step: a
+// pull request waiting for CI to merge it. The loop asks it again on every
+// tick while the variant is handed_off; done reports the post is out (or
+// finally refused, with an error).
+type Follower interface {
+	Follow(ctx context.Context, r Request) (p Published, done bool, err error)
+}
+
+// Preparer does the part of a publication that is safe before approval:
+// the Git sites push the branch so the owner can preview it.
+type Preparer interface {
+	Prepare(ctx context.Context, r Request) (Published, error)
+}
+
 // Refresher renews an account's access token.
 type Refresher interface {
 	// Refresh returns renewed credentials; a *Failure with Expired when
@@ -411,6 +425,8 @@ type Registry struct {
 	OAuth      map[model.Destination]OAuthConnector
 	Tokens     map[model.Destination]TokenConnector
 	Refreshers map[model.Destination]Refresher
+	Followers  map[model.Destination]Follower
+	Preparers  map[model.Destination]Preparer
 }
 
 // NewRegistry is an empty registry.
@@ -420,6 +436,8 @@ func NewRegistry() *Registry {
 		OAuth:      map[model.Destination]OAuthConnector{},
 		Tokens:     map[model.Destination]TokenConnector{},
 		Refreshers: map[model.Destination]Refresher{},
+		Followers:  map[model.Destination]Follower{},
+		Preparers:  map[model.Destination]Preparer{},
 	}
 }
 
@@ -443,6 +461,12 @@ func (r *Registry) Add(x any, ds ...model.Destination) {
 		}
 		if f, ok := x.(Refresher); ok {
 			r.Refreshers[d] = f
+		}
+		if f, ok := x.(Follower); ok {
+			r.Followers[d] = f
+		}
+		if p, ok := x.(Preparer); ok {
+			r.Preparers[d] = p
 		}
 	}
 }
