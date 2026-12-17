@@ -1463,7 +1463,7 @@ function SendingSetup() {
             2. DNS records of {d.sending_domain}
           </h2>
           <span className="fm-muted ui-tnum">
-            {okRows} of {rows.length} verified · checked {when(d.checked_at)}
+            {okRows} of {rows.length} verified · checked {withZone(when(d.checked_at))}
           </span>
           <span className="ui-toolbar-gap" />
           <CopyButton text={records.map((r) => `${r.name}\t${r.type}\t${r.value}`).join("\n")} label="Copy all" />

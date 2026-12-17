@@ -63,6 +63,7 @@ import {
 import "./crm.css";
 import { ownerOptions, userName } from "../users";
 import { kindLabel } from "../kinds";
+import { formatClock, withZone, zoneName } from "../ui/format";
 
 export const KIND_ICON: Record<ActivityKind, IconName> = {
   task: "task",
@@ -1042,7 +1043,7 @@ function TaskRow({
           )}
         </span>
       </div>
-      <span className={`crm-row-due ui-tnum${overdue ? " ui-danger-text" : ""}`} title={day ? formatDate(day, today) : undefined}>
+      <span className={`crm-row-due ui-tnum${overdue ? " ui-danger-text" : ""}`} title={day ? (t?.due_time ? withZone(`${formatDate(day, today)}, ${formatClock(t.due_time)}`) : formatDate(day, today)) : undefined}>
         {t?.snoozed_until && !done && <Icon name="snooze" size={12} label="Snoozed" />}
         {due}
       </span>
@@ -1326,8 +1327,9 @@ export function NewTask({ today, me, owners, onCancel, onCreate }: { today: stri
         <DatePicker label="Due" value={effDue} onChange={setDue} today={today} placeholder="No date" />
         <label className="crm-time">
           <Icon name="clock" size={14} />
-          <span className="ui-visually-hidden">Time</span>
+          <span className="ui-visually-hidden">Time, {zoneName()}</span>
           <input className="ui-input-bare ui-tnum" type="time" value={effTime} onChange={(e) => setTime(e.target.value)} />
+          {effTime && <span className="ui-faint">{zoneName()}</span>}
         </label>
         <Select label="Owner" value={owner} onChange={(v) => setOwner(v || me)} options={ownerOptions(owners, me)} />
         <LinkPicker
@@ -1582,7 +1584,7 @@ function ItemPane({
           {t && canWrite && !t.done && (
             <label className="crm-time">
               <Icon name="clock" size={14} />
-              <span className="ui-visually-hidden">Time</span>
+              <span className="ui-visually-hidden">Time, {zoneName()}</span>
               <input
                 className="ui-input-bare ui-tnum"
                 type="time"
@@ -1590,6 +1592,7 @@ function ItemPane({
                 disabled={!t.due}
                 onBlur={(e) => e.target.value !== (t.due_time ?? "") && void onUpdate(t, { due_time: e.target.value }).catch(() => undefined)}
               />
+              {t.due_time && <span className="ui-faint">{zoneName()}</span>}
             </label>
           )}
         </dd>
@@ -1597,7 +1600,7 @@ function ItemPane({
           <>
             <dt>Snoozed</dt>
             <dd>
-              until {formatWhen(new Date(t.snoozed_until), new Date())}
+              until {withZone(formatWhen(new Date(t.snoozed_until), new Date()))}
               {canWrite && (
                 <button type="button" className="ui-link-btn crm-unsnooze" onClick={() => void onUpdate(t, { remind_at: "" }).catch(() => undefined)}>
                   Wake up now
