@@ -396,7 +396,7 @@ func (s *Service) sendConsentConfirmation(ctx context.Context, f model.Form, p m
 		html.EscapeString(co), html.EscapeString(title), html.EscapeString(link), html.EscapeString(co), strings.ReplaceAll(html.EscapeString(strings.TrimSpace(snd.PostalAddress)), "\n", "<br>"))
 	m := mailsend.Message{From: mail.Address{Name: snd.FromName, Address: snd.FromEmail}, To: mail.Address{Name: p.Name, Address: p.Email},
 		ReplyTo: snd.ReplyTo, Subject: "Confirm your subscription to " + co, HTML: body, Text: text,
-		MessageIDDomain: campaignSettings(d).SendingDomain, Date: s.Now(), Headers: map[string]string{"X-Consent-Confirmation": f.Slug}}
+		MessageIDDomain: campaignSettings(d).SendingDomain, Date: s.Now(), Headers: map[string]string{"X-Consent-Confirmation": f.Slug}, Transactional: true}
 	res := s.Campaigns.Mailer.SendBatch(ctx, []mailsend.Message{m})
 	if len(res) > 0 && res[0].Err != nil {
 		return res[0].Err

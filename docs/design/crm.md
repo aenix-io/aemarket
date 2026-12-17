@@ -687,6 +687,80 @@ a key derived from `AEMARKET_SECRET_KEY` when it is not set. They point to
 `_USER` and `_PASSWORD`; without it campaigns can be written and previewed
 but not sent.
 
+### Compliance and deliverability controls
+
+The links in campaign and sequence mail carry opaque tokens: an HMAC over
+the campaign (or draft) id and a keyed hash of the address, never the
+address itself. Links already sent in the older format still work.
+
+Sequence emails get a footer with the opt-out line, the company and its
+postal address, and the `List-Unsubscribe` header (the one-click link and a
+`mailto:` to the sending mailbox) with `List-Unsubscribe-Post`. The footer
+is on by default (`campaigns.sequence_footer`); the template editor warns
+when it is off and a template has no opt-out line of its own. The executor
+reads the suppression list before every send and skips a draft to a
+suppressed address; a reply such as "unsubscribe", "remove me" or "не
+пишите" suppresses the address with the reply as evidence and ends every
+sequence that involves the person.
+
+Campaign sending holds itself when the latest sends (`campaigns.hold`,
+500 by default) cross a hold level: 0.3% complaints or 5% hard bounces
+(warnings at 0.1% and 2%). The admins get a bell entry, the
+Deliverability screen shows a banner, and nothing is sent until an admin
+resumes with a reason; the window then starts again. An SMTP refusal of an
+unknown user (5.1.1, 5.1.10, 5.2.1) is a hard bounce and suppresses the
+address in the same commit; soft bounces suppress after three in a row
+(`campaigns.soft_bounce_limit`). Lifting an unsubscribe or complaint
+suppression needs an admin, a reason and a confirmation, and the entry
+stays in the list as history. DKIM keys under 2048 bits are a warning.
+
+People carry a legal basis (`consent`, `legitimate_interest`, `contract`,
+`none`) with its source and date. Imports must name one; the Pipedrive
+import marks contacts with an open or past deal as legitimate interest and
+the others as none. Campaigns mail people with marketing consent; an admin
+may open a campaign to legitimate interest, and those recipients get a
+footer that names the business relationship instead of consent. People
+with the basis `none` are never mailed. Forms with marketing consent use
+double opt-in unless the form switches it off: the marketing consent waits
+on the person until they confirm by the link mailed to them
+(`/confirm`), and the consent records the form id and a hash of the
+consent wording.
+
+Click tracking is a campaign option: the links go through `/c?t=<token>`,
+which records the click on the recipient and redirects only to targets the
+server signed. A seed test sends the campaign to the seed inboxes of the
+settings and shows their delivery events; whether a message landed in the
+inbox or in spam the owner checks in those inboxes.
+
+### Data subject requests
+
+An admin exports a person (`GET /api/people/{id}/export`: a zip with
+`person.json` and their files) or erases them (`POST
+/api/people/{id}/erase` with a reason and `confirm`). Erasing deletes the
+person, their touches, submissions and drafts; removes them from notes,
+activities, deals, mail threads and files that belong to others, replacing
+their address in text with `[erased]`; replaces their campaign recipient
+entries with a placeholder so the counts stay; and turns their
+suppressions into hashes with an `erased` entry, so no later import or form
+makes the address mailable.
+
+The git history of the data repository still holds the old versions.
+`aemarket gdpr purge --repo <mirror>` rewrites every commit without the
+erased people's files, addresses and names. Run it on a mirror clone with
+the server stopped, push with `--force --mirror`, then replace every clone
+(the server's `--data` directory included). Backups made before the purge
+(bundles, the backup repository) still hold the erased data and must be
+deleted or purged the same way.
+
+### Local demo
+
+With `--dev-fake-connectors` campaigns run end to end on the loopback
+address: an in-memory relay accepts the mail and reports deliveries
+(addresses starting with `bounce` are refused as unknown users,
+`softbounce` and `complain` report those events), the DNS checks pass, and
+the links point at the local server. `GET /api/dev/outbox` lists what the
+relay accepted.
+
 ### Mail sync and sending (`internal/service/mail*.go`)
 
 A mailbox records its `owner` (who connected it) and the `scopes` Google
