@@ -1,24 +1,48 @@
-// CSV export of the dashboards' blocks and drill-down lists: built in the
-// browser from what the screen already holds, so the file holds the same
-// numbers as the screen.
+// The CRM's one CSV module: every export (the record lists, the dashboard
+// blocks and their drill-down lists) builds its file here and records it
+// on the server first.
+//
+// Cells are neutralized against CSV injection (OWASP): a text cell that
+// starts with = + - @, a tab or a carriage return is read by Excel and
+// Google Sheets as a formula, so a name typed into a public form could run
+// when the owner opens the file. Such a cell gets a leading single quote,
+// which the spreadsheet shows as text. Numbers stay numbers, negative ones
+// included.
+
+import { crmApi } from "./api";
 
 export type CsvCell = string | number | null | undefined;
 
-/** csvCell: one value, quoted when it holds a separator, a quote or a line
- *  break; a number keeps at most two decimals. */
-export function csvCell(v: CsvCell): string {
+/** The separators a file may use: a comma (RFC 4180), a semicolon (the
+ *  default of spreadsheets in locales with a decimal comma) or a tab. */
+export type CsvSeparator = "," | ";" | "\t";
+
+export interface CsvOptions {
+  /** separator: "," unless chosen. */
+  separator?: CsvSeparator;
+}
+
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/** neutralize: the text as a cell a spreadsheet does not evaluate. */
+export function neutralize(s: string): string {
+  return FORMULA_START.test(s) ? `'${s}` : s;
+}
+
+/** csvCell: one value, neutralized and quoted when it holds the separator,
+ *  a quote, a tab or a line break; a number keeps at most two decimals. */
+export function csvCell(v: CsvCell, separator: CsvSeparator = ","): string {
   if (v === null || v === undefined) {
     return "";
   }
-  const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "") : v;
-  // A leading =, +, - or @ would run as a formula in a spreadsheet.
-  const safe = typeof v === "string" && /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "") : neutralize(v);
+  return s.includes(separator) || /["\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /** toCsv: rows to a CSV text with CRLF line ends, as RFC 4180 has it. */
-export function toCsv(rows: readonly (readonly CsvCell[])[]): string {
-  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+export function toCsv(rows: readonly (readonly CsvCell[])[], opts: CsvOptions = {}): string {
+  const sep = opts.separator ?? ",";
+  return rows.map((r) => r.map((c) => csvCell(c, sep)).join(sep)).join("\r\n") + "\r\n";
 }
 
 /** csvName: a file name from a title and the period. */
@@ -31,10 +55,18 @@ export function csvName(title: string, from?: string, to?: string): string {
   return `${[slug, from, to].filter(Boolean).join("_")}.csv`;
 }
 
-/** downloadCsv: saves the rows as a file; a byte order mark lets
- *  spreadsheets read the text as UTF-8. */
-export function downloadCsv(name: string, rows: readonly (readonly CsvCell[])[]): void {
-  const blob = new Blob(["\ufeff", toCsv(rows)], { type: "text/csv;charset=utf-8" });
+/** BOM: the byte order mark that lets spreadsheets read the file as UTF-8. */
+export const BOM = "\ufeff";
+
+/** csvFile: the file's text, the byte order mark first. */
+export function csvFile(rows: readonly (readonly CsvCell[])[], opts: CsvOptions = {}): string {
+  return BOM + toCsv(rows, opts);
+}
+
+/** downloadCsv: saves the rows as a file. Use exportCsv, which records the
+ *  export first; this is its last step. */
+export function downloadCsv(name: string, rows: readonly (readonly CsvCell[])[], opts: CsvOptions = {}): void {
+  const blob = new Blob([csvFile(rows, opts)], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -43,4 +75,25 @@ export function downloadCsv(name: string, rows: readonly (readonly CsvCell[])[])
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** What the audit log calls the list an export took (the server's
+ *  exportEntities). */
+export type ExportEntity = "people" | "companies" | "deals" | "submissions" | "recipients" | "accounts" | "tasks" | "dashboard";
+
+export interface CsvExportInput extends CsvOptions {
+  entity: ExportEntity;
+  /** name: the file name; rows: the header first, then the data. */
+  name: string;
+  rows: readonly (readonly CsvCell[])[];
+  /** view: the saved view, block or filter exported, for the audit log. */
+  view?: string;
+}
+
+/** exportCsv: records the export on the server (it needs edit access and
+ *  is audited), then saves the file. A refusal throws and saves nothing. */
+export async function exportCsv(input: CsvExportInput): Promise<void> {
+  const count = Math.max(0, input.rows.length - 1);
+  await crmApi.recordExport(input.entity, count, input.view);
+  downloadCsv(input.name, input.rows, { separator: input.separator });
 }

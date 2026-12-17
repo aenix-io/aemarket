@@ -444,15 +444,15 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/notifications` | read | the signed-in user's bell: `unseen` and the unseen `notifications`, newest first; `?all=1` the latest 200 seen or not |
 | `POST /api/crm/notifications/seen` | write | `{"ids": […]}` marks the caller's notifications seen, every one without ids; another user's id is not found |
 | `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox) |
-| `GET /api/crm/forms` | read | the forms by title, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
+| `GET /api/crm/forms` | read, review | the forms by title; a reviewer gets only the calls for papers that list them in `reviewers`, without the target, notifications and spam count, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
 | `GET /api/crm/forms/{id}` | read | one form, by id or slug |
 | `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
-| `GET /api/crm/submissions` | read | `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
-| `GET /api/crm/submissions/{id}` | read | one submission; reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
+| `GET /api/crm/submissions` | read, review | for a reviewer only the non-spam submissions of their forms, with the speaker's identity removed (`BlindSubmission`) and `q` searching only what is left; `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
+| `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: blind, and `404` outside their forms); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
 | `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam"}`; spam removes nothing it created |
-| `POST /api/crm/submissions/{id}/review` | write | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
+| `POST /api/crm/submissions/{id}/review` | write, review | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
 | `GET /api/crm/dashboard` | read | the Dashboards screen: `from`, `to` (days), `pipeline_id`, `owner`, `segment`, `source` (repeated or comma-separated) |
 | `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
 | `PATCH /api/crm/notes/{id}` | write | edit it |
@@ -485,8 +485,11 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state |
 | `POST /api/crm/mail/mailboxes/{id}/reconsent` | write | the Google consent address to widen the caller's own mailbox's scopes |
 | `POST /api/crm/mail/sync` | write | read the caller's mailboxes now |
-| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages |
-| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add |
+| `GET /api/crm/mail/threads` | read | the threads the caller may read (see "Private threads") |
+| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages; someone else's private thread is `403 privateThread` |
+| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add; `shared` (true or false) only by the thread's owner or an admin |
+| `POST /api/crm/exports` | write | record an export before the browser writes the CSV: `{"entity": "people", "count": 120, "view": "…"}`; the entity is people, companies, deals, submissions, recipients, accounts, tasks or dashboard (a dashboard block; its drill-down list is deals). Every export goes through it: the record lists and the dashboards, built by `web/src/crm/csv.ts`, which neutralizes formulas, starts the file with a UTF-8 byte order mark and takes a comma, semicolon or tab as the separator |
+| `GET /api/crm/audit` | admin | the audit log, newest first, at most 1000: `?month=2026-12`, `kind=` (`sign_in`, `sign_out`, `export`), `actor=` |
 | `POST /api/crm/mail/draft` | read | the context to write a message: `person_id`, `company_id`, `deal_id` or `thread_id`, `purpose` |
 | `POST /api/crm/mail/send` | write | `mailbox_id` (the caller's own), `to`, `cc`, `subject`, `body_html` or `body_text`, `thread_id`, `in_reply_to`, `deal_id`; `202` with a `pending_id`, sent ten seconds later |
 | `GET /api/crm/mail/{pending_id}` | write | what became of a held message: `pending`, `sent`, `failed`, `cancelled` |
@@ -514,6 +517,20 @@ whose participants include a person on record (or whose address domain belongs
 to a tracked company), and links each thread to the people, the company and
 the company's single open deal (or the deal the user picks). Mail stays in the
 user's Gmail; aemarket stores the copy it shows.
+
+**Private threads.** A thread belongs to the owner of the mailbox it came from
+(`owner`), and a thread imported from Pipedrive to its Pipedrive user, with
+Pipedrive's `shared_flag`. A thread is private unless `shared`: the mailbox's
+`share_threads` setting gives the default for the threads synced from it, and
+the thread's owner or an admin switches each thread in the reading pane. The
+owner and admins read a private thread; everyone else sees on a timeline only
+"A private email thread of <owner>" with its date, without the subject, the
+participants, the messages and the attachments, and the thread is missing
+from their mail list, search, files, drafts and replies. The service layer
+(`ReadableThread`, `pkg/sales` `ThreadVisible` and `RedactThread`) enforces
+this for REST, MCP and the timelines alike. A thread stored before owners
+were recorded has no owner and is read by admins only until the next
+Pipedrive import fills it.
 
 From any person, company or deal card, "Write" opens a composer: from one of
 the user's mailboxes, to the people of the record, with templates, the
@@ -673,13 +690,18 @@ constant time, and `UnsubscribeURL` puts it in the `t` parameter of the
 unsubscribe endpoint.
 
 `SNSVerifier.Parse` reads what SNS posts: it accepts only the configured
-topics, fetches the signing certificate only from an https host under
-amazonaws.com (the fetcher is injectable and the certificate cached),
+topics, fetches the signing certificate only over https from SNS's own hosts
+(`sns.<region>.amazonaws.com`, or `.amazonaws.com.cn`) with a path ending in
+`.pem`, so an S3 bucket under amazonaws.com cannot serve a forged one (the
+fetcher is injectable and the certificate cached),
 checks the signature (versions 1 and 2), returns the `SubscribeURL` of a
 subscription confirmation for the caller to open once, and turns SES
 bounce, complaint and delivery notifications into events with the
 recipient's address, the SES message id and our Message-ID; a permanent
-bounce is hard, the others soft.
+bounce is hard, the others soft. Every refusal (an unknown topic, a certificate
+from another host, a bad signature) is the same `ErrNotVerified`, so a caller
+cannot tell which check failed; the server logs the reason and answers
+without internal addresses.
 
 ### Deliverability (`internal/deliverability`)
 
@@ -932,8 +954,13 @@ page.
   than 24 hours, made for another form or forged is refused with a fresh
   token, so a visitor who left the tab open just sends again.
 - **Rate limit.** At most 5 submissions a minute and 30 an hour from one IP
-  address (token buckets in memory; behind the ingress the address is the last
-  `X-Forwarded-For` entry).
+  address, and at most 20 a minute and 200 an hour to one form whatever the
+  address (token buckets in memory, per replica). The address is the direct
+  peer; `X-Forwarded-For` counts only on a request from a proxy in
+  `AEMARKET_TRUSTED_PROXIES`, and then the rightmost entry that is not a
+  trusted proxy is the client.
+- **Token uses.** One rendered token carries at most 3 submissions; the
+  fourth is refused with a fresh token.
 - **Turnstile.** With a site key and a secret configured, the widget is added
   to every form and its response is verified with Cloudflare; when Cloudflare
   cannot be reached, the submission is accepted with a note, because a lost

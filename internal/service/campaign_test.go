@@ -250,11 +250,11 @@ func TestCampaignFromDraftToResults(t *testing.T) {
 	}
 
 	// Campaign mail is on the person's timeline, not an outreach touch.
-	tl := salestest.Must[[]service.TimelineEntry](t)(svc.Timeline("", w.bob.ID, ""))
+	tl := salestest.Must[[]service.TimelineEntry](t)(svc.Timeline(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, "", w.bob.ID, ""))
 	if len(tl) != 1 || tl[0].Kind != "campaign" || tl[0].Campaign.Status != model.RecipientBouncedHard || tl[0].Campaign.Name != "December" {
 		t.Fatalf("timeline: %+v", tl)
 	}
-	if co := salestest.Must[[]service.TimelineEntry](t)(svc.Timeline(w.co.ID, "", "")); len(co) != 2 {
+	if co := salestest.Must[[]service.TimelineEntry](t)(svc.Timeline(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, w.co.ID, "", "")); len(co) != 2 {
 		t.Fatalf("company timeline: %+v", co)
 	}
 	for _, tc := range w.f.Store.Data().Touches {

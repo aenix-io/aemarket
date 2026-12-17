@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ColumnChart, FunnelBars, InlineBar, KpiTile, LineChart, Sparkline, StackedColumnChart, type LineSeries, type Series, type Slot } from "../charts";
 import { useSales } from "../context";
 import { crmHref, routeHref, type Route } from "../routes";
-import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, type Option } from "../ui";
+import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, useToast, type Option } from "../ui";
 import { crmApi, SEGMENTS, type Dashboard, type DashboardQuery, type DashPipeline, type DealView } from "./api";
 import {
   BOARD_LABEL,
@@ -39,7 +39,7 @@ import {
   type PeriodPreset,
   type Range,
 } from "./dashboard";
-import { csvName, downloadCsv, type CsvCell } from "./csv";
+import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
 import "./crm.css";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
@@ -1920,16 +1920,32 @@ function Widget({
   );
 }
 
-/** CsvExport: one block's rows for the CSV file, built when asked. */
+/** CsvExport: one block's rows for the CSV file, built when asked;
+ *  entity is what the audit log calls it ("dashboard" for a block). */
 interface CsvExport {
   title: string;
   name: string;
   rows: () => CsvCell[][];
+  entity?: ExportEntity;
 }
 
+/** CsvButton: exporting needs edit access and is recorded on the server
+ *  (exportCsv), so a read-only visitor is not offered it. */
 function CsvButton({ csv }: { csv: CsvExport }) {
+  const { canWrite } = useSales();
+  const toast = useToast();
+  if (!canWrite) {
+    return null;
+  }
+  const run = async () => {
+    try {
+      await exportCsv({ entity: csv.entity ?? "dashboard", name: csv.name, rows: csv.rows(), view: csv.title });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `“${csv.title}” was not exported: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
   return (
-    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download “${csv.title}” as CSV`} onClick={() => downloadCsv(csv.name, csv.rows())}>
+    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download “${csv.title}” as CSV`} onClick={() => void run()}>
       Download CSV
     </button>
   );
@@ -2130,6 +2146,7 @@ export function DrillPanel({
             <CsvButton
               csv={{
                 title: drill.title,
+                entity: "deals",
                 name: csvName(drill.title, range.from, range.to),
                 rows: () => [
                   ["Deal", "Owner", "Status", "Pipeline", "Stage", "Amount", "Currency", `Value (${currency})`, "Rate", "Rate set on", "Rate fixed at the close", "Expected close", "Lost reason", "Deal id"],

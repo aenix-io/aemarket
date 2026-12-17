@@ -177,6 +177,11 @@ export interface MailThread {
   deal_id?: string;
   at: string;
   messages: MailMessage[];
+  /** owner: whose thread it is; shared: the team reads it. */
+  owner?: string;
+  shared?: boolean;
+  /** private: someone else's private thread, shown without its subject and messages. */
+  private?: boolean;
 }
 
 export interface CrmFile {

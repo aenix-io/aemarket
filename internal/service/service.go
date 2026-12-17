@@ -1110,9 +1110,31 @@ func AsError(err error) (*Error, bool) {
 func (s *Service) Settings() model.Settings { return s.store.Data().Settings }
 
 // Visitor is who calls and what they may do with the sales repository.
+// Reviewer is the reviewer role: without CanRead it reaches only the CFP
+// review of the forms that name the visitor as a reviewer.
 type Visitor struct {
 	Login    string
 	CanRead  bool
 	CanWrite bool
 	CanAdmin bool
+	Reviewer bool
 }
+
+// Role names the visitor's strongest access: admin, editor, viewer,
+// reviewer or "".
+func (v Visitor) Role() string {
+	switch {
+	case v.CanAdmin:
+		return "admin"
+	case v.CanWrite:
+		return "editor"
+	case v.CanRead:
+		return "viewer"
+	case v.Reviewer:
+		return "reviewer"
+	}
+	return ""
+}
+
+// OnlyReviewer reports a visitor who reaches nothing but the CFP review.
+func (v Visitor) OnlyReviewer() bool { return v.Reviewer && !v.CanRead }

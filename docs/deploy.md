@@ -7,6 +7,21 @@ Set `AEMARKET_PUBLIC_URL` to that origin, without a path. Browser sessions use
 Secure, HttpOnly, SameSite=Lax cookies; API mutations require an exact matching
 Origin. Plain HTTP development uses `--dev-login` on loopback.
 
+The public forms (`/f/…`) limit submissions per client address and per form.
+By default the client address is the direct peer, and `X-Forwarded-For` is
+ignored, because anyone can write that header. Behind a reverse proxy, set
+`AEMARKET_TRUSTED_PROXIES` to the proxy's addresses as comma-separated CIDRs
+(for example `10.244.0.0/16`, the pod network of the ingress controller).
+`X-Forwarded-For` is then read only on a request whose direct peer is in one of
+them, and the client is the rightmost address in the header that is not a
+trusted proxy.
+
+Every response of the application carries `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: same-origin`, `X-Frame-Options: DENY` and a Content Security
+Policy with `default-src 'self'` and `frame-ancestors 'none'`. The browser view
+of a stand may be framed by the application itself (`SAMEORIGIN`), and the
+public forms and the published content media keep their own embedding rules.
+
 ## Repository and service credential
 
 Create an empty private repository, for example

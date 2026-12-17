@@ -397,4 +397,7 @@ export const crmApi = {
   timeline: (ref: { deal_id?: string; company_id?: string; person_id?: string }) => request<TimelineEntry[]>("GET", `${BASE}/timeline${qs(ref)}`),
   dashboard: (q: DashboardQuery) =>
     request<Dashboard>("GET", `${BASE}/dashboard${qs({ from: q.from, to: q.to, pipeline_id: q.pipeline_id, owner: q.owner, segment: q.segment, source: q.source })}`),
+  /** recordExport: the server records an export (and refuses it without
+   *  edit access) before the browser builds the file. */
+  recordExport: (entity: string, count: number, view?: string) => request<{ id: string }>("POST", `${BASE}/exports`, { entity, count, ...(view ? { view } : {}) }),
 };

@@ -88,7 +88,7 @@ func (h *Handler) registerMailboxes(mux *http.ServeMux) {
 			Email string `json:"email"`
 		}
 		if decode(w, r, &in) {
-			u, err := h.svc.ConnectMailbox(v.Login, in.Email, h.redirectURI(r))
+			u, err := h.svc.ConnectMailboxAs(v, in.Email, h.redirectURI(r))
 			reply(w, http.StatusOK, map[string]string{"url": u}, err)
 		}
 	}))
@@ -112,14 +112,14 @@ func (h *Handler) registerMailboxes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/mailboxes/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.MailboxInput
 		if decode(w, r, &in) {
-			m, err := h.svc.UpdateMailbox(r.Context(), v.Login, r.PathValue("id"), in)
+			m, err := h.svc.UpdateMailboxAs(r.Context(), v, r.PathValue("id"), in)
 			reply(w, http.StatusOK, m, err)
 		}
 	}))
 	mux.HandleFunc("DELETE "+Prefix+"/mailboxes/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		replyEmpty(w, h.svc.RemoveMailbox(r.Context(), v.Login, r.PathValue("id")))
+		replyEmpty(w, h.svc.RemoveMailboxAs(r.Context(), v, r.PathValue("id")))
 	}))
-	mux.HandleFunc("POST "+Prefix+"/mailboxes/refresh", write(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+	mux.HandleFunc("POST "+Prefix+"/mailboxes/refresh", h.admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		replyEmpty(w, h.svc.RefreshMailboxes(r.Context()))
 	}))
 }

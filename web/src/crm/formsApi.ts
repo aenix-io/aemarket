@@ -79,6 +79,9 @@ export interface Form {
   allowed_origins?: string[];
   active: boolean;
   review?: boolean;
+  /** reviewers: the logins that score this call for papers; one with the
+   *  reviewer role sees only the forms naming them, with speakers hidden. */
+  reviewers?: string[];
   marketing?: boolean;
   pipedrive_id?: string;
   created_at?: string;

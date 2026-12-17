@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"net/netip"
 
 	"encoding/json"
 	"errors"
@@ -52,6 +53,9 @@ type Config struct {
 	// switch on Cloudflare Turnstile in every form.
 	FormsKey                          string
 	TurnstileSiteKey, TurnstileSecret string
+	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
+	// only behind them do the forms read X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 // Server serves aemarket.
@@ -96,6 +100,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r)
 		if r.Body != nil {
 			limit := int64(maxBody)
 			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
