@@ -190,7 +190,11 @@ type Person struct {
 	Source   string   `yaml:"source,omitempty" json:"source,omitempty"`
 	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
 	Email    string   `yaml:"email,omitempty" json:"email,omitempty"`
-	Phone    string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Emails are the person's other addresses, Email being the main one.
+	Emails []string `yaml:"emails,omitempty" json:"emails,omitempty"`
+	Phone  string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Phones are the person's other numbers, Phone being the main one.
+	Phones   []string `yaml:"phones,omitempty" json:"phones,omitempty"`
 	Location string   `yaml:"location,omitempty" json:"location,omitempty"`
 	// Timezone is the person's IANA time zone (Europe/Berlin); empty is
 	// guessed from Location where a sequence's schedule needs it.
@@ -612,7 +616,14 @@ type Settings struct {
 	ResearchRules      string             `yaml:"research_rules" json:"research_rules"`
 	Currency           string             `yaml:"currency" json:"currency"`
 	FX                 map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
-	Pipedrive          PipedriveSettings  `yaml:"pipedrive" json:"pipedrive"`
+	// FXDates are the days (YYYY-MM-DD) each rate of FX was set, by
+	// currency; the service stamps them when a rate changes, and a table
+	// saved before they existed takes the day sales.yaml last changed.
+	FXDates map[string]string `yaml:"fx_dates,omitempty" json:"fx_dates,omitempty"`
+	// WeekStart is the day the workspace's weeks begin on in the
+	// dashboards: "monday" (the default) or "sunday".
+	WeekStart string            `yaml:"week_start,omitempty" json:"week_start"`
+	Pipedrive PipedriveSettings `yaml:"pipedrive" json:"pipedrive"`
 	// CRMTargets name the pipeline and stage "Create deal" opens a
 	// company's deal in, by its category; without one, the first pipeline's
 	// first working stage.
@@ -706,6 +717,7 @@ func DefaultSettings() Settings {
 		EventLookaheadDays:    30,
 		ResearchRules:         DefaultResearchRules,
 		Currency:              "USD",
+		WeekStart:             WeekMonday,
 		FX:                    map[string]float64{"EUR": 1.08, "GBP": 1.27, "CHF": 1.12},
 		Pipedrive:             PipedriveSettings{DealTitleSuffix: "Cozystack", Targets: DefaultPipedriveTargets()},
 		WeeklyTargets:         WeeklyTargets{Touches: 60, Connections: 5, GuestInvites: 2, Offers: 3, Meetings: 1},
@@ -716,6 +728,22 @@ func DefaultSettings() Settings {
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
 		Campaigns:             DefaultCampaignSettings(),
 	}
+}
+
+// The days a week may start on (Settings.WeekStart).
+const (
+	WeekMonday = "monday"
+	WeekSunday = "sunday"
+)
+
+// Rate is the fx table's rate of a currency into the report currency and
+// the day it was set; ok is false without a positive rate.
+func (s Settings) Rate(currency string) (rate float64, setOn string, ok bool) {
+	rate, ok = s.FX[currency]
+	if !ok || !(rate > 0) {
+		return 0, "", false
+	}
+	return rate, s.FXDates[currency], true
 }
 
 // Normalized fills the zero values a hand-edited sales.yaml may leave.
@@ -750,6 +778,9 @@ func (s Settings) Normalized() Settings {
 	}
 	if s.Currency == "" {
 		s.Currency = d.Currency
+	}
+	if s.WeekStart != WeekSunday {
+		s.WeekStart = WeekMonday
 	}
 	if s.Pipedrive.DealTitleSuffix == "" {
 		s.Pipedrive.DealTitleSuffix = d.Pipedrive.DealTitleSuffix

@@ -140,8 +140,9 @@ export function AccessScreen() {
   const roles = [
     "viewer",
     "editor",
+    "reviewer",
     ...Object.keys(policy.roles).filter(
-      (r) => !["viewer", "editor"].includes(r),
+      (r) => !["viewer", "editor", "reviewer"].includes(r),
     ),
   ];
   const options = roles.map((role) => (
@@ -517,7 +518,7 @@ export function AccessScreen() {
             selectors above.
           </p>
           {Object.entries(policy.roles)
-            .filter(([name]) => !["viewer", "editor"].includes(name))
+            .filter(([name]) => !["viewer", "editor", "reviewer"].includes(name))
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>
@@ -632,7 +633,7 @@ export function AccessScreen() {
                 </td>
                 <td>{row.user || "—"}</td>
                 <td>
-                  {(["view", "edit", "admin"] as const)
+                  {(["view", "edit", "admin", "review"] as const)
                     .filter((v) => row[v])
                     .join(", ") || "None"}
                 </td>

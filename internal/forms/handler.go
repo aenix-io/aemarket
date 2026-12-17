@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -66,12 +67,19 @@ type Config struct {
 	Guard *Guard
 	// Limiter limits submissions per IP; NewRateLimiter() when nil.
 	Limiter *RateLimiter
+	// FormLimiter limits submissions per form, whatever their address, so
+	// a script spread over many addresses still cannot fill the CRM;
+	// NewRateLimiter(DefaultFormRates...) when nil.
+	FormLimiter *RateLimiter
 	// Turnstile, when set, puts the Cloudflare widget into the forms and
 	// verifies its response on submission.
 	Turnstile *Turnstile
-	// TrustProxy takes the visitor's IP from the last X-Forwarded-For
-	// entry and the host from X-Forwarded-Host (behind our ingress).
-	TrustProxy bool
+	// TrustedProxies are the networks of our own proxies (the ingress).
+	// Only a request whose direct peer is in them has its X-Forwarded-For,
+	// X-Forwarded-Proto and X-Forwarded-Host read: the visitor is the
+	// rightmost X-Forwarded-For hop that is not one of our proxies.
+	// Empty trusts no header and takes the peer's address.
+	TrustedProxies []netip.Prefix
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Logger logs failures; slog.Default() when nil.
@@ -101,6 +109,9 @@ func NewHandler(c Config) *Handler {
 	}
 	if c.Limiter == nil {
 		c.Limiter = NewRateLimiter()
+	}
+	if c.FormLimiter == nil {
+		c.FormLimiter = NewRateLimiter(DefaultFormRates...)
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -247,7 +258,7 @@ func (h *Handler) origin(r *http.Request) string {
 		scheme = "https"
 	}
 	host := r.Host
-	if h.c.TrustProxy {
+	if h.trusted(peerAddr(r)) {
 		if p := r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 			scheme = p
 		}
@@ -364,22 +375,62 @@ func str(v any) string {
 	return ""
 }
 
-// clientIP is the visitor's address: the last X-Forwarded-For entry (the
-// one our ingress appended) when the proxy is trusted, else the peer.
-func (h *Handler) clientIP(r *http.Request) string {
-	if h.c.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if ip := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(ip) != nil {
-				return ip
-			}
+// peerAddr is the address of the request's direct peer.
+func peerAddr(r *http.Request) netip.Addr {
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		return ap.Addr().Unmap()
+	}
+	a, _ := netip.ParseAddr(r.RemoteAddr)
+	return a.Unmap()
+}
+
+// trusted reports an address in one of our proxies' networks.
+func (h *Handler) trusted(a netip.Addr) bool {
+	if !a.IsValid() {
+		return false
+	}
+	for _, p := range h.c.TrustedProxies {
+		if p.Contains(a) {
+			return true
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	return false
+}
+
+// clientIP is the visitor's address. A peer that is not one of our
+// proxies is the visitor, whatever headers it sends. Behind our proxies
+// the X-Forwarded-For hops are read from the right, each appended by the
+// proxy before it: the first hop that is not ours is the visitor. A hop
+// that is not an address stops the walk at the proxy that appended it,
+// and a chain of our proxies only gives the leftmost of them.
+func (h *Handler) clientIP(r *http.Request) string {
+	peer := peerAddr(r)
+	if !peer.IsValid() {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			return r.RemoteAddr
+		}
+		return host
 	}
-	return host
+	if !h.trusted(peer) {
+		return peer.String()
+	}
+	hops := []string{}
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	visitor := peer
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		visitor = a.Unmap()
+		if !h.trusted(visitor) {
+			break
+		}
+	}
+	return visitor.String()
 }
 
 func clip(s string, n int) string {
@@ -415,7 +466,11 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := h.clientIP(r)
-	if ok, wait := h.c.Limiter.Allow(ip, now); !ok {
+	ok, wait := h.c.Limiter.Allow(ip, now)
+	if ok {
+		ok, wait = h.c.FormLimiter.Allow(f.Slug, now)
+	}
+	if !ok {
 		secs := int(wait.Seconds() + 0.999)
 		if secs < 1 {
 			secs = 1
@@ -460,8 +515,15 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	if str(raw[HoneypotField]) != "" {
 		meta.Signals = append(meta.Signals, sales.SignalHoneypot)
 	}
-	switch err := h.c.Guard.Check(f.Slug, str(raw[TokenField]), now); {
-	case errors.Is(err, ErrTooFast):
+	token := str(raw[TokenField])
+	err = h.c.Guard.Check(f.Slug, token, now)
+	if err == nil || errors.Is(err, ErrTooFast) {
+		// One rendered form sends a few times at most (a visitor who
+		// corrects an answer); more is a script replaying it.
+		err = errors.Join(err, h.c.Guard.Use(token, now))
+	}
+	switch {
+	case errors.Is(err, ErrTooFast) && !errors.Is(err, ErrUsedUp):
 		meta.Signals = append(meta.Signals, sales.SignalTooFast)
 	case err != nil:
 		h.reject(w, r, f, raw, formErr(sales.MsgExpired), asJSON)

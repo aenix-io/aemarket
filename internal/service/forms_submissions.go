@@ -179,18 +179,14 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 		v.Conflicts = all
 	}
 	if speakersHidden(f, r.v) {
+		// One redaction for every reader of a blind review (REST, MCP and
+		// the UI): sales.BlindSubmission, with the scores worked out above
+		// and the committee's own state kept.
+		b := model.BlindSubmission(f, x)
+		b.Reviews, b.Conflicts = v.Reviews, v.Conflicts
+		b.Decision, b.DecisionAt, b.DecisionSent, b.DecisionSentAt = x.Decision, x.DecisionAt, x.DecisionSent, x.DecisionSentAt
+		v.Submission = b
 		v.SpeakersHidden = true
-		answers := map[string]any{}
-		for _, ff := range f.Fields {
-			if a, ok := x.Answers[ff.Key]; ok && !model.IdentityField(ff) {
-				answers[ff.Key] = a
-			}
-		}
-		v.Answers = answers
-		v.PersonID, v.CompanyID = "", ""
-		v.IP, v.UserAgent, v.Page, v.Referrer, v.Origin = "", "", "", "", ""
-		v.UTM = model.UTM{}
-		v.Created = nil
 		return v
 	}
 	for _, p := range d.People {
@@ -217,7 +213,7 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 	formID := ""
 	if q.Form != "" {
 		f, ok := formByRef(d, q.Form)
-		if !ok {
+		if !ok || (v.OnlyReviewer() && !f.ReviewedBy(v.Login)) {
 			return nil, NotFound("form", q.Form)
 		}
 		formID = f.ID
@@ -248,6 +244,9 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 			continue
 		}
 		f, _ := formByRef(d, x.FormID)
+		if v.OnlyReviewer() && !reviewerSees(f, x, v.Login) {
+			continue
+		}
 		if sc.hiddenFor(f, x) {
 			continue
 		}
@@ -311,6 +310,9 @@ func (s *Service) Submission(v Visitor, id string) (SubmissionView, error) {
 		return SubmissionView{}, err
 	}
 	f, _ := formByRef(d, x.FormID)
+	if v.OnlyReviewer() && !reviewerSees(f, x, v.Login) {
+		return SubmissionView{}, errNotYourReview("submission", id)
+	}
 	sc := s.scope(d, v)
 	if sc.hiddenFor(f, x) {
 		return SubmissionView{}, conflicted()
@@ -471,6 +473,9 @@ func (s *Service) reviewable(d model.Dataset, v Visitor, id string) (model.Submi
 		return x, model.Form{}, err
 	}
 	f, ok := formByRef(d, x.FormID)
+	if err := mayReview(v, f, x); err != nil {
+		return x, f, err
+	}
 	switch {
 	case !ok || !f.Review:
 		return x, f, errf(http.StatusConflict, "reviewOff", "the form of this submission takes no reviews")
@@ -536,6 +541,10 @@ func (s *Service) WithdrawConflict(v Visitor, id string) error {
 	d := s.store.Data()
 	x, err := s.submission(d, id)
 	if err != nil {
+		return err
+	}
+	f, _ := formByRef(d, x.FormID)
+	if err := mayReview(v, f, x); err != nil {
 		return err
 	}
 	n := len(x.Conflicts)

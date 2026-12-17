@@ -440,3 +440,73 @@ func TestCFPDecisions(t *testing.T) {
 	_, err = f.Svc.PromoteWaitlist(w.tim, "cfp")
 	code(t, err, "waitlistEmpty")
 }
+
+// TestCFPReviewerRole: a visitor with only the reviewer role scores,
+// abstains on and declares conflicts with the talks of the forms naming
+// them, blind like everyone else, and reaches nothing of another form.
+func TestCFPReviewerRole(t *testing.T) {
+	w := newCFP(t)
+	f := w.f
+	other := cfpForm(pipeline(t, f))
+	other.Slug, other.Title = "cfp-2", "Another call"
+	other = salestest.Must[service.FormView](t)(f.Svc.CreateForm("tim", other)).Form
+	elsewhere, err := f.Svc.Submit(context.Background(), other, map[string]any{"name": "Dee Fox", "email": "dee@fox.example", "talk": "Talos"}, forms.SubmissionMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := w.form
+	form.Reviewers = []string{"rev"}
+	salestest.Must[service.FormView](t)(f.Svc.UpdateForm("tim", form.ID, form))
+	rev := service.Visitor{Login: "rev", Reviewer: true}
+
+	mine := f.Svc.FormsFor(rev)
+	if len(mine) != 1 || mine[0].ID != form.ID {
+		t.Fatalf("only the form naming the reviewer: %+v", mine)
+	}
+	list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(rev, service.SubmissionFilter{}))
+	if len(list) != 3 {
+		t.Fatalf("the three talks of their form: %d", len(list))
+	}
+	for _, v := range list {
+		want := model.BlindSubmission(form, v.Submission)
+		if !v.SpeakersHidden || v.Person != "" || v.DealID != "" || len(v.Answers) != len(want.Answers) || v.Answers["email"] != nil {
+			t.Fatalf("the same redaction as everyone's: %+v", v)
+		}
+	}
+	_, err = f.Svc.Submissions(rev, service.SubmissionFilter{Form: "cfp-2"})
+	code(t, err, "formNotFound")
+	_, err = f.Svc.Submission(rev, elsewhere.ID)
+	code(t, err, "submissionNotFound")
+	_, err = f.Svc.ReviewSubmission(rev, elsewhere.ID, service.ReviewInput{Score: 4})
+	code(t, err, "submissionNotFound")
+	code(t, f.Svc.DeclareConflict(rev, elsewhere.ID, "x"), "submissionNotFound")
+
+	v := salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(rev, w.ann.ID, service.ReviewInput{Score: 4}))
+	if v.MyReview == nil || v.MyReview.Score != 4 || !v.SpeakersHidden {
+		t.Fatalf("the reviewer scores blind: %+v", v)
+	}
+	v = salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(rev, w.bob.ID, service.ReviewInput{Abstain: true}))
+	if v.MyReview == nil || !v.MyReview.Abstain {
+		t.Fatalf("the reviewer abstains: %+v", v)
+	}
+	if err := f.Svc.DeclareConflict(rev, w.cy.ID, "a friend"); err != nil {
+		t.Fatal(err)
+	}
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(rev, service.SubmissionFilter{})); len(list) != 2 {
+		t.Fatalf("the conflicted talk leaves the reviewer's list: %d", len(list))
+	}
+	if err := f.Svc.WithdrawConflict(rev, w.cy.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Held talks wait for the spam check and are not the committee's yet.
+	held, err := f.Svc.Submit(context.Background(), form, map[string]any{"name": "Eve Ray", "email": "eve@ray.example", "talk": "Fast"},
+		forms.SubmissionMeta{Signals: []string{model.SignalTooFast}})
+	if err != nil || held.Status != model.SubmissionHeld {
+		t.Fatalf("a held talk: %v %+v", err, held.Status)
+	}
+	_, err = f.Svc.Submission(rev, held.ID)
+	code(t, err, "submissionNotFound")
+	// Without the reviewer role nor edit access, nothing is scored.
+	_, err = f.Svc.ReviewSubmission(service.Visitor{Login: "ro", CanRead: true}, w.ann.ID, service.ReviewInput{Score: 3})
+	code(t, err, "readOnly")
+}

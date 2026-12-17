@@ -443,8 +443,11 @@ type Mailbox struct {
 	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
 	// Scopes are the OAuth scopes the mailbox granted; empty on a mailbox
 	// connected before they were recorded.
-	Scopes []string       `yaml:"scopes,omitempty" json:"scopes,omitempty"`
-	Extra  map[string]any `yaml:",inline" json:"-"`
+	Scopes []string `yaml:"scopes,omitempty" json:"scopes,omitempty"`
+	// ShareThreads is the mailbox's default for the threads synced from
+	// it: shared with the team, or private to the owner (the default).
+	ShareThreads bool           `yaml:"share_threads,omitempty" json:"share_threads"`
+	Extra        map[string]any `yaml:",inline" json:"-"`
 }
 
 // Credit is one spend of enrichment credits (credits/<yyyy>/<mm>/<id>.yaml).

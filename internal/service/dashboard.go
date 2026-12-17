@@ -28,6 +28,7 @@ func (s *Service) Dashboard(q model.DashboardQuery) (model.Dashboard, error) {
 			return model.Dashboard{}, NotFound("pipeline", id)
 		}
 	}
+	q.Location = s.Location
 	return model.BuildCRMDashboard(d, q, s.Now()), nil
 }
 

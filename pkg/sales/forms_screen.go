@@ -477,25 +477,6 @@ func rawCoSpeakers(raw map[string]any, key string) []CoSpeaker {
 
 // ---- the speakers in a blind review ----
 
-// IdentityField reports a question that tells who submitted it (a name,
-// an address, the company, links, a bio, the co-speakers): hidden from the
-// committee while its review is blind.
-func IdentityField(ff FormField) bool {
-	switch {
-	case strings.HasPrefix(ff.MapsTo, "person.") || strings.HasPrefix(ff.MapsTo, "company."):
-		return true
-	case ff.Type == FieldEmail || ff.Type == FieldPhone || ff.Type == FieldSpeakers:
-		return true
-	}
-	k := strings.ToLower(ff.Key + " " + ff.MapsTo)
-	for _, w := range []string{"name", "email", "linkedin", "company", "bio", "twitter", "github", "phone", "previous", "speaker"} {
-		if strings.Contains(k, w) {
-			return true
-		}
-	}
-	return false
-}
-
 // SpeakerEmails are the addresses of a submission's speakers: the
 // answers to email fields and the co-speakers'.
 func SpeakerEmails(f Form, x Submission) []string {

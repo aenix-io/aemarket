@@ -600,6 +600,7 @@ func (s *Service) Form(ref string) (FormView, error) {
 func checkForm(d model.Dataset, f *model.Form) error {
 	f.Slug = strings.TrimSpace(f.Slug)
 	f.Title = strings.TrimSpace(f.Title)
+	f.Reviewers = cleanStrings(f.Reviewers)
 	if err := model.ValidateForm(*f, d.CRM.Config); err != nil {
 		return errf(http.StatusBadRequest, "invalidForm", "%s", err.Error())
 	}
@@ -733,4 +734,80 @@ func (s *Service) LoadForms(actor string, fs []model.Form, files []string, dryRu
 		return out, nil
 	}
 	return out, s.store.Apply(actor, fmt.Sprintf("load %s", countOf(len(put), "form", "forms")), store.Change{CRM: store.CRMChange{Forms: put}})
+}
+
+// ---- the reviewer role ----
+
+// errNotYourReview refuses a reviewer a form, or a submission of a form,
+// that does not name them; it reads like an unknown one.
+func errNotYourReview(kind, ref string) error { return NotFound(kind, ref) }
+
+// ReviewerView is the state a visitor with only the reviewer role gets:
+// the day, and nothing of the CRM's records.
+func (s *Service) ReviewerView() model.View {
+	return model.View{Today: model.Today{Date: s.Today()}, Segments: model.SegmentInfos()}
+}
+
+// reviewerForm is a form as its reviewer sees it: the questions and the
+// settings of the review, not where its answers go or who is notified.
+func reviewerForm(d model.Dataset, f model.Form, now time.Time) FormView {
+	v := formView(d, f, now)
+	v.Form = model.Form{ID: f.ID, Slug: f.Slug, Title: f.Title, Description: f.Description, Language: f.Language,
+		Fields: v.Fields, Active: f.Active, Review: f.Review, Reviewers: f.Reviewers, Deadline: f.Deadline,
+		ReviewClosedAt: f.ReviewClosedAt}
+	v.Spam, v.Held, v.Warnings = 0, 0, []string{}
+	return v
+}
+
+// FormsFor lists the forms a visitor sees: every form for whoever reads
+// the CRM; for a reviewer only, the calls for papers naming them.
+func (s *Service) FormsFor(v Visitor) []FormView {
+	if !v.OnlyReviewer() {
+		return s.Forms()
+	}
+	d := s.store.Data()
+	out := []FormView{}
+	for _, f := range d.CRM.Forms {
+		if f.ReviewedBy(v.Login) {
+			out = append(out, reviewerForm(d, f, s.Now()))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title) })
+	return out
+}
+
+// FormFor is one form as the visitor sees it (FormsFor).
+func (s *Service) FormFor(v Visitor, ref string) (FormView, error) {
+	if !v.OnlyReviewer() {
+		return s.Form(ref)
+	}
+	d := s.store.Data()
+	f, ok := formByRef(d, ref)
+	if !ok || !f.ReviewedBy(v.Login) {
+		return FormView{}, errNotYourReview("form", ref)
+	}
+	return reviewerForm(d, f, s.Now()), nil
+}
+
+// reviewerSees reports a submission a reviewer (by role, not by edit
+// access) may see: of a form naming them, neither spam nor held for the
+// spam check.
+func reviewerSees(f model.Form, x model.Submission, login string) bool {
+	return f.ReviewedBy(login) && x.Status != model.SubmissionSpam && x.Status != model.SubmissionHeld
+}
+
+// mayReview is who may score, abstain on or declare a conflict with a
+// talk: whoever may write the CRM, any form that takes reviews; a
+// reviewer, only the forms naming them (any other reads like an unknown
+// submission).
+func mayReview(v Visitor, f model.Form, x model.Submission) error {
+	switch {
+	case v.CanWrite:
+		return nil
+	case v.Reviewer && reviewerSees(f, x, v.Login):
+		return nil
+	case v.Reviewer:
+		return errNotYourReview("submission", x.ID)
+	}
+	return errf(http.StatusForbidden, "readOnly", "edit access required")
 }

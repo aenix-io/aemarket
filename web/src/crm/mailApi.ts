@@ -36,6 +36,8 @@ export interface MailboxView {
   can_send: boolean;
   needs_reconsent: boolean;
   sync: MailboxSync;
+  /** share_threads: the threads synced from now on are shared with the team (else private to the owner). */
+  share_threads: boolean;
 }
 
 export interface ThreadBrief {
@@ -55,6 +57,9 @@ export interface ThreadBrief {
   person_ids: string[];
   people: string[];
   mailbox_id?: string;
+  /** owner: whose thread it is; shared: the team reads it, else only its owner and admins. */
+  owner?: string;
+  shared: boolean;
 }
 
 export interface ThreadPage {
@@ -97,6 +102,8 @@ export interface ThreadDetail {
   at: string;
   messages: ThreadMessage[];
   mailbox_id?: string;
+  owner?: string;
+  shared?: boolean;
   /** files: the attachments of the thread's messages (GET thread only). */
   files?: FileMeta[];
   /** deal, company, people: names of the linked records, in the order of
@@ -142,6 +149,9 @@ export const mailApi = {
   threads: (q: ThreadQuery) => request<ThreadPage>("GET", `/api/crm/mail/threads${qs({ ...q })}`),
   thread: (id: string) => request<ThreadDetail>("GET", `/api/crm/mail/threads/${enc(id)}`),
   linkThread: (id: string, deal_id: string) => request<ThreadDetail>("PATCH", `/api/crm/mail/threads/${enc(id)}`, { deal_id }),
+  shareThread: (id: string, shared: boolean) => request<ThreadDetail>("PATCH", `/api/crm/mail/threads/${enc(id)}`, { shared }),
+  /** shareByDefault: whether the threads synced from a mailbox from now on are shared with the team. */
+  shareByDefault: (id: string, share: boolean) => request<unknown>("PATCH", `/api/mailboxes/${enc(id)}`, { share_threads: share }),
   sendMail: (m: MailSendInput) => request<PendingSend>("POST", "/api/crm/mail/send", m),
   pendingMail: (id: string) => request<PendingSend>("GET", `/api/crm/mail/${enc(id)}`),
   cancelMail: (id: string) => request<PendingSend>("POST", `/api/crm/mail/${enc(id)}/cancel`),

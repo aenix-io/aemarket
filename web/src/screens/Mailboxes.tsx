@@ -33,8 +33,15 @@ function WarmupCell({ m, floor }: { m: MailboxView; floor: number }) {
   );
 }
 
+/** manages: whether the visitor may change a mailbox: an admin any, an
+ *  editor their own (internal/service ownMailbox). */
+export function manages(state: { can_write: boolean; can_admin?: boolean; me: string }, m: MailboxView): boolean {
+  return state.can_write && (!!state.can_admin || (m.owner || m.connected_by) === state.me);
+}
+
 function CapCell({ m }: { m: MailboxView }) {
-  const { canWrite, run } = useSales();
+  const { state, run } = useSales();
+  const canWrite = manages(state, m);
   const [cap, setCap] = useState(m.daily_cap ? String(m.daily_cap) : "");
   const share = m.cap_today > 0 ? Math.min(100, (m.sent_today / m.cap_today) * 100) : 0;
   return (
@@ -113,6 +120,7 @@ export function MailboxesScreen() {
           </h2>
           <span className="sales-muted">
             Sequence emails go from these Google Workspace mailboxes, only after approval and within each mailbox's daily cap.
+            {canWrite && !state.can_admin && " You connect and manage your own mailbox; an admin manages the others."}
           </span>
         </div>
         {canWrite && caps.can_connect && (
@@ -166,7 +174,7 @@ export function MailboxesScreen() {
                     <div className="sales-strong">{m.email}</div>
                     <div className="sales-muted">
                       connected <RelDate at={m.connected_at.slice(0, 10)} />
-                      {m.connected_by ? ` by ${m.connected_by}` : ""}
+                      {m.owner || m.connected_by ? ` by ${m.owner || m.connected_by}` : ""}
                     </div>
                   </th>
                   <td>
@@ -180,7 +188,7 @@ export function MailboxesScreen() {
                     {m.health_error && <div className="sales-mb-error">{m.health_error}</div>}
                   </td>
                   <td className="sales-mb-actions">
-                    {canWrite && (
+                    {manages(state, m) && (
                       <>
                         <AsyncButton className="btn sales-btn-sm" onClick={() => run(() => salesApi.updateMailbox(m.id, { paused: !m.paused }))}>
                           {m.paused ? "Resume" : "Pause"}
@@ -206,12 +214,12 @@ export function MailboxesScreen() {
         mailbox starts at {state.settings.mail.ramp_start} a day and adds {state.settings.mail.ramp_per_day} a day up to {state.settings.mail.daily_cap}.
         <HelpTip id="mailboxes.rule" />
       </p>
-      {canWrite && state.mailboxes.length > 0 && state.connectors.warmup.configured && (
+      {state.can_admin && state.mailboxes.length > 0 && state.connectors.warmup.configured && (
         <AsyncButton className="btn sales-btn-sm" onClick={() => run(() => salesApi.refreshMailboxes())}>
           Read warm-up scores now
         </AsyncButton>
       )}
-      {canWrite && state.mailboxes.length > 0 && state.connectors.warmup.configured && <HelpTip id="mailboxes.read_scores" />}
+      {state.can_admin && state.mailboxes.length > 0 && state.connectors.warmup.configured && <HelpTip id="mailboxes.read_scores" />}
     </div>
   );
 }
