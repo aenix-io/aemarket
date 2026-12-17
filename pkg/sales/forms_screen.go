@@ -365,6 +365,7 @@ var closedWords = map[string]string{
 	"en": "This form closed on %s and takes no more submissions.",
 	"ru": "Приём заявок закрыт %s.",
 	"de": "Dieses Formular wurde am %s geschlossen und nimmt keine Einsendungen mehr an.",
+	"fr": "Ce formulaire a été clos le %s et n'accepte plus de réponses.",
 }
 
 // ClosedMessage is what a closed form shows: its own message, or the

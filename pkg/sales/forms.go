@@ -348,6 +348,25 @@ const (
 )
 
 var formMessages = map[string]map[string]string{
+	"fr": {
+		MsgRequired:    "Veuillez remplir ce champ.",
+		MsgTooLong:     "Cette réponse est trop longue.",
+		MsgNumber:      "Veuillez saisir un nombre.",
+		MsgPercent:     "Veuillez saisir un nombre de 0 à 100.",
+		MsgDate:        "Veuillez saisir une date au format AAAA-MM-JJ.",
+		MsgOption:      "Veuillez choisir l'une des options.",
+		MsgEmail:       "Veuillez saisir une adresse e-mail valide.",
+		MsgURL:         "Veuillez saisir une adresse web valide.",
+		MsgPhone:       "Veuillez saisir un numéro de téléphone valide.",
+		MsgConsent:     "Veuillez donner votre accord pour continuer.",
+		MsgCheckbox:    "Veuillez cocher la case ou la laisser vide.",
+		MsgExpired:     "Le formulaire a expiré. Veuillez l'envoyer de nouveau.",
+		MsgCaptcha:     "Veuillez confirmer que vous n'êtes pas un robot.",
+		MsgFailed:      "Une erreur s'est produite. Veuillez réessayer dans une minute.",
+		MsgTooMany:     "Il y a trop d'entrées ; veuillez en retirer.",
+		MsgSpeakerName: "Veuillez indiquer le nom de chaque co-intervenant.",
+		MsgClosed:      "Ce formulaire est clos et n'accepte plus de réponses.",
+	},
 	"en": {
 		MsgRequired:    "Please fill in this field.",
 		MsgTooLong:     "This answer is too long.",

@@ -12,6 +12,10 @@ import (
 
 // The words of the form's own interface, in the form's language.
 var uiWords = map[string]map[string]string{
+	"fr": {"submit": "Envoyer", "sending": "Envoi…", "thanks": "Merci ! Nous vous contacterons bientôt.", "unavailable": "Ce formulaire n'est pas disponible.", "optional": "facultatif",
+		"edit": "Jusqu'au %s, vous pouvez modifier vos réponses avec ce lien personnel. Ne le partagez pas :", "save": "Enregistrer les modifications", "saved": "Vos modifications sont enregistrées.",
+		"editGone": "Ce lien de modification ne fonctionne plus : le formulaire est clos ou le lien est erroné.", "notSetUp": "Ce formulaire n'est pas configuré pour ce site.",
+		"speaker": "Co-intervenant %d", "name": "Nom", "email": "E-mail", "bio": "Biographie", "editing": "Vous modifiez vos réponses."},
 	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you! We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
 		"edit": "You can change your answers until %s at this private link. Keep it to yourself:", "save": "Save changes", "saved": "Your changes are saved.",
 		"editGone": "This edit link does not work any more: the form is closed or the link is wrong.", "notSetUp": "This form is not set up for this site.",

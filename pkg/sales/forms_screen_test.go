@@ -381,3 +381,19 @@ func TestPlanSubmissionRepeatNotForACFP(t *testing.T) {
 		t.Fatal("a second talk is a deal of its own")
 	}
 }
+
+func TestFormMessagesInEveryLanguage(t *testing.T) {
+	for lang, m := range formMessages {
+		for k := range formMessages["en"] {
+			if m[k] == "" {
+				t.Errorf("%s lacks %s", lang, k)
+			}
+		}
+		if _, ok := closedWords[lang]; !ok {
+			t.Errorf("%s lacks the closed message", lang)
+		}
+	}
+	if FormMessage("fr", MsgRequired) != "Veuillez remplir ce champ." || FormMessage("xx", MsgRequired) != "Please fill in this field." {
+		t.Fatal("fr, or English for an unknown language")
+	}
+}
