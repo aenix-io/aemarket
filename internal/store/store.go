@@ -412,6 +412,15 @@ func (s *Store) apply(actor, summary string, c Change) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.applyHeld(actor, summary, c)
+}
+
+// applyHeld commits a change and mirrors it in the cache; the caller holds
+// writeMu, so a read-modify-write can read the cache and commit in one step.
+func (s *Store) applyHeld(actor, summary string, c Change) error {
+	if c.empty() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var writes []gitstore.FileWrite
