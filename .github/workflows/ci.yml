@@ -53,6 +53,10 @@ jobs:
           go-version: "1.27.1" # the exact patch go.mod declares; see go-lint
       - name: Build binary
         run: make backend
+      # The browser worker's test starts Chromium with its sandbox, which
+      # needs the unprivileged user namespaces Ubuntu 24.04 restricts.
+      - name: Allow Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # -race: the store's cache is read by handlers while the sync writes it.
       - name: Test
         run: go test -race ./...
