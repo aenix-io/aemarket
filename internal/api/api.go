@@ -289,9 +289,26 @@ func (h *Handler) registerRecords(mux *http.ServeMux) {
 func (h *Handler) registerAdmin(mux *http.ServeMux) {
 	write := h.write
 
+	// The body is laid over the settings on record, except the fx table: a
+	// table given replaces the one on record (a currency left out or set to
+	// null is removed), and fx_dates are the service's to stamp.
 	mux.HandleFunc("PATCH "+Prefix+"/settings", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		st := h.svc.Settings()
-		if decode(w, r, &st) {
+		in := struct {
+			model.Settings
+			FX      map[string]*float64 `json:"fx"`
+			FXDates json.RawMessage     `json:"fx_dates"`
+		}{Settings: h.svc.Settings()}
+		if decode(w, r, &in) {
+			st := in.Settings
+			st.FX = nil
+			if in.FX != nil {
+				st.FX = map[string]float64{}
+				for code, rate := range in.FX {
+					if rate != nil {
+						st.FX[code] = *rate
+					}
+				}
+			}
 			out, err := h.svc.UpdateSettings(v.Login, st)
 			reply(w, http.StatusOK, out, err)
 		}

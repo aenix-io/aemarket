@@ -220,7 +220,7 @@ func AccountRows(d Dataset) []AccountRow {
 		if !ok || x.CompanyID == "" {
 			continue
 		}
-		amount, _ := ToReport(x.Amount, x.Currency, st)
+		amount := DealFX(x, st).Convert(x.Amount)
 		switch x.Status {
 		case DealOpen:
 			rows[i].OpenDeals++
