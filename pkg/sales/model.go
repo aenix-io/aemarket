@@ -635,8 +635,10 @@ type Settings struct {
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
 	Enrichment EnrichmentSettings `yaml:"enrichment" json:"enrichment"`
 	// CRM are the CRM's system mail settings.
-	CRM   CRMSettings    `yaml:"crm,omitempty" json:"crm"`
-	Extra map[string]any `yaml:",inline" json:"-"`
+	CRM CRMSettings `yaml:"crm,omitempty" json:"crm"`
+	// Campaigns are the sending rules of the newsletter service.
+	Campaigns CampaignSettings `yaml:"campaigns" json:"campaigns"`
+	Extra     map[string]any   `yaml:",inline" json:"-"`
 }
 
 // CRMSettings say how the CRM mails its users: ServiceMailbox is the id of
@@ -690,6 +692,7 @@ func DefaultSettings() Settings {
 		PeopleBatchSize:       DefaultPeopleBatchSize,
 		Mail:                  MailDefaults(),
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
+		Campaigns:             DefaultCampaignSettings(),
 	}
 }
 

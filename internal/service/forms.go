@@ -75,8 +75,12 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 	}
 	if p := plan.Person; p != nil {
 		fields := mergeFieldValues(d, model.EntityPerson, p.Fields, plan.PersonFields)
-		if plan.PersonNew || plan.PersonChanged || !sameFields(fields, p.Fields) {
-			p.Fields = fields
+		// A checked consent field records the person's consent; a
+		// marketing consent given once is never withdrawn by a later form.
+		consent := model.MergeConsent(p.Consent, model.ConsentFromSubmission(f, answers, now.UTC().Format(time.RFC3339), meta.IP))
+		consentChanged := consent != p.Consent
+		if plan.PersonNew || plan.PersonChanged || consentChanged || !sameFields(fields, p.Fields) {
+			p.Fields, p.Consent = fields, consent
 			ch.People = append(ch.People, *p)
 		}
 		sub.PersonID, who = p.ID, p.Name

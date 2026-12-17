@@ -93,7 +93,7 @@ func TestAuthURL(t *testing.T) {
 	u, _ := url.Parse(p.AuthURL("st4te", "https://aeman/cb", "tim@aenix.io"))
 	q := u.Query()
 	if q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("state") != "st4te" ||
-		!strings.Contains(q.Get("scope"), "gmail.send") || !strings.Contains(q.Get("scope"), "gmail.readonly") || q.Get("login_hint") != "tim@aenix.io" {
+		!strings.Contains(q.Get("scope"), "gmail.modify") || !strings.Contains(q.Get("scope"), "gmail.compose") || q.Get("include_granted_scopes") != "true" || q.Get("login_hint") != "tim@aenix.io" {
 		t.Fatalf("%v", q)
 	}
 	if strings.Contains(u.String(), clientSecret) {

@@ -349,6 +349,14 @@ func (s *Service) FinishMailbox(ctx context.Context, actor, state, code string) 
 		}
 	}
 	m.Token, m.HealthError = sealed, ""
+	// Each user connects their own mailbox; a sign-in again (to widen the
+	// scopes) keeps the owner and records what was granted now.
+	if m.Owner == "" {
+		m.Owner = actor
+	}
+	if len(g.Scopes) > 0 {
+		m.Scopes = g.Scopes
+	}
 	if w := s.V3.Reg.Warmup; w != nil && m.WarmupID == "" {
 		if id, err := w.Register(ctx, m.Email); err != nil {
 			m.WarmupState = "not registered: " + err.Error()

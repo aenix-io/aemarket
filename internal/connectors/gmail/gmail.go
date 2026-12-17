@@ -1,8 +1,10 @@
 // Package gmail is the sales module's mailbox provider: Google Workspace
 // mailboxes signed in through OAuth (an internal Workspace app with the
-// gmail.send and gmail.readonly scopes), sending through the Gmail API and
-// reading replies with history.list. The client secret, refresh tokens and
-// access tokens are redacted from every error.
+// gmail.modify and gmail.compose scopes; mailboxes signed in earlier with
+// gmail.send and gmail.readonly keep working), sending through the Gmail
+// API, reading replies with history.list, and reading whole threads for the
+// CRM (reader.go). The client secret, refresh tokens and access tokens are
+// redacted from every error.
 package gmail
 
 import (
@@ -29,8 +31,13 @@ const (
 	DefaultAPIBase  = "https://gmail.googleapis.com/gmail/v1/users/me"
 )
 
-// Scopes are what a mailbox grants: send, read (for replies), and who it is.
-var Scopes = []string{"https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly", "openid", "email"}
+// Scopes are what a mailbox is asked to grant: read and label the mail
+// (gmail.modify, which includes reading), write and send it in the user's
+// name (gmail.compose, which includes sending), and who it is. The
+// consent page keeps the scopes granted before (include_granted_scopes),
+// so a mailbox connected with gmail.send and gmail.readonly widens its
+// grant by signing in again.
+var Scopes = []string{"https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.compose", "openid", "email"}
 
 // Provider is the OAuth app.
 type Provider struct {
@@ -70,6 +77,7 @@ type tokenAnswer struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
 }
 
 func (p *Provider) token(ctx context.Context, form url.Values, secrets ...string) (tokenAnswer, error) {
@@ -98,7 +106,7 @@ func (p *Provider) Exchange(ctx context.Context, code, redirectURI string) (conn
 	if err := m.api(ctx, http.MethodGet, "/profile", nil, nil, &prof); err != nil {
 		return connectors.Grant{}, err
 	}
-	return connectors.Grant{Email: strings.ToLower(prof.EmailAddress), RefreshToken: tok.RefreshToken}, nil
+	return connectors.Grant{Email: strings.ToLower(prof.EmailAddress), RefreshToken: tok.RefreshToken, Scopes: strings.Fields(tok.Scope)}, nil
 }
 
 // Open is a signed-in mailbox.

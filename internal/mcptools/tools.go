@@ -46,6 +46,8 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	addPrep(s, t)
 	addCRM(s, t)
 	addForms(s, t)
+	addCampaigns(s, t)
+	addMail(s, t)
 }
 
 type tools struct {

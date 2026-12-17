@@ -62,6 +62,11 @@ mail/<yyyy>/<mm>/<thread-id>.yaml   one mail thread with its messages
 files/<yyyy>/<mm>/<id>.yaml         one file's metadata; the bytes live in the blob store
 forms/<id>.yaml                     one form definition
 submissions/<yyyy>/<mm>/<id>.yaml   one form submission
+campaigns/<id>.yaml                 one campaign without its recipients
+campaigns/<id>/recipients/<xx>.yaml a campaign's recipients whose address hashes to shard xx
+crm/senders.yaml                    the campaigns' sender identities
+crm/suppressions.yaml               the addresses no campaign goes to
+crm/mailsync.yaml                   each mailbox's sync cursor and state
 ```
 
 File bytes do not go into git. They live in a blob store addressed by SHA-256:
@@ -362,7 +367,7 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/deals/{id}/reopen` | write | open again, back in the working stage it was in last |
 | `POST /api/crm/deals/{id}/convert` | write | a lead into an open deal: `pipeline_id`, `stage_id` (defaults as on creation) |
 | `POST /api/companies/{id}/deal` | write | "Create deal" (replaces the Pipedrive hand-over): only after a commercial answer; `person_ids` (default: everyone who replied or went further), `title`, `owner`; opens in the category's target with a pinned note of the people, touches and signals; the company leaves the rotation (`pipedrive.crm_deal_id`) |
-| `GET /api/crm/timeline` | read | `?company_id=`, `?person_id=` or `?deal_id=`: activities, notes, mail threads, files and touches merged, newest first |
+| `GET /api/crm/timeline` | read | `?company_id=`, `?person_id=` or `?deal_id=`: activities, notes, mail threads, files, touches and the campaign messages the people got (`kind: campaign`) merged, newest first |
 | `GET /api/crm/reminders` | read | the signed-in user's open activities whose reminder went off or whose day came, and the next steps due of their open deals; each says `overdue` and `seen` |
 | `POST /api/crm/activities` | write | an activity: `kind`, `subject`, `due`, `due_time`, `duration_min`, `owner`, `deal_id`, `company_id`, `person_ids`, `note`, `location`, `remind_at` (default 09:00 of `due` in `AEMARKET_TZ`, earlier when `due_time` is earlier) |
 | `PATCH /api/crm/activities/{id}` | write | edit it; a new day moves a default reminder, a reminder set by hand stays |
@@ -388,6 +393,46 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/files` | write | a multipart form: `file` (at most 50 MB), `deal_id`, `company_id`, `person_ids` (repeated or comma-separated); the bytes go to the blob store, the record to `files/` |
 | `GET /api/files/{id}` | read | the bytes with their type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: attachment` (raster images `inline` unless `?download=1`); ranges and `ETag` work |
 | `DELETE /api/files/{id}` | write | remove the record; the bytes stay, as another record may share them |
+| `GET /api/crm/campaigns` | read | the campaigns without their recipients, newest first |
+| `POST /api/crm/campaigns` | write | a draft: `name`, `sender_id` (the first sender by default), `subject`, `preheader`, `blocks`, `audience` |
+| `GET /api/crm/campaigns/design` | read | the design system an agent composes in: theme, block types, rules, an example |
+| `POST /api/crm/campaigns/audience` | read | preview an audience before a campaign exists |
+| `GET /api/crm/campaigns/{id}` | read | one campaign with its `stats` |
+| `PATCH /api/crm/campaigns/{id}` | write | edit it while it is a draft, a test or scheduled |
+| `DELETE /api/crm/campaigns/{id}` | write | remove a campaign that sent nothing |
+| `PUT /api/crm/campaigns/{id}/blocks` | write | `blocks`, `subject`, `preheader`: validated, rendered and checked as safe HTML; answers the preview |
+| `GET /api/crm/campaigns/{id}/audience` | read | who it goes to now, who is left out and why (`skipped_by`), the providers and the days of the ramp |
+| `GET /api/crm/campaigns/{id}/preview` | read | `from`, `subject`, `preheader`, `html`, `text` with a sample unsubscribe link |
+| `GET /api/crm/campaigns/{id}/lint` | read | the checklist (`issues`, `blocking`): content, sender, audience, relay, unsubscribe secret and the sending domain's DNS |
+| `POST /api/crm/campaigns/{id}/test` | write | send it to one to five addresses (`to`), the subject marked `[Test]`; their unsubscribe link changes nothing |
+| `POST /api/crm/campaigns/{id}/schedule` | write | `at` (RFC 3339; now by default); refused with `409 campaignNotReady` while the checklist has an error |
+| `POST /api/crm/campaigns/{id}/cancel` | write | stop a scheduled or sending campaign; what was sent stays |
+| `GET /api/crm/campaigns/{id}/recipients` | read | `?status=&offset=&limit=` (200 by default, at most 1000) |
+| `GET /api/crm/senders` | read | the sender identities |
+| `POST /api/crm/senders`, `PUT /api/crm/senders/{id}` | admin | a sender identity; the From address must be on the sending subdomain; the same address edits its identity |
+| `DELETE /api/crm/senders/{id}` | admin | remove one no campaign uses |
+| `GET /api/crm/suppressions` | read | the suppressed addresses, newest first |
+| `POST /api/crm/suppressions` | admin | suppress `email` by hand (`reason` `manual` by default) |
+| `DELETE /api/crm/suppressions/{email}` | admin | take an address off the list |
+| `GET /api/crm/deliverability` | read | the DNS checks (cached 10 minutes, `?refresh=1` runs them again), `blocking`, today's `allowance` and `sent_today`, 30 days of `history`, whether the relay and the bounce hook are configured |
+| `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state |
+| `POST /api/crm/mail/mailboxes/{id}/reconsent` | write | the Google consent address to widen the caller's own mailbox's scopes |
+| `POST /api/crm/mail/sync` | write | read the caller's mailboxes now |
+| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages |
+| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add |
+| `POST /api/crm/mail/draft` | read | the context to write a message: `person_id`, `company_id`, `deal_id` or `thread_id`, `purpose` |
+| `POST /api/crm/mail/send` | write | `mailbox_id` (the caller's own), `to`, `cc`, `subject`, `body_html` or `body_text`, `thread_id`, `in_reply_to`, `deal_id`; `202` with a `pending_id`, sent ten seconds later |
+| `GET /api/crm/mail/{pending_id}` | write | what became of a held message: `pending`, `sent`, `failed`, `cancelled` |
+| `POST /api/crm/mail/{pending_id}/cancel` | write | undo: take the message back before it goes |
+
+Two routes outside `/api` serve people who are not signed in. `GET /u/{token}`
+(and `GET /u?t=`) shows the unsubscribe page; opening it changes nothing,
+because mail scanners open every link. `POST` to the same address
+unsubscribes: the page's button, or the mailbox's one-click request of RFC
+8058 (`List-Unsubscribe=One-Click`), which gets an empty `200`. `POST
+/hooks/ses` takes Amazon SNS's signed posts: it confirms a subscription once
+and applies bounces, complaints and deliveries; it answers `404` unless
+`AEMARKET_SES_TOPIC_ARNS` names the topics.
 
 The blob store is a directory on a volume, `--files-dir` (`AEMARKET_FILES_DIR`),
 `<data>/files` by default: `<sha[:2]>/<sha>`, written once through a
@@ -583,6 +628,71 @@ replies; and that the return-path domain has MX pointing to the relay's
 bounce host. Each check is `ok`, `warn` or `fail` with an explanation and,
 where a record is missing or wrong, the exact record to publish; a `fail`
 blocks sending.
+
+### Storage, service and wiring
+
+A campaign of ten thousand recipients changes thousands of times while it
+sends and while the relay reports on it, and the store commits every change.
+One file per campaign would be rewritten whole each time, and one file per
+recipient would make ten thousand files and slow every clone and load. The
+store therefore keeps the campaign itself in `campaigns/<id>.yaml` and its
+recipients in 256 shards, `campaigns/<id>/recipients/<xx>.yaml`, where `xx`
+is the first byte of the SHA-256 of the lower-cased address in hex. A batch
+or an event rewrites only the shards of the addresses it touches, about forty
+recipients each at ten thousand, and the shard of an address never moves. The
+stats are recomputed on load and are not stored.
+
+The sender loop (`RunCampaigns`, every minute) starts a scheduled campaign
+when its time comes by freezing the audience: every recipient is stored
+`queued`. Then each sending campaign sends a batch of at most 100. Nothing is
+sent while a DNS check of the sending domain fails (the result is cached for
+ten minutes). The day's allowance is `DailyAllowance` over the days before
+today minus what went today. The MX records of the recipients' domains are
+looked up (cached for a day, at most 200 new domains per round, consumer mail
+domains never), and the queue is ordered by `SendOrder` and cut by
+`NextBatch` under each provider's hourly cap. A queued address suppressed
+since the start is marked failed. Each message gets its own signed
+unsubscribe link, the `List-Unsubscribe` headers, a `Feedback-ID` and
+`X-Campaign-ID`. A permanent refusal fails the recipient; a temporary one
+keeps it queued for the next round. When none is left queued the campaign is
+`sent`.
+
+The relay's events match a recipient by our Message-ID, else by the address
+in the campaign that last sent to it; a hard bounce and a complaint are
+suppressed at once. Campaign mail is not an outreach touch: it shows on the
+person's timeline as `kind: campaign`.
+
+The unsubscribe links are signed with `AEMARKET_UNSUBSCRIBE_SECRET`, or with
+a key derived from `AEMARKET_SECRET_KEY` when it is not set. They point to
+`campaigns.unsubscribe_base_url` of `sales.yaml`, else to
+`<AEMARKET_PUBLIC_URL>/u`. The relay is `AEMARKET_SMTP_HOST`, `_PORT`,
+`_USER` and `_PASSWORD`; without it campaigns can be written and previewed
+but not sent.
+
+### Mail sync and sending (`internal/service/mail*.go`)
+
+A mailbox records its `owner` (who connected it) and the `scopes` Google
+granted. One connected before the scopes were widened keeps sending and
+shows `needs_reconsent` until its owner signs it in again. Every two minutes
+each mailbox that may read is synced: the first time by
+`messages.list q=newer_than:90d` (at most 5,000 messages), then by
+`history.list` from the stored cursor. When Gmail no longer keeps the
+cursor, the backfill runs again. The cursor and the state live in
+`crm/mailsync.yaml`, not on the mailbox record, which the sequence executor
+rewrites. A thread is kept when a participant is a person on record or has
+the domain of a tracked company; a thread already kept takes every new
+message. Bodies are stored as sanitized HTML (an allowlist of tags and
+attributes, links opened in a new tab, inline images served from the blob
+store) and as text. Attachments go to the blob store as file records linked
+to the thread, its people, company and deal. Commits are made every 200
+messages, so a long first sync keeps its progress.
+
+A message written in the CRM is held for ten seconds and can be taken back.
+It is then sent through `users.messages.send` from the writer's own mailbox,
+in the thread with `In-Reply-To` and `References` when it answers one. The
+message is added to the thread with the Message-ID Gmail gave it, so the
+next sync does not add it twice, and an `email` touch is logged with each
+person on record it went to.
 
 ## Outreach: branching multi-person sequences
 

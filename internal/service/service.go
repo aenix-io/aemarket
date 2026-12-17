@@ -81,6 +81,12 @@ type Service struct {
 	PublicURL string
 	// crm holds the reminders loop's and the form engine's state.
 	crm crmState
+	// Campaigns is what the newsletter service sends with; CRMMail the
+	// settings of the mail inside the CRM (campaign.go, mail.go).
+	Campaigns  CampaignDeps
+	CRMMail    MailDeps
+	campaignSt campaignState
+	mail       mailState
 
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState

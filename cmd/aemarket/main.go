@@ -112,6 +112,8 @@ type serveConfig struct {
 	// DevFakeConnectors puts the fakes in place of every outside service:
 	// a local demo, loopback only.
 	DevFakeConnectors bool
+	// Campaigns: the newsletter's relay, unsubscribe secret and SNS topics.
+	Campaigns campaignConfig
 }
 
 // parseServe reads the flags, falling back to the environment; the
@@ -147,6 +149,12 @@ Environment (secrets are read from the environment only):
   AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
   AEMARKET_TURNSTILE_SITE_KEY, AEMARKET_TURNSTILE_SECRET
                             Cloudflare Turnstile in every public form (optional)
+  AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT (default 587), AEMARKET_SMTP_USER, AEMARKET_SMTP_PASSWORD
+                            the relay campaigns are sent through, e.g. Amazon SES (optional)
+  AEMARKET_UNSUBSCRIBE_SECRET  signs the unsubscribe links, 32 characters or more
+                            (default: derived from AEMARKET_SECRET_KEY)
+  AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
+                            switches POST /hooks/ses on
 
 Flags:
 `
@@ -249,6 +257,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
 		return c, errors.New("set both AEMARKET_GOOGLE_CLIENT_ID and AEMARKET_GOOGLE_CLIENT_SECRET, or neither")
 	}
+	if c.Campaigns, err = parseCampaigns(env, c.SecretKey); err != nil {
+		return c, err
+	}
 	c.Location = time.Local
 	if tz := strings.TrimSpace(env("AEMARKET_TZ")); tz != "" {
 		if c.Location, err = time.LoadLocation(tz); err != nil {
@@ -317,6 +328,7 @@ func serve(c serveConfig) error {
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return err
 	}
+	wireCampaigns(c, svc, log)
 
 	ui, err := web.DistFS()
 	if err != nil {
@@ -338,6 +350,7 @@ func serve(c serveConfig) error {
 		defer close(seqDone)
 		svc.V3.Exec.Run(ctx, c.SequenceInterval)
 	}()
+	campaignsDone := runCampaigns(ctx, c, svc)
 
 	remindDone := make(chan struct{})
 	go func() {
@@ -370,6 +383,7 @@ func serve(c serveConfig) error {
 	<-syncDone
 	<-seqDone
 	<-remindDone
+	<-campaignsDone
 	// Push what was written before going.
 	if err := st.Sync(shutCtx); err != nil {
 		log.Warn("the last push failed; the commits stay in the clone", "err", err)

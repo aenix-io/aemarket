@@ -312,6 +312,7 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, erro
 	sort.Slice(d.Feedback, func(i, j int) bool { return d.Feedback[i].ID < d.Feedback[j].ID })
 	sortV3(&d)
 	sortCRM(&d)
+	finishCampaigns(&d, &extra)
 	return d, paths, extra, nil
 }
 

@@ -10,18 +10,22 @@ import (
 // TimelineEntry is one dated thing on a record's timeline; exactly one of
 // the records is set, as Kind says.
 type TimelineEntry struct {
-	Kind     string            `json:"kind"` // activity, note, mail, file, touch
+	Kind     string            `json:"kind"` // activity, note, mail, file, touch, campaign
 	At       string            `json:"at"`
 	Activity *model.Activity   `json:"activity,omitempty"`
 	Note     *model.Note       `json:"note,omitempty"`
 	Mail     *model.MailThread `json:"mail,omitempty"`
 	File     *model.File       `json:"file,omitempty"`
 	Touch    *model.Touch      `json:"touch,omitempty"`
+	// Campaign is a campaign message the person got; campaign mail is not
+	// an outreach touch.
+	Campaign *model.PersonCampaign `json:"campaign,omitempty"`
 }
 
 // Timeline merges what hangs on a company, a person or a deal (exactly one
 // id): its activities, notes, mail threads, files (not the images inside
-// mail bodies) and touches, newest first. A company's includes its deals'
+// mail bodies), touches and the campaign messages its people got, newest
+// first. A company's includes its deals'
 // records; a deal's the touches of its people since it was created.
 func (s *Service) Timeline(companyID, personID, dealID string) ([]TimelineEntry, error) {
 	n := 0
@@ -106,6 +110,26 @@ func (s *Service) Timeline(companyID, personID, dealID string) ([]TimelineEntry,
 			out = append(out, TimelineEntry{Kind: "touch", At: t.At, Touch: &t})
 		}
 	}
+	// The campaign messages: the person's, the company's people's, or
+	// those of the deal's people since it was created.
+	people := map[string]bool{}
+	since := ""
+	switch {
+	case companyID != "":
+		for _, p := range d.People {
+			if p.CompanyID == companyID {
+				people[p.ID] = true
+			}
+		}
+	case personID != "":
+		people[personID] = true
+	default:
+		for _, id := range deal.PersonIDs {
+			people[id] = true
+		}
+		since = dayOf(deal.CreatedAt)
+	}
+	out = append(out, campaignTimeline(d, people, since)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
 	return out, nil
 }

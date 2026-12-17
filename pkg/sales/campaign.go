@@ -289,6 +289,14 @@ type RecipientResult struct {
 	Clicked   bool            `yaml:"clicked,omitempty" json:"clicked,omitempty"`
 	Replied   bool            `yaml:"replied,omitempty" json:"replied,omitempty"`
 	Error     string          `yaml:"error,omitempty" json:"error,omitempty"`
+	// Provider is the receiving provider the message went to, recorded at
+	// sending so the hourly caps need no lookups later.
+	Provider Provider `yaml:"provider,omitempty" json:"provider,omitempty"`
+	// RelayID is the relay's id of the message (SES's), EventAt the time of
+	// the latest event the relay reported about it; At stays the time it
+	// was sent.
+	RelayID string `yaml:"relay_id,omitempty" json:"relay_id,omitempty"`
+	EventAt string `yaml:"event_at,omitempty" json:"event_at,omitempty"`
 }
 
 // CampaignStats are the totals of a campaign's results.

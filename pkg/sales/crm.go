@@ -282,20 +282,28 @@ type MailMessage struct {
 	FileIDs     []string `yaml:"file_ids,omitempty" json:"file_ids,omitempty"`
 	Sent        bool     `yaml:"sent,omitempty" json:"sent,omitempty"` // ours, not theirs
 	PipedriveID int      `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// GmailID is the message's id in the mailbox it was synced from or
+	// sent through; MessageID its Message-ID header, for replies.
+	GmailID   string `yaml:"gmail_id,omitempty" json:"gmail_id,omitempty"`
+	MessageID string `yaml:"message_id,omitempty" json:"message_id,omitempty"`
 }
 
 // MailThread is one conversation by mail, linked to the records it is about.
 type MailThread struct {
-	ID           string         `yaml:"-" json:"id"`
-	Subject      string         `yaml:"subject" json:"subject"`
-	Participants []string       `yaml:"participants,omitempty" json:"participants,omitempty"`
-	DealID       string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	CompanyID    string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
-	PersonIDs    []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
-	At           string         `yaml:"at" json:"at"` // the latest message
-	Messages     []MailMessage  `yaml:"messages" json:"messages"`
-	PipedriveID  int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	Extra        map[string]any `yaml:",inline" json:"-"`
+	ID           string        `yaml:"-" json:"id"`
+	Subject      string        `yaml:"subject" json:"subject"`
+	Participants []string      `yaml:"participants,omitempty" json:"participants,omitempty"`
+	DealID       string        `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID    string        `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs    []string      `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	At           string        `yaml:"at" json:"at"` // the latest message
+	Messages     []MailMessage `yaml:"messages" json:"messages"`
+	PipedriveID  int           `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// MailboxID and GmailThreadID name the mailbox the thread lives in and
+	// its thread there; a reply goes from that mailbox.
+	MailboxID     string         `yaml:"mailbox_id,omitempty" json:"mailbox_id,omitempty"`
+	GmailThreadID string         `yaml:"gmail_thread_id,omitempty" json:"gmail_thread_id,omitempty"`
+	Extra         map[string]any `yaml:",inline" json:"-"`
 }
 
 // File is one file's metadata; the bytes live in the blob store by SHA256.
@@ -584,7 +592,11 @@ type Form struct {
 	AllowedOrigins []string    `yaml:"allowed_origins,omitempty" json:"allowed_origins,omitempty"`
 	Active         bool        `yaml:"active" json:"active"`
 	// Review switches on the program committee's scores (a CFP).
-	Review      bool           `yaml:"review,omitempty" json:"review,omitempty"`
+	Review bool `yaml:"review,omitempty" json:"review,omitempty"`
+	// Marketing marks a form whose consent checkbox is consent to
+	// marketing mail (a newsletter sign-up); otherwise only a consent field
+	// keyed marketing_consent is (ConsentFromSubmission).
+	Marketing   bool           `yaml:"marketing,omitempty" json:"marketing,omitempty"`
 	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
 	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
@@ -692,4 +704,7 @@ type CRMData struct {
 	Suppressions []Suppression
 	// Notifications are the users' in-app notifications (the bell).
 	Notifications []Notification
+	// MailSync is where the sync of each connected mailbox stands
+	// (crm/mailsync.yaml).
+	MailSync []MailboxSync
 }

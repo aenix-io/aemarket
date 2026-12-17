@@ -12,6 +12,7 @@ package connectors
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aenix-io/aemarket/internal/pipedrive"
 	model "github.com/aenix-io/aemarket/pkg/sales"
@@ -134,10 +135,67 @@ type Mailbox interface {
 	Health(ctx context.Context) error
 }
 
-// Grant is a mailbox's sign-in: its address and the refresh token.
+// Grant is a mailbox's sign-in: its address, the refresh token and the
+// scopes the account granted.
 type Grant struct {
 	Email        string
 	RefreshToken string
+	Scopes       []string
+}
+
+// Attachment is a file part of a message read from a mailbox. ID is the
+// provider's attachment id to fetch the bytes with; Data holds the bytes
+// when the message carried them inline.
+type Attachment struct {
+	ID        string
+	Name      string
+	Type      string
+	Size      int64
+	ContentID string
+	Inline    bool
+	Data      []byte
+}
+
+// FullMessage is a message read whole from a mailbox, for the CRM's copy
+// of the thread. To and Cc are the raw header values.
+type FullMessage struct {
+	ID          string
+	ThreadID    string
+	LabelIDs    []string
+	At          string // RFC 3339
+	From        string
+	To          string
+	Cc          string
+	Subject     string
+	MessageID   string
+	InReplyTo   string
+	References  string
+	HTML        string
+	Text        string
+	Attachments []Attachment
+}
+
+// ErrHistoryExpired is a sync cursor the provider no longer keeps: the
+// mailbox is read again from a list.
+var ErrHistoryExpired = errors.New("the mailbox history from this cursor is no longer kept")
+
+// MailReader reads and writes a mailbox whole, for the CRM's mail: a
+// mailbox opened by a provider that offers it implements it next to
+// Mailbox.
+type MailReader interface {
+	// HistoryID is the cursor of the mailbox as it is now.
+	HistoryID(ctx context.Context) (string, error)
+	// ListMessages pages the ids of the messages a search finds
+	// ("newer_than:90d"); an empty next token is the last page.
+	ListMessages(ctx context.Context, query, pageToken string) (ids []string, next string, err error)
+	// History lists the ids of the messages added since the cursor, sent
+	// and received, and the new cursor; ErrHistoryExpired when the
+	// cursor is too old.
+	History(ctx context.Context, cursor string) (ids []string, next string, err error)
+	Message(ctx context.Context, id string) (FullMessage, error)
+	Attachment(ctx context.Context, messageID, attachmentID string) ([]byte, error)
+	// SendRaw sends an RFC 5322 message, in the thread when one is given.
+	SendRaw(ctx context.Context, raw []byte, threadID string) (Sent, error)
 }
 
 // MailProvider signs mailboxes in and opens them: Gmail.
