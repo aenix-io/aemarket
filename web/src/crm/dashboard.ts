@@ -248,7 +248,7 @@ export function sourceLabel(key: string): string {
 export type Board = "overview" | "forecast" | "bookings" | "conversion" | "sources" | "activity" | "forms" | "outreach" | "hygiene";
 
 export const BOARD_LABEL: Record<Board, string> = {
-  overview: "Sales overview",
+  overview: "Overview",
   forecast: "Forecast",
   bookings: "Bookings",
   conversion: "Conversion and cycle",

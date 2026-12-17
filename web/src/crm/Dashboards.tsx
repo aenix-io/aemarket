@@ -1451,7 +1451,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       title: `Activity in the week of ${cats[i]}`,
       what: owner ? `done by ${userName(owner)}` : "done by everyone",
       ids,
-      note: `${plural(acts, "activity", "activities")} done, ${ids.length} ${ids.length === 1 ? "deal" : "deals"} among them.`,
+      note: `${plural(acts, "task")} done, ${plural(ids.length, "deal")} among them.`,
       filter: owner ? { key: "owner", value: owner, label: owner } : undefined,
     });
   };
@@ -1492,18 +1492,18 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       <Widget span={12}>
         {owners.length > 1 ? (
           <ColumnChart
-            title="Activities done per week by owner"
+            title="Tasks done per week by owner"
             categories={cats}
             series={grouped}
             format={(v) => String(Math.round(v))}
-            exact={(v) => plural(v, "activity", "activities")}
+            exact={(v) => plural(v, "task")}
             counts
             empty={empty}
             onPick={(i) => drillWeek(i)}
           />
         ) : (
           <StackedColumnChart
-            title="Activities done per week"
+            title="Tasks done per week"
             subtitle={owners[0] ? `by ${owners[0]}` : undefined}
             categories={cats}
             keys={KIND_KEYS}
@@ -1519,7 +1519,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       {owners.length > 1 && (
         <Widget span={12}>
           <StackedColumnChart
-            title="Activities done per week by type"
+            title="Tasks done per week by type"
             categories={cats}
             keys={KIND_KEYS}
             values={weeks.map((ws) => {

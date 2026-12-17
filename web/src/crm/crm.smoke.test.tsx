@@ -205,7 +205,7 @@ describe("the dashboards", () => {
       bookings: "Bookings per month by deal type",
       conversion: "Win rate per month",
       sources: "Where deals come from",
-      activity: "Activities done per week",
+      activity: "Tasks done per week",
       forms: "Contact us",
       outreach: "Outreach to revenue by segment",
       hygiene: "Without a next step",

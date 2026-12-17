@@ -177,7 +177,7 @@ export function CompaniesScreen() {
         <AttentionFilter value={q.attn ?? ""} of="company" onChange={(v) => setQuery({ attn: v })} />
         <HelpTip id="companies.filter.attention" />
         <Toggle label="Due today" help="companies.filter.due" on={q.due === "1"} onChange={(on) => setQuery({ due: on ? "1" : "" })} />
-        <Toggle label={`Quiet ${stale}+ d`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
+        <Toggle label={`Gone quiet for ${stale}+ days`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
         <input
           type="search"
           className="sales-filter-text"

@@ -125,7 +125,7 @@ function customColumns(defs: FieldDef[], entity: FieldEntity): Column[] {
     }));
 }
 
-const RO_DERIVED = "Calculated from the company's deals, people and activities.";
+const RO_DERIVED = "Calculated from the company's deals, people and tasks.";
 
 export function companyColumns(defs: FieldDef[], rows: AccountRow[], owners: string[], currency: string): Column[] {
   return [
