@@ -3,20 +3,30 @@
 // others' scores revealed only after one's own; and the results for the
 // chair: sorted by the average or the median, the spread flagged when the
 // reviewers disagree, and the shortlist that moves the deals' stage.
+// A reviewer may abstain or declare a conflict of interest (the server
+// also finds one when a speaker works where the reviewer does); the talk
+// then leaves their list. Closing the review locks the scores and shows the
+// speakers to the admins, who decide (accept, reject, waiting list), send
+// the decision mails after a preview and promote from the waiting list.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useSales } from "../context";
 import { crmHref, type Route } from "../routes";
-import { Badge, Chip, EmptyState, ErrorState, Icon, Kbd, Segmented, Select, Skeleton, useShortcut, useToast } from "../ui";
-import { formsApi, type DealOption, type FormView, type Submission } from "./formsApi";
+import { Badge, Chip, EmptyState, ErrorState, Icon, Kbd, Modal, Segmented, Select, Skeleton, useShortcut, useToast } from "../ui";
+import { formsApi, type DealOption, type Decision, type DecisionMailView, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
 import { answerText, isIdentityField, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
-export default function CfpReview({ form, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
+const DECISION_LABEL: Record<Decision, string> = { accepted: "Accepted", rejected: "Rejected", waitlisted: "Waiting list" };
+
+export default function CfpReview({ form: initial, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
   const { setQuery } = useSales();
   const mode = route.query.mode === "results" ? "results" : "review";
+  // The form as the committee's actions change it (closing the review).
+  const [form, setForm] = useState(initial);
+  useEffect(() => setForm(initial), [initial]);
   const subs = useLoad(() => formsApi.submissions({ form: form.id, limit: 1000 }), [form.id]);
   if (!form.review) {
     return <EmptyState icon="star" text="Reviews are off for this form. Switch on scoring by the program committee in Settings and publish." secondary={{ label: "Open Settings", run: () => setQuery({ tab: "settings" }) }} />;
@@ -39,18 +49,30 @@ export default function CfpReview({ form, route, config }: { form: FormView; rou
       </div>
       {!subs.data && <Skeleton shape="text" count={8} />}
       {subs.data && subs.data.length === 0 && <EmptyState icon="form" text="No talk has been submitted yet. Submissions appear here as they come in." />}
-      {subs.data && subs.data.length > 0 && mode === "review" && <Scoring form={form} subs={subs.data} route={route} onSaved={(s) => subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)))} />}
-      {subs.data && subs.data.length > 0 && mode === "results" && <Results form={form} subs={subs.data} config={config} reload={() => void subs.reload()} />}
+      {subs.data && subs.data.length > 0 && mode === "review" && (
+        <Scoring
+          form={form}
+          subs={subs.data}
+          route={route}
+          onSaved={(s) => subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)))}
+          onLeft={(id) => subs.set((xs) => xs.filter((x) => x.id !== id))}
+          reload={() => void subs.reload()}
+        />
+      )}
+      {subs.data && subs.data.length > 0 && mode === "results" && (
+        <Results form={form} setForm={setForm} subs={subs.data} config={config} onSaved={(s) => subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)))} reload={() => void subs.reload()} />
+      )}
     </div>
   );
 }
 
 // ---- scoring ----
 
-function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submission[]; route: Route; onSaved: (s: Submission) => void }) {
+function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormView; subs: Submission[]; route: Route; onSaved: (s: Submission) => void; onLeft: (id: string) => void; reload: () => void }) {
   const { state, setQuery, canWrite: editor } = useSales();
+  const closed = !!form.review_closed_at;
   // A reviewer scores the forms naming them without any other right.
-  const canWrite = editor || state.role === "reviewer";
+  const canWrite = (editor || state.role === "reviewer") && !closed;
   const toast = useToast();
   const me = state.me;
   const order = useMemo(() => reviewOrder(subs.map((s) => s.id), me), [subs, me]);
@@ -61,9 +83,11 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
   const [score, setScore] = useState<number | null>(s?.my_review?.score ?? null);
   const [comment, setComment] = useState(s?.my_review?.comment ?? "");
   const [saving, setSaving] = useState(false);
+  const [conflictAsk, setConflictAsk] = useState(false);
+  const [reason, setReason] = useState("");
   const commentRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    setScore(s?.my_review?.score ?? null);
+    setScore(s?.my_review?.abstain ? null : (s?.my_review?.score ?? null));
     setComment(s?.my_review?.comment ?? "");
   }, [s?.id]);
   const idx = order.indexOf(current);
@@ -72,15 +96,15 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
 
   // Saving moves on at once and stores the score behind it, so a reviewer
   // typing 4, Enter, 3, Enter never waits for the server.
-  const save = async (next: boolean) => {
-    if (!s || score === null || !canWrite) {
-      if (score === null) {
-        toast.toast({ tone: "error", text: "Give a score from 1 to 5 first." });
+  const save = async (next: boolean, abstain = false) => {
+    if (!s || (score === null && !abstain) || !canWrite) {
+      if (score === null && canWrite) {
+        toast.toast({ tone: "error", text: "Give a score from 1 to 5 first, or abstain with A." });
       }
       return;
     }
     const id = s.id;
-    const [sc, cm] = [score, comment];
+    const [sc, cm] = [score ?? 0, comment];
     if (next) {
       const after = new Set(scored);
       after.add(id);
@@ -93,7 +117,7 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
     }
     setSaving(true);
     try {
-      onSaved(await formsApi.review(id, sc, cm));
+      onSaved(await (abstain ? formsApi.abstain(id, cm) : formsApi.review(id, sc, cm)));
     } catch (e) {
       toast.toast({
         tone: "error",
@@ -109,17 +133,42 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useShortcut(String(n), () => setScore(n), { label: `Score ${n}: ${SCORE_LABEL[n]}`, group: "CFP review", id: `cfp:${n}` });
   }
-  useShortcut("enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review" });
+  useShortcut("enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review", enabled: !conflictAsk });
   useShortcut("mod+enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review", allowInInput: true, id: "cfp:mod-enter" });
   useShortcut("arrowright", () => go(order[idx + 1]), { label: "Next submission", group: "CFP review" });
   useShortcut("arrowleft", () => go(order[idx - 1]), { label: "Previous submission", group: "CFP review" });
   useShortcut("s", () => go(nextUnscored(order, new Set([...scored, current]), current)), { label: "Skip", group: "CFP review" });
   useShortcut("c", () => commentRef.current?.focus(), { label: "Write a comment", group: "CFP review" });
+  useShortcut("a", () => void save(true, true), { label: "Abstain and open the next unscored", group: "CFP review", enabled: !conflictAsk });
+
+  // declare takes the talk out of the reviewer's list; the toast takes it back.
+  const declare = async () => {
+    if (!s) {
+      return;
+    }
+    const id = s.id;
+    const title = titleOf(form, s);
+    setConflictAsk(false);
+    try {
+      await formsApi.declareConflict(id, reason.trim());
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The conflict of interest was not recorded: ${errorText(e)}` });
+      return;
+    }
+    setReason("");
+    const n = nextUnscored(order, new Set([...scored, id]), id);
+    onLeft(id);
+    go(n ?? undefined);
+    toast.change(`"${title}" left your list: you declared a conflict of interest`, async () => {
+      await formsApi.withdrawConflict(id);
+      reload();
+    });
+  };
 
   if (!s) {
     return null;
   }
-  const shown = form.fields.filter((f) => f.type !== "hidden" && !isIdentityField(f) && f.maps_to !== "deal.title");
+  const shown = form.fields.filter((f) => f.type !== "hidden" && f.type !== "speakers" && !isIdentityField(f) && f.maps_to !== "deal.title");
   const chips = shown.filter((f) => f.type === "select" || f.type === "multiselect");
   const texts = shown.filter((f) => f.type !== "select" && f.type !== "multiselect" && f.type !== "consent" && f.type !== "checkbox");
   return (
@@ -162,11 +211,16 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
             </section>
           ) : null;
         })}
-        <p className="cfp-speaker">
-          <Icon name="eye-off" size={14} /> {labels.get(s.id)}: name, company, bio and links are hidden while reviewing.
-        </p>
+        {s.speakers_hidden ? (
+          <p className="cfp-speaker">
+            <Icon name="eye-off" size={14} /> {labels.get(s.id)}: name, company, bio and links are hidden while reviewing.
+          </p>
+        ) : (
+          <p className="cfp-speaker">{speakerOf(form, s)}</p>
+        )}
       </article>
       <aside className="cfp-side" aria-label="Your score">
+        {closed && <p className="fm-hint">The review is closed, so the scores are locked.</p>}
         <h3 className="ui-micro">Your score</h3>
         <div className="cfp-stars" role="radiogroup" aria-label="Score from 1 to 5">
           {[1, 2, 3, 4, 5].map((n) => (
@@ -177,7 +231,7 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
           ))}
         </div>
         <p className="cfp-score-label" aria-live="polite">
-          {score ? SCORE_LABEL[score] : "Press 1 to 5"}
+          {score ? SCORE_LABEL[score] : s.my_review?.abstain ? "You abstained" : "Press 1 to 5, or A to abstain"}
         </p>
         <label className="fm-field">
           <span className="fm-label">Comment for the committee</span>
@@ -191,6 +245,44 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
             Save and next <Kbd keys="enter" />
           </button>
         </div>
+        {canWrite && (
+          <div className="cfp-nav">
+            <button type="button" className="ui-btn ui-btn-small" disabled={saving} onClick={() => void save(true, true)} title="Abstain (A)">
+              Abstain <Kbd keys="a" />
+            </button>
+            <button type="button" className="ui-btn ui-btn-small" onClick={() => setConflictAsk(true)}>
+              I have a conflict of interest
+            </button>
+          </div>
+        )}
+        <Modal
+          open={conflictAsk}
+          onClose={() => setConflictAsk(false)}
+          title="Declare a conflict of interest"
+          footer={
+            <>
+              <button type="button" className="ui-btn" onClick={() => setConflictAsk(false)}>
+                Cancel
+              </button>
+              <button type="button" className="ui-btn ui-btn-primary" onClick={() => void declare()}>
+                Declare and skip this talk
+              </button>
+            </>
+          }
+        >
+          <p>The talk leaves your list, and any score you gave it stops counting. The admins see your reason once the review is closed.</p>
+          <label className="fm-field">
+            <span className="fm-label">Reason (optional)</span>
+            <input className="ui-input" data-autofocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  // The review's own Enter (save and next) must not see it.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void declare();
+                }
+              }} placeholder="For example: a colleague, a client, a friend" />
+          </label>
+        </Modal>
         <section className="cfp-others" aria-live="polite">
           <h3 className="ui-micro">Other reviewers</h3>
           {s.blind ? (
@@ -205,8 +297,11 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
                   .filter((r) => r.by !== me)
                   .map((r) => (
                     <li key={r.by}>
-                      <span className="cfp-r-score ui-tnum">{r.score}</span>
-                      <span className="cfp-r-by">{r.by}</span>
+                      <span className="cfp-r-score ui-tnum">{r.abstain ? "–" : r.score}</span>
+                      <span className="cfp-r-by">
+                        {r.by}
+                        {r.abstain ? " abstained" : ""}
+                      </span>
                       {r.comment && <p className="ui-multiline">{r.comment}</p>}
                     </li>
                   ))}
@@ -224,6 +319,8 @@ function StatsLine({ s }: { s: Submission }) {
   return (
     <p className="cfp-stats ui-tnum">
       Average {f(s.stats.average)} · median {f(s.stats.median)} · spread {f(s.stats.stdev)} · {s.stats.count} {s.stats.count === 1 ? "score" : "scores"}
+      {s.stats.abstained ? ` · ${s.stats.abstained} abstained` : ""}
+      {s.excluded ? ` · ${s.excluded} left out for a conflict of interest` : ""}
       {s.stats.split && (
         <Badge tone="warning" title="The scores are a standard deviation of 1 or more apart">
           Disagree
@@ -235,12 +332,26 @@ function StatsLine({ s }: { s: Submission }) {
 
 // ---- results ----
 
-function Results({ form, subs, config, reload }: { form: FormView; subs: Submission[]; config?: CRMConfig; reload: () => void }) {
+/** speakerOf: the speaker, their company and the co-speakers, from the
+ *  answers the server sends once the review is closed (to admins only). */
+function speakerOf(form: FormView, s: Submission): string {
+  const name = form.fields.find((f) => f.maps_to === "person.name") ?? form.fields.find((f) => f.maps_to === "person.first_name");
+  const last = form.fields.find((f) => f.maps_to === "person.last_name");
+  const co = form.fields.find((f) => f.type === "speakers");
+  const n = [name ? answerText(s.answers[name.key]) : "", last ? answerText(s.answers[last.key]) : ""].filter(Boolean).join(" ") || s.person || "";
+  const others = co ? answerText(s.answers[co.key]) : "";
+  return `${n}${s.company ? `, ${s.company}` : ""}${others ? ` with ${others}` : ""}`;
+}
+
+function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormView; setForm: (f: FormView) => void; subs: Submission[]; config?: CRMConfig; onSaved: (s: Submission) => void; reload: () => void }) {
   const { state, navigate, setQuery, canWrite } = useSales();
+  const admin = !!state.can_admin;
   const toast = useToast();
+  const closed = !!form.review_closed_at;
   const [by, setBy] = useState<"average" | "median">("average");
-  const [reveal, setReveal] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [closeAsk, setCloseAsk] = useState(false);
+  const [preview, setPreview] = useState(false);
   const pipeline = (config?.pipelines ?? []).find((p) => p.id === form.target.pipeline_id);
   const stages = (pipeline?.stages ?? []).filter((s) => !s.kind || s.kind === "open");
   const shortlist = stages.find((s) => /short/i.test(s.name)) ?? stages[Math.min(2, stages.length - 1)];
@@ -253,16 +364,10 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
     const key = (s: Submission) => (by === "median" ? s.stats.median : s.stats.average) ?? -1;
     return [...subs].sort((a, b) => key(b) - key(a) || b.stats.count - a.stats.count);
   }, [subs, by]);
-  const identity = form.fields.find((f) => f.maps_to === "person.name") ?? form.fields.find((f) => f.maps_to === "person.first_name");
-  const last = form.fields.find((f) => f.maps_to === "person.last_name");
-  const who = (s: Submission) => {
-    if (!reveal) {
-      return labels.get(s.id) ?? "";
-    }
-    const n = [identity ? answerText(s.answers[identity.key]) : "", last ? answerText(s.answers[last.key]) : ""].filter(Boolean).join(" ") || s.person || "";
-    return `${n}${s.company ? `, ${s.company}` : ""}`;
-  };
+  const who = (s: Submission) => (s.speakers_hidden ? (labels.get(s.id) ?? "") : speakerOf(form, s));
   const trackField = form.fields.find((f) => /track/.test(f.key));
+  const waiting = subs.filter((s) => s.decision === "waitlisted").length;
+  const unsent = subs.filter((s) => s.decision && s.decision !== s.decision_sent).length;
 
   const move = async () => {
     if (!stage || !pipeline) {
@@ -293,6 +398,39 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
     reload();
   };
 
+  const setClosed = async (on: boolean) => {
+    setCloseAsk(false);
+    try {
+      setForm(await formsApi.closeReview(form.id, on));
+      toast.toast({ text: on ? "The review is closed: the scores are locked and the speakers are shown to the admins." : "The review is open again: the scores can be changed and the speakers are hidden." });
+      reload();
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The review was not ${on ? "closed" : "reopened"}: ${errorText(e)}` });
+    }
+  };
+
+  const decide = async (s: Submission, d: Decision | "") => {
+    const before = s.decision ?? "";
+    try {
+      onSaved(await formsApi.setDecision(s.id, d));
+      toast.change(`${titleOf(form, s)}: ${d ? DECISION_LABEL[d] : "no decision"}`, async () => {
+        onSaved(await formsApi.setDecision(s.id, before));
+      });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The decision on ${titleOf(form, s)} was not saved: ${errorText(e)}` });
+    }
+  };
+
+  const promote = async () => {
+    try {
+      const x = await formsApi.promoteWaitlist(form.id);
+      onSaved(x);
+      toast.toast({ text: `${titleOf(form, x)} moved from the waiting list to accepted. Its mail goes with the next Send decisions.` });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `Nobody was promoted: ${errorText(e)}` });
+    }
+  };
+
   return (
     <div className="cfp-results">
       <div className="cfp-results-bar">
@@ -308,102 +446,257 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
             { id: "median", label: "Median" },
           ]}
         />
-        <label className="fm-check">
-          <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} />
-          <span>Show speakers</span>
-        </label>
+        {closed ? <Badge tone="neutral">Review closed</Badge> : <Badge tone="accent">Review open</Badge>}
         <span className="ui-toolbar-gap" />
-        {canWrite && pipeline && (
+        {admin && closed && (
           <>
-            <span className="fm-muted">{picked.size} selected</span>
-            <Select label="Move to stage" value={stage} options={stages.map((s) => ({ value: s.id, label: s.name }))} onChange={setStage} />
-            <button type="button" className="ui-btn ui-btn-primary" disabled={picked.size === 0 || !stage} onClick={() => void move()}>
-              Move to {stages.find((s) => s.id === stage)?.name ?? "stage"}
+            <button type="button" className="ui-btn ui-btn-small" disabled={waiting === 0} onClick={() => void promote()} title="Accept the best scored talk on the waiting list">
+              Promote from waiting list
+            </button>
+            <button type="button" className="ui-btn ui-btn-small ui-btn-primary" disabled={unsent === 0} onClick={() => setPreview(true)}>
+              Send decisions{unsent ? ` (${unsent})` : ""}
             </button>
           </>
         )}
+        {admin && (
+          <button type="button" className="ui-btn ui-btn-small" onClick={() => (closed ? void setClosed(false) : setCloseAsk(true))}>
+            {closed ? "Reopen the review" : "Close the review"}
+          </button>
+        )}
       </div>
-      {scoredByMe < subs.length && <p className="fm-hint">The scores of a talk stay hidden from you until you score it yourself.</p>}
-      <table className="fm-table cfp-table">
-        <thead>
-          <tr>
-            <th aria-label="Select" />
-            <th className="ui-micro">Talk</th>
-            <th className="ui-micro">Speaker</th>
-            {trackField && <th className="ui-micro">{trackField.label}</th>}
-            <th className="ui-micro fm-num">{by === "median" ? "Median" : "Average"}</th>
-            <th className="ui-micro fm-num">Scores</th>
-            <th className="ui-micro fm-num">Spread</th>
-            <th className="ui-micro fm-num">Yours</th>
-            <th className="ui-micro">Stage</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((s) => {
-            const v = by === "median" ? s.stats.median : s.stats.average;
-            return (
-              <tr key={s.id} className={picked.has(s.id) ? "fm-row-on" : undefined}>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${titleOf(form, s)}`}
-                    checked={picked.has(s.id)}
-                    onChange={(e) =>
-                      setPicked((p) => {
-                        const n = new Set(p);
-                        if (e.target.checked) {
-                          n.add(s.id);
-                        } else {
-                          n.delete(s.id);
-                        }
-                        return n;
-                      })
-                    }
-                  />
-                </td>
-                <td>
-                  <button type="button" className="ui-link-btn cfp-tlink" onClick={() => setQuery({ mode: undefined, sub: s.id })}>
-                    {titleOf(form, s)}
-                  </button>
-                </td>
-                <td className={reveal ? undefined : "fm-muted"}>{who(s)}</td>
-                {trackField && <td className="fm-muted">{answerText(s.answers[trackField.key])}</td>}
-                <td className="fm-num ui-tnum">{s.blind ? <span className="ui-faint" title="Score it to see the others">hidden</span> : v === null ? "–" : v.toFixed(2)}</td>
-                <td className="fm-num ui-tnum">{s.stats.count}</td>
-                <td className="fm-num ui-tnum">
-                  {s.blind || s.stats.stdev === null ? "–" : s.stats.stdev.toFixed(2)}
-                  {s.stats.split && !s.blind && (
-                    <Badge tone="warning" title="The reviewers disagree">
-                      split
-                    </Badge>
+      {canWrite && pipeline && (
+        <div className="cfp-results-bar">
+          <span className="fm-muted">{picked.size} selected</span>
+          <Select label="Move to stage" value={stage} options={stages.map((s) => ({ value: s.id, label: s.name }))} onChange={setStage} />
+          <button type="button" className="ui-btn ui-btn-small" disabled={picked.size === 0 || !stage} onClick={() => void move()}>
+            Move to {stages.find((s) => s.id === stage)?.name ?? "stage"}
+          </button>
+        </div>
+      )}
+      {!closed && scoredByMe < subs.length && <p className="fm-hint">The scores of a talk stay hidden from you until you score it yourself.</p>}
+      <div className="cfp-table-wrap">
+        <table className="fm-table cfp-table">
+          <thead>
+            <tr>
+              <th aria-label="Select" />
+              <th className="ui-micro">Talk</th>
+              <th className="ui-micro">Speaker</th>
+              {trackField && <th className="ui-micro">{trackField.label}</th>}
+              <th className="ui-micro fm-num">{by === "median" ? "Median" : "Average"}</th>
+              <th className="ui-micro fm-num">Scores</th>
+              <th className="ui-micro fm-num">Spread</th>
+              <th className="ui-micro fm-num">Yours</th>
+              <th className="ui-micro">Stage</th>
+              {closed && <th className="ui-micro">Decision</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const v = by === "median" ? s.stats.median : s.stats.average;
+              return (
+                <tr key={s.id} className={picked.has(s.id) ? "fm-row-on" : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${titleOf(form, s)}`}
+                      checked={picked.has(s.id)}
+                      onChange={(e) =>
+                        setPicked((p) => {
+                          const n = new Set(p);
+                          if (e.target.checked) {
+                            n.add(s.id);
+                          } else {
+                            n.delete(s.id);
+                          }
+                          return n;
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <button type="button" className="ui-link-btn cfp-tlink" onClick={() => setQuery({ mode: undefined, sub: s.id })}>
+                      {titleOf(form, s)}
+                    </button>
+                  </td>
+                  <td className={s.speakers_hidden ? "fm-muted" : undefined}>
+                    {who(s)}
+                    {(s.conflicts ?? []).map((c) => (
+                      <Badge key={c.by} tone="warning" title={c.reason ? `${c.by}: ${c.reason}` : c.by}>
+                        {c.auto ? `${c.by}: same company` : `${c.by}: conflict`}
+                      </Badge>
+                    ))}
+                  </td>
+                  {trackField && <td className="fm-muted">{answerText(s.answers[trackField.key])}</td>}
+                  <td className="fm-num ui-tnum">{s.blind ? <span className="ui-faint" title="Score it to see the others">hidden</span> : v === null ? "–" : v.toFixed(2)}</td>
+                  <td className="fm-num ui-tnum">
+                    {s.stats.count}
+                    {s.stats.abstained ? <span className="ui-faint" title="Abstained">{` +${s.stats.abstained}`}</span> : null}
+                  </td>
+                  <td className="fm-num ui-tnum">
+                    {s.blind || s.stats.stdev === null ? "–" : s.stats.stdev.toFixed(2)}
+                    {s.stats.split && !s.blind && (
+                      <Badge tone="warning" title="The reviewers disagree">
+                        split
+                      </Badge>
+                    )}
+                  </td>
+                  <td className="fm-num ui-tnum">{s.my_review ? (s.my_review.abstain ? "abstained" : s.my_review.score) : <span className="ui-faint">–</span>}</td>
+                  <td>
+                    {s.deal_id ? (
+                      <a
+                        className="ui-link"
+                        href={crmHref("deals", s.deal_id)}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey) {
+                            e.preventDefault();
+                            navigate(crmHref("deals", s.deal_id as string));
+                          }
+                        }}
+                      >
+                        {dealStage.get(s.deal_id) || "Open the deal"}
+                      </a>
+                    ) : (
+                      <span className="ui-faint">{s.speakers_hidden ? "Hidden" : "No deal"}</span>
+                    )}
+                  </td>
+                  {closed && (
+                    <td className="cfp-decision">
+                      {admin ? (
+                        <Select
+                          label={`Decision on ${titleOf(form, s)}`}
+                          value={s.decision ?? null}
+                          clearable
+                          placeholder="Undecided"
+                          options={(Object.keys(DECISION_LABEL) as Decision[]).map((d) => ({ value: d, label: DECISION_LABEL[d] }))}
+                          onChange={(d) => void decide(s, (d ?? "") as Decision | "")}
+                        />
+                      ) : s.decision ? (
+                        DECISION_LABEL[s.decision]
+                      ) : (
+                        <span className="ui-faint">Undecided</span>
+                      )}
+                      {s.decision_sent && <span className="ui-faint">{s.decision_sent === s.decision ? " mailed" : ` mailed: ${DECISION_LABEL[s.decision_sent]}`}</span>}
+                      {s.decision_mail_error && (
+                        <Badge tone="danger" title={s.decision_mail_error}>
+                          not sent
+                        </Badge>
+                      )}
+                    </td>
                   )}
-                </td>
-                <td className="fm-num ui-tnum">{s.my_review?.score ?? <span className="ui-faint">–</span>}</td>
-                <td>
-                  {s.deal_id ? (
-                    <a
-                      className="ui-link"
-                      href={crmHref("deals", s.deal_id)}
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey) {
-                          e.preventDefault();
-                          navigate(crmHref("deals", s.deal_id as string));
-                        }
-                      }}
-                    >
-                      {dealStage.get(s.deal_id) || "Open the deal"}
-                    </a>
-                  ) : (
-                    <span className="ui-faint">No deal</span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       {!pipeline && <p className="fm-hint">The form creates no deals in a pipeline, so the shortlist cannot move them; set the target in Settings.</p>}
-      <p className="ui-faint fm-hint">{state.me}: scores stay editable until the committee closes the review.</p>
+      <p className="ui-faint fm-hint">
+        {closed
+          ? `The review was closed${form.review_closed_by ? ` by ${form.review_closed_by}` : ""} on ${form.review_closed_at?.slice(0, 10)}; the scores are locked.`
+          : admin
+            ? "Scores stay editable until you close the review. Closing it locks them and shows you the speakers."
+            : "Scores stay editable until an admin closes the review."}
+      </p>
+      <Modal
+        open={closeAsk}
+        onClose={() => setCloseAsk(false)}
+        title="Close the review?"
+        footer={
+          <>
+            <button type="button" className="ui-btn" onClick={() => setCloseAsk(false)}>
+              Cancel
+            </button>
+            <button type="button" className="ui-btn ui-btn-primary" data-autofocus onClick={() => void setClosed(true)}>
+              Close the review
+            </button>
+          </>
+        }
+      >
+        <p>The reviewers can no longer change their scores. The admins see the speakers and can then decide on each talk. You can reopen the review later.</p>
+      </Modal>
+      {preview && (
+        <DecisionPreview
+          form={form}
+          onClose={() => setPreview(false)}
+          onSent={() => {
+            setPreview(false);
+            reload();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** DecisionPreview: the mails Send decisions will send, one per talk, to
+ *  the speaker and the co-speakers, from the service mailbox. */
+function DecisionPreview({ form, onClose, onSent }: { form: FormView; onClose: () => void; onSent: () => void }) {
+  const toast = useToast();
+  const mails = useLoad<DecisionMailView[] | null>(() => formsApi.decisionMails(form.id), [form.id]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const list = mails.data ?? [];
+  const ready = list.filter((m) => !m.problem);
+  const send = async () => {
+    setBusy(true);
+    try {
+      const res = await formsApi.sendDecisions(form.id);
+      if (res.failed) {
+        toast.toast({ tone: "error", text: `${res.sent} sent, ${res.failed} failed: ${res.errors?.[0] ?? "see the talks marked Not sent"}.` });
+      } else {
+        toast.toast({ tone: "success", text: `${res.sent} decision ${res.sent === 1 ? "mail" : "mails"} sent.` });
+      }
+      onSent();
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The decisions were not sent: ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={680}
+      title="Send decisions"
+      footer={
+        <>
+          <button type="button" className="ui-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="ui-btn ui-btn-primary" data-autofocus disabled={busy || ready.length === 0} onClick={() => void send()}>
+            Send {ready.length} {ready.length === 1 ? "mail" : "mails"}
+          </button>
+        </>
+      }
+    >
+      {mails.error && <ErrorState text={`The mails could not be prepared: ${mails.error.detail}`} code={mails.error.code} onRetry={() => void mails.reload()} />}
+      {!mails.data && !mails.error && <Skeleton shape="text" count={4} />}
+      {mails.data !== undefined && !mails.error && list.length === 0 && <p>Every decision has been mailed. A changed decision appears here again.</p>}
+      {list.length > 0 && (
+        <>
+          <p>Each speaker and co-speaker gets the mail of their talk's decision from the service mailbox. The texts come from the form's Settings.</p>
+          <ul className="cfp-mails">
+            {list.map((m) => (
+              <li key={m.submission_id}>
+                <button type="button" className="ui-link-btn" aria-expanded={open === m.submission_id} onClick={() => setOpen(open === m.submission_id ? null : m.submission_id)}>
+                  {m.talk || m.name}
+                </button>{" "}
+                <Badge tone={m.decision === "accepted" ? "success" : m.decision === "rejected" ? "neutral" : "warning"}>{DECISION_LABEL[m.decision]}</Badge>{" "}
+                {m.problem ? <span className="ui-faint">Not sent: {m.problem}</span> : <span className="ui-faint">{m.to.join(", ")}</span>}
+                {open === m.submission_id && (
+                  <div className="cfp-mail">
+                    <p>
+                      <strong>{m.subject}</strong>
+                    </p>
+                    <p className="ui-multiline">{m.body}</p>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Modal>
   );
 }

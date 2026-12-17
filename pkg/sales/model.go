@@ -9,6 +9,7 @@ package sales
 
 import (
 	"strings"
+	"time"
 )
 
 // Segment is the kind of account a company is.
@@ -660,6 +661,25 @@ type Settings struct {
 type CRMSettings struct {
 	RemindByMail   bool   `yaml:"remind_by_mail,omitempty" json:"remind_by_mail"`
 	ServiceMailbox string `yaml:"service_mailbox,omitempty" json:"service_mailbox"`
+	// FormRepeatHours is the window in which a person's second submission
+	// of the same form joins the open deal or lead the first one opened,
+	// instead of opening another: 0 means DefaultFormRepeatHours, a
+	// negative number switches the joining off.
+	FormRepeatHours int `yaml:"form_repeat_hours,omitempty" json:"form_repeat_hours"`
+}
+
+// DefaultFormRepeatHours is the repeat window of a form submission.
+const DefaultFormRepeatHours = 24
+
+// RepeatWindow is the repeat window of form submissions; zero when off.
+func (c CRMSettings) RepeatWindow() time.Duration {
+	switch {
+	case c.FormRepeatHours < 0:
+		return 0
+	case c.FormRepeatHours == 0:
+		return DefaultFormRepeatHours * time.Hour
+	}
+	return time.Duration(c.FormRepeatHours) * time.Hour
 }
 
 // WeeklyTargets are a week's goals for the outreach.

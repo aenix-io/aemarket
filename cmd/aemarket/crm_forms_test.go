@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/aenix-io/aemarket/internal/salestest"
+	"github.com/aenix-io/aemarket/internal/service"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 const goodForm = `slug: contact
@@ -68,6 +70,20 @@ func TestLoadForms(t *testing.T) {
 	out.Reset()
 	if err := loadFormsInto(context.Background(), f.Store, "tim", fs[:1], names[:1], false); err != nil || !strings.Contains(out.String(), "unchanged") {
 		t.Fatalf("again: %v\n%s", err, out.String())
+	}
+
+	// A choice the CRM field lacks is a warning, and the form is written.
+	opts := []model.Option{{Value: "1", Label: "1"}}
+	if _, err := f.Svc.CreateField("tim", "person", service.FieldInput{Label: salestest.Str("Seats"), Type: salestest.Str("select"), Options: &opts}); err != nil {
+		t.Fatal(err)
+	}
+	seats := fs[0]
+	seats.Fields = append(seats.Fields, model.FormField{Key: "seats", Label: "Seats", Type: model.FieldSelect, MapsTo: "person.seats",
+		Options: []model.Option{{Value: "1", Label: "1"}, {Value: "2-5", Label: "2-5"}}})
+	out.Reset()
+	if err := loadFormsInto(context.Background(), f.Store, "tim", []model.Form{seats}, names[:1], true); err != nil ||
+		!strings.Contains(out.String(), `warning: field seats: the option "2-5" is not among the options of the CRM field "Seats"`) {
+		t.Fatalf("warning: %v\n%s", err, out.String())
 	}
 
 	if _, _, err := readForms(t.TempDir()); err == nil {

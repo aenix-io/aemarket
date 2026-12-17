@@ -433,6 +433,9 @@ const (
 	FieldPerson      FieldType = "person"
 	FieldConsent     FieldType = "consent"
 	FieldHidden      FieldType = "hidden"
+	// FieldSpeakers is a form-only field: the co-speakers of a talk, each
+	// with a name, an email and a bio (CoSpeaker).
+	FieldSpeakers FieldType = "speakers"
 )
 
 // FieldTypes lists the types of custom fields (not the form-only ones).
@@ -675,11 +678,37 @@ type Form struct {
 	// Marketing marks a form whose consent checkbox is consent to
 	// marketing mail (a newsletter sign-up); otherwise only a consent field
 	// keyed marketing_consent is (ConsentFromSubmission).
-	Marketing   bool           `yaml:"marketing,omitempty" json:"marketing,omitempty"`
-	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
-	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	Marketing bool `yaml:"marketing,omitempty" json:"marketing,omitempty"`
+	// Deadline closes the form (RFC 3339, a call for papers states it in
+	// AoE, UTC-12): after it the form shows ClosedMessage and takes no
+	// submissions. Until it, every submission gets a private edit link.
+	Deadline      string `yaml:"deadline,omitempty" json:"deadline,omitempty"`
+	ClosedMessage string `yaml:"closed_message,omitempty" json:"closed_message,omitempty"`
+	// ReviewClosedAt locks the committee's scores and lets the admins see
+	// the speakers; empty while the review is open.
+	ReviewClosedAt string `yaml:"review_closed_at,omitempty" json:"review_closed_at,omitempty"`
+	ReviewClosedBy string `yaml:"review_closed_by,omitempty" json:"review_closed_by,omitempty"`
+	// DecisionMail are the mails a call for papers sends with its
+	// decisions; DefaultDecisionMail fills what is empty.
+	DecisionMail *DecisionMail  `yaml:"decision_mail,omitempty" json:"decision_mail,omitempty"`
+	PipedriveID  string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	CreatedAt    string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy    string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	Extra        map[string]any `yaml:",inline" json:"-"`
+}
+
+// MailText is a mail's subject and plain-text body with placeholders.
+type MailText struct {
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+	Body    string `yaml:"body,omitempty" json:"body,omitempty"`
+}
+
+// DecisionMail are the mails of a call for papers' decisions; {name},
+// {talk} and {form} are filled in.
+type DecisionMail struct {
+	Accept   MailText `yaml:"accept,omitempty" json:"accept"`
+	Reject   MailText `yaml:"reject,omitempty" json:"reject"`
+	Waitlist MailText `yaml:"waitlist,omitempty" json:"waitlist"`
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -695,13 +724,71 @@ const (
 	SubmissionNew       SubmissionStatus = "new"
 	SubmissionProcessed SubmissionStatus = "processed"
 	SubmissionSpam      SubmissionStatus = "spam"
+	// SubmissionHeld is a submission the guard was unsure of (sent very
+	// fast, from a disposable address): kept without creating anything
+	// until someone releases it or marks it spam.
+	SubmissionHeld SubmissionStatus = "held"
 )
+
+// Decision is a call for papers' verdict on a talk.
+type Decision string
+
+// The decisions.
+const (
+	DecisionAccept   Decision = "accepted"
+	DecisionReject   Decision = "rejected"
+	DecisionWaitlist Decision = "waitlisted"
+)
+
+// Valid reports a known decision.
+func (d Decision) Valid() bool {
+	return d == DecisionAccept || d == DecisionReject || d == DecisionWaitlist
+}
+
+// CoSpeaker is one co-speaker of a talk.
+type CoSpeaker struct {
+	Name  string `yaml:"name" json:"name"`
+	Email string `yaml:"email,omitempty" json:"email,omitempty"`
+	Bio   string `yaml:"bio,omitempty" json:"bio,omitempty"`
+}
+
+// Conflict is a reviewer's conflict of interest with a talk: declared by
+// them, or found because their address shares a domain with a speaker's
+// (Auto, derived, never stored).
+type Conflict struct {
+	By     string `yaml:"by" json:"by"`
+	Reason string `yaml:"reason,omitempty" json:"reason,omitempty"`
+	At     string `yaml:"at,omitempty" json:"at,omitempty"`
+	Auto   bool   `yaml:"-" json:"auto,omitempty"`
+}
+
+// SubmissionCreated records what processing a submission created, so
+// marking it spam can offer to undo exactly that: each record with a
+// fingerprint taken when it was written (RecordPrint), which tells whether
+// anyone changed it since.
+type SubmissionCreated struct {
+	Person       bool   `yaml:"person,omitempty" json:"person,omitempty"`
+	PersonPrint  string `yaml:"person_print,omitempty" json:"-"`
+	Company      bool   `yaml:"company,omitempty" json:"company,omitempty"`
+	CompanyPrint string `yaml:"company_print,omitempty" json:"-"`
+	Deal         bool   `yaml:"deal,omitempty" json:"deal,omitempty"`
+	DealPrint    string `yaml:"deal_print,omitempty" json:"-"`
+	TouchID      string `yaml:"touch_id,omitempty" json:"touch_id,omitempty"`
+	NoteID       string `yaml:"note_id,omitempty" json:"note_id,omitempty"`
+	// CoSpeakers are the people created for the co-speakers.
+	CoSpeakers []string `yaml:"co_speakers,omitempty" json:"co_speakers,omitempty"`
+	// Options are the options added to custom fields for answers they
+	// did not offer, as "entity.key: value".
+	Options []string `yaml:"options,omitempty" json:"options,omitempty"`
+}
 
 // Review is one program committee member's score of a submission.
 type Review struct {
 	By      string `yaml:"by" json:"by"`
-	Score   int    `yaml:"score" json:"score"` // 1–5
+	Score   int    `yaml:"score" json:"score"` // 1–5; 0 when abstaining
 	Comment string `yaml:"comment,omitempty" json:"comment,omitempty"`
+	// Abstain is a reviewer who read the talk and gives no score.
+	Abstain bool   `yaml:"abstain,omitempty" json:"abstain,omitempty"`
 	At      string `yaml:"at" json:"at"`
 }
 
@@ -724,22 +811,51 @@ type Submission struct {
 	// Origin is the site that embedded the form; SpamReason why the guard
 	// caught a spam submission; Note a remark for whoever reviews it (a
 	// captcha that could not be checked).
-	Origin     string         `yaml:"origin,omitempty" json:"origin,omitempty"`
-	SpamReason string         `yaml:"spam_reason,omitempty" json:"spam_reason,omitempty"`
-	Note       string         `yaml:"note,omitempty" json:"note,omitempty"`
-	Extra      map[string]any `yaml:",inline" json:"-"`
+	Origin     string `yaml:"origin,omitempty" json:"origin,omitempty"`
+	SpamReason string `yaml:"spam_reason,omitempty" json:"spam_reason,omitempty"`
+	Note       string `yaml:"note,omitempty" json:"note,omitempty"`
+	// AppliedAt is when the submission went through processing (the
+	// person, company, deal, touch and notification); a held or spam one
+	// is processed once, when released.
+	AppliedAt string             `yaml:"applied_at,omitempty" json:"applied_at,omitempty"`
+	Created   *SubmissionCreated `yaml:"created,omitempty" json:"created,omitempty"`
+	// RepeatOf is the earlier submission of the same person to the same
+	// form whose open deal this one was added to.
+	RepeatOf string `yaml:"repeat_of,omitempty" json:"repeat_of,omitempty"`
+	// EditKey is the SHA-256 of the speaker's private edit link token;
+	// EditedAt the last edit through it.
+	EditKey  string `yaml:"edit_key,omitempty" json:"-"`
+	EditedAt string `yaml:"edited_at,omitempty" json:"edited_at,omitempty"`
+	// EditToken is the edit link's token, only on the submission Submit
+	// returns, never stored.
+	EditToken string `yaml:"-" json:"-"`
+	// Conflicts are the reviewers who declared a conflict of interest.
+	Conflicts []Conflict `yaml:"conflicts,omitempty" json:"conflicts,omitempty"`
+	// Decision is the committee's verdict; DecisionSent the verdict whose
+	// mail went out (a waitlisted talk promoted later gets a second mail).
+	Decision          Decision       `yaml:"decision,omitempty" json:"decision,omitempty"`
+	DecisionBy        string         `yaml:"decision_by,omitempty" json:"decision_by,omitempty"`
+	DecisionAt        string         `yaml:"decision_at,omitempty" json:"decision_at,omitempty"`
+	DecisionSent      Decision       `yaml:"decision_sent,omitempty" json:"decision_sent,omitempty"`
+	DecisionSentAt    string         `yaml:"decision_sent_at,omitempty" json:"decision_sent_at,omitempty"`
+	DecisionMailError string         `yaml:"decision_mail_error,omitempty" json:"decision_mail_error,omitempty"`
+	Extra             map[string]any `yaml:",inline" json:"-"`
 }
 
-// AverageScore is the mean review score; ok is false without reviews.
+// AverageScore is the mean review score, abstentions left out; ok is
+// false without a score.
 func (s Submission) AverageScore() (float64, bool) {
-	if len(s.Reviews) == 0 {
+	t, n := 0, 0
+	for _, r := range s.Reviews {
+		if !r.Abstain {
+			t += r.Score
+			n++
+		}
+	}
+	if n == 0 {
 		return 0, false
 	}
-	t := 0
-	for _, r := range s.Reviews {
-		t += r.Score
-	}
-	return float64(t) / float64(len(s.Reviews)), true
+	return float64(t) / float64(n), true
 }
 
 // CRMTarget is the pipeline and stage a company's deal opens in.
