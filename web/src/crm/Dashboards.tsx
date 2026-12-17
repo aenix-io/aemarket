@@ -5,6 +5,7 @@
 // to that value or break the deals out by owner, pipeline, stage, source or
 // deal type.
 
+import { errorCode } from "./hooks";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ColumnChart, FunnelBars, InlineBar, KpiTile, LineChart, Sparkline, StackedColumnChart, type LineSeries, type Series, type Slot } from "../charts";
@@ -116,6 +117,7 @@ export default function DashboardsScreen({ route }: { route: Route }) {
   const [prev, setPrev] = useState<Dashboard | null>(null);
   const [base, setBase] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode_, setErrorCode] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [n, setN] = useState(0);
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -139,6 +141,7 @@ export default function DashboardsScreen({ route }: { route: Route }) {
       .catch((e) => {
         if (live) {
           setError(errText(e));
+          setErrorCode(errorCode(e));
           setLoading(false);
         }
       });
@@ -170,6 +173,7 @@ export default function DashboardsScreen({ route }: { route: Route }) {
       prev={prev}
       base={base ?? dash}
       error={error}
+      errorCode={errorCode_}
       loading={loading}
       retry={() => setN((x) => x + 1)}
       today={today}
@@ -204,6 +208,8 @@ export interface DashboardViewProps {
   prev: Dashboard | null;
   base: Dashboard | null;
   error: string | null;
+  /** errorCode: the server's code for the failure, shown under the text. */
+  errorCode?: string;
   loading: boolean;
   retry: () => void;
   today: string;
@@ -281,7 +287,7 @@ export function DashboardView(p: DashboardViewProps) {
 
   let body: ReactNode;
   if (p.error && !dash) {
-    body = <ErrorState text={`The dashboard could not be loaded. ${p.error}`} onRetry={p.retry} />;
+    body = <ErrorState text={`The dashboard could not be loaded. ${p.error}`} code={p.errorCode} onRetry={p.retry} />;
   } else if (!dash) {
     body = (
       <div className="crm-dash-grid">
@@ -1948,7 +1954,7 @@ function CsvButton({ csv }: { csv: CsvExport }) {
     }
   };
   return (
-    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download “${csv.title}” as CSV`} onClick={() => void run()}>
+    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download CSV: ${csv.title}`} onClick={() => void run()}>
       Download CSV
     </button>
   );

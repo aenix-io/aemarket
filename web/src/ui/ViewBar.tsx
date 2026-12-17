@@ -4,7 +4,7 @@
 // ColumnChooser (search, checkboxes, drag to reorder, hidden fields below a
 // divider).
 
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { DateCalendar } from "./DatePicker";
 import { formatDate } from "./dates";
@@ -35,8 +35,9 @@ export function ViewTabs(p: ViewTabsProps) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const anchors = useRef<Record<string, HTMLButtonElement | null>>({});
-  const menuAnchor = { current: menuFor ? anchors.current[menuFor] : null };
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const menuAnchor = { current: menuFor ? (menuFor === p.active && moreRef.current ? moreRef.current : (tabRefs.current[menuFor] ?? null)) : null };
   const menuView = p.views.find((v) => v.id === menuFor);
   const items: MenuItem[] = menuView
     ? [
@@ -48,33 +49,70 @@ export function ViewTabs(p: ViewTabsProps) {
         { id: "delete", label: "Delete view", icon: "trash", danger: true, disabled: p.views.length < 2, hint: p.views.length < 2 ? "A list keeps at least one view." : undefined, run: () => p.onDelete(menuView.id) },
       ]
     : [];
+  // One tab stop for the views (roving focus, crm-ux.md 4.2): arrows move
+  // between the tabs, Enter or Space opens one, Shift+F10 or the context
+  // menu key opens a tab's menu; the open view's menu also has a button.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const tabbable = p.views.some((v) => v.id === focusId) ? focusId : p.active;
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const n = p.views.length;
+    let j = -1;
+    if (e.key === "ArrowRight") {
+      j = (i + 1) % n;
+    } else if (e.key === "ArrowLeft") {
+      j = (i - 1 + n) % n;
+    } else if (e.key === "Home") {
+      j = 0;
+    } else if (e.key === "End") {
+      j = n - 1;
+    } else if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
+      e.preventDefault();
+      setMenuFor(p.views[i].id);
+      return;
+    }
+    if (j >= 0) {
+      e.preventDefault();
+      const id = p.views[j].id;
+      setFocusId(id);
+      tabRefs.current[id]?.focus();
+    }
+  };
+  const activeView = p.views.find((v) => v.id === p.active);
   return (
-    <div className="ui-viewtabs" role="tablist" aria-label="Saved views">
-      {p.views.map((v) => {
-        const on = v.id === p.active;
-        if (renaming === v.id) {
+    <div className="ui-viewtabs">
+      <div className="ui-viewtabs-list" role="tablist" aria-label="Saved views">
+        {p.views.map((v, i) => {
+          const on = v.id === p.active;
+          if (renaming === v.id) {
+            return (
+              <InlineName
+                key={v.id}
+                initial={v.name}
+                label="View name"
+                onDone={(name) => {
+                  setRenaming(null);
+                  if (name && name !== v.name) {
+                    p.onRename(v.id, name);
+                  }
+                }}
+              />
+            );
+          }
           return (
-            <InlineName
-              key={v.id}
-              initial={v.name}
-              label="View name"
-              onDone={(name) => {
-                setRenaming(null);
-                if (name && name !== v.name) {
-                  p.onRename(v.id, name);
-                }
-              }}
-            />
-          );
-        }
-        return (
-          <span key={v.id} className={`ui-viewtab${on ? " ui-viewtab-on" : ""}`}>
             <button
+              key={v.id}
+              ref={(el) => {
+                tabRefs.current[v.id] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={on}
-              className="ui-viewtab-main"
+              tabIndex={v.id === tabbable ? 0 : -1}
+              aria-keyshortcuts="Shift+F10"
+              className={`ui-viewtab ui-viewtab-main${on ? " ui-viewtab-on" : ""}`}
               onClick={() => p.onSelect(v.id)}
+              onFocus={() => setFocusId(v.id)}
+              onKeyDown={(e) => onTabKey(e, i)}
               onDoubleClick={() => setRenaming(v.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -86,21 +124,22 @@ export function ViewTabs(p: ViewTabsProps) {
               {v.name}
               {on && p.dirty && <span className="ui-dirty-dot" role="img" aria-label="Changed, not saved" title="Changed, not saved" />}
             </button>
-            <button
-              ref={(el) => {
-                anchors.current[v.id] = el;
-              }}
-              type="button"
-              className="ui-viewtab-more"
-              aria-label={`${v.name}: view menu`}
-              aria-haspopup="menu"
-              onClick={() => setMenuFor(v.id)}
-            >
-              <Icon name="more-vertical" size={14} />
-            </button>
-          </span>
-        );
-      })}
+          );
+        })}
+      </div>
+      {activeView && renaming !== activeView.id && (
+        <button
+          ref={moreRef}
+          type="button"
+          className="ui-viewtab-more"
+          aria-label={`${activeView.name}: view menu`}
+          aria-haspopup="menu"
+          aria-expanded={menuFor === activeView.id}
+          onClick={() => setMenuFor(activeView.id)}
+        >
+          <Icon name="more-vertical" size={14} />
+        </button>
+      )}
       {creating ? (
         <InlineName
           initial=""

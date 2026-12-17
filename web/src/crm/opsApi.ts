@@ -87,3 +87,21 @@ export function daysLeft(iso: string, now: Date): number {
   const ms = new Date(iso).getTime() - now.getTime();
   return Math.max(0, Math.ceil(ms / 86_400_000));
 }
+
+/** trashEntryFor picks the Trash entry of a record's delete: the newest
+ *  one for that entity and id that is not reverted yet. Pure. */
+export function trashEntryFor(entries: readonly UndoEntry[], entity: string, id: string): UndoEntry | undefined {
+  return entries
+    .filter((e) => e.kind === "delete" && e.entity === entity && e.record_id === id && !e.reverted_at)
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1))[0];
+}
+
+/** restoreDeleted puts a deleted record back from the server Trash: what
+ *  the Undo of a soft delete does once its DELETE has gone out. */
+export async function restoreDeleted(entity: string, id: string): Promise<void> {
+  const e = trashEntryFor(await opsApi.trash(), entity, id);
+  if (!e) {
+    throw new Error("it is no longer in the Trash");
+  }
+  await opsApi.revert(e.id);
+}

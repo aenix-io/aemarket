@@ -629,7 +629,9 @@ func TestSubmitFormEncoded(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{`value="Bo &lt;script&gt;"`, `value="nope"`, `aria-invalid="true"`,
 		`Please enter a valid email address.`, `Please give your consent to continue.`, `value="db" checked`,
-		`name="_utm_source" value="news"`, `data-invalid`} {
+		`name="_utm_source" value="news"`, `data-invalid`,
+		// the error summary takes focus and links to each field; the title says it failed
+		`id="aemarket-form-summary" role="alert" tabindex="-1" autofocus`, `fields need attention:`, `<a href="#aemarket-demo-email">`, `<title>Error: `} {
 		if !strings.Contains(body, want) {
 			t.Errorf("re-rendered page lacks %q", want)
 		}

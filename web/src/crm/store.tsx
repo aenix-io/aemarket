@@ -7,6 +7,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { usePendingDeletes } from "../ui/Toast";
+
 import { useSales } from "../context";
 import { segmentLabel } from "../kinds";
 import type { FieldEnv } from "../ui/fields";
@@ -50,7 +52,11 @@ export function useCrm(): CrmCtx {
 /** CrmProvider loads the CRM, or takes it from `initial` (tests). */
 export function CrmProvider({ children, initial, focus }: { children: ReactNode; initial?: CrmData; focus?: string }) {
   const { state, companies, people, today, canWrite } = useSales();
-  const [data, setData] = useState<CrmData>(initial ?? EMPTY_CRM);
+  const [raw, setData] = useState<CrmData>(initial ?? EMPTY_CRM);
+  // a deal deleted a moment ago stays off the screens while its Undo is
+  // offered, even when the CRM loads again meanwhile
+  const pending = usePendingDeletes();
+  const data = useMemo(() => (pending.size ? { ...raw, deals: raw.deals.filter((d) => !pending.has(`deal:${d.id}`)) } : raw), [raw, pending]);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);

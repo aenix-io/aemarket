@@ -205,7 +205,7 @@ export function DatePicker({ value, onChange, today, label, placeholder = "Set d
         className={`ui-date-trigger${danger ? " ui-danger-text" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${label}: ${value ? formatLong(value) : "no date"}`}
+        aria-label={`${label}: ${value ? (formatDate(value, today) === formatLong(value) ? formatLong(value) : `${formatDate(value, today)}, ${formatLong(value)}`) : placeholder || "no date"}`}
         title={value ? formatLong(value) : undefined}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}

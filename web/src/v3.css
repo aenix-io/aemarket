@@ -185,7 +185,7 @@
   color: var(--muted);
 }
 .sales-pb-steps li[data-kind="email"] .sales-pb-id {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 .sales-pb-steps li[data-kind="switch"] .sales-pb-id {
   color: var(--st-pitched);

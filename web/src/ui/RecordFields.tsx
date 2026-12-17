@@ -5,7 +5,7 @@
 // fields, add and delete sections, hide and show fields, add a field by
 // typing its name; a search over every field, hidden ones included.
 
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { FieldEditor, FieldView } from "./FieldEditor";
 import { isEmpty, TYPE_LABEL, displayText, type FieldEnv } from "./fields";
@@ -43,6 +43,23 @@ export interface RecordFieldsProps {
   /** noSearch: no field search (a second RecordFields on the same record,
    *  such as the key facts above the sections). */
   noSearch?: boolean;
+  /** edit opens a field's editor from outside (the record's O, A and E
+   *  keys); n changes on every request. */
+  edit?: { key: string; n: number } | null;
+}
+
+/** rowHelp: what a screen reader says after a field row's name. */
+export function rowHelp(editable: boolean, layout: boolean, readOnly?: string): string | undefined {
+  const parts: string[] = [];
+  if (readOnly) {
+    parts.push(readOnly);
+  } else if (editable) {
+    parts.push("Enter edits the value.");
+  }
+  if (layout) {
+    parts.push("Shift F10 opens the field menu, Alt with an arrow moves the field.");
+  }
+  return parts.length ? parts.join(" ") : undefined;
 }
 
 export function RecordFields(p: RecordFieldsProps) {
@@ -138,6 +155,15 @@ export function RecordFields(p: RecordFieldsProps) {
       }
       return;
     }
+    if (p.canEditLayout && ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) {
+      e.preventDefault();
+      setMenu({ kind: "field", key });
+      return;
+    }
+    if (e.target !== e.currentTarget) {
+      // keys from the row's own buttons stay theirs
+      return;
+    }
     if ((e.key === "Enter" || e.key === "e") && p.canEdit) {
       e.preventDefault();
       startEdit(key);
@@ -165,6 +191,16 @@ export function RecordFields(p: RecordFieldsProps) {
     setEditing(key);
   };
 
+  useEffect(() => {
+    if (!p.edit) {
+      return;
+    }
+    const row = rowRefs.current.get(p.edit.key);
+    row?.scrollIntoView?.({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+    startEdit(p.edit.key);
+  }, [p.edit?.n]);
+
   const fieldRow = (key: string, opts: { draggable: boolean }): ReactNode => {
     const d = defs.get(key);
     if (!d) {
@@ -184,8 +220,10 @@ export function RecordFields(p: RecordFieldsProps) {
         data-drag-id={opts.draggable ? key : undefined}
         data-field-row=""
         tabIndex={0}
+        role="group"
         aria-label={`${d.label}: ${displayText(d, v, p.env) || "empty"}`}
-        aria-keyshortcuts={p.canEditLayout ? "Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown" : undefined}
+        aria-description={rowHelp(p.canEdit && !ro, !!p.canEditLayout, ro)}
+        aria-keyshortcuts={[p.canEdit && !ro ? "Enter" : "", p.canEditLayout ? "Shift+F10 Alt+ArrowUp Alt+ArrowDown" : ""].filter(Boolean).join(" ") || undefined}
         className={`ui-frow${fieldDrag.state?.item === key ? " ui-dragging-src" : ""}${failed[key] ? " ui-frow-error" : ""}${p.canEdit && !ro ? " ui-frow-editable" : ""}${ro ? " ui-frow-ro" : ""}`}
         title={ro}
         onKeyDown={(e) => onRowKey(e, key)}
@@ -247,8 +285,10 @@ export function RecordFields(p: RecordFieldsProps) {
             }}
             type="button"
             className="ui-frow-more"
+            tabIndex={-1}
             aria-label={`${d.label}: field menu`}
             aria-haspopup="menu"
+            onKeyDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               setMenu({ kind: "field", key });
@@ -270,6 +310,8 @@ export function RecordFields(p: RecordFieldsProps) {
       { id: "rename", label: "Rename", icon: "edit", run: () => setRenaming(i) },
       { id: "collapse", label: s.collapsed ? "Expand by default" : "Collapse by default", icon: s.collapsed ? "chevron-down" : "chevron-right", run: () => changeLayout(toggleCollapsed(p.layout, i), `Section “${s.title}” ${s.collapsed ? "expanded" : "collapsed"}`) },
       { id: "empty", label: hideEmpty[i] ? "Show empty fields" : "Hide empty fields", icon: hideEmpty[i] ? "eye" : "eye-off", run: () => setHideEmpty((h) => ({ ...h, [i]: !h[i] })) },
+      { id: "up", label: "Move section up", icon: "arrow-up", disabled: i === 0, run: () => changeLayout(moveSection(p.layout, i, i - 1), `Section “${s.title}” moved`) },
+      { id: "down", label: "Move section down", icon: "arrow-down", disabled: i === p.layout.sections.length - 1, run: () => changeLayout(moveSection(p.layout, i, i + 1), `Section “${s.title}” moved`) },
       { id: "add", label: "Add section below", icon: "plus", run: () => changeLayout(addSection(p.layout, i + 1, "New section"), "Section added") },
       { id: "sep", label: "", divider: true },
       {
@@ -294,6 +336,28 @@ export function RecordFields(p: RecordFieldsProps) {
         label: "Move to section",
         icon: "arrow-right",
         items: p.layout.sections.map((s, i) => ({ id: `s${i}`, label: s.title, run: () => changeLayout(moveField(p.layout, key, i, s.fields.length), `${d?.label ?? key} moved to ${s.title}`) })),
+      },
+      {
+        id: "up",
+        label: "Move up",
+        icon: "arrow-up",
+        shortcut: "alt+up",
+        disabled: nudgeField(p.layout, key, -1) === p.layout,
+        run: () => {
+          changeLayout(nudgeField(p.layout, key, -1), `${d?.label ?? key} moved`);
+          requestAnimationFrame(() => rowRefs.current.get(key)?.focus());
+        },
+      },
+      {
+        id: "down",
+        label: "Move down",
+        icon: "arrow-down",
+        shortcut: "alt+down",
+        disabled: nudgeField(p.layout, key, 1) === p.layout,
+        run: () => {
+          changeLayout(nudgeField(p.layout, key, 1), `${d?.label ?? key} moved`);
+          requestAnimationFrame(() => rowRefs.current.get(key)?.focus());
+        },
       },
       { id: "hide", label: "Hide from layout", icon: "eye-off", run: () => changeLayout(hideField(p.layout, key), `${d?.label ?? key} hidden`) },
     ];
@@ -357,7 +421,7 @@ export function RecordFields(p: RecordFieldsProps) {
                     <Icon name="drag" size={14} />
                   </span>
                 )}
-                <button type="button" className="ui-fsection-toggle" aria-expanded={open} onClick={() => p.canEditLayout && changeLayout(toggleCollapsed(p.layout, i), `Section “${s.title}” ${s.collapsed ? "expanded" : "collapsed"}`)}>
+                <button type="button" className="ui-fsection-toggle" aria-expanded={open} aria-label={s.title} onClick={() => p.canEditLayout && changeLayout(toggleCollapsed(p.layout, i), `Section “${s.title}” ${s.collapsed ? "expanded" : "collapsed"}`)}>
                   <Icon name={open ? "chevron-down" : "chevron-right"} size={14} />
                 </button>
                 {renaming === i ? (
@@ -489,7 +553,23 @@ export function RecordFields(p: RecordFieldsProps) {
         </div>
       )}
       {menu?.kind === "section" && <Menu open onClose={() => setMenu(null)} anchor={{ current: sectionMenuRefs.current.get(menu.i) ?? null }} items={sectionItems(menu.i)} label="Section menu" />}
-      {menu?.kind === "field" && <Menu open onClose={() => setMenu(null)} anchor={{ current: fieldMenuRefs.current.get(menu.key) ?? null }} items={fieldItems(menu.key)} label="Field menu" />}
+      {menu?.kind === "field" && (
+        <Menu
+          open
+          onClose={() => {
+            const key = menu.key;
+            setMenu(null);
+            // the menu button is not a tab stop: focus goes back to its row
+            requestAnimationFrame(() => {
+              if (document.activeElement === fieldMenuRefs.current.get(key) || document.activeElement === document.body) {
+                rowRefs.current.get(key)?.focus();
+              }
+            });
+          }}
+          anchor={{ current: fieldMenuRefs.current.get(menu.key) ?? null }} items={fieldItems(menu.key)}
+          label="Field menu"
+        />
+      )}
     </div>
   );
 

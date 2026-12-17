@@ -118,9 +118,14 @@ export function Popover({ open, onClose, anchor, children, side = "bottom", alig
       onClose();
     };
     document.addEventListener("pointerdown", onDown, true);
+    const pop = ref.current;
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
-      if (anchorEl && ref.current?.contains(document.activeElement)) {
+      // The popover may already be gone from the page: focus that was in it
+      // falls back to <body>, and then it returns to the anchor. Focus moved
+      // elsewhere on purpose (a press outside) stays where it went.
+      const at = document.activeElement;
+      if (anchorEl && anchorEl.isConnected && (!at || at === document.body || pop?.contains(at) || !at.isConnected)) {
         anchorEl.focus({ preventScroll: true });
       }
     };

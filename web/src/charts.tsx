@@ -45,7 +45,8 @@ export type Slot = 1 | 2 | 3 | 4;
  *  Enter or Space. */
 function pickProps(onPick: ((i: number) => void) | undefined, i: number) {
   if (!onPick) {
-    return {};
+    // a focusable point that reads its value; the chart is a group of them
+    return { role: "img" };
   }
   return {
     role: "button",
@@ -116,7 +117,7 @@ export function ChartFrame({
         {showTable ? (
           table
         ) : empty ? (
-          <div className="sales-chart-blank" aria-hidden="true">
+          <div className="sales-chart-blank" aria-hidden="true" inert>
             {children}
           </div>
         ) : (
@@ -216,7 +217,7 @@ export function ColumnChart({
   return (
     <ChartFrame title={title} help={help} subtitle={subtitle} legend={<Legend series={series} />} table={table} empty={empty} footnote={footnote} controls={controls}>
       <div ref={ref} className="sales-chart-plot" onMouseLeave={() => setActive(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width={width} height={height} role="group" aria-label={title}>
           {tk.map((t) => (
             <g key={t}>
               <line className={t === 0 ? "sales-axis" : "sales-grid"} x1={H_PAD.left} x2={H_PAD.left + plotW} y1={y(t)} y2={y(t)} />
@@ -365,7 +366,7 @@ export function BarChart({
   return (
     <ChartFrame title={title} help={help} subtitle={subtitle} table={table} controls={controls} empty={empty} footnote={footnote}>
       <div ref={ref} className="sales-chart-plot" onMouseLeave={() => setActive(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width={width} height={height} role="group" aria-label={title}>
           <line className="sales-axis" x1={labelW} x2={labelW} y1={0} y2={height} />
           {rows.map((r, i) => {
             const yTop = i * ROW_H + (ROW_H - BAR_H) / 2 + 2;
@@ -519,7 +520,7 @@ export function StackedColumnChart({
   return (
     <ChartFrame title={title} help={help} subtitle={subtitle} legend={legend} controls={controls} table={table} empty={empty} footnote={footnote}>
       <div ref={ref} className="sales-chart-plot" onMouseLeave={() => setActive(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width={width} height={height} role="group" aria-label={title}>
           {tk.map((t) => (
             <g key={t}>
               <line className={t === 0 ? "sales-axis" : "sales-grid"} x1={padL} x2={padL + plotW} y1={y(t)} y2={y(t)} />
@@ -707,7 +708,7 @@ export function LineChart({
   return (
     <ChartFrame title={title} subtitle={subtitle} legend={<Legend series={series.map((s) => ({ ...s, values: [] }))} />} table={table} controls={controls} empty={empty} footnote={footnote}>
       <div ref={ref} className="sales-chart-plot" onMouseLeave={() => setActive(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width={width} height={height} role="group" aria-label={title}>
           {tk.map((t) => (
             <g key={t}>
               <line className={t === 0 ? "sales-axis" : "sales-grid"} x1={L_PAD.left} x2={L_PAD.left + plotW} y1={y(t)} y2={y(t)} />
@@ -868,7 +869,7 @@ export function FunnelBars({
   return (
     <ChartFrame title={title} subtitle={subtitle} legend={legend} table={table} controls={controls} empty={empty} footnote={footnote}>
       <div ref={ref} className="sales-chart-plot" onMouseLeave={() => setActive(null)}>
-        <svg width={width} height={height} role="img" aria-label={title}>
+        <svg width={width} height={height} role="group" aria-label={title}>
           <line className="sales-axis" x1={labelW} x2={labelW} y1={0} y2={height} />
           {rows.map((r, i) => {
             const yTop = i * F_ROW + (F_ROW - F_BAR) / 2;
@@ -986,8 +987,9 @@ export function KpiTile({
     </>
   );
   return onOpen ? (
-    <button type="button" className="sales-kpi sales-kpi-open" onClick={onOpen} aria-label={`${label}: ${value}${sub ? `, ${sub}` : ""}${delta ? `, ${delta.text} ${compareLabel ?? ""}` : ""}. Show the deals`}>
+    <button type="button" className="sales-kpi sales-kpi-open" onClick={onOpen}>
       {body}
+      <span className="ui-visually-hidden"> Show the deals</span>
     </button>
   ) : (
     <div className="sales-kpi">{body}</div>

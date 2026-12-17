@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 
 import { Icon, type IconName } from "./icons";
 import { Kbd, Portal } from "./Overlay";
-import { flatten, PALETTE_START, paletteReducer, rank, rankStep, remember, CommandRegistry, type Command, type Ranked } from "./palette";
+import { flatten, merge, PALETTE_START, paletteReducer, prefixKinds, rank, rankStep, RECORD_KINDS, remember, CommandRegistry, type Command, type RecentItem, type Ranked, type RemoteSource } from "./palette";
 import { useShortcut } from "./Shortcuts";
 
 interface PaletteApi {
@@ -21,6 +21,22 @@ const Ctx = createContext<PaletteApi | null>(null);
 
 export function usePalette(): PaletteApi | null {
   return useContext(Ctx);
+}
+
+/** useRemoteRecords sets the server search the palette asks per query. */
+export function useRemoteRecords(src: RemoteSource) {
+  const api = useContext(Ctx);
+  const ref = useRef(src);
+  ref.current = src;
+  useEffect(() => {
+    if (!api) {
+      return;
+    }
+    api.registry.remote = { search: (...a) => ref.current.search(...a), revive: (r) => ref.current.revive(r) };
+    return () => {
+      api.registry.remote = null;
+    };
+  }, [api]);
 }
 
 /** useCommands adds a command source while the component is mounted; the
@@ -39,6 +55,8 @@ export function useCommands(source: () => Command[]) {
 
 const RECENT_KEY = "aemarket.palette.recent";
 const USAGE_KEY = "aemarket.palette.usage";
+const RECENT_ITEMS_KEY = "aemarket.palette.recentItems";
+const SEARCH_MS = 120;
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -57,7 +75,7 @@ function save(key: string, v: unknown) {
   }
 }
 
-const KIND_ICON: Record<string, IconName> = { person: "person", company: "company", deal: "deal", nav: "arrow-right", view: "table", setting: "settings", command: "dot" };
+const KIND_ICON: Record<string, IconName> = { person: "person", company: "company", deal: "deal", form: "form", campaign: "send", nav: "arrow-right", view: "table", setting: "settings", command: "dot" };
 
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const registry = useMemo(() => new CommandRegistry(), []);
@@ -84,6 +102,9 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
   const [recent, setRecent] = useState<string[]>(() => (typeof window === "undefined" ? [] : load(RECENT_KEY, [])));
   const [usage, setUsage] = useState<Record<string, number>>(() => (typeof window === "undefined" ? {} : load(USAGE_KEY, {})));
   const input = useRef<HTMLInputElement>(null);
+  const [items, setItems] = useState<Record<string, RecentItem>>(() => (typeof window === "undefined" ? {} : load(RECENT_ITEMS_KEY, {})));
+  const [remote, setRemote] = useState<Command[]>([]);
+  const [searching, setSearching] = useState(false);
   const listId = useId();
   const prevFocus = useRef<HTMLElement | null>(null);
 
@@ -97,12 +118,55 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
   }, []);
 
   const step = s.stack[s.stack.length - 1];
+
+  // Records from the server: deals, forms, campaigns and the rest, asked
+  // a moment after the last keystroke.
+  useEffect(() => {
+    const src = registry.remote;
+    const kinds = prefixKinds(s.query);
+    const q = s.query.replace(/^\s*[>@#$]/, "").trim();
+    if (step || !src || !q || (kinds !== null && kinds.length === 0)) {
+      setRemote([]);
+      setSearching(false);
+      return;
+    }
+    const ctl = new AbortController();
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      src.search(q, kinds ?? [...RECORD_KINDS], ctl.signal).then(
+        (r) => {
+          if (!ctl.signal.aborted) {
+            setRemote(r);
+            setSearching(false);
+          }
+        },
+        () => {
+          if (!ctl.signal.aborted) {
+            setRemote([]);
+            setSearching(false);
+          }
+        },
+      );
+    }, SEARCH_MS);
+    return () => {
+      ctl.abort();
+      window.clearTimeout(t);
+    };
+  }, [registry, s.query, step]);
+
   const ranked: Ranked[] = useMemo(() => {
     if (step) {
       return rankStep(step.cmd.label, step.items, s.query);
     }
-    return rank(registry.all(), s.query, recent, usage);
-  }, [registry, s.query, step, recent, usage]);
+    // Recent records not on this page come back from what Recent stored.
+    const local = registry.all();
+    const have = new Set(local.map((c) => c.id));
+    const revived = recent
+      .filter((id) => !have.has(id) && items[id])
+      .map((id) => registry.remote?.revive(items[id]) ?? null)
+      .filter((c): c is Command => !!c);
+    return rank(merge(merge(local, revived), remote), s.query, recent, usage);
+  }, [registry, s.query, step, recent, usage, remote, items]);
   const flat = flatten(ranked);
 
   const choose = (c: Command, alt: boolean) => {
@@ -116,6 +180,17 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
     setUsage(nextUsage);
     save(RECENT_KEY, nextRecent);
     save(USAGE_KEY, nextUsage);
+    if (c.kind && RECORD_KINDS.includes(c.kind)) {
+      const keep: Record<string, RecentItem> = {};
+      for (const id of nextRecent) {
+        if (items[id]) {
+          keep[id] = items[id];
+        }
+      }
+      keep[c.id] = { id: c.id, kind: c.kind, label: c.label, detail: c.detail };
+      setItems(keep);
+      save(RECENT_ITEMS_KEY, keep);
+    }
     onClose();
     c.run?.({ alt });
   };
@@ -189,7 +264,11 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
             <kbd className="ui-kbd">Esc</kbd>
           </div>
           <div id={listId} role="listbox" className="ui-palette-list" aria-label="Results">
-            {flat.length === 0 && <p className="ui-palette-empty">Nothing matches “{s.query}”. Try fewer letters or another name.</p>}
+            {flat.length === 0 && (
+              <p className="ui-palette-empty" role="status">
+                {searching ? "Searching…" : s.query.trim() ? `Nothing matches “${s.query}”. Try fewer letters or another name.` : "Type a name, a deal, a form or a command."}
+              </p>
+            )}
             {ranked.map((g) => (
               <div key={g.group} role="group" aria-label={g.group}>
                 <div className="ui-micro ui-palette-group">{g.group}</div>

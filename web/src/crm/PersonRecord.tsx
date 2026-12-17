@@ -3,6 +3,8 @@
 // campaign messages they got. Full page at /crm/contacts/<id>, one column
 // in the side panel.
 
+import { usePageTitle } from "../ui/AppShell";
+import { SkipLink } from "../ui/primitives";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Link, useSales } from "../context";
@@ -212,6 +214,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
     [d],
   );
 
+  usePageTitle(mode === "page" ? d?.person.name : undefined);
   if (cfgError || con.error) {
     if (con.error?.status === 404) {
       return (
@@ -356,6 +359,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
 
   return (
     <div className="crm-record" data-fb="crm.person">
+      {canWrite && <SkipLink target="record-composer">Skip to the composer</SkipLink>}
       <header className="crm-rec-head">
         <Link href={crmHref("contacts")} className="crm-back">
           <Icon name="chevron-left" size={14} /> People

@@ -11,7 +11,8 @@ import { Icon } from "../ui/icons";
 import { Modal } from "../ui/Overlay";
 import { Chip, EmptyState, ErrorState, Skeleton, Tabs, tabPanelProps } from "../ui/primitives";
 import { Select } from "../ui/Select";
-import { useToast } from "../ui/Toast";
+import { usePendingDeletes, useToast } from "../ui/Toast";
+import { useUnsavedChanges } from "../ui/Unsaved";
 import { TYPE_LABEL } from "../ui/fields";
 import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from "../ui/types";
 import { crmApi, type StageInput } from "./accountsApi";
@@ -182,6 +183,7 @@ function PipelineEditor({ p, cfg, defaultOpen }: { p: Pipeline; cfg: CRMConfigVi
   const [stages, setStages] = useState<StageDraft[]>(() => draftOf(p));
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const toast = useToast();
   useEffect(() => {
     setName(p.name);
     setStages(draftOf(p));
@@ -192,19 +194,27 @@ function PipelineEditor({ p, cfg, defaultOpen }: { p: Pipeline; cfg: CRMConfigVi
   const drag = useDragList(stages, setStages);
   const set = (i: number, patch: Partial<StageDraft>) => setStages((ss) => ss.map((s, j) => (j === i ? { ...s, ...patch } : s)));
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     const r = stageInputs(stages);
     if (r.error) {
       setError(r.error);
-      return;
+      return false;
     }
     if (!name.trim()) {
       setError("A pipeline needs a name.");
-      return;
+      return false;
     }
     setError(null);
-    await saver.run(`Pipeline ${name.trim()}`, () => crmApi.updatePipeline(p.id, { name: name.trim(), stages: r.stages }));
+    return saver.run(`Pipeline ${name.trim()}`, () => crmApi.updatePipeline(p.id, { name: name.trim(), stages: r.stages }));
   };
+  useUnsavedChanges(dirty, {
+    label: `Pipeline ${p.name}`,
+    save,
+    discard: () => {
+      setName(p.name);
+      setStages(draftOf(p));
+    },
+  });
 
   return (
     <section className={`crm-set-card${p.archived ? " crm-archived" : ""}`} aria-label={p.name}>
@@ -375,7 +385,14 @@ function PipelineEditor({ p, cfg, defaultOpen }: { p: Pipeline; cfg: CRMConfigVi
               <button type="button" className="ui-btn ui-btn-ghost" onClick={() => setConfirmDelete(false)}>
                 Cancel
               </button>
-              <button type="button" className="ui-btn ui-btn-danger" onClick={() => void saver.run(`Pipeline ${p.name}`, () => crmApi.deletePipeline(p.id)).then(() => setConfirmDelete(false))}>
+              <button
+                type="button"
+                className="ui-btn ui-btn-danger"
+                onClick={() => {
+                  setConfirmDelete(false);
+                  toast.remove({ name: `Pipeline ${p.name}`, key: `pipeline:${p.id}`, hide: () => {}, restore: () => {}, commit: () => crmApi.deletePipeline(p.id).then(() => reloadConfig()) });
+                }}
+              >
                 Delete pipeline
               </button>
             </>
@@ -392,7 +409,8 @@ function Pipelines({ cfg }: { cfg: CRMConfigView }) {
   const saver = useSaver();
   const [showArchived, setShowArchived] = useState(false);
   const all = useMemo(() => cfg.config.pipelines.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [cfg]);
-  const shown = all.filter((p) => showArchived || !p.archived);
+  const pending = usePendingDeletes();
+  const shown = all.filter((p) => (showArchived || !p.archived) && !pending.has(`pipeline:${p.id}`));
   const archived = all.length - all.filter((p) => !p.archived).length;
   const reorder = async (next: Pipeline[]) => {
     await saver.run("Pipeline order", async () => {
@@ -612,7 +630,9 @@ function Fields({ cfg }: { cfg: CRMConfigView }) {
   const [showArchived, setShowArchived] = useState(false);
   const all = cfg.config.fields.filter((f) => f.entity === entity);
   const q = query.trim().toLowerCase();
-  const shown = all.filter((f) => (showArchived || !f.archived) && (!q || f.label.toLowerCase().includes(q) || f.key.includes(q)));
+  const toast = useToast();
+  const pending = usePendingDeletes();
+  const shown = all.filter((f) => (showArchived || !f.archived) && !pending.has(`field:${entity}:${f.key}`) && (!q || f.label.toLowerCase().includes(q) || f.key.includes(q)));
   const use = cfg.field_use[entity] ?? {};
   const archived = all.filter((f) => f.archived).length;
   return (
@@ -702,7 +722,7 @@ function Fields({ cfg }: { cfg: CRMConfigView }) {
                         aria-label={`Delete ${f.label}`}
                         disabled={n > 0 || saver.busy}
                         title={n > 0 ? "Records hold a value: archive the field instead" : undefined}
-                        onClick={() => void saver.run(`Field ${f.label}`, () => crmApi.deleteField(entity, f.key))}
+                        onClick={() => toast.remove({ name: `Field ${f.label}`, key: `field:${entity}:${f.key}`, hide: () => {}, restore: () => {}, commit: () => crmApi.deleteField(entity, f.key).then(() => reloadConfig()) })}
                       >
                         <Icon name="trash" size={14} />
                       </button>
@@ -741,6 +761,14 @@ function StringListEditor({ which, lists }: { which: StringList; lists: Lists })
   useEffect(() => setItems(lists[which] ?? []), [lists, which]);
   const drag = useDragList(items, setItems);
   const dirty = JSON.stringify(items) !== JSON.stringify(lists[which] ?? []);
+  const saveList = () =>
+    saver.run(LIST_TITLE[which], () =>
+      crmApi.putLists({
+        ...lists,
+        [which]: items.map((x) => x.trim()).filter(Boolean),
+      }),
+    );
+  useUnsavedChanges(dirty, { label: LIST_TITLE[which], save: saveList, discard: () => setItems(lists[which] ?? []) });
   const add = () => {
     const v = adding.trim();
     if (v && !items.some((x) => x.toLowerCase() === v.toLowerCase())) {
@@ -786,14 +814,7 @@ function StringListEditor({ which, lists }: { which: StringList; lists: Lists })
           type="button"
           className="ui-btn ui-btn-small ui-btn-primary"
           disabled={!dirty || saver.busy}
-          onClick={() =>
-            void saver.run(LIST_TITLE[which], () =>
-              crmApi.putLists({
-                ...lists,
-                [which]: items.map((x) => x.trim()).filter(Boolean),
-              }),
-            )
-          }
+          onClick={() => void saveList()}
         >
           Save
         </button>
@@ -867,15 +888,16 @@ function ProductsEditor({ lists, currency }: { lists: Lists; currency: string })
   useEffect(() => setItems(productDrafts(lists.products ?? [])), [lists]);
   const dirty = JSON.stringify(items) !== JSON.stringify(productDrafts(lists.products ?? []));
   const set = (i: number, patch: Partial<ProductDraft>) => setItems(items.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     const r = productsOf(items);
     if (r.error) {
       setError(r.error);
-      return;
+      return false;
     }
     setError(null);
-    await saver.run("Products", () => crmApi.putLists({ ...lists, products: r.products! }));
+    return saver.run("Products", () => crmApi.putLists({ ...lists, products: r.products! }));
   };
+  useUnsavedChanges(dirty, { label: "Products", save, discard: () => setItems(productDrafts(lists.products ?? [])) });
   return (
     <section className="crm-set-card" aria-label="Products">
       <h3 className="crm-set-card-title">Products</h3>
@@ -961,6 +983,8 @@ function Targets({ cfg }: { cfg: CRMConfigView }) {
   useEffect(() => setTargets(cfg.targets ?? {}), [cfg]);
   const pipelines = cfg.config.pipelines.filter((p) => !p.archived);
   const dirty = JSON.stringify(targets) !== JSON.stringify(cfg.targets ?? {});
+  const saveTargets = () => saver.run("Where deals start", () => crmApi.putTargets(targets));
+  useUnsavedChanges(dirty, { label: "Where deals start", save: saveTargets, discard: () => setTargets(cfg.targets ?? {}) });
   const segments = cfg.segments;
   return (
     <div className="crm-set-section">
@@ -1037,7 +1061,7 @@ function Targets({ cfg }: { cfg: CRMConfigView }) {
       </table>
       <div className="crm-set-actions">
         <span className="ui-toolbar-gap" />
-        <button type="button" className="ui-btn ui-btn-small ui-btn-primary" disabled={!dirty || saver.busy} onClick={() => void saver.run("Where deals start", () => crmApi.putTargets(targets))}>
+        <button type="button" className="ui-btn ui-btn-small ui-btn-primary" disabled={!dirty || saver.busy} onClick={() => void saveTargets()}>
           Save
         </button>
       </div>
@@ -1071,6 +1095,15 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
   const repeatBad = !Number.isInteger(repeatHours) || repeatHours < -1 || repeatHours > 720;
   const dirty =
     (mailbox ?? "") !== (cfg.settings.service_mailbox ?? "") || remind !== cfg.settings.remind_by_mail || repeat !== repeatOf(cfg.settings.form_repeat_hours);
+  const saveMail = () =>
+    saver.run("Mail settings", () =>
+      crmApi.putSettings({
+        service_mailbox: mailbox ?? "",
+        remind_by_mail: remind,
+        form_repeat_hours: repeatHours === 24 ? 0 : repeatHours,
+      }),
+    );
+  useUnsavedChanges(dirty, { label: "Mail settings", save: repeatBad ? undefined : saveMail });
   if (error) {
     return <ErrorState text={`The mailboxes could not be loaded: ${error}`} />;
   }
@@ -1133,15 +1166,7 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
               type="button"
               className="ui-btn ui-btn-small ui-btn-primary"
               disabled={!dirty || saver.busy || repeatBad}
-              onClick={() =>
-                void saver.run("Mail settings", () =>
-                  crmApi.putSettings({
-                    service_mailbox: mailbox ?? "",
-                    remind_by_mail: remind,
-                    form_repeat_hours: repeatHours === 24 ? 0 : repeatHours,
-                  }),
-                )
-              }
+              onClick={() => void saveMail()}
             >
               Save
             </button>

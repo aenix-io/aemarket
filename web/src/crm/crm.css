@@ -271,19 +271,35 @@
 }
 
 .crm-check {
+  /* a 24 px target (WCAG 2.5.8) around a 16 px circle */
+  position: relative;
   display: inline-grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
   padding: 0;
-  border: 1.5px solid var(--line-strong);
+  border: 0;
   border-radius: 50%;
-  background: var(--bg);
+  background: none;
   color: var(--on-accent);
   cursor: pointer;
 }
 
-.crm-check:hover {
+.crm-check::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1.5px solid var(--line-control);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.crm-check > * {
+  position: relative;
+}
+
+.crm-check:hover::before {
   border-color: var(--success);
 }
 
@@ -292,7 +308,7 @@
   box-shadow: var(--focus);
 }
 
-.crm-check-on {
+.crm-check-on::before {
   background: var(--success);
   border-color: var(--success);
 }

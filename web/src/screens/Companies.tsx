@@ -220,7 +220,11 @@ export function CompaniesScreen() {
           sort={sort}
           onRowClick={(c) => openPanel("company", c.id)}
           rowClass={(c) => (c.parked ? "sales-row-dim" : undefined)}
-          empty={<Empty>{filtered ? "No companies match these filters." : `No companies in ${segmentLabel(cat)}.`}</Empty>}
+          empty={
+            <Empty action={filtered ? { label: "Clear filters", run: () => setQuery({ attn: "", due: "", owner: "", q: "", quiet: "", stage: "" }) } : undefined}>
+              {filtered ? "No companies match these filters." : `No companies in ${segmentLabel(cat)}.`}
+            </Empty>
+          }
         />
       )}
       {adding && <CompanyForm onClose={() => setAdding(false)} />}

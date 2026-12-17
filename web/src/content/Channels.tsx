@@ -7,11 +7,10 @@
 import { useEffect, useState } from "react";
 
 import { useSales } from "../context";
-import { Badge, EmptyState, ErrorState, Icon, Modal, Skeleton, useToast } from "../ui";
+import { Badge, EmptyState, ErrorState, Icon, Modal, Skeleton, usePendingDeletes, useToast } from "../ui";
 import { BROWSER_VIEW_URL, contentApi, mediaUrl } from "./api";
 import { errorText, useAccounts, useDestinations, useLoad } from "./hooks";
 import { accountState, DEST_ICON, needsReconnect } from "./logic";
-import { Confirm } from "./parts";
 import type { ContentScreenProps } from "./screens";
 import { GROUP_LABEL, GROUPS, type AccountView, type DestInfo, type Slot } from "./types";
 import { dayOf, formatDay } from "../ui/format";
@@ -23,6 +22,7 @@ export default function ChannelsScreen({ route }: ContentScreenProps) {
   const toast = useToast();
   const dests = useDestinations();
   const accounts = useAccounts();
+  const gone = usePendingDeletes();
   const [view, setView] = useState(false);
   useEffect(() => {
     if (route.query.connected) {
@@ -60,7 +60,7 @@ export default function ChannelsScreen({ route }: ContentScreenProps) {
           <section key={g} className="cp-chan-group" aria-label={GROUP_LABEL[g]}>
             <h2 className="cp-h2">{GROUP_LABEL[g]}</h2>
             {ds.map((d) => (
-              <Destination key={d.id} d={d} accounts={accounts.data!.filter((a) => a.destination === d.id)} onChanged={accounts.reload} onBrowser={() => setView(true)} />
+              <Destination key={d.id} d={d} accounts={accounts.data!.filter((a) => a.destination === d.id && !gone.has(`account:${a.id}`))} onChanged={accounts.reload} onBrowser={() => setView(true)} />
             ))}
           </section>
         );
@@ -102,7 +102,6 @@ function Destination({ d, accounts, onChanged, onBrowser }: { d: DestInfo; accou
 
 function AccountRow({ a, d, onChanged, onReconnect, onBrowser }: { a: AccountView; d: DestInfo; onChanged: () => void; onReconnect: () => void; onBrowser: () => void }) {
   const toast = useToast();
-  const [remove, setRemove] = useState(false);
   const [slots, setSlots] = useState(false);
   const st = accountState(a);
   const refresh = async () => {
@@ -149,25 +148,19 @@ function AccountRow({ a, d, onChanged, onReconnect, onBrowser }: { a: AccountVie
         <button type="button" className="ui-btn ui-btn-small" aria-expanded={slots} onClick={() => setSlots((x) => !x)}>
           Posting times{a.slots?.length ? ` (${a.slots.length})` : ""}
         </button>
-        <button type="button" className="ui-btn ui-btn-small ui-btn-ghost cp-danger" onClick={() => setRemove(true)}>
+        <button type="button" className="ui-btn ui-btn-small ui-btn-ghost cp-danger" onClick={() =>
+            toast.remove({
+              name: `The account ${a.name}`,
+              key: `account:${a.id}`,
+              hide: () => {},
+              restore: () => {},
+              commit: () => contentApi.deleteAccount(a.id).then(() => onChanged()),
+            })
+          }>
           Remove
         </button>
       </div>
       {slots && <Slots a={a} onSaved={onChanged} />}
-      <Confirm
-        open={remove}
-        title={`Remove ${a.name}`}
-        text="The account and its stored keys are removed from aemarket. Posts already published stay where they are."
-        confirm="Remove"
-        danger
-        onClose={() => setRemove(false)}
-        onConfirm={() =>
-          void contentApi.deleteAccount(a.id).then(
-            () => onChanged(),
-            (e) => toast.toast({ text: errorText(e), tone: "error" }),
-          )
-        }
-      />
     </div>
   );
 }

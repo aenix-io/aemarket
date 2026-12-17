@@ -7,6 +7,7 @@
 // the mail threads, the tasks, the notes and the files. The full page and
 // the side panel share it; the panel puts the sections into a Fields tab.
 
+import { restoreDeleted } from "./opsApi";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSales } from "../context";
@@ -17,10 +18,13 @@ import { Icon } from "../ui/icons";
 import { CURRENCIES, formatMoney, formatNumber } from "../ui/money";
 import { MoneyInput } from "../ui/MoneyInput";
 import { Menu, Popover, Tooltip, type MenuItem } from "../ui/Overlay";
-import { Avatar, Chip, EmptyState, ErrorState, Skeleton, Tabs, tabPanelProps } from "../ui/primitives";
+import { Avatar, Chip, EmptyState, ErrorState, Skeleton, SkipLink, Tabs, tabPanelProps } from "../ui/primitives";
+import { usePageTitle } from "../ui/AppShell";
 import { RecordFields } from "../ui/RecordFields";
 import { MultiSelect, Select } from "../ui/Select";
 import { useShortcut } from "../ui/Shortcuts";
+import { useCommands, usePalette } from "../ui/CommandPalette";
+import type { Command } from "../ui/palette";
 import { Composer, Timeline, type ComposerKind, type ComposerSubmit } from "../ui/Timeline";
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout } from "../ui/types";
@@ -48,6 +52,7 @@ import {
 import { fxText } from "./dashboard";
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
+import { itemName } from "../ui/timeline";
 import { privateThreadTitle } from "./records";
 import { useCrm } from "./store";
 import { count, dayOf, formatConverted, formatDateTime, withZone } from "../ui/format";
@@ -119,6 +124,7 @@ export function DealPage({ id }: { id: string }) {
   const dialogs = useDialogs();
   const { navigate } = useSales();
   const deal = crm.data.deals.find((d) => d.id === id);
+  usePageTitle(deal?.title);
   useDealVersion(id);
   if (crm.loading) {
     return (
@@ -147,6 +153,7 @@ export function DealPage({ id }: { id: string }) {
   }
   return (
     <div className="sales-page dl-record" data-fb="crm.deal">
+      {crm.canWrite && <SkipLink target="record-composer">Skip to the composer</SkipLink>}
       <DealHeader deal={deal} dialogs={dialogs} full />
       <div className="dl-record-cols">
         <aside className="dl-record-left" aria-label="Fields">
@@ -216,6 +223,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
   const [title, setTitle] = useState(deal.title);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [more, setMore] = useState(false);
+  useShortcut(".", () => setMore(true), { label: "More actions on the deal", group: "Record" });
   const pipeline = crm.data.config.pipelines.find((p) => p.id === deal.pipeline_id);
   const stage = stageOf(crm.data.config.pipelines, deal.stage_id)?.stage;
   const company = deal.company_id ? crm.names.company(deal.company_id) : undefined;
@@ -241,6 +249,17 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
     group: "Record",
     enabled: crm.canWrite && (open || deal.status === "lead"),
   });
+  useCommands((): Command[] =>
+    crm.canWrite
+      ? [
+          ...(deal.status === "open" ? [{ id: `deal:${deal.id}:won`, label: "Mark won", icon: "trophy" as const, kind: "command" as const, context: true, shortcut: "w", run: () => guard(act.win(deal.id)) }] : []),
+          ...(deal.status === "open" || deal.status === "lead" ? [{ id: `deal:${deal.id}:lost`, label: "Mark lost", icon: "x" as const, kind: "command" as const, context: true, shortcut: "l", run: () => guard(act.lose(deal.id)) }] : []),
+          ...(closed ? [{ id: `deal:${deal.id}:reopen`, label: "Reopen the deal", icon: "arrow-left" as const, kind: "command" as const, context: true, run: () => guard(act.reopen(deal.id)) }] : []),
+          // the palette's Delete is the menu's, with the same Undo toast
+          { id: `deal:${deal.id}:delete`, label: "Delete deal", icon: "trash" as const, kind: "command" as const, context: true, run: () => moreItems.find((x) => x.id === "delete")?.run?.() },
+        ]
+      : [],
+  );
 
   const saveTitle = async () => {
     setEditing(false);
@@ -297,20 +316,28 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
       icon: "trash",
       danger: true,
       disabled: !crm.canWrite,
-      run: () => {
-        if (!window.confirm(`Delete “${deal.title}”? Its activities, notes, mail and files stay on the company and the people.`)) {
-          return;
-        }
-        guard(
-          crmApi.deleteDeal(deal.id).then(() => {
-            crm.dropDeal(deal.id);
-            toast.toast({ text: `${deal.title} deleted.` });
+      run: () =>
+        toast.remove({
+          name: deal.title,
+          key: `deal:${deal.id}`,
+          hide: () => {
             if (full) {
               navigate(crmHref("deals"));
             }
-          }),
-        );
-      },
+          },
+          // The page shows the deal at once, then reads it back so it holds
+          // the version the server has now (a revert from the Trash may
+          // write a new one) and the next edit is not taken for a conflict.
+          restore: () => {
+            crm.putDeal(deal);
+            void crmApi
+              .deal(deal.id)
+              .then((d) => crm.putDeal(d))
+              .catch(() => undefined);
+          },
+          commit: () => crmApi.deleteDeal(deal.id).then(() => crm.dropDeal(deal.id)),
+          serverUndo: () => restoreDeleted("deal", deal.id),
+        }),
     },
   ];
 
@@ -392,7 +419,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
             Reopen
           </button>
         )}
-        <button ref={moreRef} type="button" className="ui-icon-btn" aria-label="More actions" aria-haspopup="menu" onClick={() => setMore(true)}>
+        <button ref={moreRef} type="button" className="ui-icon-btn" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} aria-keyshortcuts="." onClick={() => setMore(true)}>
           <Icon name="more" />
         </button>
         <Menu open={more} onClose={() => setMore(false)} anchor={moreRef} items={moreItems} label="Deal actions" align="end" />
@@ -447,6 +474,10 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
 /** StagePath: Salesforce's Path. A click on a stage moves the deal; the
  *  won and lost ends close it. In the panel it folds into the current
  *  stage's chip with a menu. */
+function lostStepOf(): PathStep {
+  return { id: "__lost", name: "Lost", state: "todo", kind: "lost" };
+}
+
 function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: DealView; steps: PathStep[]; dialogs: Dialogs; compact?: boolean; pipelineName: string }) {
   const crm = useCrm();
   const act = useDealActions(dialogs);
@@ -469,17 +500,28 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
     }
     void p.catch((e) => !(e instanceof Cancelled) && toast.toast({ text: errText(e), tone: "error" }));
   };
-  useShortcut("s", () => (compact ? setMenu(true) : document.querySelector<HTMLButtonElement>(".dl-path [aria-current='step'], .dl-path button")?.focus()), {
+  // "Move to stage…": a context command of the palette, and what S opens
+  const palette = usePalette();
+  const stageCmd = (): Command => ({
+    id: `deal:${deal.id}:stage`,
+    label: "Move to stage…",
+    icon: "pipeline",
+    kind: "command",
+    context: true,
+    shortcut: "s",
+    placeholder: "Stage",
+    steps: () =>
+      [...steps, ...(deal.status === "open" && !steps.some((x) => x.kind === "lost") ? [lostStepOf()] : [])]
+        .filter((x) => x.state !== "current")
+        .map((x) => ({ id: `deal:${deal.id}:stage:${x.id}`, label: x.name, kind: "command" as const, icon: x.kind === "won" ? ("trophy" as const) : x.kind === "lost" ? ("x" as const) : ("arrow-right" as const), run: () => go(x) })),
+  });
+  useCommands(() => (crm.canWrite && deal.status !== "lead" ? [stageCmd()] : []));
+  useShortcut("s", () => palette?.open(stageCmd()), {
     label: "Change the stage",
     group: "Record",
     enabled: crm.canWrite,
   });
-  const lostStep: PathStep = {
-    id: "__lost",
-    name: "Lost",
-    state: "todo",
-    kind: "lost",
-  };
+  const lostStep: PathStep = lostStepOf();
   if (compact) {
     const cur = steps.find((s) => s.state === "current");
     const items: MenuItem[] = [...steps, ...(deal.status === "open" && !steps.some((s) => s.kind === "lost") ? [lostStep] : [])].map((s) => ({
@@ -548,6 +590,13 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
   const values = useMemo(() => dealValues(deal, crm.names, crm.tasks.get(deal.id), customDefs), [deal, crm.names, crm.tasks, customDefs]);
   const keyFacts = withKeyFacts ? keyFactsOf(crm.data.config.pipelines, deal, known) : [];
   const [localLayout, setLocalLayout] = useState<Layout | null>(null);
+  // O, A and E open the owner, the amount or the first empty key fact
+  const [edit, setEdit] = useState<{ key: string; n: number } | null>(null);
+  const editField = (key: string | undefined) => key && setEdit((e) => ({ key, n: (e?.n ?? 0) + 1 }));
+  const firstEmpty = () => [...keyFacts, ...layout.sections.flatMap((s) => s.fields)].find((k) => known.has(k) && !RECORD_READONLY[k] && (values[k] === null || values[k] === undefined || values[k] === "" || (Array.isArray(values[k]) && (values[k] as unknown[]).length === 0)));
+  useShortcut("o", () => editField("owner"), { label: "Change the owner", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
+  useShortcut("a", () => editField("amount"), { label: "Change the amount", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
+  useShortcut("e", () => editField(firstEmpty()), { label: "Fill in the first empty key field", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
   const shownLayout = withSections ? (localLayout ?? layout) : { ...layout, sections: [] };
   useEffect(() => setLocalLayout(null), [crm.data.layouts.deal]);
 
@@ -651,6 +700,7 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
         keyFactsAction={keyFactsAction}
         readOnly={RECORD_READONLY}
         noSearch={!withSections}
+        edit={edit}
       />
       {dialogs.node}
     </>
@@ -1373,6 +1423,16 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
     group: "Record",
     enabled: !ro,
   });
+  useCommands((): Command[] =>
+    ro
+      ? []
+      : [
+          { id: `deal:${deal.id}:call`, label: "Log call", icon: "phone", kind: "command", context: true, create: true, shortcut: "shift+c", run: () => compose("call") },
+          { id: `deal:${deal.id}:note`, label: "Log note", icon: "note", kind: "command", context: true, create: true, shortcut: "n", run: () => compose("note") },
+          { id: `deal:${deal.id}:task`, label: "New task on this deal", icon: "check", kind: "command", context: true, create: true, shortcut: "t", run: () => compose("task") },
+          { id: `deal:${deal.id}:mail`, label: "New email on this deal", icon: "mail", kind: "command", context: true, create: true, shortcut: "m", run: () => compose("mail") },
+        ],
+  );
   const tabItems = compact
     ? [{ id: "activity", label: "Activity" }, ...extra.map((x) => ({ id: x.id, label: x.label, count: x.count })), { id: "files", label: "Files", count: counts?.files }]
     : [
@@ -1514,7 +1574,8 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
     }
   };
 
-  /** remove: hidden at once, deleted when the undo time ran out. */
+  /** remove: the kit's soft delete: hidden at once, deleted when the
+   *  Undo toast is gone. */
   const remove = (itemId: string) => {
     const r = refOf(itemId);
     const del = r.kind === "note" ? crmApi.deleteNote : r.kind === "activity" ? crmApi.deleteActivity : r.kind === "file" ? crmApi.deleteFile : null;
@@ -1524,42 +1585,20 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
       });
       return;
     }
-    setHidden((h) => new Set(h).add(itemId));
-    let undone = false;
-    toast.toast({
-      text: "Deleted",
-      ms: 8000,
-      actions: [
-        {
-          label: "Undo",
-          run: () => {
-            undone = true;
-            setHidden((h) => {
-              const n = new Set(h);
-              n.delete(itemId);
-              return n;
-            });
-          },
-        },
-      ],
+    const item = items.find((i) => i.id === itemId);
+    const unhide = () =>
+      setHidden((h) => {
+        const n = new Set(h);
+        n.delete(itemId);
+        return n;
+      });
+    toast.remove({
+      name: item ? itemName(item) : r.kind === "file" ? "The file" : "The entry",
+      hide: () => setHidden((h) => new Set(h).add(itemId)),
+      restore: unhide,
+      commit: () => del(r.id).then(after),
+      serverUndo: () => restoreDeleted(r.kind, r.id).then(after),
     });
-    window.setTimeout(() => {
-      if (!undone) {
-        void del(r.id)
-          .then(after)
-          .catch((e) => {
-            setHidden((h) => {
-              const n = new Set(h);
-              n.delete(itemId);
-              return n;
-            });
-            toast.toast({
-              text: `It was not deleted: ${errText(e)}`,
-              tone: "error",
-            });
-          });
-      }
-    }, 8200);
   };
 
   const connect =
@@ -1598,6 +1637,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         {tab === "activity" && lead}
         {extra.find((x) => x.id === tab)?.node}
         {!ro && (tab === "activity" || tab === "notes" || tab === "tasks") && (
+          <div id="record-composer">
           <Composer
             key={composerKind ? `${composerKind.kind}-${composerKind.n}` : "c"}
             recordKey={`deal.${deal.id}`}
@@ -1605,10 +1645,12 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
             mailboxes={boxes.send.map((b) => b.email)}
             defaultTo={defaultTo}
             startKind={composerKind?.kind ?? (tab === "tasks" ? "task" : undefined)}
+            focusOnOpen={!!composerKind}
             kinds={["note", "task", "mail", "call", "meeting"]}
             onSubmit={submit}
             {...connect}
           />
+          </div>
         )}
         {tl.error && !tl.entries && (tab === "activity" || tab === "mail" || tab === "tasks" || tab === "notes" || tab === "files") && (
           <ErrorState text={`The timeline could not be loaded. ${tl.error}`} onRetry={() => void tl.reload()} />

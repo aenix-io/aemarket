@@ -69,11 +69,60 @@ export function useShortcutDocs(group: string, docs: readonly { keys: string; la
   }, [reg, group, sig]);
 }
 
+/** SINGLE_KEYS_KEY: localStorage, "0" when single-key shortcuts are off. */
+export const SINGLE_KEYS_KEY = "aemarket.shortcuts.single";
+
+function readSingleKeys(): boolean {
+  try {
+    return window.localStorage.getItem(SINGLE_KEYS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** useSingleKeys: whether shortcuts without a modifier are on, and the
+ *  switch (remembered in localStorage). */
+export function useSingleKeys(): [boolean, (on: boolean) => void] {
+  const reg = useShortcutRegistry();
+  const on = useSyncExternalStore(
+    (fn) => reg.subscribe(fn),
+    () => reg.singleKeys(),
+    () => reg.singleKeys(),
+  );
+  const set = (v: boolean) => {
+    reg.setSingleKeys(v);
+    try {
+      window.localStorage.setItem(SINGLE_KEYS_KEY, v ? "1" : "0");
+    } catch {
+      // remembered when storage allows
+    }
+  };
+  return [on, set];
+}
+
+interface SheetApi {
+  openSheet: () => void;
+}
+
+const SheetCtx = createContext<SheetApi>({ openSheet: () => {} });
+
+/** useShortcutSheet opens the "?" sheet (for menus and help links). */
+export function useShortcutSheet(): SheetApi {
+  return useContext(SheetCtx);
+}
+
 /** ShortcutProvider owns the registry and the window listener, and renders
  *  the "?" sheet. */
 export function ShortcutProvider({ children }: { children: ReactNode }) {
-  const reg = useMemo(() => new ShortcutRegistry(platformMac()), []);
+  const reg = useMemo(() => {
+    const r = new ShortcutRegistry(platformMac());
+    if (typeof window !== "undefined") {
+      r.setSingleKeys(readSingleKeys());
+    }
+    return r;
+  }, []);
   const [sheet, setSheet] = useState(false);
+  const sheetApi = useMemo(() => ({ openSheet: () => setSheet(true) }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) {
@@ -99,8 +148,10 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
   );
   return (
     <Ctx.Provider value={reg}>
-      {children}
-      <ShortcutSheet open={sheet} onClose={() => setSheet(false)} registry={reg} />
+      <SheetCtx.Provider value={sheetApi}>
+        {children}
+        <ShortcutSheet open={sheet} onClose={() => setSheet(false)} registry={reg} />
+      </SheetCtx.Provider>
     </Ctx.Provider>
   );
 }
@@ -115,8 +166,20 @@ export function ShortcutSheet({ open, onClose, registry }: { open: boolean; onCl
   const groups = registry.list();
   return (
     <Modal open={open} onClose={onClose} title="Keyboard shortcuts" width={720}>
+      <SingleKeysSwitch />
       <ShortcutList groups={groups} />
     </Modal>
+  );
+}
+
+/** SingleKeysSwitch turns the shortcuts without a modifier on or off. */
+export function SingleKeysSwitch() {
+  const [on, set] = useSingleKeys();
+  return (
+    <label className="ui-sheet-switch">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
+      Single-key shortcuts (letters, ?, [ and G chords)
+    </label>
   );
 }
 

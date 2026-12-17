@@ -6,7 +6,10 @@
 import type { IconName } from "./icons";
 import { fold } from "./fold";
 
-export type CommandKind = "command" | "nav" | "setting" | "person" | "company" | "deal" | "view";
+export type CommandKind = "command" | "nav" | "setting" | "person" | "company" | "deal" | "form" | "campaign" | "view";
+
+/** RECORD_KINDS: the kinds listed under Records and kept in Recent. */
+export const RECORD_KINDS: readonly CommandKind[] = ["deal", "company", "person", "form", "campaign"];
 
 export interface Command {
   id: string;
@@ -27,6 +30,44 @@ export interface Command {
   placeholder?: string;
   /** actions: what Tab on a record result lists, without opening it. */
   actions?: () => Command[];
+  /** create: listed in the Create step that C opens. */
+  create?: boolean;
+  /** found: the server matched it (accents, email); it stays in the
+   *  results even where the local fuzzy match does not see it. */
+  found?: boolean;
+}
+
+/** RemoteSource: records found on the server per query (deals, forms,
+ *  campaigns and the rest), and a way to rebuild a recent record's
+ *  command from what Recent stored about it. */
+export interface RemoteSource {
+  search: (query: string, kinds: CommandKind[], signal: AbortSignal) => Promise<Command[]>;
+  revive: (r: RecentItem) => Command | null;
+}
+
+/** RecentItem: what Recent keeps about a record between visits. */
+export interface RecentItem {
+  id: string;
+  kind: CommandKind;
+  label: string;
+  detail?: string;
+}
+
+/** prefixKinds: the record kinds a query's prefix limits the search to;
+ *  null searches every kind, [] none (">" lists commands only). */
+export function prefixKinds(query: string): CommandKind[] | null {
+  const p = query.trimStart()[0];
+  if (!p || !PREFIX[p]) {
+    return null;
+  }
+  return PREFIX[p].filter((k) => RECORD_KINDS.includes(k));
+}
+
+/** merge adds the remote results to the local commands; a local command
+ *  with the same id wins. */
+export function merge(local: Command[], remote: Command[]): Command[] {
+  const ids = new Set(local.map((c) => c.id));
+  return [...local, ...remote.filter((c) => !ids.has(c.id))];
 }
 
 export type CommandSource = () => Command[];
@@ -34,6 +75,7 @@ export type CommandSource = () => Command[];
 export class CommandRegistry {
   private sources = new Map<number, CommandSource>();
   private seq = 0;
+  remote: RemoteSource | null = null;
 
   add(src: CommandSource): () => void {
     const id = ++this.seq;
@@ -111,6 +153,8 @@ export function groupOf(c: Command): GroupName {
     case "person":
     case "company":
     case "deal":
+    case "form":
+    case "campaign":
       return "Records";
     case "nav":
     case "view":
@@ -172,6 +216,9 @@ export function rank(all: Command[], rawQuery: string, recent: string[], usage: 
       if (s !== null && (best === null || s - 50 > best)) {
         best = s - 50;
       }
+    }
+    if (best === null && c.found) {
+      best = 400;
     }
     if (best === null) {
       continue;

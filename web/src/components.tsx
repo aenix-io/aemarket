@@ -318,8 +318,19 @@ export function Field({ label, children, wide, help }: { label: string; children
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="sales-empty">{children}</p>;
+/** Empty: a list's empty text; action is the next step ("Clear filters"). */
+export function Empty({ children, action }: { children: ReactNode; action?: { label: string; run: () => void } }) {
+  if (!action) {
+    return <p className="sales-empty">{children}</p>;
+  }
+  return (
+    <div className="sales-empty">
+      <p>{children}</p>
+      <button type="button" className="btn" onClick={action.run}>
+        {action.label}
+      </button>
+    </div>
+  );
 }
 
 export function Segmented<T extends string>({

@@ -604,13 +604,12 @@ export function AccessScreen() {
             problems.some((p) => p.path.startsWith("roles/")) ? true : undefined
           }
         >
-          <summary>
-            Advanced: custom roles
-            <HelpTip id="access.custom_roles" />
-          </summary>
+          {/* a summary holds no other control (the help mark sits below it) */}
+          <summary>Advanced: custom roles</summary>
           <p className="sales-muted">
             What several roles allow adds up. Give a custom role to a person
             or a group with the role lists above.
+            <HelpTip id="access.custom_roles" />
           </p>
           {Object.entries(policy.roles)
             .filter(([name]) => !["viewer", "editor", "reviewer"].includes(name))

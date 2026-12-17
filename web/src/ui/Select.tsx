@@ -167,7 +167,7 @@ export function Select({ options, value, onChange, label, placeholder = "Chooseâ
         className="ui-select-trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`${label}: ${cur?.label ?? "empty"}`}
+        aria-label={`${label}: ${cur?.label ?? (placeholder || "empty")}`}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {

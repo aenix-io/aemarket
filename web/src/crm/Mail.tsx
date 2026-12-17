@@ -3,6 +3,7 @@
 // sanitized bodies in a sandboxed frame and the attachments, reply and
 // compose with ten seconds to undo, and linking a thread to another deal.
 
+import { useCreateCommand } from "./commands";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useSales } from "../context";
@@ -108,7 +109,7 @@ export default function Mail({ route }: { route: Route }) {
   const go = (id?: string) => id && navigate(mailHref(id, q as Record<string, string>));
   useShortcut("j", () => go(threads[Math.min(idx + 1, threads.length - 1)]?.id), { label: "Next thread", group: "Mail" });
   useShortcut("k", () => go(threads[Math.max(idx - 1, 0)]?.id), { label: "Previous thread", group: "Mail" });
-  useShortcut("c", () => canWrite && setComposing(true), { label: "Write an email", group: "Mail", enabled: canWrite });
+  useCreateCommand("mail", "New email", () => setComposing(true), canWrite, "email");
   useShortcut("escape", () => open && navigate(mailHref(undefined, q as Record<string, string>)), { label: "Close the thread", group: "Mail", enabled: !!open, id: "mail:close" });
 
   useEffect(() => {

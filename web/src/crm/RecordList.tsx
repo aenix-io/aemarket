@@ -3,7 +3,7 @@
 // chooser, inline editing, bulk owner, segment, tier and tag changes with
 // undo, and the record peeked in the side panel (↑/↓ or J/K move it).
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSales } from "../context";
 import { crmHref, type CrmTab } from "../routes";
@@ -250,6 +250,13 @@ export function RecordList({ entity }: { entity: Entity }) {
   const [activeView, setActiveView] = useState<string>(route.query.view ?? "");
   const [bulk, setBulk] = useState<{ kind: BulkKind; ids: string[] } | null>(null);
   const [creating, setCreating] = useState(false);
+  // "New company" or "New person" from the palette arrives as ?new=1
+  useEffect(() => {
+    if (route.query.new && canWrite) {
+      setQuery({ new: undefined });
+      setCreating(true);
+    }
+  }, [route.query.new]);
   const [tableRef, height] = useFillHeight();
   const peek = route.query.peek;
   const noun: [string, string] = entity === "company" ? ["company", "companies"] : ["person", "people"];
@@ -472,7 +479,7 @@ export function RecordList({ entity }: { entity: Entity }) {
 
   let body: ReactNode;
   if (cfgError || list.error) {
-    body = <ErrorState text={`The ${noun[1]} could not be loaded: ${cfgError ?? list.error}`} onRetry={() => void (cfgError ? reloadCfg() : list.reload())} />;
+    body = <ErrorState text={`The ${noun[1]} could not be loaded: ${cfgError ?? list.error}`} code={cfgError ? undefined : list.errorCode} onRetry={() => void (cfgError ? reloadCfg() : list.reload())} />;
   } else if (!cfg || !list.rows) {
     body = (
       <div className="ui-datatable" aria-busy="true">

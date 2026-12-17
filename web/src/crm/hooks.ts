@@ -16,6 +16,15 @@ export function errorText(e: unknown): string {
   return e instanceof SalesError ? e.detail : e instanceof Error ? e.message : "The request failed.";
 }
 
+/** errorCode: the machine code of a failed request ("internal",
+ *  "network"), shown under an error state (crm-ux.md 13.3). */
+export function errorCode(e: unknown): string | undefined {
+  if (e instanceof SalesError) {
+    return e.code || (e.status ? `HTTP ${e.status}` : undefined);
+  }
+  return undefined;
+}
+
 // ---- configuration ----
 
 let cfgCache: CRMConfigView | null = null;
@@ -145,6 +154,8 @@ export function useViews(entity: "company" | "person" | "deal", canWrite: boolea
 export interface ListState<T> {
   rows: T[] | null;
   error: string | null;
+  /** errorCode: the code of the last failure, if the server gave one. */
+  errorCode?: string;
   reload: () => Promise<void>;
   /** patch changes rows in place before the server answers. */
   patch: (ids: string[], f: (r: T) => T) => void;
@@ -153,6 +164,7 @@ export interface ListState<T> {
 function useList<T extends { id: string }>(load: () => Promise<T[]>): ListState<T> {
   const [rows, setRows] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [code, setCode] = useState<string | undefined>(undefined);
   const seq = useRef(0);
   const reload = useCallback(async () => {
     const mine = ++seq.current;
@@ -165,6 +177,7 @@ function useList<T extends { id: string }>(load: () => Promise<T[]>): ListState<
     } catch (e) {
       if (mine === seq.current) {
         setError(errorText(e));
+        setCode(errorCode(e));
       }
     }
   }, [load]);
@@ -175,7 +188,7 @@ function useList<T extends { id: string }>(load: () => Promise<T[]>): ListState<
     const set = new Set(ids);
     setRows((rs) => rs?.map((r) => (set.has(r.id) ? f(r) : r)) ?? rs);
   }, []);
-  return { rows, error, reload, patch };
+  return { rows, error, errorCode: code, reload, patch };
 }
 
 const loadCompanies = () => loadAll<AccountRow>((offset, limit) => crmApi.companies({ offset, limit }));

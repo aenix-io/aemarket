@@ -134,6 +134,11 @@ export function Board(p: BoardProps) {
     setFocus({ col, index });
     if (id) {
       requestAnimationFrame(() => cardRefs.current.get(id)?.focus());
+      // with a card open in the side panel, the panel follows the focus
+      // (crm-ux.md 3.1), as J/K do in the lists
+      if (p.openCard && p.openCard !== id) {
+        p.onOpen(id, { full: false });
+      }
     }
   };
 
@@ -369,13 +374,11 @@ interface CardViewProps {
 export function CardView({ card, stage, today, compact, open, source, picked, tabIndex, refCb, handle, onKeyDown, onFocus }: CardViewProps) {
   const rot = rotting(card, stage);
   const pastClose = card.close ? card.close < today : false;
-  const label = [card.title, card.company, card.amount ? formatMoney(card.amount.amount, card.amount.currency) : null, rot !== "none" ? rotLabel(card, stage) : null].filter(Boolean).join(", ");
   return (
     <div
       ref={refCb}
       role="button"
       aria-roledescription="Draggable deal"
-      aria-label={label}
       aria-pressed={picked || undefined}
       aria-current={open || undefined}
       tabIndex={tabIndex}

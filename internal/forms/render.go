@@ -17,22 +17,26 @@ var uiWords = map[string]map[string]string{
 		"edit": "Jusqu'au %s, vous pouvez modifier vos réponses avec ce lien personnel. Ne le partagez pas :", "save": "Enregistrer les modifications", "saved": "Vos modifications sont enregistrées.",
 		"editGone": "Ce lien de modification ne fonctionne plus : le formulaire est clos ou le lien est erroné.", "notSetUp": "Ce formulaire n'est pas configuré pour ce site.",
 		"speaker": "Co-intervenant %d", "name": "Nom", "email": "E-mail", "bio": "Biographie", "editing": "Vous modifiez vos réponses.",
-		"honeypot": "Laissez ce champ vide"},
+		"honeypot":    "Laissez ce champ vide",
+		"error_title": "Erreur", "fix_one": "Un champ est à corriger :", "fix_many": "%d champs sont à corriger :"},
 	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you. We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
 		"edit": "You can change your answers until %s at this private link. Keep it to yourself:", "save": "Save changes", "saved": "Your changes are saved.",
 		"editGone": "This edit link does not work any more: the form is closed or the link is wrong.", "notSetUp": "This form is not set up for this site.",
 		"speaker": "Co-speaker %d", "name": "Name", "email": "Email", "bio": "Bio", "editing": "You are changing your answers.",
-		"honeypot": "Leave this field empty"},
+		"honeypot":    "Leave this field empty",
+		"error_title": "Error", "fix_one": "One field needs attention:", "fix_many": "%d fields need attention:"},
 	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо. Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
 		"edit": "До %s ответы можно изменить по этой личной ссылке. Не передавайте её другим:", "save": "Сохранить изменения", "saved": "Изменения сохранены.",
 		"editGone": "Эта ссылка для изменения больше не работает: форма закрыта или ссылка неверна.", "notSetUp": "Эта форма не настроена для этого сайта.",
 		"speaker": "Содокладчик %d", "name": "Имя", "email": "Почта", "bio": "О себе", "editing": "Вы меняете свои ответы.",
-		"honeypot": "Оставьте это поле пустым"},
+		"honeypot":    "Оставьте это поле пустым",
+		"error_title": "Ошибка", "fix_one": "Исправьте одно поле:", "fix_many": "Исправьте поля (%d):"},
 	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank. Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
 		"edit": "Bis zum %s können Sie Ihre Antworten über diesen privaten Link ändern. Geben Sie ihn nicht weiter:", "save": "Änderungen speichern", "saved": "Ihre Änderungen sind gespeichert.",
 		"editGone": "Dieser Link zum Ändern funktioniert nicht mehr: Das Formular ist geschlossen oder der Link ist falsch.", "notSetUp": "Dieses Formular ist für diese Website nicht eingerichtet.",
 		"speaker": "Ko-Referent %d", "name": "Name", "email": "E-Mail", "bio": "Kurzbiografie", "editing": "Sie ändern Ihre Antworten.",
-		"honeypot": "Lassen Sie dieses Feld leer"},
+		"honeypot":    "Lassen Sie dieses Feld leer",
+		"error_title": "Fehler", "fix_one": "Ein Feld muss korrigiert werden:", "fix_many": "%d Felder müssen korrigiert werden:"},
 }
 
 // editText is the sentence before a speaker's edit link, with the
@@ -162,7 +166,12 @@ const fontCSS = `@font-face{font-family:Lato;font-style:normal;font-weight:400;f
 const pageCSS = `html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--aemarket-form-page-bg,#f4f6fa)}
 .aemarket-form-page{display:flex;justify-content:center;padding:32px 16px}
 .aemarket-form-page .aemarket-form{width:100%;padding:32px;border-radius:var(--aemarket-form-radius,8px);box-shadow:0 1px 3px rgba(26,31,54,.12)}
-@media (max-width:480px){.aemarket-form-page{padding:0}.aemarket-form-page .aemarket-form{padding:24px 16px;border-radius:0;box-shadow:none}}`
+@media (max-width:480px){.aemarket-form-page{padding:0}.aemarket-form-page .aemarket-form{padding:24px 16px;border-radius:0;box-shadow:none}}
+.aemarket-form__summary{border:2px solid var(--aemarket-form-error,#c62828);border-radius:var(--aemarket-form-radius,8px);padding:12px 16px;margin:0 0 16px}
+.aemarket-form__summary:focus{outline:3px solid var(--aemarket-form-accent,#0971EB);outline-offset:2px}
+.aemarket-form__summary-title{font-weight:700;margin:0 0 4px}
+.aemarket-form__summary ul{margin:0;padding-left:20px}
+.aemarket-form__summary a{color:var(--aemarket-form-error,#c62828)}`
 
 // pageField is one question as the page template renders it.
 type pageField struct {
@@ -258,9 +267,14 @@ type pageData struct {
 	EditText  string
 	Notice    string // a line above the form (editing)
 	FormError string
-	Submit    string
-	Hidden    map[string]string // the guard's and the visit's fields
-	Honeypot  string
+	// Summary lists the fields of a failed submission at the top of the
+	// page; the page opens with focus on it (WCAG 3.3.1).
+	Summary      []summaryItem
+	SummaryTitle string
+	TitlePrefix  string
+	Submit       string
+	Hidden       map[string]string // the guard's and the visit's fields
+	Honeypot     string
 	// HoneypotLabel names the trap field for screen readers that expose it.
 	HoneypotLabel string
 	SiteKey       string
@@ -275,7 +289,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .Form.Title}}{{.Form.Title}}{{else}}{{.Message}}{{end}}</title>
+<title>{{.TitlePrefix}}{{if .Form.Title}}{{.Form.Title}}{{else}}{{.Message}}{{end}}</title>
 <link rel="preload" href="/fonts/Lato-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <style>{{.CSS}}</style>
 {{- if .SiteKey}}
@@ -303,6 +317,16 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <p class="aemarket-form__description" role="status">{{.Notice}}</p>
 {{- end}}
 <form class="aemarket-form__form" method="post" action="{{.Action}}" accept-charset="utf-8" novalidate>
+{{- if .Summary}}
+<div class="aemarket-form__summary" id="aemarket-form-summary" role="alert" tabindex="-1" autofocus>
+<p class="aemarket-form__summary-title">{{.SummaryTitle}}</p>
+<ul>
+{{- range .Summary}}
+<li><a href="#{{.ID}}">{{.Label}}: {{.Error}}</a></li>
+{{- end}}
+</ul>
+</div>
+{{- end}}
 <p class="aemarket-form__error" id="aemarket-form-error" role="alert">{{.FormError}}</p>
 {{- range .Fields}}
 {{- if eq .Type "hidden"}}
@@ -420,8 +444,29 @@ func renderPageWith(f sales.Form, values map[string][]string, errs sales.FieldEr
 			}
 		}
 		d.Fields = append(d.Fields, pf)
+		if pf.Error != "" {
+			id := pf.ID
+			if ff.Type == sales.FieldMultiselect && len(ff.Options) > 0 {
+				id += "-0"
+			}
+			d.Summary = append(d.Summary, summaryItem{ID: id, Label: ff.Label, Error: pf.Error})
+		}
+	}
+	if len(d.Summary) > 0 || d.FormError != "" {
+		d.TitlePrefix = word(f.Language, "error_title") + ": "
+	}
+	switch n := len(d.Summary); {
+	case n == 1:
+		d.SummaryTitle = word(f.Language, "fix_one")
+	case n > 1:
+		d.SummaryTitle = fmt.Sprintf(word(f.Language, "fix_many"), n)
 	}
 	return execPage(d)
+}
+
+// summaryItem is one line of the error summary: a link to the field.
+type summaryItem struct {
+	ID, Label, Error string
 }
 
 // renderEditPage writes the page of a speaker's private edit link: the
