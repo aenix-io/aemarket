@@ -340,9 +340,20 @@ type MailThread struct {
 	PipedriveID  int           `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	// MailboxID and GmailThreadID name the mailbox the thread lives in and
 	// its thread there; a reply goes from that mailbox.
-	MailboxID     string         `yaml:"mailbox_id,omitempty" json:"mailbox_id,omitempty"`
-	GmailThreadID string         `yaml:"gmail_thread_id,omitempty" json:"gmail_thread_id,omitempty"`
-	Extra         map[string]any `yaml:",inline" json:"-"`
+	MailboxID     string `yaml:"mailbox_id,omitempty" json:"mailbox_id,omitempty"`
+	GmailThreadID string `yaml:"gmail_thread_id,omitempty" json:"gmail_thread_id,omitempty"`
+	// Owner is the login whose correspondence it is (the mailbox's owner,
+	// or the Pipedrive user who owned it); empty on a thread of a mailbox
+	// takes the mailbox's owner (ThreadOwner). Shared opens the thread to
+	// the whole team; without it only its owner and admins read it
+	// (ThreadVisible).
+	Owner  string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Shared bool   `yaml:"shared,omitempty" json:"shared"`
+	// Private marks a thread shown to someone who may not read it: only
+	// its owner, its date and the records it is on are left
+	// (RedactThread). Never stored.
+	Private bool           `yaml:"-" json:"private,omitempty"`
+	Extra   map[string]any `yaml:",inline" json:"-"`
 }
 
 // File is one file's metadata; the bytes live in the blob store by SHA256.
@@ -632,6 +643,10 @@ type Form struct {
 	Active         bool        `yaml:"active" json:"active"`
 	// Review switches on the program committee's scores (a CFP).
 	Review bool `yaml:"review,omitempty" json:"review,omitempty"`
+	// Reviewers are the users (their ids in the access policy) of the
+	// reviewer role who score this form's submissions; a reviewer sees
+	// nothing else of the CRM.
+	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 	// Marketing marks a form whose consent checkbox is consent to
 	// marketing mail (a newsletter sign-up); otherwise only a consent field
 	// keyed marketing_consent is (ConsentFromSubmission).

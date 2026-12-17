@@ -317,5 +317,5 @@ func (s *Server) bearerVisitor(r *http.Request) (service.Visitor, error) {
 	if err != nil {
 		return service.Visitor{}, errors.New("access unavailable")
 	}
-	return service.Visitor{Login: g.User, CanRead: g.View, CanWrite: g.Edit, CanAdmin: g.Admin}, nil
+	return service.Visitor{Login: g.User, CanRead: g.View, CanWrite: g.Edit, CanAdmin: g.Admin, Reviewer: g.Review}, nil
 }

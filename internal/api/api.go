@@ -74,7 +74,10 @@ func writeErr(w http.ResponseWriter, err error) {
 // StateResponse is GET /api/state.
 type StateResponse struct {
 	model.View
-	Me        string        `json:"me"`
+	Me string `json:"me"`
+	// Role is the visitor's: admin, editor, viewer or reviewer (who sees
+	// only the CFP review, and an empty state).
+	Role      string        `json:"role"`
 	CanAdmin  bool          `json:"can_admin"`
 	AemanURL  string        `json:"aeman_url,omitempty"`
 	CanWrite  bool          `json:"can_write"`
@@ -114,12 +117,32 @@ type route func(http.ResponseWriter, *http.Request, Visitor)
 func (h *Handler) read(fn route) http.HandlerFunc  { return h.guard(false, fn) }
 func (h *Handler) write(fn route) http.HandlerFunc { return h.guard(true, fn) }
 
+// reviewing guards a route a visitor with only the reviewer role reaches
+// too (the CFP review); the handler narrows what such a visitor sees.
+func (h *Handler) reviewing(write bool, fn route) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v, err := h.auth(r)
+		switch {
+		case err != nil:
+			WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "not authenticated: "+err.Error())
+		case v.OnlyReviewer():
+			fn(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, v)), v)
+		default:
+			h.guard(write, fn)(w, r)
+		}
+	}
+}
+
 // Access is GET /api/access: what the signed-in visitor may do with
 // the sales repository. aeman asks it to decide whether to draw the header
-// link; it answers for anyone signed in, a visitor without a seat included.
+// link; it answers for anyone signed in, a visitor without a seat included,
+// with their own login and role (admin, editor, viewer, reviewer or ""
+// without a seat). The policy itself is the admins' (/api/access/policy).
 type Access struct {
-	Read  bool `json:"read"`
-	Write bool `json:"write"`
+	Read  bool   `json:"read"`
+	Write bool   `json:"write"`
+	Login string `json:"login"`
+	Role  string `json:"role"`
 }
 
 func (h *Handler) registerReads(mux *http.ServeMux) {
@@ -131,12 +154,16 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 			WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "not authenticated: "+err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite})
+		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite, Login: v.Login, Role: v.Role()})
 	})
 
-	mux.HandleFunc("GET "+Prefix+"/state", read(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
+	mux.HandleFunc("GET "+Prefix+"/state", h.reviewing(false, func(w http.ResponseWriter, _ *http.Request, v Visitor) {
+		if v.OnlyReviewer() {
+			writeJSON(w, http.StatusOK, StateResponse{View: h.svc.ReviewerView(), Me: v.Login, Role: v.Role()})
+			return
+		}
 		ok, url := h.svc.PipedriveInfo()
-		writeJSON(w, http.StatusOK, StateResponse{View: h.svc.View(), Me: v.Login, CanAdmin: v.CanAdmin, AemanURL: h.AemanURL, CanWrite: v.CanWrite, Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly},
+		writeJSON(w, http.StatusOK, StateResponse{View: h.svc.View(), Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, AemanURL: h.AemanURL, CanWrite: v.CanWrite, Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly},
 			Connectors: h.svc.Connectors()})
 	}))
 	mux.HandleFunc("GET "+Prefix+"/progress", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

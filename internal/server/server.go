@@ -100,6 +100,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r)
 		if r.Body != nil {
 			limit := int64(maxBody)
 			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" {
