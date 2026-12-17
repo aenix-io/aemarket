@@ -1038,8 +1038,22 @@ func (s *Service) ImportWithBasis(actor, format string, companies []model.Compan
 	if dryRun || (len(plan.Companies) == 0 && len(plan.People) == 0) {
 		return plan, nil
 	}
-	return plan, s.store.Apply(actor, fmt.Sprintf("import %d companies and %d people", plan.Created.Companies, plan.Created.People),
-		store.Change{Companies: plan.Companies, People: plan.People})
+	// The import is undoable for UndoDays from the activity log: its
+	// entry keeps the records it filled in as they were, and the ones it
+	// wrote, so a revert can tell which it created.
+	ch := store.Change{Companies: plan.Companies, People: plan.People}
+	summary := fmt.Sprintf("import %d companies and %d people", plan.Created.Companies, plan.Created.People)
+	if plan.Updated.Companies+plan.Updated.People > 0 {
+		summary += fmt.Sprintf(", update %d companies and %d people", plan.Updated.Companies, plan.Updated.People)
+	}
+	e := model.UndoEntry{ID: newID(now), Kind: model.UndoImport, Summary: summary, At: s.stamp(), By: actor,
+		Before: recordsOf(s.store.Data(), touchedIDs(ch)), After: afterOf(ch), Count: len(plan.Companies) + len(plan.People)}
+	ch.CRM.Undo = append(ch.CRM.Undo, e)
+	if err := s.store.Apply(actor, summary, ch); err != nil {
+		return plan, err
+	}
+	plan.UndoID = e.ID
+	return plan, nil
 }
 
 // ImportCSV is Import over an Apollo CSV export.

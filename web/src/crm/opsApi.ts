@@ -22,7 +22,7 @@ export interface OpsStatus {
 
 export interface UndoEntry {
   id: string;
-  kind: "delete" | "bulk";
+  kind: "delete" | "bulk" | "import";
   entity?: string;
   record_id?: string;
   title?: string;

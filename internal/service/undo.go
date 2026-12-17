@@ -205,11 +205,13 @@ func (s *Service) UndoList(v Visitor, kind model.UndoKind) ([]UndoView, error) {
 	if kind != model.UndoDelete && kind != model.UndoBulk {
 		return nil, invalid("kind is delete or bulk")
 	}
+	// The activity log lists the imports with the bulk edits.
+	listed := func(k model.UndoKind) bool { return k == kind || (kind == model.UndoBulk && k == model.UndoImport) }
 	now := s.Now()
 	out := []UndoView{}
 	d := s.store.Data()
 	for _, e := range d.CRM.Undo {
-		if e.Kind != kind || e.Expired(now) {
+		if !listed(e.Kind) || e.Expired(now) {
 			continue
 		}
 		if _, hidden := s.privateIn(v, d, e); hidden {
@@ -250,6 +252,9 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 	if e.Kind == model.UndoBulk && !v.CanAdmin {
 		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "Only an administrator can undo a change made to many records at once.")
 	}
+	if e.Kind == model.UndoImport && !v.CanAdmin && !strings.EqualFold(e.By, actor) {
+		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "Only the person who ran this import or an administrator can undo it.")
+	}
 	if e.RevertedAt != "" {
 		return RevertResult{}, errf(http.StatusConflict, "alreadyReverted", "This change was already undone by %s.", e.RevertedBy)
 	}
@@ -262,16 +267,17 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 	p := plan.Put
 	e.RevertedAt, e.RevertedBy = s.stamp(), actor
 	ch := store.Change{Companies: p.Companies, People: p.People, Signals: p.Signals, Touches: p.Touches,
+		DeleteCompanies: plan.RemoveCompanies, DeletePeople: plan.RemovePeople,
 		CRM: store.CRMChange{Deals: p.Deals, Activities: p.Activities, Notes: p.Notes, Mail: p.Mail, Files: p.Files, Undo: []model.UndoEntry{e}}}
 	verb := "restore"
-	if e.Kind == model.UndoBulk {
+	if e.Kind != model.UndoDelete {
 		verb = "revert"
 	}
-	res := RevertResult{Restored: p.Len(), Skipped: plan.Skipped}
+	res := RevertResult{Restored: plan.Changes(), Skipped: plan.Skipped}
 	if res.Skipped == nil {
 		res.Skipped = []string{}
 	}
-	if p.Len() == 0 {
+	if plan.Changes() == 0 {
 		return res, errf(http.StatusConflict, "nothingToRestore", "Nothing could be put back. %s", Sentence(strings.Join(plan.Skipped, "; ")))
 	}
 	return res, s.store.Apply(actor, fmt.Sprintf("%s: %s", verb, e.Summary), ch)
