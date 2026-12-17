@@ -1,0 +1,373 @@
+package store
+
+import (
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	model "github.com/aenix-io/aemarket/pkg/sales"
+
+	"github.com/aenix-io/aeman/pkg/gitstore"
+)
+
+// The CRM records (docs/design/crm.md, "Storage"):
+//
+//	crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml, crm/lists.yaml
+//	deals/<id>.yaml
+//	activities/<yyyy>/<mm>/<id>.yaml
+//	notes/<yyyy>/<mm>/<id>.yaml
+//	mail/<yyyy>/<mm>/<thread-id>.yaml
+//	files/<yyyy>/<mm>/<id>.yaml
+//	forms/<id>.yaml
+//	submissions/<yyyy>/<mm>/<id>.yaml
+//
+// A dated record stays where it was first written, also when its date
+// changes; the store remembers each one's path under "<dir>/<id>", so the
+// same id in two kinds never collides.
+const (
+	crmDir         = "crm"
+	pipelinesPath  = crmDir + "/pipelines.yaml"
+	fieldsPath     = crmDir + "/fields.yaml"
+	layoutsPath    = crmDir + "/layouts.yaml"
+	listsPath      = crmDir + "/lists.yaml"
+	dealsDir       = "deals"
+	activitiesDir  = "activities"
+	notesDir       = "notes"
+	mailDir        = "mail"
+	filesDir       = "files"
+	formsDir       = "forms"
+	submissionsDir = "submissions"
+)
+
+func dealPath(id string) string { return dealsDir + "/" + id + ".yaml" }
+func formPath(id string) string { return formsDir + "/" + id + ".yaml" }
+func pathKey(dir, id string) string {
+	return dir + "/" + id
+}
+
+// The configuration files hold one list under a key, so a file can grow
+// other keys later; keys this version does not know are kept.
+type pipelinesFile struct {
+	Pipelines []model.Pipeline `yaml:"pipelines"`
+	Extra     map[string]any   `yaml:",inline"`
+}
+
+type fieldsFile struct {
+	Fields []model.FieldDef `yaml:"fields"`
+	Extra  map[string]any   `yaml:",inline"`
+}
+
+type layoutsFile struct {
+	Layouts []model.Layout `yaml:"layouts"`
+	Extra   map[string]any `yaml:",inline"`
+}
+
+// crmExtra keeps the unknown keys of the configuration files between a
+// load and the next write.
+type crmExtra struct {
+	pipelines, fields, layouts map[string]any
+}
+
+// activityDate is the day an activity is filed under: its creation, else
+// its due day.
+func activityDate(a model.Activity) string {
+	if a.CreatedAt != "" {
+		return a.CreatedAt
+	}
+	return a.Due
+}
+
+// loadCRM decodes one CRM file; handled is false for a path outside the
+// CRM's layout.
+func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, top, id string, raw []byte) (bool, error) {
+	c := &d.CRM
+	switch {
+	case name == pipelinesPath:
+		var f pipelinesFile
+		err := yaml.Unmarshal(raw, &f)
+		c.Config.Pipelines, extra.pipelines = f.Pipelines, f.Extra
+		return true, err
+	case name == fieldsPath:
+		var f fieldsFile
+		err := yaml.Unmarshal(raw, &f)
+		c.Config.Fields, extra.fields = f.Fields, f.Extra
+		return true, err
+	case name == layoutsPath:
+		var f layoutsFile
+		err := yaml.Unmarshal(raw, &f)
+		c.Config.Layouts, extra.layouts = f.Layouts, f.Extra
+		return true, err
+	case name == listsPath:
+		l := model.DefaultLists()
+		err := yaml.Unmarshal(raw, &l)
+		if err == nil {
+			c.Config.Lists = l
+		}
+		return true, err
+	case top == crmDir:
+		return true, nil
+	case top == dealsDir:
+		var x model.Deal
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Deals = append(c.Deals, x)
+		}
+		return true, err
+	case top == activitiesDir:
+		var x model.Activity
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Activities = append(c.Activities, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
+	case top == notesDir:
+		var x model.Note
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Notes = append(c.Notes, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
+	case top == mailDir:
+		var x model.MailThread
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Mail = append(c.Mail, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
+	case top == filesDir:
+		var x model.File
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Files = append(c.Files, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
+	case top == formsDir:
+		var x model.Form
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Forms = append(c.Forms, x)
+		}
+		return true, err
+	case top == submissionsDir:
+		var x model.Submission
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Submissions = append(c.Submissions, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
+	}
+	return false, nil
+}
+
+func sortCRM(d *model.Dataset) {
+	c := &d.CRM
+	sort.SliceStable(c.Config.Pipelines, func(i, j int) bool {
+		a, b := c.Config.Pipelines[i], c.Config.Pipelines[j]
+		if a.Order != b.Order {
+			return a.Order < b.Order
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+	sort.Slice(c.Deals, func(i, j int) bool { return c.Deals[i].ID < c.Deals[j].ID })
+	sort.Slice(c.Activities, func(i, j int) bool { return c.Activities[i].ID < c.Activities[j].ID })
+	sort.Slice(c.Notes, func(i, j int) bool { return c.Notes[i].ID < c.Notes[j].ID })
+	sort.Slice(c.Mail, func(i, j int) bool { return c.Mail[i].ID < c.Mail[j].ID })
+	sort.Slice(c.Files, func(i, j int) bool { return c.Files[i].ID < c.Files[j].ID })
+	sort.Slice(c.Forms, func(i, j int) bool { return c.Forms[i].ID < c.Forms[j].ID })
+	sort.Slice(c.Submissions, func(i, j int) bool { return c.Submissions[i].ID < c.Submissions[j].ID })
+}
+
+// copyCRM gives a caller its own slices of the CRM records.
+func copyCRM(c model.CRMData) model.CRMData {
+	c.Config.Pipelines = append([]model.Pipeline(nil), c.Config.Pipelines...)
+	c.Config.Fields = append([]model.FieldDef(nil), c.Config.Fields...)
+	c.Config.Layouts = append([]model.Layout(nil), c.Config.Layouts...)
+	c.Deals = append([]model.Deal(nil), c.Deals...)
+	c.Activities = append([]model.Activity(nil), c.Activities...)
+	c.Notes = append([]model.Note(nil), c.Notes...)
+	c.Mail = append([]model.MailThread(nil), c.Mail...)
+	c.Files = append([]model.File(nil), c.Files...)
+	c.Forms = append([]model.Form(nil), c.Forms...)
+	c.Submissions = append([]model.Submission(nil), c.Submissions...)
+	return c
+}
+
+// CRMChange is a change's CRM part: whole configuration files to replace
+// (nil leaves one as it is), records to put and ids to remove, per kind.
+type CRMChange struct {
+	Pipelines *[]model.Pipeline
+	Fields    *[]model.FieldDef
+	Layouts   *[]model.Layout
+	Lists     *model.Lists
+
+	Deals       []model.Deal
+	Activities  []model.Activity
+	Notes       []model.Note
+	Mail        []model.MailThread
+	Files       []model.File
+	Forms       []model.Form
+	Submissions []model.Submission
+
+	DeleteDeals       []string
+	DeleteActivities  []string
+	DeleteNotes       []string
+	DeleteMail        []string
+	DeleteFiles       []string
+	DeleteForms       []string
+	DeleteSubmissions []string
+}
+
+func (c CRMChange) empty() bool {
+	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil &&
+		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+
+			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
+			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0
+}
+
+// writesCRM are the file writes of a change's CRM records; newPaths gets
+// the dated records' paths.
+func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.FileWrite, error) {
+	var writes []gitstore.FileWrite
+	put := func(p string, v any) error {
+		data, err := yaml.Marshal(v)
+		if err != nil {
+			return err
+		}
+		writes = append(writes, gitstore.FileWrite{Path: p, Data: data})
+		return nil
+	}
+	if c.Pipelines != nil {
+		if err := put(pipelinesPath, pipelinesFile{Pipelines: orNone(*c.Pipelines), Extra: s.crmExtra.pipelines}); err != nil {
+			return nil, err
+		}
+	}
+	if c.Fields != nil {
+		if err := put(fieldsPath, fieldsFile{Fields: orNone(*c.Fields), Extra: s.crmExtra.fields}); err != nil {
+			return nil, err
+		}
+	}
+	if c.Layouts != nil {
+		if err := put(layoutsPath, layoutsFile{Layouts: orNone(*c.Layouts), Extra: s.crmExtra.layouts}); err != nil {
+			return nil, err
+		}
+	}
+	if c.Lists != nil {
+		if err := put(listsPath, c.Lists); err != nil {
+			return nil, err
+		}
+	}
+	dated := func(dir, id, at string, v any) error {
+		k := pathKey(dir, id)
+		p := s.paths[k]
+		if p == "" {
+			p = newPaths[k]
+		}
+		if p == "" {
+			p = datedPath(dir, id, at)
+		}
+		newPaths[k] = p
+		return put(p, v)
+	}
+	for _, x := range c.Deals {
+		if err := put(dealPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Activities {
+		if err := dated(activitiesDir, x.ID, activityDate(x), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Notes {
+		if err := dated(notesDir, x.ID, x.At, x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Mail {
+		if err := dated(mailDir, x.ID, x.At, x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Files {
+		if err := dated(filesDir, x.ID, x.At, x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Forms {
+		if err := put(formPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Submissions {
+		if err := dated(submissionsDir, x.ID, x.At, x); err != nil {
+			return nil, err
+		}
+	}
+	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
+	for _, id := range c.DeleteDeals {
+		del(dealPath(id))
+	}
+	for _, id := range c.DeleteForms {
+		del(formPath(id))
+	}
+	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,
+		filesDir: c.DeleteFiles, submissionsDir: c.DeleteSubmissions} {
+		for _, id := range ids {
+			if p := s.paths[pathKey(dir, id)]; p != "" {
+				del(p)
+			}
+		}
+	}
+	return writes, nil
+}
+
+// orNone keeps an empty list a list in the file.
+func orNone[T any](xs []T) []T {
+	if xs == nil {
+		return []T{}
+	}
+	return xs
+}
+
+// applyCRM mirrors a committed CRM change in the cache.
+func (s *Store) applyCRM(c CRMChange) {
+	d := &s.data.CRM
+	if c.Pipelines != nil {
+		d.Config.Pipelines = append([]model.Pipeline(nil), *c.Pipelines...)
+	}
+	if c.Fields != nil {
+		d.Config.Fields = append([]model.FieldDef(nil), *c.Fields...)
+	}
+	if c.Layouts != nil {
+		d.Config.Layouts = append([]model.Layout(nil), *c.Layouts...)
+	}
+	if c.Lists != nil {
+		d.Config.Lists = *c.Lists
+	}
+	d.Deals = upsert(d.Deals, c.Deals, func(x model.Deal) string { return x.ID }, c.DeleteDeals)
+	d.Activities = upsert(d.Activities, c.Activities, func(x model.Activity) string { return x.ID }, c.DeleteActivities)
+	d.Notes = upsert(d.Notes, c.Notes, func(x model.Note) string { return x.ID }, c.DeleteNotes)
+	d.Mail = upsert(d.Mail, c.Mail, func(x model.MailThread) string { return x.ID }, c.DeleteMail)
+	d.Files = upsert(d.Files, c.Files, func(x model.File) string { return x.ID }, c.DeleteFiles)
+	d.Forms = upsert(d.Forms, c.Forms, func(x model.Form) string { return x.ID }, c.DeleteForms)
+	d.Submissions = upsert(d.Submissions, c.Submissions, func(x model.Submission) string { return x.ID }, c.DeleteSubmissions)
+	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,
+		filesDir: c.DeleteFiles, submissionsDir: c.DeleteSubmissions} {
+		for _, id := range ids {
+			delete(s.paths, pathKey(dir, id))
+		}
+	}
+}

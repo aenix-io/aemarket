@@ -109,6 +109,8 @@ type Store struct {
 	data model.Dataset
 	// paths remembers where each dated record lives, for its delete.
 	paths map[string]string
+	// crmExtra keeps the unknown keys of the CRM's configuration files.
+	crmExtra crmExtra
 
 	kick chan struct{}
 	// syncMu single-flights a sync round (push, fetch, replay).
@@ -189,12 +191,12 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 
 // reload reads the whole repository at its head into the cache.
 func (s *Store) reload() error {
-	d, paths, err := load(s.repo)
+	d, paths, extra, err := load(s.repo)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.data, s.paths = d, paths
+	s.data, s.paths, s.crmExtra = d, paths, extra
 	s.mu.Unlock()
 	return nil
 }
@@ -202,20 +204,22 @@ func (s *Store) reload() error {
 // load decodes every file of the layout at the repository's head. A file
 // that does not decode is logged and skipped rather than taking the module
 // down: the repository may be edited by hand.
-func load(repo *gitstore.Repo) (model.Dataset, map[string]string, error) {
+func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, error) {
 	d := model.Dataset{Settings: model.DefaultSettings()}
+	d.CRM.Config.Lists = model.DefaultLists()
 	paths := map[string]string{}
+	var extra crmExtra
 	head := repo.Head()
 	if head.IsZero() {
-		return d, paths, nil
+		return d, paths, extra, nil
 	}
 	c, err := repo.CommitObject(head)
 	if err != nil {
-		return d, paths, err
+		return d, paths, extra, err
 	}
 	tree, err := c.Tree()
 	if err != nil {
-		return d, paths, err
+		return d, paths, extra, err
 	}
 	err = tree.Files().ForEach(func(f *object.File) error {
 		isTemplate := strings.HasPrefix(f.Name, templatesDir+"/") && strings.HasSuffix(f.Name, ".md")
@@ -284,7 +288,10 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, error) {
 				d.Feedback = append(d.Feedback, x)
 			}
 		default:
-			derr = loadV3(&d, paths, f.Name, top, id, raw, isTemplate)
+			var crm bool
+			if crm, derr = loadCRM(&d, paths, &extra, f.Name, top, id, raw); !crm {
+				derr = loadV3(&d, paths, f.Name, top, id, raw, isTemplate)
+			}
 		}
 		if derr != nil {
 			slog.Warn("sales: skipping a file that does not decode", "path", f.Name, "err", derr)
@@ -292,7 +299,7 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, error) {
 		return nil
 	})
 	if err != nil {
-		return d, paths, err
+		return d, paths, extra, err
 	}
 	sort.Slice(d.Companies, func(i, j int) bool {
 		return strings.ToLower(d.Companies[i].Name) < strings.ToLower(d.Companies[j].Name)
@@ -304,7 +311,8 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, error) {
 	sort.Slice(d.Content, func(i, j int) bool { return d.Content[i].ID < d.Content[j].ID })
 	sort.Slice(d.Feedback, func(i, j int) bool { return d.Feedback[i].ID < d.Feedback[j].ID })
 	sortV3(&d)
-	return d, paths, nil
+	sortCRM(&d)
+	return d, paths, extra, nil
 }
 
 // Data is a copy of the dataset: the caller may keep and change it.
@@ -325,6 +333,7 @@ func (s *Store) Data() model.Dataset {
 	d.Drafts = append([]model.Draft(nil), d.Drafts...)
 	d.Mailboxes = append([]model.Mailbox(nil), d.Mailboxes...)
 	d.Credits = append([]model.Credit(nil), d.Credits...)
+	d.CRM = copyCRM(d.CRM)
 	return d
 }
 
@@ -357,12 +366,14 @@ type Change struct {
 	DeleteSequences []string
 	DeleteDrafts    []string
 	DeleteMailboxes []string
+	// CRM: docs/design/crm.md.
+	CRM CRMChange
 }
 
 func (c Change) empty() bool {
 	return c.Settings == nil && len(c.Companies)+len(c.People)+len(c.Touches)+len(c.Signals)+len(c.Events)+len(c.Content)+len(c.Feedback)+
 		len(c.DeleteCompanies)+len(c.DeletePeople)+len(c.DeleteTouches)+len(c.DeleteSignals)+len(c.DeleteEvents)+len(c.DeleteContent) == 0 &&
-		c.emptyV3()
+		c.emptyV3() && c.CRM.empty()
 }
 
 // Apply writes a change as one commit by actor and applies it to the cache.
@@ -467,6 +478,11 @@ func (s *Store) apply(actor, summary string, c Change) error {
 		return err
 	}
 	writes = append(writes, v3...)
+	crm, err := s.writesCRM(c.CRM, newPaths)
+	if err != nil {
+		return err
+	}
+	writes = append(writes, crm...)
 	if err := s.reindexed("commit", func() error {
 		_, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes)
 		return err
@@ -498,6 +514,7 @@ func (s *Store) applyLocked(c Change, newPaths map[string]string) {
 	for id, p := range newPaths {
 		s.paths[id] = p
 	}
+	s.applyCRM(c.CRM)
 	for _, id := range append(append([]string(nil), c.DeleteTouches...), c.DeleteSignals...) {
 		delete(s.paths, id)
 	}
