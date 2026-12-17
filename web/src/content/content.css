@@ -241,3 +241,9 @@
   .cp-search { width: 100%; }
   .cp-cal-row { grid-template-columns: repeat(7, minmax(84px, 1fr)); }
 }
+
+/* Long addresses (a published post, a pull request) wrap instead of
+   widening the page on a phone. */
+.cp-page a.ui-link {
+  overflow-wrap: anywhere;
+}
