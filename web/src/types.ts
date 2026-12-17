@@ -349,6 +349,10 @@ export interface Settings {
   research_rules: string;
   currency: string;
   fx?: Record<string, number>;
+  /** fx_dates: the day each rate was set, stamped by the server. */
+  fx_dates?: Record<string, string>;
+  /** week_start: the day the dashboards' weeks begin on. */
+  week_start?: "monday" | "sunday";
   pipedrive: {
     pipeline_id?: number;
     stage_id?: number;

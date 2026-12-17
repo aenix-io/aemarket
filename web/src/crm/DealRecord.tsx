@@ -44,6 +44,7 @@ import {
   STATUS_LABEL,
   type PathStep,
 } from "./deals";
+import { fxText } from "./dashboard";
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
 import { useCrm } from "./store";
@@ -394,7 +395,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
         )}
         <span
           className="ui-tnum"
-          title={deal.fx_missing ? `No rate for ${deal.currency}: counted at par in ${deal.report_currency}` : `${formatMoney(deal.amount_report, deal.report_currency)} in the report currency`}
+          title={deal.fx_missing ? `No rate for ${deal.currency}: counted at par in ${deal.report_currency}` : [`${formatMoney(deal.amount_report, deal.report_currency)} in the report currency.`, fxText(deal.fx, deal.status)].filter(Boolean).join(" ")}
         >
           {deal.amount ? formatMoney(deal.amount, deal.currency || deal.report_currency) : "No amount"}
         </span>
@@ -994,10 +995,12 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             <dd>{deal.effective_probability}%</dd>
           </div>
         </dl>
-        {deal.fx_missing && (
+        {deal.fx_missing ? (
           <p className="ui-warning-text dl-note">
             There is no rate for {deal.currency}, so it counts at par in {rc}. An admin adds the rate in Settings.
           </p>
+        ) : (
+          fxText(deal.fx, deal.status) && <p className="ui-faint dl-note">{fxText(deal.fx, deal.status)}</p>
         )}
       </div>
     </Block>
