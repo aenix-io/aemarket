@@ -340,6 +340,130 @@ mailboxes and never from the main domain:
 Results per campaign: delivered, bounced, unsubscribed, complained, clicked,
 and replies (read from the reply-to mailbox).
 
+## Campaigns: implementation
+
+The newsletter engine is four self-contained parts. The store, the service,
+the REST and MCP handlers and the editor wire them together; none of the
+parts below touches storage or the network on its own, except the sender and
+the DNS checks, which take their connection and resolver from the caller.
+
+### Model and rules (`pkg/sales/campaign*.go`)
+
+`Campaign` is stored as `campaigns/<id>.yaml` with its `blocks`, `audience`
+(`segments`, `tags`, `person_ids`, `form_ids`, `require_consent`, which is
+true unless set to false), `status`, `stats` and the per-recipient
+`recipients` (`person_id`, `email`, `status`, `message_id`, `at`, `clicked`,
+`replied`, `error`). Sender identities live in `crm/senders.yaml` (`id`,
+`from_name`, `from_email` on the sending subdomain, `reply_to`,
+`postal_address`), the suppression list in `crm/suppressions.yaml` (`email`,
+`reason`: `unsubscribed`, `hard_bounce`, `complaint` or `manual`, `at`,
+`source`). A person carries `consent` (`source`, `text`, `at`, `ip`,
+`marketing`). `CRMData` has `Campaigns`, `Senders` and `Suppressions` for the
+store to fill.
+
+The blocks are `heading` (level 1–3), `text` and `quote` in limited Markdown
+(bold, italic, links, bulleted and numbered lists), `image` (URL, alt text,
+width, link), `button` (label, URL), `columns` (exactly two columns of
+blocks, not nested), `divider` and `spacer`. `ValidateBlocks` refuses an
+image without alt text, a link that is not an absolute http(s) or mailto URL
+(placeholders such as `{{unsubscribe_url}}` are allowed) and nested columns.
+
+`BuildAudience` takes the union of the people of the segments (the person's
+own segment, else the company's), the people and companies with the tags,
+the named people and the people who submitted the forms, and leaves out, in
+this order, excluded people, alumni, people without an address or with an
+invalid one, suppressed addresses, people without marketing consent when the
+audience requires it, and second copies of an address; each person left out
+comes back with the reason.
+
+`DailyAllowance` replays the days sent from the domain: the allowance starts
+at `start` (50), a clean day that used at least half of it multiplies it by
+`growth` (1.5), a day whose bounce rate reaches `max_bounce_rate` (2%) or
+whose complaint rate reaches `max_complaint_rate` (0.1%) halves it (never
+under a tenth of the start), and `max` caps it. `RampPlan` spreads a
+campaign above the day's allowance over the following days.
+
+`ProviderOf` sorts an address into Gmail, Microsoft, Yahoo or others by the
+consumer domain or by the MX hosts of a company domain. `SendOrder` puts the
+engaged people first (a reaction, reply or meeting within `engaged_days`,
+then any touch within it) and lets the providers take turns inside each
+rank; `NextBatch` takes the next batch under the hourly cap per provider.
+
+`LintCampaign` checks the content against the rendered parts and returns
+issues with a severity; an error blocks sending. Errors are an empty
+subject, an image-only or textless body, a link shortener, a missing
+plain-text part and a missing unsubscribe link; warnings are spam words in
+the subject (English, Russian and German lists), a subject in capitals or
+with several exclamation marks, a subject longer than 78 characters, fewer
+than 50 words per image, more than 15 links and plain-http links; a missing
+preheader is a note.
+
+The settings are `CampaignSettings`: `sending_domain` (news.aenix.io),
+`main_domain` (aenix.io), `return_path_domain`, `dkim_selectors`,
+`relay_spf_include` (amazonses.com), `unsubscribe_base_url`,
+`unsubscribe_mailbox`, `ramp`, `provider_per_hour` (Gmail 200, Microsoft
+150, Yahoo 100), `engaged_days` (90), `click_tracking` and
+`click_tracking_host`. They are meant for the `campaigns` part of
+sales.yaml.
+
+### Rendering (`internal/mailrender`)
+
+`Render(Message, Theme)` turns the blocks into a 600-pixel table layout with
+inline styles, MSO conditional comments (a ghost table for the two columns,
+a VML button for Outlook), the color-scheme meta tags and dark-mode classes
+(`prefers-color-scheme` and Outlook.com's `data-ogsc`), a hidden preheader,
+alt texts on every image, bulletproof buttons and a footer with the company,
+the postal address and the unsubscribe link placeholder; it also writes the
+plain-text part, wrapped at 76 columns. `DefaultTheme` is the brand: the
+logo, `#0971EB`, and a font stack starting with Lato. `Validate` checks the
+result outside conditional comments: no scripts, frames, forms or event
+handlers, no `javascript:` URLs, alt text on every image, elements closed in
+order. Golden files in `testdata/` pin the output; `go test
+./internal/mailrender -update` rewrites them.
+
+### Sending (`internal/mailsend`)
+
+`SMTPSender` sends through the relay in `AEMARKET_SMTP_HOST`,
+`AEMARKET_SMTP_PORT` (587; 465 means implicit TLS), `AEMARKET_SMTP_USER` and
+`AEMARKET_SMTP_PASSWORD`. A relay that does not offer STARTTLS is refused;
+authentication is AUTH PLAIN or LOGIN. A batch goes over one connection, a
+refused recipient resets the transaction and the rest go on, and `Permanent`
+tells a 5xx refusal from a temporary one. `Build` writes a
+multipart/alternative message (plain text, then HTML, quoted-printable
+UTF-8) with a `Message-ID` on the sending domain, `List-Unsubscribe` with the
+mailto and the https link, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(RFC 8058), `Feedback-ID` and `Precedence: bulk`; `Personalize` puts the
+recipient's link in place of the placeholder.
+
+`UnsubscribeToken` signs the address and the campaign id with HMAC-SHA256
+under a secret of at least 32 bytes, `VerifyUnsubscribeToken` checks it in
+constant time, and `UnsubscribeURL` puts it in the `t` parameter of the
+unsubscribe endpoint.
+
+`SNSVerifier.Parse` reads what SNS posts: it accepts only the configured
+topics, fetches the signing certificate only from an https host under
+amazonaws.com (the fetcher is injectable and the certificate cached),
+checks the signature (versions 1 and 2), returns the `SubscribeURL` of a
+subscription confirmation for the caller to open once, and turns SES
+bounce, complaint and delivery notifications into events with the
+recipient's address, the SES message id and our Message-ID; a permanent
+bounce is hard, the others soft.
+
+### Deliverability (`internal/deliverability`)
+
+`Run(ctx, resolver, Params)` checks by DNS that the main domain is not used
+for bulk; that the return-path domain has one SPF record that includes the
+relay (through nested includes and redirects), stays within 10 DNS lookups,
+has no include loop and ends in `~all` or `-all`, never `+all`; that every
+DKIM selector has a key, RSA of at least 1024 bits or Ed25519; that DMARC on
+the sending domain (or the organisational domain's `sp`) is `quarantine` or
+`reject` for all mail and has `rua`; that the return path aligns with the
+From domain under the record's `aspf`; that the sending domain has MX for
+replies; and that the return-path domain has MX pointing to the relay's
+bounce host. Each check is `ok`, `warn` or `fail` with an explanation and,
+where a record is missing or wrong, the exact record to publish; a `fail`
+blocks sending.
+
 ## Outreach: branching multi-person sequences
 
 The account sequences of v3 become a graph that works on several people of a

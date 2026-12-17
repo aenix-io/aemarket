@@ -201,7 +201,10 @@ type Person struct {
 	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
 	// Snoozed puts the person off until a day: out of the day's work, back
 	// by itself on the date.
-	Snoozed *Snooze        `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
+	Snoozed *Snooze `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
+	// Consent is the person's recorded consent to mail; campaigns that
+	// require consent leave out people without consent for marketing.
+	Consent *Consent       `yaml:"consent,omitempty" json:"consent,omitempty"`
 	Extra   map[string]any `yaml:",inline" json:"-"`
 }
 
