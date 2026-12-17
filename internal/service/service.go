@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/pipedrive"
 	"github.com/aenix-io/aemarket/internal/store"
@@ -70,6 +71,10 @@ type Service struct {
 
 	// V3 holds the connectors and the sequence executor.
 	V3 V3
+
+	// Files is the blob store of the CRM's file bytes; nil refuses an
+	// upload.
+	Files *blobstore.Store
 
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState
@@ -861,27 +866,10 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 	if !ok {
 		return res, errf(http.StatusConflict, "notReadyForPipedrive", "%s", why)
 	}
-	chosen := map[string]bool{}
-	for _, id := range personIDs {
-		chosen[id] = true
+	people, err := handoverPeople(v, cv, personIDs)
+	if err != nil {
+		return res, err
 	}
-	var people []model.PersonView
-	for _, p := range v.People {
-		if p.CompanyID == companyID && (chosen[p.ID] || (len(personIDs) == 0 && p.Stage.Rank() >= model.StageReplied.Rank())) {
-			people = append(people, p)
-		}
-	}
-	for id := range chosen {
-		found := false
-		for _, p := range people {
-			found = found || p.ID == id
-		}
-		if !found {
-			return res, invalid("person %q does not work at %s", id, cv.Name)
-		}
-	}
-	// The furthest person first: they are the deal's contact.
-	sort.SliceStable(people, func(i, j int) bool { return people[i].Stage.Rank() > people[j].Stage.Rank() })
 
 	orgID, err := s.pd.FindOrCreateOrg(ctx, cv.Name)
 	if err != nil {

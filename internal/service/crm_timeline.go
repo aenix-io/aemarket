@@ -1,0 +1,119 @@
+package service
+
+import (
+	"slices"
+	"sort"
+
+	model "github.com/aenix-io/aemarket/pkg/sales"
+)
+
+// TimelineEntry is one dated thing on a record's timeline; exactly one of
+// the records is set, as Kind says.
+type TimelineEntry struct {
+	Kind     string            `json:"kind"` // activity, note, mail, file, touch
+	At       string            `json:"at"`
+	Activity *model.Activity   `json:"activity,omitempty"`
+	Note     *model.Note       `json:"note,omitempty"`
+	Mail     *model.MailThread `json:"mail,omitempty"`
+	File     *model.File       `json:"file,omitempty"`
+	Touch    *model.Touch      `json:"touch,omitempty"`
+}
+
+// Timeline merges what hangs on a company, a person or a deal (exactly one
+// id): its activities, notes, mail threads, files (not the images inside
+// mail bodies) and touches, newest first. A company's includes its deals'
+// records; a deal's the touches of its people since it was created.
+func (s *Service) Timeline(companyID, personID, dealID string) ([]TimelineEntry, error) {
+	n := 0
+	for _, x := range []string{companyID, personID, dealID} {
+		if x != "" {
+			n++
+		}
+	}
+	if n != 1 {
+		return nil, invalid("name exactly one of company_id, person_id and deal_id")
+	}
+	d := s.store.Data()
+	var deal model.Deal
+	deals := map[string]bool{}
+	switch {
+	case companyID != "":
+		if _, ok := findCompany(d, companyID); !ok {
+			return nil, NotFound("company", companyID)
+		}
+		for _, x := range d.CRM.Deals {
+			if x.CompanyID == companyID {
+				deals[x.ID] = true
+			}
+		}
+	case personID != "":
+		if _, err := s.person(d, personID); err != nil {
+			return nil, err
+		}
+	default:
+		var err error
+		if deal, err = s.deal(d, dealID); err != nil {
+			return nil, err
+		}
+		deals[dealID] = true
+	}
+	on := func(dID, cID string, pIDs []string) bool {
+		switch {
+		case companyID != "":
+			return cID == companyID || deals[dID]
+		case personID != "":
+			return slices.Contains(pIDs, personID)
+		}
+		return dID == dealID
+	}
+	out := []TimelineEntry{}
+	for i := range d.CRM.Activities {
+		a := d.CRM.Activities[i]
+		if on(a.DealID, a.CompanyID, a.PersonIDs) {
+			out = append(out, TimelineEntry{Kind: "activity", At: model.ActivityAt(a), Activity: &a})
+		}
+	}
+	for i := range d.CRM.Notes {
+		x := d.CRM.Notes[i]
+		if on(x.DealID, x.CompanyID, x.PersonIDs) {
+			out = append(out, TimelineEntry{Kind: "note", At: x.At, Note: &x})
+		}
+	}
+	for i := range d.CRM.Mail {
+		x := d.CRM.Mail[i]
+		if on(x.DealID, x.CompanyID, x.PersonIDs) {
+			out = append(out, TimelineEntry{Kind: "mail", At: x.At, Mail: &x})
+		}
+	}
+	for i := range d.CRM.Files {
+		x := d.CRM.Files[i]
+		if !x.Inline && on(x.DealID, x.CompanyID, x.PersonIDs) {
+			out = append(out, TimelineEntry{Kind: "file", At: x.At, File: &x})
+		}
+	}
+	for i := range d.Touches {
+		t := d.Touches[i]
+		var hit bool
+		switch {
+		case companyID != "":
+			hit = t.CompanyID == companyID
+		case personID != "":
+			hit = t.PersonID == personID
+		default:
+			hit = t.PersonID != "" && slices.Contains(deal.PersonIDs, t.PersonID) && t.At >= dayOf(deal.CreatedAt)
+		}
+		if hit {
+			out = append(out, TimelineEntry{Kind: "touch", At: t.At, Touch: &t})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
+	return out, nil
+}
+
+// dayOf is the day part of a moment, "" when there is none.
+func dayOf(at string) string {
+	if isDay(at) || (len(at) > 10 && isDay(at[:10])) {
+		return at[:10]
+	}
+	return ""
+}

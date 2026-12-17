@@ -29,15 +29,15 @@ func TestContentPiecesAndTheirTouches(t *testing.T) {
 	if got := f.Svc.ContentFor(p.ID); len(got) != 1 {
 		t.Fatalf("made for Anna: %+v", got)
 	}
-	if v := f.Svc.View(); len(v.Actions[8].Items) != 1 || v.Actions[8].Items[0].ContentID != piece.ID {
-		t.Fatalf("share it: %+v", v.Actions[8])
+	if v := f.Svc.View(); len(v.Actions[10].Items) != 1 || v.Actions[10].Items[0].ContentID != piece.ID {
+		t.Fatalf("share it: %+v", v.Actions[10])
 	}
 	if _, err := f.Svc.LogTouch("tim", service.TouchInput{Kind: "like", PersonID: p.ID, ContentID: piece.ID}); err == nil {
 		t.Fatal("only content touches name a piece")
 	}
 	salestest.Must[model.Touch](t)(f.Svc.LogTouch("tim", service.TouchInput{Kind: "content_shared", PersonID: p.ID, ContentID: piece.ID}))
-	if v := f.Svc.View(); len(v.Actions[8].Items) != 0 {
-		t.Fatalf("shared: %+v", v.Actions[8])
+	if v := f.Svc.View(); len(v.Actions[10].Items) != 0 {
+		t.Fatalf("shared: %+v", v.Actions[10])
 	}
 	if err := f.Store.Sync(context.Background()); err != nil {
 		t.Fatal(err)
