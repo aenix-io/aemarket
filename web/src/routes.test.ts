@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_TABS, BOTTOM_ITEMS, CAMPAIGNS_TABS, CRM_TABS, crmHref, dealUrl, DREAM100_TABS, FORMS_TABS, isLegacyPath, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery } from "./routes";
+import { ADMIN_TABS, BOTTOM_ITEMS, OUTREACH_TABS, CAMPAIGNS_TABS, CRM_TABS, crmHref, dealUrl, DREAM100_TABS, FORMS_TABS, isLegacyPath, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery } from "./routes";
 
 // The module's address is its state: every screen and every filter lives in
 // /... and its query string, so a view can be linked and the back
@@ -151,14 +151,17 @@ describe("sections and the CRM", () => {
     expect(sectionOf(r)).toBeNull();
   });
 
-  it("puts every outreach screen into Dream 100 and setup at the bottom", () => {
+  it("puts every screen into Dream 100, Outreach or the bottom", () => {
     expect(sectionOf(parseRoute("/map", ""))).toBe("dream100");
     expect(sectionOf(parseRoute("/company/x", ""))).toBe("dream100");
     expect(sectionOf(parseRoute("/crm/mail", ""))).toBe("crm");
     expect(sectionOf(parseRoute("/forms", ""))).toBe("forms");
     expect(sectionOf(parseRoute("/campaigns/deliverability", ""))).toBe("campaigns");
     expect(sectionOf(parseRoute("/settings", ""))).toBe("settings");
-    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
+    expect(sectionOf(parseRoute("/sequences", ""))).toBe("outreach");
+    expect(sectionOf(parseRoute("/mailboxes", ""))).toBe("outreach");
+    expect(DREAM100_TABS.some((t) => t.tab === "sequences")).toBe(false);
+    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...OUTREACH_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
     for (const t of TABS) {
       expect(all.has(t.tab)).toBe(true);
     }

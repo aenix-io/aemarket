@@ -115,13 +115,21 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "campaigns" | "forms" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "outreach" | "campaigns" | "forms" | "mailboxes" | "import" | "settings" | "access" | "help";
+
+/** The Outreach section: the sequences and the mailboxes they send from
+ *  (admins only); their addresses stay /sequences and /mailboxes. */
+const OUTREACH = new Set<Tab>(["sequences", "mailboxes"]);
+export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean }[] = [
+  { tab: "sequences", label: "Sequences" },
+  { tab: "mailboxes", label: "Mailboxes", admin: true },
+];
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
-export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help");
+export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help" && !OUTREACH.has(t.tab));
 
 /** BOTTOM_ITEMS: the single screens at the bottom of the sidebar. */
-export const BOTTOM_ITEMS: readonly Tab[] = ["mailboxes", "import", "settings", "access", "help"];
+export const BOTTOM_ITEMS: readonly Tab[] = ["import", "settings", "access", "help"];
 
 /** sectionOf: the sidebar section a route belongs to; the UI kit page /ui
  *  belongs to none. */
@@ -133,6 +141,9 @@ export function sectionOf(route: Route): SectionId | null {
     return null;
   }
   const tab = tabOf(route.view);
+  if (OUTREACH.has(tab)) {
+    return "outreach";
+  }
   if ((BOTTOM_ITEMS as readonly string[]).includes(tab)) {
     return tab as SectionId;
   }

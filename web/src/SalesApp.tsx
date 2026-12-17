@@ -14,7 +14,8 @@ import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
-import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
+  OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
 import { ImportScreen } from "./screens/Import";
@@ -429,6 +430,14 @@ function SalesShell() {
             href: crmHref("deals"),
             chord: "r",
             tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
+          },
+          {
+            id: "outreach",
+            label: "Outreach",
+            icon: "sequence",
+            href: routeHref({ view: "sequences", query: {} }),
+            chord: "o",
+            tabs: OUTREACH_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
             id: "campaigns",
