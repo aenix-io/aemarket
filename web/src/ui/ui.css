@@ -584,3 +584,12 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-swatch { display: flex; flex-direction: column; gap: 2px; padding: var(--s-2); border: 1px solid var(--line); border-radius: var(--r-2); font: var(--t-small); }
 .ui-swatch span:first-child { height: 32px; border-radius: var(--r-1); border: 1px solid var(--line); }
 .ui-demo-type > * { margin: 0 0 var(--s-2); }
+
+/* ---------- composer: the File tab; timeline: Show more ---------- */
+.ui-dropzone.ui-composer-drop { height: auto; min-height: 96px; padding: var(--s-3); gap: var(--s-2); font: var(--t-ui); color: var(--fg-muted); border-width: 1px; border-color: var(--line-strong); }
+.ui-dropzone.ui-composer-drop.ui-dropzone-hot { border-color: var(--accent); background: var(--accent-soft); transform: none; }
+.ui-tl-showmore { align-self: center; margin: var(--s-2) auto; display: flex; }
+.ui-btn.ui-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
+.ui-btn.ui-btn-danger:hover { background: var(--danger-emphasis); }
+/* chips in a grid cell stay on one line; the cell clips the rest */
+.ui-gc .ui-chips { flex-wrap: nowrap; overflow: hidden; }

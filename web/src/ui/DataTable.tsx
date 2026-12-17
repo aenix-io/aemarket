@@ -56,6 +56,9 @@ export interface DataTableProps {
   loading?: boolean;
   /** pinned: the name column key; sticky, always first, always shown. */
   pinned: string;
+  /** onShownChange: the ids of the rows shown, in their order, whenever the
+   *  filters, the search or the sort change (a side panel walks them). */
+  onShownChange?: (ids: string[]) => void;
 }
 
 const CHECK_W = 36;
@@ -141,6 +144,10 @@ export function DataTable(p: DataTableProps) {
   const cols = visibleCols.map((x) => x.col);
 
   const shown = useMemo(() => sortRows(filterRows(rows, p.columns, work.filters, search, p.env), p.columns, work.sorts, p.env), [rows, p.columns, work.filters, work.sorts, search, p.env]);
+  const onShownChange = p.onShownChange;
+  useEffect(() => {
+    onShownChange?.(shown.map((r) => r.id));
+  }, [shown, onShownChange]);
   const ids = useMemo(() => shown.map((r) => r.id), [shown]);
   const range = visibleRange(scrollTop, height - rowH * 2, rowH, shown.length);
   const template = `${CHECK_W}px ${visibleCols.map((x) => `${x.width}px`).join(" ")} minmax(24px, 1fr)`;

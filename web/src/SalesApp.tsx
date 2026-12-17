@@ -12,7 +12,8 @@ import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
-import { BOTTOM_ITEMS, companyHref, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+import { CRM_SCREENS } from "./crm/screens";
+import { BOTTOM_ITEMS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
 import { ImportScreen } from "./screens/Import";
@@ -181,6 +182,14 @@ function CrmScreen({ route }: { route: Route }) {
     forms: "Web forms that create leads will be managed here.",
     dashboards: "Sales dashboards and reports will be shown here.",
   };
+  const Screen = CRM_SCREENS[tab.tab];
+  if (Screen) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Screen id={route.id} />
+      </Suspense>
+    );
+  }
   return (
     <div className="sales-page" data-fb={`crm.${tab.tab}`}>
       <EmptyState icon="deal" text={`${what[tab.tab]} The ${tab.label} screen is not built yet.`} />
@@ -405,7 +414,7 @@ function SalesShell() {
             icon: "deal",
             href: crmHref("deals"),
             chord: "r",
-            tabs: CRM_TABS.map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab) })),
+            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab) })),
           },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
