@@ -89,6 +89,12 @@ describe("form builder rules", () => {
     expect(customAccepts("person", "hidden")).toBe(false);
   });
 
+  it("does not count the server's counts and records as changes", () => {
+    const f = emptyForm("CFP");
+    const view = { ...f, id: "x", path: "/f/cfp", submissions: 3, new: 1, spam: 0, held: 0, warnings: [], closed: false, review_closed_at: "2026-12-17T10:00:00Z", review_closed_by: "tim" };
+    expect(sameForm(f, view)).toBe(true);
+  });
+
   it("writes co-speakers and deadlines", () => {
     expect(answerText([{ name: "Lin Wu", email: "lin@example.org" }, { name: "Max" }])).toBe("Lin Wu (lin@example.org), Max");
     expect(aoeInput("2027-03-01T23:59:00-12:00")).toBe("2027-03-01T23:59");

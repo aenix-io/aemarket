@@ -827,8 +827,8 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
               <div key={k} className="fm-row">
                 <span className="fm-label">{word}</span>
                 <span className="fm-col">
-                  <input className="ui-input" disabled={readOnly} value={dm[k].subject ?? ""} placeholder="{form}: subject" aria-label={`${word}: subject`} onChange={(e) => setMail({ subject: e.target.value || undefined })} />
-                  <textarea className="ui-input fm-textarea" rows={4} disabled={readOnly} value={dm[k].body ?? ""} placeholder="Dear {name}, …" aria-label={`${word}: text`} onChange={(e) => setMail({ body: e.target.value || undefined })} />
+                  <input className="ui-input" disabled={readOnly} value={dm[k].subject ?? ""} placeholder="The standard subject" aria-label={`${word}: subject`} onChange={(e) => setMail({ subject: e.target.value || undefined })} />
+                  <textarea className="ui-input fm-textarea" rows={4} disabled={readOnly} value={dm[k].body ?? ""} placeholder="The standard text, which greets {name} and names {talk}" aria-label={`${word}: text`} onChange={(e) => setMail({ body: e.target.value || undefined })} />
                 </span>
               </div>
             );

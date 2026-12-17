@@ -772,7 +772,7 @@ func (s *Service) SendDecisions(ctx context.Context, actor, ref string, ids []st
 	}
 	box, token, why, _ := s.serviceBox(d)
 	if box == nil {
-		return res, errf(http.StatusConflict, "noServiceMailbox", "the decisions cannot be mailed: %s; set it in Settings → Mail", why)
+		return res, errf(http.StatusConflict, "noServiceMailbox", "%s; choose one in Settings → Mail", why)
 	}
 	for _, m := range mails {
 		x, err := s.submission(s.store.Data(), m.SubmissionID)

@@ -132,13 +132,13 @@ function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormVie
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useShortcut(String(n), () => setScore(n), { label: `Score ${n}: ${SCORE_LABEL[n]}`, group: "CFP review", id: `cfp:${n}` });
   }
-  useShortcut("enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review" });
+  useShortcut("enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review", enabled: !conflictAsk });
   useShortcut("mod+enter", () => void save(true), { label: "Save and open the next unscored", group: "CFP review", allowInInput: true, id: "cfp:mod-enter" });
   useShortcut("arrowright", () => go(order[idx + 1]), { label: "Next submission", group: "CFP review" });
   useShortcut("arrowleft", () => go(order[idx - 1]), { label: "Previous submission", group: "CFP review" });
   useShortcut("s", () => go(nextUnscored(order, new Set([...scored, current]), current)), { label: "Skip", group: "CFP review" });
   useShortcut("c", () => commentRef.current?.focus(), { label: "Write a comment", group: "CFP review" });
-  useShortcut("a", () => void save(true, true), { label: "Abstain and open the next unscored", group: "CFP review" });
+  useShortcut("a", () => void save(true, true), { label: "Abstain and open the next unscored", group: "CFP review", enabled: !conflictAsk });
 
   // declare takes the talk out of the reviewer's list; the toast takes it back.
   const declare = async () => {
@@ -272,7 +272,14 @@ function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormVie
           <p>The talk leaves your list, and any score you gave it stops counting. The admins see your reason once the review is closed.</p>
           <label className="fm-field">
             <span className="fm-label">Reason (optional)</span>
-            <input className="ui-input" data-autofocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void declare()} placeholder="For example: a colleague, a client, a friend" />
+            <input className="ui-input" data-autofocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  // The review's own Enter (save and next) must not see it.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void declare();
+                }
+              }} placeholder="For example: a colleague, a client, a friend" />
           </label>
         </Modal>
         <section className="cfp-others" aria-live="polite">
@@ -510,7 +517,14 @@ function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormV
                       {titleOf(form, s)}
                     </button>
                   </td>
-                  <td className={s.speakers_hidden ? "fm-muted" : undefined}>{who(s)}</td>
+                  <td className={s.speakers_hidden ? "fm-muted" : undefined}>
+                    {who(s)}
+                    {(s.conflicts ?? []).map((c) => (
+                      <Badge key={c.by} tone="warning" title={c.reason ? `${c.by}: ${c.reason}` : c.by}>
+                        {c.auto ? `${c.by}: same company` : `${c.by}: conflict`}
+                      </Badge>
+                    ))}
+                  </td>
                   {trackField && <td className="fm-muted">{answerText(s.answers[trackField.key])}</td>}
                   <td className="fm-num ui-tnum">{s.blind ? <span className="ui-faint" title="Score it to see the others">hidden</span> : v === null ? "–" : v.toFixed(2)}</td>
                   <td className="fm-num ui-tnum">

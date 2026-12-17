@@ -335,6 +335,12 @@ function normalize(f: Form): unknown {
   delete r.submissions;
   delete r.new;
   delete r.spam;
+  // What the server counts and records, not the definition.
+  delete r.held;
+  delete r.warnings;
+  delete r.closed;
+  delete r.review_closed_at;
+  delete r.review_closed_by;
   return clean(r);
 }
 

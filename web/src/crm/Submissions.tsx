@@ -6,7 +6,7 @@
 // until someone releases them, which creates their records then; marking a
 // processed submission spam offers to remove what it created.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useSales } from "../context";
 import { companyHref, crmHref, personHref, type Route } from "../routes";
@@ -53,8 +53,9 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
   const [spamAsk, setSpamAsk] = useState<string[] | null>(null);
   const [deleteAsk, setDeleteAsk] = useState<string[] | null>(null);
   const counted = form ? [form] : (forms ?? []);
-  const heldCount = counted.reduce((n, f) => n + (f.held ?? 0), 0);
-  const spamCount = counted.reduce((n, f) => n + (f.spam ?? 0), 0);
+  // The open box counts what it shows, so a release or a mark updates it at once.
+  const heldCount = box === "held" && subs.data ? subs.data.length : counted.reduce((n, f) => n + (f.held ?? 0), 0);
+  const spamCount = box === "spam" && subs.data ? subs.data.length : counted.reduce((n, f) => n + (f.spam ?? 0), 0);
   const byForm = useMemo(() => new Map((forms ?? (form ? [form] : [])).map((f) => [f.id, f])), [forms, form]);
   const fields = form?.fields ?? [];
   const columns = useMemo<Column[]>(() => {
@@ -128,7 +129,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     if (releases) {
       toast.toast({ text: `${noun(ids.length)} released; the person, company and deal were created as the form's settings say.` });
     } else if (undo) {
-      toast.toast({ text: `${noun(ids.length)} marked spam, and what they created was removed.` });
+      toast.toast({ text: `${noun(ids.length)} marked spam; the records nobody had changed since were removed.` });
     } else {
       toast.change(`${noun(ids.length)} marked ${STATUS_WORD[status]}`, async () => {
         await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
@@ -334,6 +335,13 @@ function SpamDialog({ ids, subs, onClose, onConfirm }: { ids: string[]; subs: Su
   }, [ids.join(",")]);
   const removable = (items.data ?? []).filter((x) => x.remove);
   const [undo, setUndo] = useState(true);
+  // The button waits for the list; once it is there, Enter confirms.
+  const confirm = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (items.data || items.error) {
+      confirm.current?.focus();
+    }
+  }, [items.data, items.error]);
   return (
     <Modal
       open
@@ -345,7 +353,7 @@ function SpamDialog({ ids, subs, onClose, onConfirm }: { ids: string[]; subs: Su
           <button type="button" className="ui-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="ui-btn ui-btn-danger" data-autofocus disabled={!items.data && !items.error} onClick={() => onConfirm(undo && removable.length > 0)}>
+          <button ref={confirm} type="button" className="ui-btn ui-btn-danger" disabled={!items.data && !items.error} onClick={() => onConfirm(undo && removable.length > 0)}>
             {undo && removable.length > 0 ? "Mark spam and remove" : "Mark spam"}
           </button>
         </>
@@ -360,14 +368,14 @@ function SpamDialog({ ids, subs, onClose, onConfirm }: { ids: string[]; subs: Su
             {items.data.map((x) => (
               <li key={`${x.kind}-${x.id}`}>
                 <span className="ui-micro">{KIND_WORD[x.kind]}</span> {x.name || x.id}
-                {x.remove ? <Badge tone="danger">Removed</Badge> : <span className="ui-faint"> stays: {x.why}</span>}
+                {x.remove ? <Badge tone="danger">Can be removed</Badge> : <span className="ui-faint"> stays: {x.why}</span>}
               </li>
             ))}
           </ul>
           {removable.length > 0 && (
             <label className="ui-form-check">
               <input type="checkbox" checked={undo} onChange={(e) => setUndo(e.target.checked)} />
-              Remove the {removable.length === 1 ? "record" : `${removable.length} records`} marked Removed
+              Remove the {removable.length === 1 ? "record" : `${removable.length} records`} marked Can be removed
             </label>
           )}
         </div>
