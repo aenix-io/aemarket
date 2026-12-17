@@ -519,6 +519,25 @@ export interface SalesState {
   connectors: Connectors;
 }
 
+/** Me is GET /api/me: who the visitor is and what the server has switched
+ *  on, what the shell draws before any screen loads its data. */
+export interface Me {
+  me: string;
+  can_admin: boolean;
+  can_write: boolean;
+  aeman_url?: string;
+  pipedrive: SalesState["pipedrive"];
+  connectors: Connectors;
+  today: string;
+}
+
+/** Directory is GET /api/directory: every company and person by name, for
+ *  the screens outside Dream 100 and the command palette. */
+export interface Directory {
+  companies: { id: string; name: string; domain?: string; segment?: Segment }[];
+  people: { id: string; name: string; title?: string; email?: string; company_id?: string; alumni?: boolean; excluded?: boolean }[];
+}
+
 // ---- v3: connectors, mailboxes, sequences (pkg/sales/v3model.go, v3derive.go) ----
 
 export interface Connectors {

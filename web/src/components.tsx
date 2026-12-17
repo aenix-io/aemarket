@@ -4,6 +4,8 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -16,6 +18,7 @@ import { HelpTip } from "./HelpTip";
 import { absoluteDate, relativeDay } from "./format";
 import { attentionLabel, stageLabel } from "./kinds";
 import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from "./tables";
+import { visibleRange } from "./ui/table";
 import type { Attention, CompanyStage, PersonStage } from "./types";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
@@ -387,6 +390,43 @@ function interactive(target: EventTarget | null, stop: HTMLElement): boolean {
   return false;
 }
 
+/** VIRTUAL_MIN: a table longer than this keeps only the rows in view (and a
+ *  margin) in the page, as the CRM's tables do (crm-ux.md 4.8). */
+export const VIRTUAL_MIN = 200;
+
+/** ROW_H: the height of a row before one is measured. */
+const ROW_H = 37;
+
+/** useVirtualRows: the window of rows to draw in a scrolling table wrapper
+ *  of n rows, or null when the table is short enough to draw whole. */
+function useVirtualRows(n: number) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(800);
+  const [rowH, setRowH] = useState(ROW_H);
+  const on = n > VIRTUAL_MIN;
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!on || !el) {
+      return;
+    }
+    const measure = () => {
+      setViewport(el.clientHeight || window.innerHeight);
+      const row = el.querySelector<HTMLElement>("tbody tr[data-row]");
+      const h = row?.getBoundingClientRect().height;
+      if (h && h > 0) {
+        setRowH(h);
+      }
+    };
+    measure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [on]);
+  const range = on ? visibleRange(scrollTop, viewport, rowH, n) : null;
+  return { wrap, range, rowH, onScroll: on ? (e: { currentTarget: HTMLDivElement }) => setScrollTop(e.currentTarget.scrollTop) : undefined };
+}
+
 function mark(active: boolean, dir: Dir) {
   return (
     <span className="sales-sort-mark" aria-hidden="true">
@@ -419,15 +459,18 @@ export function DataTable<T>({
   className?: string;
 }) {
   const col = sort ? columns.find((c) => c.key === sort.key && c.sort) : undefined;
-  const all = col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows;
+  const all = useMemo(() => (col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows), [rows, sort?.key, sort?.dir]);
   const win = page ? pageWindow(all.length, page.index, page.size) : null;
   const sorted = win ? all.slice(win.start, win.end) : all;
+  const virt = useVirtualRows(sorted.length);
   if (rows.length === 0 && empty) {
     return <div className="sales-table-empty">{empty}</div>;
   }
+  const range = virt.range;
+  const drawn = range ? sorted.slice(range.start, range.end) : sorted;
   const table = (
-    <div className={`sales-table-wrap${className ? ` ${className}` : ""}`}>
-      <table className="sales-table">
+    <div className={`sales-table-wrap${className ? ` ${className}` : ""}`} ref={virt.wrap} onScroll={virt.onScroll}>
+      <table className="sales-table" aria-rowcount={range ? sorted.length + 1 : undefined}>
         <thead>
           <tr>
             {columns.map((c) => {
@@ -458,9 +501,12 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r) => (
+          {range && range.start > 0 && <tr aria-hidden="true" className="sales-table-spacer" style={{ height: range.start * virt.rowH }} />}
+          {drawn.map((r, i) => (
             <tr
               key={rowKey(r)}
+              data-row=""
+              aria-rowindex={range ? range.start + i + 2 : undefined}
               className={`${onRowClick ? "sales-row-link " : ""}${rowClass?.(r) ?? ""}`}
               onClick={
                 onRowClick
@@ -479,6 +525,7 @@ export function DataTable<T>({
               ))}
             </tr>
           ))}
+          {range && range.end < sorted.length && <tr aria-hidden="true" className="sales-table-spacer" style={{ height: (sorted.length - range.end) * virt.rowH }} />}
         </tbody>
       </table>
     </div>

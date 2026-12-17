@@ -234,12 +234,45 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
   return true;
 }
 
+/** fold: text as the search compares it — lower case, without accents. */
+export function fold(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+// The folded text of every row, kept per column set and environment: a
+// search over 25 000 rows then compares strings instead of formatting
+// every cell again on each key press.
+const searchKeys = new WeakMap<readonly Column[], WeakMap<FieldEnv, WeakMap<Row, string>>>();
+
+/** searchKey: the folded text of a row's cells, the one the search reads. */
+export function searchKey(row: Row, columns: readonly Column[], env: FieldEnv): string {
+  let byEnv = searchKeys.get(columns);
+  if (!byEnv) {
+    byEnv = new WeakMap();
+    searchKeys.set(columns, byEnv);
+  }
+  let byRow = byEnv.get(env);
+  if (!byRow) {
+    byRow = new WeakMap();
+    byEnv.set(env, byRow);
+  }
+  let key = byRow.get(row);
+  if (key === undefined) {
+    key = fold(columns.map((c) => displayText(c, row.values[c.key], env)).join("\u0001"));
+    byRow.set(row, key);
+  }
+  return key;
+}
+
 /** filterRows: every filter must pass (AND), plus the free-text search over
- *  every text-like column. */
+ *  every text-like column; the order of the rows is kept. */
 export function filterRows(rows: Row[], columns: Column[], filters: Filter[], search: string, env: FieldEnv): Row[] {
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const active = filters.filter((f) => byKey.has(f.field) && (opArity(f.op) === 0 || f.values.some((v) => v !== "")));
-  const q = search.trim().toLowerCase();
+  const q = fold(search.trim());
+  if (active.length === 0 && !q) {
+    return rows;
+  }
   return rows.filter((r) => {
     for (const f of active) {
       const col = byKey.get(f.field) as Column;
@@ -248,7 +281,7 @@ export function filterRows(rows: Row[], columns: Column[], filters: Filter[], se
       }
     }
     if (q) {
-      return columns.some((c) => displayText(c, r.values[c.key], env).toLowerCase().includes(q));
+      return searchKey(r, columns, env).includes(q);
     }
     return true;
   });

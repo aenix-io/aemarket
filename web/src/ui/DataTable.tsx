@@ -5,7 +5,7 @@
 // selection with a floating bulk action bar, J/K row navigation, footer
 // aggregates, column resize and reorder, ⌘C / ⌘V as TSV.
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { FieldEditor, FieldView, type Move } from "./FieldEditor";
 import { displayText, isEmpty, type FieldEnv } from "./fields";
@@ -155,7 +155,12 @@ export function DataTable(p: DataTableProps) {
   }, [p.columns, work.columns, p.pinned]);
   const cols = visibleCols.map((x) => x.col);
 
-  const shown = useMemo(() => sortRows(filterRows(rows, p.columns, work.filters, search, p.env), p.columns, work.sorts, p.env), [rows, p.columns, work.filters, work.sorts, search, p.env]);
+  // Sorted once per sort, then filtered (which keeps the order): a key press
+  // in the search filters the sorted rows again without sorting them, and
+  // the search lags the input rather than holding it up.
+  const sorted = useMemo(() => sortRows(rows, p.columns, work.sorts, p.env), [rows, p.columns, work.sorts, p.env]);
+  const deferredSearch = useDeferredValue(search);
+  const shown = useMemo(() => filterRows(sorted, p.columns, work.filters, deferredSearch, p.env), [sorted, p.columns, work.filters, deferredSearch, p.env]);
   const onShownChange = p.onShownChange;
   useEffect(() => {
     onShownChange?.(shown.map((r) => r.id));

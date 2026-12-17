@@ -50,8 +50,11 @@ export function CompaniesScreen() {
     () => [...new Set(state.companies.map((c) => c.owner).filter((o): o is string => !!o))].sort(),
     [state.companies],
   );
-  const rows = filterCompanies(state.companies, { ...q, segment: cat }, stale);
-  const counts = Object.fromEntries(state.segments.map((x) => [x.id, state.companies.filter((c) => c.segment === x.id).length]));
+  const rows = useMemo(() => filterCompanies(state.companies, { ...q, segment: cat }, stale), [state.companies, q, cat, stale]);
+  const counts = useMemo(
+    () => Object.fromEntries(state.segments.map((x) => [x.id, state.companies.filter((c) => c.segment === x.id).length])),
+    [state.segments, state.companies],
+  );
 
   const columns: Column<Company>[] = [
     {
