@@ -172,7 +172,17 @@ export function PeopleScreen() {
         className="sales-table-fit"
         page={{ index: pageParam(q.page), size: PEOPLE_PAGE, set: (i) => setRoute({ page: i > 0 ? String(i + 1) : "" }) }}
         onRowClick={(p) => openPanel("person", p.id)}
-        empty={<Empty>{state.people.length === 0 ? "No people yet." : `No people in ${segmentLabel(cat)} match these filters.`}</Empty>}
+        empty={
+          <Empty
+            action={
+              state.people.length === 0
+                ? undefined
+                : { label: "Clear filters", run: () => setQuery({ alumni: "", attn: "", excluded: "", q: "", quiet: "", ready: "", reasons: "", role: "", snoozed: "", stage: "", page: "" }) }
+            }
+          >
+            {state.people.length === 0 ? "No people yet." : `No people in ${segmentLabel(cat)} match these filters.`}
+          </Empty>
+        }
       />
       {adding && <PersonForm onClose={() => setAdding(false)} />}
     </div>

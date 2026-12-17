@@ -3,6 +3,7 @@
 // with the builder, its settings, the embed code, its submissions and, for
 // a call for papers, the review.
 
+import { useCreateCommand } from "./commands";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { useSales } from "../context";
@@ -160,7 +161,7 @@ function FormsList() {
   useShortcut("j", () => setCursor((c) => Math.min(c + 1, groups.length - 1)), { label: "Next form", group: "Forms" });
   useShortcut("k", () => setCursor((c) => Math.max(c - 1, 0)), { label: "Previous form", group: "Forms" });
   useShortcut("enter", () => groups[cursor] && navigate(formHref(groups[cursor].forms[0].id)), { label: "Open the form", group: "Forms" });
-  useShortcut("c", () => admin && setCreating(true), { label: "New form", group: "Forms", enabled: admin });
+  useCreateCommand("form", "New form", () => setCreating(true), admin, "form");
 
   const toggle = async (f: FormView) => {
     const next = !f.active;

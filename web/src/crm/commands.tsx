@@ -109,3 +109,9 @@ export function AppCommands({ navigate, canWrite }: { navigate: (href: string) =
   );
   return null;
 }
+
+/** useCreateCommand puts the open screen's own "New …" at the top of the
+ *  Create step (C) and of the palette's context commands. */
+export function useCreateCommand(id: string, label: string, run: () => void, enabled = true, icon: Command["icon"] = "plus") {
+  useCommands(() => (enabled ? [{ id: `create:here:${id}`, label, icon, kind: "command", context: true, create: true, run }] : []));
+}

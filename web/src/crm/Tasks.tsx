@@ -5,6 +5,7 @@
 // call or meeting asks for its outcome first), S snoozes to a visible date,
 // Enter opens the record.
 
+import { errorCode } from "./hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useSales, useSalesMaybe } from "../context";
@@ -30,6 +31,7 @@ import {
   Tooltip,
   useShortcut,
   useShortcutDocs,
+  usePendingDeletes,
   useToast,
   type IconName,
   type MenuItem,
@@ -107,7 +109,8 @@ function errText(e: unknown): string {
 
 export default function TasksScreen({ route }: { route: Route }) {
   const { state, setQuery, navigate } = useSales();
-  const { toast, change } = useToast();
+  const { toast, change, remove: removeSoft } = useToast();
+  const pending = usePendingDeletes();
   const q = route.query;
   const owner = q.owner === "all" ? "" : q.owner || "me";
   const view = q.view === "done" ? "done" : "open";
@@ -115,6 +118,7 @@ export default function TasksScreen({ route }: { route: Route }) {
   const [list, setList] = useState<TaskList | null>(null);
   const [done, setDone] = useState<TaskList | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode_, setErrorCode] = useState<string | undefined>(undefined);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const seq = useRef(0);
 
@@ -133,6 +137,7 @@ export default function TasksScreen({ route }: { route: Route }) {
     } catch (e) {
       if (n === seq.current) {
         setError(errText(e));
+        setErrorCode(errorCode(e));
       }
     }
   }, [owner, kinds.join(","), view]);
@@ -294,30 +299,16 @@ export default function TasksScreen({ route }: { route: Route }) {
     setQuery({ task: `t:${a.id}` });
   };
 
-  const remove = async (t: TaskView) => {
-    try {
-      await crmApi.deleteActivity(t.id);
-      const back: ActivityInput = {
-        kind: t.kind,
-        subject: t.subject,
-        due: t.due,
-        due_time: t.due_time,
-        owner: t.owner,
-        deal_id: t.deal_id,
-        company_id: t.company_id,
-        person_ids: t.person_ids,
-        note: t.note,
-        location: t.location,
-      };
-      change(`Deleted: ${t.subject}`, async () => {
-        await crmApi.createActivity(back);
-        await load();
-      });
-      await load();
-    } catch (e) {
-      fail(`"${t.subject}" was not deleted`, e);
-    }
-  };
+  // remove: the kit's soft delete; the task leaves the list at once and is
+  // deleted when the Undo toast is gone.
+  const remove = (t: TaskView) =>
+    removeSoft({
+      name: `Task “${t.subject}”`,
+      key: `task:${t.id}`,
+      hide: () => {},
+      restore: () => {},
+      commit: () => crmApi.deleteActivity(t.id).then(load),
+    });
 
   const reassign = async (items: Item[], login: string) => {
     for (const it of items) {
@@ -343,9 +334,10 @@ export default function TasksScreen({ route }: { route: Route }) {
 
   return (
     <TasksInbox
-      list={list}
-      done={done}
+      list={list && pending.size ? { ...list, tasks: list.tasks.filter((t) => !pending.has(`task:${t.id}`)) } : list}
+      done={done && pending.size ? { ...done, tasks: done.tasks.filter((t) => !pending.has(`task:${t.id}`)) } : done}
       error={error}
+      errorCode={errorCode_}
       retry={() => void load()}
       me={state.me}
       today={list?.today ?? state.today.date}
@@ -365,7 +357,7 @@ export default function TasksScreen({ route }: { route: Route }) {
       onUpdate={update}
       onUpdateStep={updateStep}
       onCreate={create}
-      onDelete={(t) => void remove(t)}
+      onDelete={remove}
       onReassign={(items, login) => void reassign(items, login)}
       onOpenRecord={openRecord}
     />
@@ -379,6 +371,8 @@ export interface TasksInboxProps {
   list: TaskList | null;
   done: TaskList | null;
   error: string | null;
+  /** errorCode: the server's code for the failure, shown under the text. */
+  errorCode?: string;
   retry: () => void;
   me: string;
   today: string;
@@ -500,6 +494,19 @@ export function TasksInbox(p: TasksInboxProps) {
     const next = i < 0 ? keys[0] : keys[Math.max(0, Math.min(keys.length - 1, i + delta))];
     select(next);
     rowRefs.current.get(next)?.focus({ preventScroll: true });
+  };
+
+  // A deleted task leaves the list: focus goes to the next row (or the one
+  // before), not to the page, and the panel follows it.
+  const removeTask = (t: TaskView) => {
+    const keys = p.view === "done" ? doneItems.map((x) => `t:${x.id}`) : visibleKeys;
+    const i = keys.indexOf(`t:${t.id}`);
+    const next = keys[i + 1] ?? keys[i - 1] ?? null;
+    p.onDelete(t);
+    if (next) {
+      select(next);
+    }
+    window.requestAnimationFrame?.(() => (next ? rowRefs.current.get(next) : listRef.current)?.focus({ preventScroll: true }));
   };
 
   const targets = (): Item[] => {
@@ -697,7 +704,7 @@ export function TasksInbox(p: TasksInboxProps) {
 
   let body: ReactNode;
   if (p.error && !list) {
-    body = <ErrorState text={`The tasks could not be loaded. ${p.error}`} onRetry={p.retry} />;
+    body = <ErrorState text={`The tasks could not be loaded. ${p.error}`} code={p.errorCode} onRetry={p.retry} />;
   } else if (!list || !done) {
     body = <Skeleton shape="row" count={10} columns={3} />;
   } else if (p.view === "done") {
@@ -739,7 +746,13 @@ export function TasksInbox(p: TasksInboxProps) {
               ? `Nothing due. The next task is ${relativeDue(next.show_on, next.due_time, today).toLowerCase()}: ${next.subject}.`
               : "Nothing due, and no task is planned."
         }
-        primary={p.canWrite && !p.search ? { label: "New task", run: () => setComposing(true) } : undefined}
+        primary={
+          p.search || p.kinds.length
+            ? { label: "Clear filters", run: () => p.setQuery({ q: undefined, kind: undefined }) }
+            : p.canWrite
+              ? { label: "New task", run: () => setComposing(true) }
+              : undefined
+        }
       />
     );
     if (doneToday.length > 0) {
@@ -813,7 +826,7 @@ export function TasksInbox(p: TasksInboxProps) {
       onSnooze={(anchor) => setOverlay({ kind: "snooze", items: [current], anchor })}
       onUpdate={p.onUpdate}
       onUpdateStep={p.onUpdateStep}
-      onDelete={p.onDelete}
+      onDelete={removeTask}
       onOpenRecord={() => p.onOpenRecord(current)}
     />
   ) : null;

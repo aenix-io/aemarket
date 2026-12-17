@@ -4,6 +4,7 @@
 // scheduling and the results per recipient; the sending setup (senders,
 // DNS records with their live state, the warm-up); the suppression list.
 
+import { useCreateCommand } from "./commands";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSales } from "../context";
@@ -31,6 +32,7 @@ import {
   Tabs,
   useDrag,
   useShortcut,
+  usePendingDeletes,
   useToast,
 } from "../ui";
 import { campaignsApi, type Audience, type AudiencePreview, type Block, type BlockType, type Campaign, type CampaignCheck, type CampaignPreview, type Deliverability, type Recipient, type Sender, type SkipReason, type TestSendResult } from "./campaignsApi";
@@ -127,8 +129,9 @@ function CampaignList() {
       setBusy(false);
     }
   };
-  useShortcut("c", () => canWrite && void create(), { label: "New campaign", group: "Campaigns", enabled: canWrite });
-  const rows = [...(list.data ?? [])].sort((a, b) => ((b.sent_at || b.scheduled_at || b.updated_at || "") > (a.sent_at || a.scheduled_at || a.updated_at || "") ? 1 : -1));
+  useCreateCommand("campaign", "New campaign", () => void create(), canWrite, "send");
+  const pending = usePendingDeletes();
+  const rows = [...(list.data ?? [])].filter((c) => !pending.has(`campaign:${c.id}`)).sort((a, b) => ((b.sent_at || b.scheduled_at || b.updated_at || "") > (a.sent_at || a.scheduled_at || a.updated_at || "") ? 1 : -1));
   return (
     <>
       {dlv.data?.blocking && (
@@ -256,17 +259,17 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
     }
   };
 
-  const remove = async () => {
+  const remove = () => {
     if (!c) {
       return;
     }
-    try {
-      await campaignsApi.deleteCampaign(c.id);
-      toast.toast({ tone: "success", text: `${c.name} was deleted.` });
-      navigate(campaignsHref());
-    } catch (e) {
-      toast.toast({ tone: "error", text: `The campaign was not deleted: ${errorText(e)}` });
-    }
+    toast.remove({
+      name: c.name,
+      key: `campaign:${c.id}`,
+      hide: () => navigate(campaignsHref()),
+      restore: () => navigate(campaignHref(c.id)),
+      commit: () => campaignsApi.deleteCampaign(c.id),
+    });
   };
 
   if (camp.error && !c) {
@@ -311,7 +314,7 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
           </button>
         )}
         {editable && c.status !== "cancelled" && (
-          <button type="button" className="ui-btn ui-btn-ghost" onClick={() => void remove()}>
+          <button type="button" className="ui-btn ui-btn-ghost" onClick={remove}>
             Delete
           </button>
         )}

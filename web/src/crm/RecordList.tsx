@@ -474,7 +474,7 @@ export function RecordList({ entity }: { entity: Entity }) {
 
   let body: ReactNode;
   if (cfgError || list.error) {
-    body = <ErrorState text={`The ${noun[1]} could not be loaded: ${cfgError ?? list.error}`} onRetry={() => void (cfgError ? reloadCfg() : list.reload())} />;
+    body = <ErrorState text={`The ${noun[1]} could not be loaded: ${cfgError ?? list.error}`} code={cfgError ? undefined : list.errorCode} onRetry={() => void (cfgError ? reloadCfg() : list.reload())} />;
   } else if (!cfg || !list.rows) {
     body = (
       <div className="ui-datatable" aria-busy="true">
