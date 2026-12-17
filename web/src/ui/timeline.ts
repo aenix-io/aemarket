@@ -5,6 +5,7 @@
 
 import { addDays, formatDate, parseDate } from "./dates";
 import { dayOf } from "./format";
+import { fold } from "./fold";
 
 export type ItemKind = "note" | "task" | "mail" | "call" | "meeting" | "file" | "stage" | "change" | "touch" | "system";
 
@@ -83,8 +84,8 @@ export function limitGroups(groups: TimelineGroup[], n: number): { groups: Timel
  *  burst. */
 export function groupTimeline(items: TimelineItem[], today: string, filter: TimelineFilter = "all", query = ""): TimelineGroup[] {
   const kinds = FILTER_KINDS[filter];
-  const q = query.trim().toLowerCase();
-  const pass = (i: TimelineItem) => (!kinds || kinds.includes(i.kind)) && (!q || `${i.title} ${i.body ?? ""} ${(i.tags ?? []).join(" ")}`.toLowerCase().includes(q));
+  const q = fold(query.trim());
+  const pass = (i: TimelineItem) => (!kinds || kinds.includes(i.kind)) && (!q || fold(`${i.title} ${i.body ?? ""} ${(i.tags ?? []).join(" ")}`).includes(q));
   const shown = items.filter(pass);
   const upcoming = shown.filter((i) => i.kind === "task" && !i.done).sort((a, b) => a.at.localeCompare(b.at));
   const pinned = shown.filter((i) => i.pinned && !(i.kind === "task" && !i.done));

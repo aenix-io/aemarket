@@ -5,6 +5,7 @@ import {
   count,
   csvSeparator,
   dayOf,
+  displayUrl,
   formatAgo,
   formatClock,
   formatConverted,
@@ -211,6 +212,13 @@ describe("counted nouns (R9-19)", () => {
     expect(pluralOf("box")).toBe("boxes");
     expect(pluralOf("reply")).toBe("replies");
     expect(pluralOf("day")).toBe("days");
+  });
+});
+
+describe("addresses (R9-11)", () => {
+  it("decodes percent-encoded letters for display", () => {
+    expect(displayUrl("https://www.linkedin.com/in/%D0%BC%D0%B8%D1%85%D0%B0%D0%B8%D0%BB-808298159/")).toBe("linkedin.com/in/михаил-808298159");
+    expect(displayUrl("https://example.com/a%2")).toBe("example.com/a%2");
   });
 });
 

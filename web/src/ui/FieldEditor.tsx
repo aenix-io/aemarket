@@ -14,6 +14,7 @@ import { Popover } from "./Overlay";
 import { Chip } from "./primitives";
 import { OptionList, toggleValue } from "./Select";
 import type { FieldDef, FieldValue, Money, Option } from "./types";
+import { displayUrl } from "./format";
 
 export type Move = "down" | "up" | "right" | "left" | "none";
 
@@ -49,7 +50,7 @@ export function FieldView({ def, value, env, relative = true }: { def: Pick<Fiel
     case "url":
       return (
         <a href={String(value)} target="_blank" rel="noreferrer noopener" className="ui-link" onClick={(e) => e.stopPropagation()}>
-          {String(value).replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
+          {displayUrl(String(value))}
         </a>
       );
     case "email":

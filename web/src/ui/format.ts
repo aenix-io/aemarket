@@ -581,3 +581,18 @@ export function csvSeparator(locale = config.locale): "," | ";" {
     return ",";
   }
 }
+
+// ---- addresses ----
+
+/** displayUrl: an address as people read it — without the scheme, "www."
+ *  and a trailing slash, and with percent-encoded letters decoded
+ *  ("linkedin.com/in/михаил-приходько"); the link itself keeps the
+ *  encoded form. */
+export function displayUrl(url: string): string {
+  const bare = url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+  try {
+    return decodeURI(bare);
+  } catch {
+    return bare;
+  }
+}

@@ -6,6 +6,7 @@
 import { addDays, daysBetween, toDate, toISO } from "./dates";
 import { compareValues, displayText, isEmpty, parseInput, type FieldEnv } from "./fields";
 import type { FieldType, FieldValue, Money, Option } from "./types";
+import { fold } from "./fold";
 
 export interface Column {
   key: string;
@@ -160,8 +161,8 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
   if (empty) {
     return f.op === "not_contains" || f.op === "is_not" || f.op === "none_of" || f.op === "neq";
   }
-  const text = displayText(col, v, env).toLowerCase();
-  const q = (f.values[0] ?? "").toLowerCase();
+  const text = fold(displayText(col, v, env));
+  const q = fold(f.values[0] ?? "");
   switch (f.op) {
     case "contains":
       return text.includes(q);
@@ -239,7 +240,7 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
 export function filterRows(rows: Row[], columns: Column[], filters: Filter[], search: string, env: FieldEnv): Row[] {
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const active = filters.filter((f) => byKey.has(f.field) && (opArity(f.op) === 0 || f.values.some((v) => v !== "")));
-  const q = search.trim().toLowerCase();
+  const q = fold(search.trim());
   return rows.filter((r) => {
     for (const f of active) {
       const col = byKey.get(f.field) as Column;
@@ -248,7 +249,7 @@ export function filterRows(rows: Row[], columns: Column[], filters: Filter[], se
       }
     }
     if (q) {
-      return columns.some((c) => displayText(c, r.values[c.key], env).toLowerCase().includes(q));
+      return columns.some((c) => fold(displayText(c, r.values[c.key], env)).includes(q));
     }
     return true;
   });
