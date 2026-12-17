@@ -1,6 +1,7 @@
 package sales
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -153,5 +154,45 @@ func TestImportNeverBringsAnExcludedPersonBack(t *testing.T) {
 	}
 	if skipped != 2 {
 		t.Fatalf("both excluded people are reported as excluded earlier: %+v", plan.Rows)
+	}
+}
+
+func TestPersonWithAPostStaysUntilTheComment(t *testing.T) {
+	st := DefaultSettings()
+	st.BatchSize = 1
+	// The batch is "a" (never researched); "b" left it, yet its people with
+	// a post keep their rows and yesterday's mark.
+	a, b := company("a"), company("b")
+	b.ResearchedAt, b.PeopleCheckedAt = "2026-11-30", "2026-11-30"
+	cold := person("b-cold", "b")
+	cold.Post = &PostPick{URL: "https://li/p/1", At: "2026-11-30T09:00:00Z"}
+	cold.Prepared = &Prep{For: "tym83", Date: "2026-11-30"}
+	warm := person("b-warm", "b")
+	warm.Post = &PostPick{URL: "https://li/p/2", At: "2026-11-29T09:00:00Z"}
+	nopost := person("b-nopost", "b")
+	nopost.Prepared = &Prep{For: "tym83", Date: "2026-11-30"}
+	d := Dataset{Settings: st, Companies: []Company{a, b}, People: []Person{cold, warm, nopost},
+		Touches: []Touch{touch("1", "b-warm", "b", "comment_post", "2026-11-30")}}
+	v := Derive(d, day)
+	if got := itemIDs(group(t, v, ActionStart)); !reflect.DeepEqual(got, []string{"b-cold"}) {
+		t.Fatalf("start %v", got)
+	}
+	if got := itemIDs(group(t, v, ActionEngage)); !reflect.DeepEqual(got, []string{"b-warm"}) {
+		t.Fatalf("engage %v (warming, touched yesterday, but a post is picked)", got)
+	}
+	if got := itemIDs(group(t, View{Actions: PreparedFor(v.Actions, "tym83")}, ActionStart)); !reflect.DeepEqual(got, []string{"b-cold"}) {
+		t.Fatalf("prepared start %v: the mark holds while the post stands", got)
+	}
+	// Logging the comment clears the post: the row and the old mark go.
+	cold.Post = nil
+	d.People[0] = cold
+	d.Touches = append(d.Touches, touch("2", "b-cold", "b", "comment_post", day))
+	v = Derive(d, day)
+	for _, g := range v.Actions {
+		for _, it := range g.Items {
+			if it.PersonID == "b-cold" {
+				t.Fatalf("b-cold is still in %s", g.Kind)
+			}
+		}
 	}
 }

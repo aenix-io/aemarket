@@ -146,6 +146,7 @@ func BuildActions(v View, now time.Time) []ActionGroup {
 	b.invite()
 	b.share()
 	b.ping()
+	b.posted()
 	b.engage()
 	b.start()
 	b.news()
@@ -335,6 +336,33 @@ func (b *actionBuilder) ping() {
 			touch = TouchMessage
 		}
 		b.add(ActionPing, "p:"+p.ID, b.personItem(p, touch, fmt.Sprintf("Quiet for %d days", derefInt(p.QuietDays))))
+	}
+}
+
+// posted: a person with a post picked to comment on keeps a row until the
+// comment is logged (logging it clears the post), whether or not today's
+// batch still lists them: a cold person in Start warming, anyone else in
+// Engage, the oldest pick first. The other groups come first, so a person
+// already listed there keeps that row, which carries the post too.
+func (b *actionBuilder) posted() {
+	var ps []PersonView
+	for _, p := range b.people {
+		if p.Post != nil && !p.Alumni && !b.parked(p) && !b.shownPeople[p.ID] && !b.seen["p:"+p.ID] {
+			ps = append(ps, p)
+		}
+	}
+	sort.SliceStable(ps, func(i, j int) bool {
+		if ps[i].Post.At != ps[j].Post.At {
+			return ps[i].Post.At < ps[j].Post.At
+		}
+		return lessName(ps[i].Name, ps[j].Name)
+	})
+	for _, p := range ps {
+		kind, why := ActionEngage, "Comment on the post picked for them"
+		if p.Stage == StageCold {
+			kind, why = ActionStart, "First touch: comment on the post picked for them"
+		}
+		b.add(kind, "p:"+p.ID, b.personItem(p, TouchCommentPost, why))
 	}
 }
 
