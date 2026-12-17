@@ -5,7 +5,7 @@
 // selection with a floating bulk action bar, J/K row navigation, footer
 // aggregates, column resize and reorder, ⌘C / ⌘V as TSV.
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { FieldEditor, FieldView, type Move } from "./FieldEditor";
 import { displayText, isEmpty, type FieldEnv } from "./fields";
@@ -56,6 +56,18 @@ export interface DataTableProps {
   loading?: boolean;
   /** pinned: the name column key; sticky, always first, always shown. */
   pinned: string;
+  /** renderBoard draws a board view (layout "board") from the rows its
+   *  filters and search let through, in place of the grid. */
+  renderBoard?: (rows: Row[]) => ReactNode;
+  /** toolbarStart: controls before the filters (a pipeline switcher). */
+  toolbarStart?: ReactNode;
+  /** toolbarEnd: controls before the summary (a board's totals toggle). */
+  toolbarEnd?: ReactNode;
+  /** summary: the live summary after the count, from the shown rows; the
+   *  first money column's sum by default. */
+  summary?: (rows: Row[]) => string | null;
+  /** summaryText replaces the whole summary (a board counts its own cards). */
+  summaryText?: (rows: Row[], board: boolean) => string;
 }
 
 const CHECK_W = 36;
@@ -480,7 +492,11 @@ export function DataTable(p: DataTableProps) {
 
   const selCount = grid.selected.length;
   const allMatching = selCount > 0 && selCount === shown.length;
+  const board = saved?.layout === "board" && !!p.renderBoard;
   const sum = (() => {
+    if (p.summary) {
+      return p.summary(shown);
+    }
     const money = cols.find((c) => c.type === "money");
     if (!money) {
       return null;
@@ -501,7 +517,7 @@ export function DataTable(p: DataTableProps) {
             onSave={saveView}
             onReset={() => setWork(stateOf(saved))}
             onCreate={(name) => {
-              const v: SavedView = { id: newViewId(), name, shared: false, ...work };
+              const v: SavedView = { id: newViewId(), name, shared: false, layout: saved.layout, ...work };
               p.onViewsChange([...p.views, v]);
               p.onActiveViewChange(v.id);
             }}
@@ -530,6 +546,7 @@ export function DataTable(p: DataTableProps) {
         )}
       </div>
       <div className="ui-toolbar">
+        {p.toolbarStart}
         <FilterBar
           columns={p.columns}
           filters={work.filters}
@@ -543,13 +560,22 @@ export function DataTable(p: DataTableProps) {
           <Icon name="search" size={14} />
           <input className="ui-input ui-input-bare" aria-label={`Search ${p.noun[1]}`} placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <button ref={fieldsBtn} type="button" className="ui-btn ui-btn-small ui-btn-ghost" aria-haspopup="dialog" aria-expanded={fieldsOpen} onClick={() => setFieldsOpen(true)}>
-          <Icon name="columns" size={14} />
-          Fields
-        </button>
+        {!board && (
+          <button ref={fieldsBtn} type="button" className="ui-btn ui-btn-small ui-btn-ghost" aria-haspopup="dialog" aria-expanded={fieldsOpen} onClick={() => setFieldsOpen(true)}>
+            <Icon name="columns" size={14} />
+            Fields
+          </button>
+        )}
+        {p.toolbarEnd}
         <span className="ui-summary ui-tnum" aria-live="polite">
-          {formatNumber(shown.length)} {shown.length === 1 ? p.noun[0] : p.noun[1]}
-          {sum && ` · ${sum}`}
+          {p.summaryText ? (
+            p.summaryText(shown, board)
+          ) : (
+            <>
+              {formatNumber(shown.length)} {shown.length === 1 ? p.noun[0] : p.noun[1]}
+              {sum && ` · ${sum}`}
+            </>
+          )}
         </span>
         {p.onNew && (
           <button type="button" className="ui-btn ui-btn-small ui-btn-primary" onClick={p.onNew}>
@@ -570,7 +596,9 @@ export function DataTable(p: DataTableProps) {
         </Popover>
       </div>
       {p.loading ? (
-        <Skeleton shape="row" columns={Math.min(6, cols.length)} />
+        <Skeleton shape={board ? "card" : "row"} columns={Math.min(6, cols.length)} />
+      ) : board ? (
+        p.renderBoard!(shown)
       ) : p.rows.length === 0 ? (
         <EmptyState icon={p.icon} text={`No ${p.noun[1]} yet. Create the first one.`} primary={p.onNew ? { label: `New ${p.noun[0]}`, run: p.onNew } : undefined} />
       ) : (
@@ -788,7 +816,10 @@ export function DataTable(p: DataTableProps) {
           noun={p.noun}
           actions={p.bulkActions ?? []}
           onClear={() => dispatch({ type: "clear" })}
-          onRun={(a) => a.run(grid.selected)}
+          onRun={(a) => {
+            a.run(grid.selected);
+            dispatch({ type: "clear" });
+          }}
           onCopy={copy}
         />
       )}

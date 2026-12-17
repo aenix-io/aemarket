@@ -31,6 +31,8 @@ import { HelpScreen } from "./screens/Help";
 import { MailboxesScreen } from "./screens/Mailboxes";
 import { SequencesScreen } from "./screens/Sequences";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
+import { CrmBell } from "./crm/Bell";
+import { CRM_SCREENS } from "./crm/screens";
 import { SidePanel } from "./SidePanel";
 import type { SalesState } from "./types";
 import "./base.css";
@@ -42,7 +44,7 @@ import "./feedback.css";
 import "./signals.css";
 import "./v3.css";
 import "./help.css";
-import { AppProviders, AppShell, Bell, type ShellSection } from "./ui/AppShell";
+import { AppProviders, AppShell, type ShellSection } from "./ui/AppShell";
 import { useCommands } from "./ui/CommandPalette";
 import type { IconName } from "./ui/icons";
 import type { Command } from "./ui/palette";
@@ -171,6 +173,14 @@ function RecordCommands({ state, navigate, openPanel }: { state: SalesState; nav
  *  change, and until then the tab says what it will hold. */
 function CrmScreen({ route }: { route: Route }) {
   const tab = CRM_TABS.find((t) => t.tab === route.crm) ?? CRM_TABS[0];
+  const Built = CRM_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Built route={route} />
+      </Suspense>
+    );
+  }
   const what: Record<string, string> = {
     deals: "Deals will be listed here as a table and as a pipeline board.",
     accounts: "Customer companies with their deals, people and history will be listed here.",
@@ -466,9 +476,7 @@ function SalesShell() {
         title={view === "ui" ? "UI kit" : undefined}
         bell={
           load.kind === "ok" ? (
-            <Bell count={0}>
-              <EmptyState icon="bell" text="Reminders of due tasks, replies and failed sends will appear here." />
-            </Bell>
+            <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
         account={account}

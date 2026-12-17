@@ -43,7 +43,7 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
   const menuItem = items.find((i) => i.id === menuFor);
   const menuItems: MenuItem[] = [];
   if (menuItem) {
-    if (onPin) {
+    if (onPin && menuItem.kind === "note") {
       menuItems.push({ id: "pin", label: menuItem.pinned ? "Unpin" : "Pin to top", icon: "flag", run: () => onPin(menuItem.id, !menuItem.pinned) });
     }
     if (onCopyLink) {
@@ -179,6 +179,14 @@ export interface ComposerProps {
   defaultTo?: string;
   /** startOpen: render expanded (the demo page and tests). */
   startOpen?: boolean;
+  /** startKind: the tab it opens on (Write opens Mail). */
+  startKind?: ComposerKind;
+  /** kinds: the tabs offered, all five by default. */
+  kinds?: ComposerKind[];
+  /** connectText and connectLabel: what the Mail tab says without a
+   *  mailbox that can send, and its button. */
+  connectText?: string;
+  connectLabel?: string;
 }
 
 export const OUTCOMES = ["Connected", "No answer", "Left voicemail", "Meeting held", "No-show"];
@@ -204,10 +212,10 @@ const PLACEHOLDER: Record<ComposerKind, string> = {
   meeting: "What was agreed",
 };
 
-export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen }: ComposerProps) {
-  const [kind, setKind] = useState<ComposerKind>("note");
-  const [active, setActive] = useState(!!startOpen);
-  const [text, setText] = useState(() => (typeof window === "undefined" ? "" : readDraft(recordKey, "note")));
+export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds, connectText, connectLabel }: ComposerProps) {
+  const [kind, setKind] = useState<ComposerKind>(startKind ?? "note");
+  const [active, setActive] = useState(!!startOpen || !!startKind);
+  const [text, setText] = useState(() => (typeof window === "undefined" ? "" : readDraft(recordKey, startKind ?? "note")));
   const [due, setDue] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [to, setTo] = useState(defaultTo ?? "");
@@ -228,6 +236,11 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
       setText(drafted ? readDraft(recordKey, kind) : "");
     }
   }, [kind, recordKey]);
+  useEffect(() => {
+    if (!mailboxes.includes(from)) {
+      setFrom(mailboxes[0] ?? "");
+    }
+  }, [mailboxes.join("\n")]);
   useEffect(() => {
     if (!drafted) {
       return;
@@ -352,17 +365,19 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
           setKind(k as ComposerKind);
           setError(null);
         }}
-        items={(["note", "task", "mail", "call", "meeting"] as ComposerKind[]).map((k) => ({ id: k, label: KIND_LABEL[k], icon: KIND_ICON[k] }))}
+        items={(kinds ?? (["note", "task", "mail", "call", "meeting"] as ComposerKind[])).map((k) => ({ id: k, label: KIND_LABEL[k], icon: KIND_ICON[k] }))}
       />
       <div role="tabpanel" id={`${idBase}-panel-${kind}`} aria-labelledby={`${idBase}-tab-${kind}`} className="ui-composer-body">
         {kind === "mail" && (
           <>
             {mailboxes.length === 0 ? (
               <div className="ui-composer-connect">
-                <span>Connect your Google mailbox to send from aemarket.</span>
-                <button type="button" className="ui-btn ui-btn-small" onClick={onConnectMailbox}>
-                  Connect
-                </button>
+                <span>{connectText ?? "Connect your Google mailbox to send from aemarket."}</span>
+                {onConnectMailbox && (
+                  <button type="button" className="ui-btn ui-btn-small" onClick={onConnectMailbox}>
+                    {connectLabel ?? "Connect"}
+                  </button>
+                )}
               </div>
             ) : (
               <label className="ui-form-row">

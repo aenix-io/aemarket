@@ -5,6 +5,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -87,5 +88,21 @@ func TestStageKeyFields(t *testing.T) {
 	code(t, err, "invalid")
 	if got := f.Store.Data().CRM.Config.Pipelines[0].Stages[0].KeyFields; len(got) != 2 {
 		t.Fatalf("stored %v", got)
+	}
+}
+
+// An imported stage that says "open" in so many words still takes edits.
+func TestStageOpenKindEdits(t *testing.T) {
+	f := salestest.New(t)
+	p := pipeline(t, f)
+	ps := f.Store.Data().CRM.Config.Pipelines
+	ps[0].Stages[0].Kind = model.StageOpen
+	if err := f.Store.Apply("tim", "imported", store.Change{CRM: store.CRMChange{Pipelines: &ps}}); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"amount"}
+	st := salestest.Must[model.Stage](t)(f.Svc.UpdateStage("tim", p.ID, p.Stages[0].ID, service.StageInput{KeyFields: &keys}))
+	if st.Kind != "" || len(st.KeyFields) != 1 {
+		t.Fatalf("stage %+v", st)
 	}
 }

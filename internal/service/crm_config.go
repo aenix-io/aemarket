@@ -73,9 +73,10 @@ func (in StageInput) apply(st *model.Stage) error {
 	}
 	if in.Kind != nil {
 		st.Kind = model.StageKind(strings.TrimSpace(*in.Kind))
-		if st.Kind == model.StageOpen {
-			st.Kind = ""
-		}
+	}
+	// An imported stage may carry "open" itself; empty is how open is kept.
+	if st.Kind == model.StageOpen {
+		st.Kind = ""
 	}
 	switch {
 	case st.Name == "":
