@@ -1,0 +1,639 @@
+package sales
+
+import (
+	"regexp"
+	"strings"
+)
+
+// The CRM: pipelines and stages, deals and leads, activities, notes, mail,
+// files, custom fields with their card layouts, managed lists, forms and
+// their submissions. aemarket is account-based: a deal belongs to a company
+// and names its people; a deal on a person alone is allowed for individuals.
+// Design: docs/design/crm.md.
+
+// StageKind says whether a stage is a working one or closes the deal.
+type StageKind string
+
+// The stage kinds.
+const (
+	StageOpen StageKind = "open"
+	StageWon  StageKind = "won"
+	StageLost StageKind = "lost"
+)
+
+// Stage is one step of a pipeline.
+type Stage struct {
+	ID          string    `yaml:"id" json:"id"`
+	Name        string    `yaml:"name" json:"name"`
+	Probability int       `yaml:"probability" json:"probability"`
+	RottingDays int       `yaml:"rotting_days,omitempty" json:"rotting_days,omitempty"`
+	Kind        StageKind `yaml:"kind,omitempty" json:"kind,omitempty"` // empty: open
+	PipedriveID int       `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+}
+
+// IsKind reports the stage's kind, empty counting as open.
+func (s Stage) IsKind(k StageKind) bool {
+	if s.Kind == "" {
+		return k == StageOpen
+	}
+	return s.Kind == k
+}
+
+// Pipeline is one sales process: its stages in order.
+type Pipeline struct {
+	ID          string  `yaml:"id" json:"id"`
+	Name        string  `yaml:"name" json:"name"`
+	Order       int     `yaml:"order,omitempty" json:"order,omitempty"`
+	Archived    bool    `yaml:"archived,omitempty" json:"archived,omitempty"`
+	Stages      []Stage `yaml:"stages" json:"stages"`
+	PipedriveID int     `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+}
+
+// Stage finds a stage of the pipeline.
+func (p Pipeline) Stage(id string) (Stage, int, bool) {
+	for i, s := range p.Stages {
+		if s.ID == id {
+			return s, i, true
+		}
+	}
+	return Stage{}, -1, false
+}
+
+// DealStatus is where a deal is in its life.
+type DealStatus string
+
+// The deal statuses. A lead is not qualified yet and stands outside the
+// pipelines.
+const (
+	DealLead DealStatus = "lead"
+	DealOpen DealStatus = "open"
+	DealWon  DealStatus = "won"
+	DealLost DealStatus = "lost"
+)
+
+// DealStatuses lists every status.
+var DealStatuses = []DealStatus{DealLead, DealOpen, DealWon, DealLost}
+
+// Billing is how a deal's amount is paid.
+type Billing string
+
+// The billings.
+const (
+	BillingOneTime Billing = "one_time"
+	BillingMonthly Billing = "monthly"
+	BillingAnnual  Billing = "annual"
+)
+
+// Forecast is the forecast category of an open deal.
+type Forecast string
+
+// The forecast categories.
+const (
+	ForecastOmitted  Forecast = "omitted"
+	ForecastPipeline Forecast = "pipeline"
+	ForecastBestCase Forecast = "best_case"
+	ForecastCommit   Forecast = "commit"
+)
+
+// ForecastFor is the category a probability falls in when the owner set
+// none: below 40 pipeline, 40–69 best case, 70 and up commit.
+func ForecastFor(probability int) Forecast {
+	switch {
+	case probability >= 70:
+		return ForecastCommit
+	case probability >= 40:
+		return ForecastBestCase
+	default:
+		return ForecastPipeline
+	}
+}
+
+// LineItem is one product on a deal.
+type LineItem struct {
+	Product     string  `yaml:"product" json:"product"`
+	Quantity    float64 `yaml:"quantity" json:"quantity"`
+	UnitPrice   float64 `yaml:"unit_price" json:"unit_price"`
+	DiscountPct float64 `yaml:"discount_pct,omitempty" json:"discount_pct,omitempty"`
+	Billing     Billing `yaml:"billing,omitempty" json:"billing,omitempty"`
+}
+
+// Total is the item's value after the discount.
+func (li LineItem) Total() float64 {
+	return li.Quantity * li.UnitPrice * (1 - li.DiscountPct/100)
+}
+
+// UTM is the campaign a lead came from.
+type UTM struct {
+	Source   string `yaml:"source,omitempty" json:"source,omitempty"`
+	Medium   string `yaml:"medium,omitempty" json:"medium,omitempty"`
+	Campaign string `yaml:"campaign,omitempty" json:"campaign,omitempty"`
+	Content  string `yaml:"content,omitempty" json:"content,omitempty"`
+	Term     string `yaml:"term,omitempty" json:"term,omitempty"`
+}
+
+// Empty reports a UTM with nothing set.
+func (u UTM) Empty() bool { return u == UTM{} }
+
+// StageEntry is one stage a deal entered.
+type StageEntry struct {
+	PipelineID string `yaml:"pipeline_id,omitempty" json:"pipeline_id,omitempty"`
+	StageID    string `yaml:"stage_id" json:"stage_id"`
+	At         string `yaml:"at" json:"at"`
+	By         string `yaml:"by,omitempty" json:"by,omitempty"`
+}
+
+// Deal is one sales opportunity, or a lead before it is qualified.
+type Deal struct {
+	ID              string     `yaml:"-" json:"id"`
+	Title           string     `yaml:"title" json:"title"`
+	CompanyID       string     `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs       []string   `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	PrimaryPersonID string     `yaml:"primary_person_id,omitempty" json:"primary_person_id,omitempty"`
+	PipelineID      string     `yaml:"pipeline_id,omitempty" json:"pipeline_id,omitempty"`
+	StageID         string     `yaml:"stage_id,omitempty" json:"stage_id,omitempty"`
+	Status          DealStatus `yaml:"status" json:"status"`
+	Owner           string     `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Money.
+	Amount         float64    `yaml:"amount,omitempty" json:"amount,omitempty"`
+	Currency       string     `yaml:"currency,omitempty" json:"currency,omitempty"`
+	Items          []LineItem `yaml:"items,omitempty" json:"items,omitempty"`
+	Billing        Billing    `yaml:"billing,omitempty" json:"billing,omitempty"`
+	ContractMonths int        `yaml:"contract_months,omitempty" json:"contract_months,omitempty"`
+	// Probability is the owner's own, 0–100; nil means the stage's.
+	Probability   *int     `yaml:"probability,omitempty" json:"probability,omitempty"`
+	Forecast      Forecast `yaml:"forecast,omitempty" json:"forecast,omitempty"`
+	ExpectedClose string   `yaml:"expected_close,omitempty" json:"expected_close,omitempty"`
+	// What kind of deal and where it came from.
+	DealType         string   `yaml:"deal_type,omitempty" json:"deal_type,omitempty"`
+	Source           string   `yaml:"source,omitempty" json:"source,omitempty"`
+	SourceDetail     string   `yaml:"source_detail,omitempty" json:"source_detail,omitempty"`
+	FormID           string   `yaml:"form_id,omitempty" json:"form_id,omitempty"`
+	SubmissionID     string   `yaml:"submission_id,omitempty" json:"submission_id,omitempty"`
+	UTM              UTM      `yaml:"utm,omitempty" json:"utm,omitempty"`
+	PartnerCompanyID string   `yaml:"partner_company_id,omitempty" json:"partner_company_id,omitempty"`
+	Competitors      []string `yaml:"competitors,omitempty" json:"competitors,omitempty"`
+	Labels           []string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	// What happens next.
+	NextStep   string `yaml:"next_step,omitempty" json:"next_step,omitempty"`
+	NextStepAt string `yaml:"next_step_at,omitempty" json:"next_step_at,omitempty"`
+	// The close.
+	WonAt      string `yaml:"won_at,omitempty" json:"won_at,omitempty"`
+	LostAt     string `yaml:"lost_at,omitempty" json:"lost_at,omitempty"`
+	LostReason string `yaml:"lost_reason,omitempty" json:"lost_reason,omitempty"`
+	LostNote   string `yaml:"lost_note,omitempty" json:"lost_note,omitempty"`
+	// StageHistory is every stage entered, oldest first.
+	StageHistory []StageEntry `yaml:"stage_history,omitempty" json:"stage_history,omitempty"`
+	// Fields are the custom fields' values by key.
+	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+	// The origin of an imported deal or lead.
+	PipedriveID     int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	PipedriveLeadID string         `yaml:"pipedrive_lead_id,omitempty" json:"pipedrive_lead_id,omitempty"`
+	CreatedAt       string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy       string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	UpdatedAt       string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	Extra           map[string]any `yaml:",inline" json:"-"`
+}
+
+// ItemsTotal is the sum of the line items; ok is false without items.
+func (d Deal) ItemsTotal() (float64, bool) {
+	if len(d.Items) == 0 {
+		return 0, false
+	}
+	t := 0.0
+	for _, li := range d.Items {
+		t += li.Total()
+	}
+	return t, true
+}
+
+// ActivityKind is what an activity is.
+type ActivityKind string
+
+// The activity kinds.
+const (
+	ActivityTask     ActivityKind = "task"
+	ActivityCall     ActivityKind = "call"
+	ActivityMeeting  ActivityKind = "meeting"
+	ActivityEmail    ActivityKind = "email"
+	ActivityDeadline ActivityKind = "deadline"
+	ActivityLunch    ActivityKind = "lunch"
+)
+
+// ActivityKinds lists every kind.
+var ActivityKinds = []ActivityKind{ActivityTask, ActivityCall, ActivityMeeting, ActivityEmail, ActivityDeadline, ActivityLunch}
+
+// Activity is a task, call or meeting: planned, then done.
+type Activity struct {
+	ID          string         `yaml:"-" json:"id"`
+	Kind        ActivityKind   `yaml:"kind" json:"kind"`
+	Subject     string         `yaml:"subject" json:"subject"`
+	Due         string         `yaml:"due,omitempty" json:"due,omitempty"` // a day
+	DueTime     string         `yaml:"due_time,omitempty" json:"due_time,omitempty"`
+	DurationMin int            `yaml:"duration_min,omitempty" json:"duration_min,omitempty"`
+	Done        bool           `yaml:"done,omitempty" json:"done,omitempty"`
+	DoneAt      string         `yaml:"done_at,omitempty" json:"done_at,omitempty"`
+	Owner       string         `yaml:"owner,omitempty" json:"owner,omitempty"`
+	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	Note        string         `yaml:"note,omitempty" json:"note,omitempty"`
+	Location    string         `yaml:"location,omitempty" json:"location,omitempty"`
+	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
+}
+
+// Note is a note on a deal, a company or a person; the body is Markdown.
+type Note struct {
+	ID          string         `yaml:"-" json:"id"`
+	Body        string         `yaml:"body" json:"body"`
+	By          string         `yaml:"by,omitempty" json:"by,omitempty"`
+	At          string         `yaml:"at" json:"at"`
+	Pinned      bool           `yaml:"pinned,omitempty" json:"pinned,omitempty"`
+	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
+}
+
+// MailMessage is one message of a thread.
+type MailMessage struct {
+	From        string   `yaml:"from" json:"from"`
+	To          []string `yaml:"to,omitempty" json:"to,omitempty"`
+	Cc          []string `yaml:"cc,omitempty" json:"cc,omitempty"`
+	At          string   `yaml:"at" json:"at"`
+	Subject     string   `yaml:"subject,omitempty" json:"subject,omitempty"`
+	BodyHTML    string   `yaml:"body_html,omitempty" json:"body_html,omitempty"`
+	BodyText    string   `yaml:"body_text,omitempty" json:"body_text,omitempty"`
+	FileIDs     []string `yaml:"file_ids,omitempty" json:"file_ids,omitempty"`
+	Sent        bool     `yaml:"sent,omitempty" json:"sent,omitempty"` // ours, not theirs
+	PipedriveID int      `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+}
+
+// MailThread is one conversation by mail, linked to the records it is about.
+type MailThread struct {
+	ID           string         `yaml:"-" json:"id"`
+	Subject      string         `yaml:"subject" json:"subject"`
+	Participants []string       `yaml:"participants,omitempty" json:"participants,omitempty"`
+	DealID       string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID    string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs    []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	At           string         `yaml:"at" json:"at"` // the latest message
+	Messages     []MailMessage  `yaml:"messages" json:"messages"`
+	PipedriveID  int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	Extra        map[string]any `yaml:",inline" json:"-"`
+}
+
+// File is one file's metadata; the bytes live in the blob store by SHA256.
+type File struct {
+	ID          string         `yaml:"-" json:"id"`
+	Name        string         `yaml:"name" json:"name"`
+	Size        int64          `yaml:"size" json:"size"`
+	Type        string         `yaml:"type,omitempty" json:"type,omitempty"` // MIME type
+	SHA256      string         `yaml:"sha256" json:"sha256"`
+	Inline      bool           `yaml:"inline,omitempty" json:"inline,omitempty"` // an image inside a mail body
+	By          string         `yaml:"by,omitempty" json:"by,omitempty"`
+	At          string         `yaml:"at" json:"at"`
+	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	ThreadID    string         `yaml:"thread_id,omitempty" json:"thread_id,omitempty"`
+	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
+}
+
+// FieldEntity is the kind of record a custom field belongs to.
+type FieldEntity string
+
+// The entities with custom fields.
+const (
+	EntityCompany FieldEntity = "company"
+	EntityPerson  FieldEntity = "person"
+	EntityDeal    FieldEntity = "deal"
+)
+
+// FieldEntities lists them.
+var FieldEntities = []FieldEntity{EntityCompany, EntityPerson, EntityDeal}
+
+// FieldType is how a field's value is kept and edited.
+type FieldType string
+
+// The field types. Consent and hidden are for forms only.
+const (
+	FieldText        FieldType = "text"
+	FieldTextarea    FieldType = "textarea"
+	FieldNumber      FieldType = "number"
+	FieldMoney       FieldType = "money"
+	FieldPercent     FieldType = "percent"
+	FieldDate        FieldType = "date"
+	FieldSelect      FieldType = "select"
+	FieldMultiselect FieldType = "multiselect"
+	FieldCheckbox    FieldType = "checkbox"
+	FieldURL         FieldType = "url"
+	FieldEmail       FieldType = "email"
+	FieldPhone       FieldType = "phone"
+	FieldCompany     FieldType = "company"
+	FieldPerson      FieldType = "person"
+	FieldConsent     FieldType = "consent"
+	FieldHidden      FieldType = "hidden"
+)
+
+// FieldTypes lists the types of custom fields (not the form-only ones).
+var FieldTypes = []FieldType{FieldText, FieldTextarea, FieldNumber, FieldMoney, FieldPercent, FieldDate, FieldSelect,
+	FieldMultiselect, FieldCheckbox, FieldURL, FieldEmail, FieldPhone, FieldCompany, FieldPerson}
+
+// Option is one choice of a select.
+type Option struct {
+	Value string `yaml:"value" json:"value"`
+	Label string `yaml:"label" json:"label"`
+	Color string `yaml:"color,omitempty" json:"color,omitempty"`
+}
+
+// FieldDef defines one custom field.
+type FieldDef struct {
+	Key          string      `yaml:"key" json:"key"`
+	Entity       FieldEntity `yaml:"entity" json:"entity"`
+	Label        string      `yaml:"label" json:"label"`
+	Type         FieldType   `yaml:"type" json:"type"`
+	Options      []Option    `yaml:"options,omitempty" json:"options,omitempty"`
+	Required     bool        `yaml:"required,omitempty" json:"required,omitempty"`
+	Help         string      `yaml:"help,omitempty" json:"help,omitempty"`
+	Archived     bool        `yaml:"archived,omitempty" json:"archived,omitempty"`
+	PipedriveKey string      `yaml:"pipedrive_key,omitempty" json:"pipedrive_key,omitempty"`
+	CreatedAt    string      `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy    string      `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+}
+
+var keyJunk = regexp.MustCompile(`[^a-z0-9]+`)
+
+// FieldKey makes a stable key from a label: lower case, words joined by
+// underscores, at most 40 characters; "field" when nothing is left.
+func FieldKey(label string) string {
+	k := strings.Trim(keyJunk.ReplaceAllString(strings.ToLower(label), "_"), "_")
+	if len(k) > 40 {
+		k = strings.TrimRight(k[:40], "_")
+	}
+	if k == "" {
+		k = "field"
+	}
+	return k
+}
+
+// LayoutSection is one titled group of fields on a card, in order.
+type LayoutSection struct {
+	Title     string   `yaml:"title" json:"title"`
+	Collapsed bool     `yaml:"collapsed,omitempty" json:"collapsed,omitempty"`
+	Fields    []string `yaml:"fields" json:"fields"`
+	Hidden    []string `yaml:"hidden,omitempty" json:"hidden,omitempty"`
+}
+
+// Layout is the card of one entity: its sections in order.
+type Layout struct {
+	Entity   FieldEntity     `yaml:"entity" json:"entity"`
+	Sections []LayoutSection `yaml:"sections" json:"sections"`
+}
+
+// BuiltinFields are the fields of each entity that are not custom, as a
+// layout names them.
+var BuiltinFields = map[FieldEntity][]string{
+	EntityDeal: {"title", "company_id", "person_ids", "primary_person_id", "pipeline_id", "stage_id", "status", "owner",
+		"amount", "currency", "items", "billing", "contract_months", "probability", "forecast", "expected_close",
+		"deal_type", "source", "source_detail", "utm", "partner_company_id", "competitors", "labels",
+		"next_step", "next_step_at", "won_at", "lost_at", "lost_reason", "lost_note", "created_at"},
+	EntityCompany: {"name", "domain", "linkedin", "segment", "tier", "owner", "tags", "industry", "country",
+		"employees", "revenue_usd", "notes", "source"},
+	EntityPerson: {"name", "title", "company_id", "employer", "role", "seniority", "segment", "tier", "email",
+		"linkedin", "location", "owner", "tags", "notes", "source"},
+}
+
+// ResolveLayout is the card's order: the stored layout, every field it
+// names that still exists, then every builtin and live custom field it
+// does not name at the end of the last section, so a new field is never
+// invisible. Without a stored layout: the builtins, then the custom fields
+// in a section of their own. Pure.
+func ResolveLayout(entity FieldEntity, stored *Layout, defs []FieldDef) Layout {
+	known := map[string]bool{}
+	var order []string
+	for _, k := range BuiltinFields[entity] {
+		known[k] = true
+		order = append(order, k)
+	}
+	var custom []string
+	for _, f := range defs {
+		if f.Entity == entity && !f.Archived {
+			known[f.Key] = true
+			custom = append(custom, f.Key)
+		}
+	}
+	if stored == nil || len(stored.Sections) == 0 {
+		out := Layout{Entity: entity, Sections: []LayoutSection{{Title: "Details", Fields: order}}}
+		if len(custom) > 0 {
+			out.Sections = append(out.Sections, LayoutSection{Title: "More", Fields: custom})
+		}
+		return out
+	}
+	out := Layout{Entity: entity}
+	placed := map[string]bool{}
+	for _, s := range stored.Sections {
+		ns := LayoutSection{Title: s.Title, Collapsed: s.Collapsed, Fields: []string{}}
+		for _, k := range s.Fields {
+			if known[k] && !placed[k] {
+				placed[k] = true
+				ns.Fields = append(ns.Fields, k)
+			}
+		}
+		for _, k := range s.Hidden {
+			if known[k] && !placed[k] {
+				placed[k] = true
+				ns.Hidden = append(ns.Hidden, k)
+			}
+		}
+		out.Sections = append(out.Sections, ns)
+	}
+	last := &out.Sections[len(out.Sections)-1]
+	for _, k := range append(order, custom...) {
+		if !placed[k] {
+			placed[k] = true
+			last.Fields = append(last.Fields, k)
+		}
+	}
+	return out
+}
+
+// Product is one thing we sell, for line items.
+type Product struct {
+	Name     string  `yaml:"name" json:"name"`
+	Price    float64 `yaml:"price,omitempty" json:"price,omitempty"`
+	Currency string  `yaml:"currency,omitempty" json:"currency,omitempty"`
+	Billing  Billing `yaml:"billing,omitempty" json:"billing,omitempty"`
+}
+
+// Lists are the managed values the analytics groups by.
+type Lists struct {
+	LostReasons []string  `yaml:"lost_reasons" json:"lost_reasons"`
+	DealTypes   []string  `yaml:"deal_types" json:"deal_types"`
+	Sources     []string  `yaml:"sources" json:"sources"`
+	Products    []Product `yaml:"products,omitempty" json:"products"`
+}
+
+// DefaultLists are the lists a new repository starts with.
+func DefaultLists() Lists {
+	return Lists{
+		LostReasons: []string{"No response", "Not a fit", "Duplicate", "Test", "Chose a competitor", "No budget",
+			"Timing", "Went quiet after the demo", "Partner declined", "Other"},
+		DealTypes: []string{"new_business", "expansion", "renewal", "partner", "services", "training", "event"},
+		Sources:   []string{"inbound", "outbound", "dream100", "integrator", "partner", "event", "referral", "community", "other"},
+		Products:  []Product{},
+	}
+}
+
+// FormTargetKind is what a submission creates.
+type FormTargetKind string
+
+// The targets.
+const (
+	TargetLead FormTargetKind = "lead"
+	TargetDeal FormTargetKind = "deal"
+	TargetNone FormTargetKind = "none" // kept as a submission only
+)
+
+// FormTarget is where a form's submissions go.
+type FormTarget struct {
+	Kind          FormTargetKind `yaml:"kind" json:"kind"`
+	PipelineID    string         `yaml:"pipeline_id,omitempty" json:"pipeline_id,omitempty"`
+	StageID       string         `yaml:"stage_id,omitempty" json:"stage_id,omitempty"`
+	Source        string         `yaml:"source,omitempty" json:"source,omitempty"`
+	DealType      string         `yaml:"deal_type,omitempty" json:"deal_type,omitempty"`
+	TitleTemplate string         `yaml:"title_template,omitempty" json:"title_template,omitempty"` // {company}, {person}, {form}
+	Owner         string         `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Segment       Segment        `yaml:"segment,omitempty" json:"segment,omitempty"` // for a company or person it creates
+}
+
+// FormField is one question of a form.
+type FormField struct {
+	Key         string    `yaml:"key" json:"key"`
+	Label       string    `yaml:"label" json:"label"`
+	Type        FieldType `yaml:"type" json:"type"`
+	Required    bool      `yaml:"required,omitempty" json:"required,omitempty"`
+	Options     []Option  `yaml:"options,omitempty" json:"options,omitempty"`
+	Placeholder string    `yaml:"placeholder,omitempty" json:"placeholder,omitempty"`
+	Help        string    `yaml:"help,omitempty" json:"help,omitempty"`
+	// MapsTo is where the answer goes: person.name, person.first_name,
+	// person.last_name, person.email, person.title, person.linkedin,
+	// person.phone, company.name, company.website, company.country,
+	// deal.title, or deal.<key>, person.<key>, company.<key> of a custom
+	// field; empty keeps it on the submission only.
+	MapsTo string `yaml:"maps_to,omitempty" json:"maps_to,omitempty"`
+	// Default is the value of a hidden field.
+	Default string `yaml:"default,omitempty" json:"default,omitempty"`
+}
+
+// Form is one form of our sites or of an event.
+type Form struct {
+	ID             string      `yaml:"-" json:"id"`
+	Slug           string      `yaml:"slug" json:"slug"`
+	Title          string      `yaml:"title" json:"title"`
+	Description    string      `yaml:"description,omitempty" json:"description,omitempty"`
+	Language       string      `yaml:"language,omitempty" json:"language,omitempty"`
+	Fields         []FormField `yaml:"fields" json:"fields"`
+	SubmitLabel    string      `yaml:"submit_label,omitempty" json:"submit_label,omitempty"`
+	Target         FormTarget  `yaml:"target" json:"target"`
+	RedirectURL    string      `yaml:"redirect_url,omitempty" json:"redirect_url,omitempty"`
+	ThankYou       string      `yaml:"thank_you,omitempty" json:"thank_you,omitempty"`
+	Notify         []string    `yaml:"notify,omitempty" json:"notify,omitempty"`
+	AllowedOrigins []string    `yaml:"allowed_origins,omitempty" json:"allowed_origins,omitempty"`
+	Active         bool        `yaml:"active" json:"active"`
+	// Review switches on the program committee's scores (a CFP).
+	Review      bool           `yaml:"review,omitempty" json:"review,omitempty"`
+	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
+}
+
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ValidSlug reports a form slug: lower-case letters, digits and dashes.
+func ValidSlug(s string) bool { return slugRe.MatchString(s) }
+
+// SubmissionStatus is where a submission is.
+type SubmissionStatus string
+
+// The submission statuses.
+const (
+	SubmissionNew       SubmissionStatus = "new"
+	SubmissionProcessed SubmissionStatus = "processed"
+	SubmissionSpam      SubmissionStatus = "spam"
+)
+
+// Review is one program committee member's score of a submission.
+type Review struct {
+	By      string `yaml:"by" json:"by"`
+	Score   int    `yaml:"score" json:"score"` // 1–5
+	Comment string `yaml:"comment,omitempty" json:"comment,omitempty"`
+	At      string `yaml:"at" json:"at"`
+}
+
+// Submission is one filled-in form.
+type Submission struct {
+	ID        string           `yaml:"-" json:"id"`
+	FormID    string           `yaml:"form_id" json:"form_id"`
+	At        string           `yaml:"at" json:"at"`
+	Answers   map[string]any   `yaml:"answers" json:"answers"`
+	UTM       UTM              `yaml:"utm,omitempty" json:"utm,omitempty"`
+	Page      string           `yaml:"page,omitempty" json:"page,omitempty"`
+	Referrer  string           `yaml:"referrer,omitempty" json:"referrer,omitempty"`
+	IP        string           `yaml:"ip,omitempty" json:"ip,omitempty"`
+	UserAgent string           `yaml:"user_agent,omitempty" json:"user_agent,omitempty"`
+	Status    SubmissionStatus `yaml:"status" json:"status"`
+	PersonID  string           `yaml:"person_id,omitempty" json:"person_id,omitempty"`
+	CompanyID string           `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	DealID    string           `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	Reviews   []Review         `yaml:"reviews,omitempty" json:"reviews,omitempty"`
+	Extra     map[string]any   `yaml:",inline" json:"-"`
+}
+
+// AverageScore is the mean review score; ok is false without reviews.
+func (s Submission) AverageScore() (float64, bool) {
+	if len(s.Reviews) == 0 {
+		return 0, false
+	}
+	t := 0
+	for _, r := range s.Reviews {
+		t += r.Score
+	}
+	return float64(t) / float64(len(s.Reviews)), true
+}
+
+// CRMConfig is crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml and
+// crm/lists.yaml.
+type CRMConfig struct {
+	Pipelines []Pipeline `json:"pipelines"`
+	Fields    []FieldDef `json:"fields"`
+	Layouts   []Layout   `json:"layouts"`
+	Lists     Lists      `json:"lists"`
+}
+
+// Pipeline finds a pipeline.
+func (c CRMConfig) Pipeline(id string) (Pipeline, bool) {
+	for _, p := range c.Pipelines {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Pipeline{}, false
+}
+
+// CRMData is everything of the CRM a dataset holds.
+type CRMData struct {
+	Config      CRMConfig
+	Deals       []Deal
+	Activities  []Activity
+	Notes       []Note
+	Mail        []MailThread
+	Files       []File
+	Forms       []Form
+	Submissions []Submission
+}

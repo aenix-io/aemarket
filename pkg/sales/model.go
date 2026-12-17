@@ -731,6 +731,8 @@ type Dataset struct {
 	Drafts    []Draft
 	Mailboxes []Mailbox
 	Credits   []Credit
+	// The CRM: docs/design/crm.md.
+	CRM CRMData
 }
 
 // ContentKind is what a content piece is.
