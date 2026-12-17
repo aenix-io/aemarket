@@ -17,6 +17,7 @@ import { companyHref, personHref } from "../routes";
 import { deadlineText } from "../SignalParts";
 import { deadlineTone } from "../tables";
 import type { SalesEvent } from "../types";
+import { formatDay } from "../ui/format";
 
 function Who({ list, kind }: { list: Attendee[]; kind: "company" | "person" }) {
   const { companies, people } = useSales();
@@ -62,7 +63,7 @@ function EventRow({ e, marked, onEdit }: { e: SalesEvent; marked: boolean; onEdi
       </div>
       {e.cfp_deadline && left !== undefined && (
         <div className={`sales-deadline sales-deadline-${deadlineTone(left)}`}>
-          CFP {deadlineText(left)} ({e.cfp_deadline})
+          CFP {deadlineText(left)} ({formatDay(e.cfp_deadline, today)})
           {e.cfp_url && left >= 0 && (
             <>
               {" "}

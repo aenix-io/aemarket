@@ -71,7 +71,7 @@ describe("the Map screen", () => {
     const html = draw({ attn: "push" });
     expect(html).toContain("Delta Compute:");
     expect(html).not.toContain("Acme Cloud:");
-    expect(html).toContain("1 need attention");
+    expect(html).toContain("1 needs attention");
   });
 
   it("has the zoom buttons, the overview inset and a legend", () => {

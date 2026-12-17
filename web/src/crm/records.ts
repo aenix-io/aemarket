@@ -8,6 +8,8 @@ import type { Column, Row, SavedView } from "../ui/table";
 import type { TimelineItem } from "../ui/timeline";
 import type { FieldDef, FieldEntity, FieldType, FieldValue, Money, Option } from "../ui/types";
 import type { AccountRow, CompanyRecord, ConsentState, ContactRow, DealView, PersonRecord, TimelineEntry } from "./types";
+import { ownerOptions } from "../users";
+import { count } from "../ui/format";
 
 /** CUSTOM: the prefix of a custom field's column key, so a custom "phone"
  *  never meets the built-in one. */
@@ -64,6 +66,37 @@ export const CONSENT_OPTIONS: Option[] = (Object.keys(CONSENT_LABEL) as ConsentS
 }));
 
 /** optionsOf: the distinct non-empty values as options, sorted. */
+const SOURCE_TEXT: Record<string, string> = {
+  pipedrive: "Pipedrive import",
+  apollo: "Apollo",
+  "dream100 list": "Dream 100 list",
+  dream100: "Dream 100",
+  import: "Import",
+  form: "Form",
+  web_form: "Web form",
+  manual: "Added by hand",
+  mcp: "Added by the assistant",
+  agent: "Added by the assistant",
+  linkedin: "LinkedIn",
+  csv: "CSV import",
+};
+
+/** recordSourceLabel: where a record came from, as people read it
+ *  ("pipedrive" → "Pipedrive import"). */
+export function recordSourceLabel(source: string | undefined | null): string | null {
+  const s = (source ?? "").trim();
+  if (!s) {
+    return null;
+  }
+  return SOURCE_TEXT[s.toLowerCase()] ?? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
+}
+
+/** valueLabel: a lower-case stored value (an industry) with a capital letter
+ *  as an option label; the stored value stays as it is. */
+export function valueLabel(v: string): string {
+  return v ? v.charAt(0).toLocaleUpperCase() + v.slice(1) : v;
+}
+
 export function optionsOf(values: Iterable<string | undefined>): Option[] {
   const seen = new Map<string, string>();
   for (const v of values) {
@@ -93,7 +126,7 @@ function customColumns(defs: FieldDef[], entity: FieldEntity): Column[] {
     }));
 }
 
-const RO_DERIVED = "Calculated from the company's deals, people and activities.";
+const RO_DERIVED = "Calculated from the company's deals, people and tasks.";
 
 export function companyColumns(defs: FieldDef[], rows: AccountRow[], owners: string[], currency: string): Column[] {
   return [
@@ -116,7 +149,7 @@ export function companyColumns(defs: FieldDef[], rows: AccountRow[], owners: str
       key: "owner",
       label: "Owner",
       type: "select",
-      options: optionsOf([...owners, ...rows.map((r) => r.owner)]),
+      options: ownerOptions([...owners, ...rows.map((r) => r.owner)]),
       width: 120,
     },
     {
@@ -178,7 +211,7 @@ export function companyColumns(defs: FieldDef[], rows: AccountRow[], owners: str
       key: "industry",
       label: "Industry",
       type: "select",
-      options: optionsOf(rows.map((r) => r.industry)),
+      options: optionsOf(rows.map((r) => r.industry)).map((o) => ({ ...o, label: valueLabel(o.label) })),
       width: 160,
     },
     {
@@ -274,7 +307,7 @@ export function personColumns(defs: FieldDef[], rows: ContactRow[], owners: stri
       key: "owner",
       label: "Owner",
       type: "select",
-      options: optionsOf([...owners, ...rows.map((r) => r.owner)]),
+      options: ownerOptions([...owners, ...rows.map((r) => r.owner)]),
       width: 120,
     },
     { key: "email", label: "Email", type: "email", width: 200 },
@@ -408,7 +441,7 @@ export function accountRow(r: AccountRow, defs: FieldDef[], currency: string): R
       won_amount: money(r.won_amount, currency),
       leads: r.leads,
       alumni: r.alumni,
-      source: r.source || null,
+      source: recordSourceLabel(r.source),
       created_at: day(r.created_at),
       ...customValues(defs, "company", r.fields, currency),
     },
@@ -438,7 +471,7 @@ export function contactRow(r: ContactRow, defs: FieldDef[], currency: string): R
       seniority: r.seniority || null,
       tags: r.tags,
       alumni: !!r.alumni,
-      source: r.source || null,
+      source: recordSourceLabel(r.source),
       created_at: day(r.created_at),
       ...customValues(defs, "person", r.fields, currency),
     },
@@ -577,7 +610,7 @@ export function patchFor(entity: "company" | "person", key: string, v: FieldValu
  *  field definitions (the layout names them by these keys). */
 export function builtinDefs(entity: "company" | "person", owners: string[]): FieldDef[] {
   const d = (key: string, label: string, type: FieldType, options?: Option[], help?: string): FieldDef => ({ key, entity, label, type, options, help });
-  const ownerOptions = optionsOf(owners);
+  const ownerOpts = ownerOptions(owners);
   if (entity === "company") {
     return [
       d("name", "Name", "text"),
@@ -585,7 +618,7 @@ export function builtinDefs(entity: "company" | "person", owners: string[]): Fie
       d("linkedin", "LinkedIn", "url"),
       d("segment", "Segment", "select", SEGMENT_OPTIONS),
       d("tier", "Tier", "select", TIER_OPTIONS),
-      d("owner", "Owner", "select", ownerOptions),
+      d("owner", "Owner", "select", ownerOpts),
       d("tags", "Tags", "multiselect", []),
       d("industry", "Industry", "text"),
       d("country", "Country", "text"),
@@ -607,7 +640,7 @@ export function builtinDefs(entity: "company" | "person", owners: string[]): Fie
     d("email", "Email", "email"),
     d("linkedin", "LinkedIn", "url"),
     d("location", "Location", "text"),
-    d("owner", "Owner", "select", ownerOptions),
+    d("owner", "Owner", "select", ownerOpts),
     d("tags", "Tags", "multiselect", []),
     d("notes", "Notes", "textarea"),
     d("source", "Source", "text", undefined, "Where the person came from; set on import."),
@@ -631,7 +664,7 @@ export function companyValues(c: CompanyRecord, defs: FieldDef[], currency: stri
     employees: c.employees || null,
     revenue_usd: c.revenue_usd || null,
     notes: c.notes || null,
-    source: c.source || null,
+    source: recordSourceLabel(c.source),
     ...customValues(defs, "company", c.fields, currency),
   };
 }
@@ -652,7 +685,7 @@ export function personValues(p: PersonRecord, defs: FieldDef[], currency: string
     owner: p.owner || null,
     tags: p.tags ?? [],
     notes: p.notes || null,
-    source: p.source || null,
+    source: recordSourceLabel(p.source),
     ...customValues(defs, "person", p.fields, currency),
   };
 }
@@ -765,7 +798,7 @@ export function timelineItems(entries: TimelineEntry[], names: TimelineNames, ta
         at: m.at,
         title: m.subject || "(no subject)",
         body: last ? `${from}: ${excerpt(last.body_text)}` : undefined,
-        meta: m.messages.length > 1 ? `${m.messages.length} messages` : undefined,
+        meta: m.messages.length > 1 ? count(m.messages.length, "message") : undefined,
         tags: tags(m.deal_id, m.person_ids),
       });
     } else if (e.file) {

@@ -10,6 +10,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
 import { applyAppearance, persistAppearance, readAppearance, type Appearance } from "./theme";
+import { configureFormat } from "./ui/format";
+import { showTechnical } from "./errors";
+import { setUserNames } from "./users";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
@@ -199,10 +202,10 @@ function CrmScreen({ route }: { route: Route }) {
   const what: Record<string, string> = {
     deals: "Deals will be listed here as a table and as a pipeline board.",
     accounts: "Customer companies with their deals, people and history will be listed here.",
-    contacts: "Contacts with their mail, calls and tasks will be listed here.",
+    contacts: "People with their mail, calls and tasks will be listed here.",
     tasks: "Tasks and reminders from every deal and contact will be collected here.",
     mail: "The shared inbox of the connected mailboxes will be shown here.",
-    dashboards: "Sales dashboards and reports will be shown here.",
+    dashboards: "Dashboards and reports will be shown here.",
   };
   return (
     <div className="sales-page" data-fb={`crm.${tab.tab}`}>
@@ -355,6 +358,9 @@ function SalesShell() {
     try {
       const s = await salesApi.state();
       if (mine === seq.current) {
+        configureFormat({ locale: s.locale ?? s.settings?.locale, timeZone: s.time_zone });
+        showTechnical(!!s.can_admin);
+        setUserNames(s.user_names);
         setState(s);
         setLoad({ kind: "ok" });
       }
@@ -366,7 +372,7 @@ function SalesShell() {
         setLoad({ kind: "noaccess" });
         return;
       }
-      const detail = e instanceof SalesError ? e.detail : "The sales state could not be loaded.";
+      const detail = e instanceof SalesError ? e.detail : "The data could not be loaded.";
       setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "error", detail }));
     } finally {
       if (mine === seq.current) {
@@ -615,10 +621,8 @@ function SalesShell() {
           )}
           {load.kind === "noaccess" && (
             <div className="sales-center-note">
-              <p>This account has no access to sales.</p>
-              <p>
-                <a href="/">Back to the board</a>
-              </p>
+              <p>This account has no access to aemarket. Ask an administrator to add it on the Access page.</p>
+              <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign in with another account</button></form>
             </div>
           )}
           {load.kind === "error" && !state && (
@@ -653,7 +657,14 @@ function SalesShell() {
                   </div>
                 )
               ) : (
-                <Screen route={route} />
+                <>
+                  {route.missing && (
+                    <p className="sales-center-note sales-muted" role="status">
+                      There is no page at {route.missing}, so today's Actions are shown instead.
+                    </p>
+                  )}
+                  <Screen route={route} />
+                </>
               )}
               {route.query.panel && <SidePanel value={route.query.panel} />}
               {feedbackMode && <FeedbackLayer />}

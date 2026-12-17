@@ -57,7 +57,7 @@ describe("the Actions screen", () => {
     expect(html).toContain("Talk at KubeCon: “Running VMs on Kubernetes”");
     expect(html).toContain("Log: Offer sent");
     expect(html).toContain("Log: Request sent");
-    expect(html).toContain("Hand over…");
+    expect(html).toContain("Create deal…");
     expect(html).toContain(">People checked</button>");
     expect(html).toContain("Their activity on LinkedIn");
   });
@@ -102,7 +102,7 @@ describe("the Actions screen", () => {
   it("gives a reader no buttons that write", () => {
     const html = draw({ cat: "all" }, { ...salesState(), can_write: false });
     expect(html).not.toContain("Log: ");
-    expect(html).not.toContain("Hand over…");
+    expect(html).not.toContain("Create deal…");
     expect(html).toContain("Anna Berg");
   });
 

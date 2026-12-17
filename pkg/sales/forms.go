@@ -3,7 +3,6 @@ package sales
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -49,7 +48,7 @@ var builtinMapsToTypes = map[string][]FieldType{
 var formFieldTypes = map[FieldType]bool{
 	FieldText: true, FieldTextarea: true, FieldNumber: true, FieldMoney: true, FieldPercent: true, FieldDate: true,
 	FieldSelect: true, FieldMultiselect: true, FieldCheckbox: true, FieldURL: true, FieldEmail: true,
-	FieldPhone: true, FieldConsent: true, FieldHidden: true,
+	FieldPhone: true, FieldConsent: true, FieldHidden: true, FieldSpeakers: true,
 }
 
 var formKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
@@ -75,7 +74,10 @@ func customTypeAccepts(ct, ft FieldType) bool {
 	case FieldMoney, FieldPercent:
 		return ft == FieldNumber
 	case FieldMultiselect:
-		return ft == FieldSelect
+		// A ticked box fills a field with a single option (TickValue).
+		return ft == FieldSelect || ft == FieldCheckbox || ft == FieldConsent
+	case FieldSelect:
+		return ft == FieldCheckbox || ft == FieldConsent
 	}
 	return false
 }
@@ -85,18 +87,20 @@ func customTypeAccepts(ct, ft FieldType) bool {
 // of selects, each maps_to a known target (a custom field of the right
 // entity and a compatible type), the target's pipeline and stage, source,
 // deal type and segment, the title template, the redirect and the allowed
-// origins. Every problem is reported, joined.
+// origins, the deadline. Every problem is reported, joined. Options of a
+// select that its target field lacks do not stop a form; FormWarnings
+// reports them.
 func ValidateForm(f Form, cfg CRMConfig) error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	if !ValidSlug(f.Slug) {
-		add("slug %q: use lower-case letters, digits and dashes, starting with a letter or digit", f.Slug)
+		add("The address \"%s\" may contain only lower-case letters, digits and dashes, and must start with a letter or a digit.", f.Slug)
 	}
 	if strings.TrimSpace(f.Title) == "" {
-		add("the title is empty")
+		add("The form needs a title.")
 	}
 	if len(f.Fields) == 0 {
-		add("the form has no fields")
+		add("The form needs at least one field.")
 	}
 	defs := map[string]FieldDef{}
 	for _, d := range cfg.Fields {
@@ -105,55 +109,69 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 	keys := map[string]bool{}
 	mapped := map[string]string{}
 	identity := false
+	speakers := 0
 	for i, ff := range f.Fields {
-		name := fmt.Sprintf("field %d (%s)", i+1, ff.Key)
+		name := fmt.Sprintf("Field %d", i+1)
+		if l := strings.TrimSpace(ff.Label); l != "" {
+			name = fmt.Sprintf("Field %d (%s)", i+1, l)
+		}
 		switch {
 		case !formKeyRe.MatchString(ff.Key):
-			add("%s: the key must start with a letter and hold lower-case letters, digits and underscores", name)
+			add("%s: its short name must start with a letter and may contain only lower-case letters, digits and underscores.", name)
 		case keys[ff.Key]:
-			add("%s: the key is used twice", name)
+			add("%s: its short name is already used by another field.", name)
 		}
 		keys[ff.Key] = true
 		if !formFieldTypes[ff.Type] {
-			add("%s: a form cannot have a field of type %q", name, ff.Type)
+			add("%s: a form cannot have a field of the type \"%s\".", name, ff.Type)
 		}
 		if ff.Type != FieldHidden && strings.TrimSpace(ff.Label) == "" {
-			add("%s: the label is empty", name)
+			add("%s needs a label.", name)
 		}
 		if ff.Type == FieldSelect || ff.Type == FieldMultiselect {
 			if len(ff.Options) == 0 {
-				add("%s: a select needs options", name)
+				add("%s: a list needs options.", name)
 			}
 			seen := map[string]bool{}
 			for _, o := range ff.Options {
 				if strings.TrimSpace(o.Value) == "" {
-					add("%s: an option has no value", name)
+					add("%s: an option has no value.", name)
 				} else if seen[o.Value] {
-					add("%s: the option %q is listed twice", name, o.Value)
+					add("%s: the option \"%s\" is listed twice.", name, o.Value)
 				}
 				seen[o.Value] = true
 			}
 		} else if len(ff.Options) > 0 {
-			add("%s: only a select has options", name)
+			add("%s: only a list has options.", name)
 		}
 		if ff.Default != "" && ff.Type != FieldHidden {
-			add("%s: only a hidden field has a default", name)
+			add("%s: only a hidden field has a default value.", name)
+		}
+		if ff.Type == FieldSpeakers {
+			speakers++
+			if speakers == 2 {
+				add("%s: a form has one list of co-speakers", name)
+			}
+			if ff.MapsTo != "" {
+				add("%s: the co-speakers become people of the deal and map to nothing", name)
+				continue
+			}
 		}
 		if ff.MapsTo == "" {
 			continue
 		}
 		if prev, ok := mapped[ff.MapsTo]; ok {
-			add("%s: %s is already filled by the field %s", name, ff.MapsTo, prev)
+			add("%s: %s is already filled by %s.", name, ff.MapsTo, prev)
 			continue
 		}
 		mapped[ff.MapsTo] = ff.Key
 		entity, key, _ := strings.Cut(ff.MapsTo, ".")
 		if builtinMapsTo[ff.MapsTo] {
 			if ok := builtinMapsToTypes[ff.MapsTo]; ok != nil && !hasType(ok, ff.Type) {
-				add("%s: %s cannot take a field of type %s", name, ff.MapsTo, ff.Type)
+				add("%s: %s cannot take a field of the type %s.", name, ff.MapsTo, ff.Type)
 			}
 			if ff.Type == FieldConsent || ff.Type == FieldCheckbox || ff.Type == FieldMultiselect {
-				add("%s: %s takes text, not a field of type %s", name, ff.MapsTo, ff.Type)
+				add("%s: %s takes text, not a field of the type %s.", name, ff.MapsTo, ff.Type)
 			}
 			switch ff.MapsTo {
 			case "person.name", "person.first_name", "person.last_name", "person.email", "company.name":
@@ -165,18 +183,20 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 				d, ok := defs[ff.MapsTo]
 				switch {
 				case !ok || key == "":
-					add("%s: maps to %s, but there is no %s field %q", name, ff.MapsTo, entity, key)
+					add("%s goes to %s, but there is no %s field \"%s\".", name, ff.MapsTo, entity, key)
 				case d.Archived:
-					add("%s: maps to %s, which is archived", name, ff.MapsTo)
+					add("%s goes to %s, which is archived.", name, ff.MapsTo)
 				case !customTypeAccepts(d.Type, ff.Type):
-					add("%s: the %s field %q is of type %s and cannot take a field of type %s", name, entity, key, d.Type, ff.Type)
+					add("%s: the %s field \"%s\" is of the type %s and cannot take a field of the type %s.", name, entity, key, d.Type, ff.Type)
+				case (ff.Type == FieldCheckbox || ff.Type == FieldConsent) && (d.Type == FieldSelect || d.Type == FieldMultiselect) && len(d.Options) != 1:
+					add("%s: a tick box can fill a list only when the list has a single option, and the %s field \"%s\" has %d.", name, entity, key, len(d.Options))
 				}
 			default:
-				add("%s: maps to %q: use person.*, company.* or deal.*", name, ff.MapsTo)
+				add("%s goes to \"%s\", which is not a field of a person, a company or a deal.", name, ff.MapsTo)
 			}
 		}
 		if entity == string(EntityDeal) && (f.Target.Kind == TargetNone || f.Target.Kind == "") {
-			add("%s: maps to %s, but the form creates no deal", name, ff.MapsTo)
+			add("%s goes to %s, but the form creates no deal.", name, ff.MapsTo)
 		}
 	}
 	t := f.Target
@@ -185,65 +205,70 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 		p, ok := cfg.Pipeline(t.PipelineID)
 		switch {
 		case t.PipelineID == "":
-			add("target: a deal needs a pipeline")
+			add("Choose the pipeline the new deals go to.")
 		case !ok:
-			add("target: there is no pipeline %q", t.PipelineID)
+			add("The pipeline \"%s\" does not exist any more. Choose another one.", t.PipelineID)
 		case p.Archived:
-			add("target: the pipeline %q is archived", t.PipelineID)
+			add("The pipeline \"%s\" is archived. Choose another one.", t.PipelineID)
 		default:
 			s, _, ok := p.Stage(t.StageID)
 			switch {
 			case t.StageID == "":
-				add("target: a deal needs a stage")
+				add("Choose the stage the new deals start in.")
 			case !ok:
-				add("target: the pipeline %q has no stage %q", t.PipelineID, t.StageID)
+				add("The pipeline \"%s\" has no stage \"%s\". Choose another stage.", t.PipelineID, t.StageID)
 			case !s.IsKind(StageOpen):
-				add("target: the stage %q closes the deal; pick a working stage", t.StageID)
+				add("The stage \"%s\" closes the deal. Choose a stage for deals in progress.", t.StageID)
 			}
 		}
 	case TargetLead:
 		if t.StageID != "" {
-			add("target: a lead stands outside the pipelines and has no stage")
+			add("A lead is not on a pipeline, so it has no stage.")
 		}
 		if t.PipelineID != "" {
 			if _, ok := cfg.Pipeline(t.PipelineID); !ok {
-				add("target: there is no pipeline %q", t.PipelineID)
+				add("The pipeline \"%s\" does not exist any more. Choose another one.", t.PipelineID)
 			}
 		}
 	case TargetNone:
 	default:
-		add("target: the kind must be lead, deal or none, not %q", t.Kind)
+		add("A form creates a lead, a deal or nothing, not \"%s\".", t.Kind)
 	}
 	if t.Kind == TargetLead || t.Kind == TargetDeal {
 		if !identity {
-			add("target: a %s needs someone: map a field to person.email, person.name, person.first_name, person.last_name or company.name", t.Kind)
+			add("A %s needs someone to belong to: let a field fill in the person's email, the person's name or the company's name.", t.Kind)
 		}
 		if t.Source != "" && len(cfg.Lists.Sources) > 0 && !hasString(cfg.Lists.Sources, t.Source) {
-			add("target: the source %q is not in the list of sources", t.Source)
+			add("The source \"%s\" is not in the list of sources.", t.Source)
 		}
 		if t.DealType != "" && len(cfg.Lists.DealTypes) > 0 && !hasString(cfg.Lists.DealTypes, t.DealType) {
-			add("target: the deal type %q is not in the list of deal types", t.DealType)
+			add("The deal type \"%s\" is not in the list of deal types.", t.DealType)
 		}
 		for _, ph := range placeholderRe.FindAllString(t.TitleTemplate, -1) {
 			if !titlePlaceholders[ph] {
-				add("target: the title template has an unknown placeholder %s; use {company}, {person} or {form}", ph)
+				add("The deal title uses %s, which it cannot fill in. Use {company}, {person} or {form}.", ph)
 			}
 		}
 	}
 	if t.Segment != "" && !t.Segment.Valid() {
-		add("target: unknown segment %q", t.Segment)
+		add("The category \"%s\" does not exist.", t.Segment)
+	}
+	if strings.TrimSpace(f.Deadline) != "" {
+		if _, err := time.Parse(time.RFC3339, f.Deadline); err != nil {
+			add("deadline %q: use a time like 2027-03-01T23:59:00-12:00", f.Deadline)
+		}
 	}
 	if f.RedirectURL != "" && !httpURL(f.RedirectURL) {
-		add("redirect_url %q: use an absolute http or https address", f.RedirectURL)
+		add("The page after sending, \"%s\", must be a full address starting with http:// or https://.", f.RedirectURL)
 	}
 	for _, o := range f.AllowedOrigins {
 		if !ValidOrigin(o) {
-			add("allowed_origins: %q is not an origin like https://aenix.io", o)
+			add("\"%s\" is not a site address such as https://aenix.io.", o)
 		}
 	}
 	for _, n := range f.Notify {
 		if strings.TrimSpace(n) == "" {
-			add("notify: an empty login")
+			add("One of the people to notify is empty.")
 		}
 	}
 	return errors.Join(errs...)
@@ -305,6 +330,8 @@ func (e FieldErrors) Error() string {
 // The messages a visitor sees, in the form's language.
 const (
 	MsgRequired = "required"
+	// MsgChoose is a required list of options left without a choice.
+	MsgChoose   = "choose"
 	MsgTooLong  = "too_long"
 	MsgNumber   = "number"
 	MsgPercent  = "percent"
@@ -318,56 +345,93 @@ const (
 	MsgExpired  = "expired"
 	MsgCaptcha  = "captcha"
 	MsgFailed   = "failed"
+	// MsgTooMany is a list with more entries than the form takes;
+	// MsgSpeakerName a co-speaker without a name.
+	MsgTooMany     = "too_many"
+	MsgSpeakerName = "speaker_name"
+	MsgClosed      = "closed"
 )
 
 var formMessages = map[string]map[string]string{
+	"fr": {
+		MsgRequired:    "Veuillez remplir ce champ.",
+		MsgChoose:      "Veuillez choisir une option.",
+		MsgTooLong:     "Cette réponse est trop longue.",
+		MsgNumber:      "Veuillez saisir un nombre.",
+		MsgPercent:     "Veuillez saisir un nombre de 0 à 100.",
+		MsgDate:        "Veuillez saisir une date au format AAAA-MM-JJ.",
+		MsgOption:      "Veuillez choisir l'une des options.",
+		MsgEmail:       "Veuillez saisir une adresse e-mail valide.",
+		MsgURL:         "Veuillez saisir une adresse web valide.",
+		MsgPhone:       "Veuillez saisir un numéro de téléphone valide.",
+		MsgConsent:     "Veuillez donner votre accord pour continuer.",
+		MsgCheckbox:    "Veuillez cocher la case ou la laisser vide.",
+		MsgExpired:     "Le formulaire a expiré. Veuillez l'envoyer de nouveau.",
+		MsgCaptcha:     "Veuillez confirmer que vous n'êtes pas un robot.",
+		MsgFailed:      "Une erreur s'est produite. Veuillez réessayer dans une minute.",
+		MsgTooMany:     "Il y a trop d'entrées ; veuillez en retirer.",
+		MsgSpeakerName: "Veuillez indiquer le nom de chaque co-intervenant.",
+		MsgClosed:      "Ce formulaire est clos et n'accepte plus de réponses.",
+	},
 	"en": {
-		MsgRequired: "Please fill in this field.",
-		MsgTooLong:  "This answer is too long.",
-		MsgNumber:   "Please enter a number.",
-		MsgPercent:  "Please enter a number from 0 to 100.",
-		MsgDate:     "Please enter a date as YYYY-MM-DD.",
-		MsgOption:   "Please choose one of the options.",
-		MsgEmail:    "Please enter a valid email address.",
-		MsgURL:      "Please enter a valid web address.",
-		MsgPhone:    "Please enter a valid phone number.",
-		MsgConsent:  "Please give your consent to continue.",
-		MsgCheckbox: "Please tick the box or leave it empty.",
-		MsgExpired:  "The form has expired. Please submit it again.",
-		MsgCaptcha:  "Please confirm that you are not a robot.",
-		MsgFailed:   "Something went wrong. Please try again in a minute.",
+		MsgRequired:    "Please fill in this field.",
+		MsgChoose:      "Choose an option.",
+		MsgTooLong:     "This answer is too long.",
+		MsgNumber:      "Please enter a number.",
+		MsgPercent:     "Please enter a number from 0 to 100.",
+		MsgDate:        "Please enter a date as YYYY-MM-DD.",
+		MsgOption:      "Please choose one of the options.",
+		MsgEmail:       "Please enter a valid email address.",
+		MsgURL:         "Please enter a valid web address.",
+		MsgPhone:       "Please enter a valid phone number.",
+		MsgConsent:     "Please give your consent to continue.",
+		MsgCheckbox:    "Please tick the box or leave it empty.",
+		MsgExpired:     "The form has expired. Please submit it again.",
+		MsgCaptcha:     "Please confirm that you are not a robot.",
+		MsgFailed:      "Something went wrong. Please try again in a minute.",
+		MsgTooMany:     "There are too many entries. Remove some of them.",
+		MsgSpeakerName: "Please give each co-speaker a name.",
+		MsgClosed:      "This form is closed and takes no more submissions.",
 	},
 	"ru": {
-		MsgRequired: "Заполните это поле.",
-		MsgTooLong:  "Ответ слишком длинный.",
-		MsgNumber:   "Введите число.",
-		MsgPercent:  "Введите число от 0 до 100.",
-		MsgDate:     "Введите дату в виде ГГГГ-ММ-ДД.",
-		MsgOption:   "Выберите один из вариантов.",
-		MsgEmail:    "Введите правильный адрес почты.",
-		MsgURL:      "Введите правильный адрес сайта.",
-		MsgPhone:    "Введите правильный номер телефона.",
-		MsgConsent:  "Чтобы продолжить, дайте согласие.",
-		MsgCheckbox: "Отметьте поле или оставьте его пустым.",
-		MsgExpired:  "Срок действия формы истёк. Отправьте её ещё раз.",
-		MsgCaptcha:  "Подтвердите, что вы не робот.",
-		MsgFailed:   "Что-то пошло не так. Попробуйте ещё раз через минуту.",
+		MsgRequired:    "Заполните это поле.",
+		MsgChoose:      "Выберите вариант.",
+		MsgTooLong:     "Ответ слишком длинный.",
+		MsgNumber:      "Введите число.",
+		MsgPercent:     "Введите число от 0 до 100.",
+		MsgDate:        "Введите дату в виде ГГГГ-ММ-ДД.",
+		MsgOption:      "Выберите один из вариантов.",
+		MsgEmail:       "Введите правильный адрес почты.",
+		MsgURL:         "Введите правильный адрес сайта.",
+		MsgPhone:       "Введите правильный номер телефона.",
+		MsgConsent:     "Чтобы продолжить, дайте согласие.",
+		MsgCheckbox:    "Отметьте поле или оставьте его пустым.",
+		MsgExpired:     "Срок действия формы истёк. Отправьте её ещё раз.",
+		MsgCaptcha:     "Подтвердите, что вы не робот.",
+		MsgFailed:      "Что-то пошло не так. Попробуйте ещё раз через минуту.",
+		MsgTooMany:     "Записей слишком много. Удалите лишние.",
+		MsgSpeakerName: "Укажите имя каждого содокладчика.",
+		MsgClosed:      "Приём заявок через эту форму закрыт.",
 	},
 	"de": {
-		MsgRequired: "Bitte füllen Sie dieses Feld aus.",
-		MsgTooLong:  "Diese Antwort ist zu lang.",
-		MsgNumber:   "Bitte geben Sie eine Zahl ein.",
-		MsgPercent:  "Bitte geben Sie eine Zahl von 0 bis 100 ein.",
-		MsgDate:     "Bitte geben Sie ein Datum als JJJJ-MM-TT ein.",
-		MsgOption:   "Bitte wählen Sie eine der Optionen.",
-		MsgEmail:    "Bitte geben Sie eine gültige E-Mail-Adresse ein.",
-		MsgURL:      "Bitte geben Sie eine gültige Webadresse ein.",
-		MsgPhone:    "Bitte geben Sie eine gültige Telefonnummer ein.",
-		MsgConsent:  "Bitte stimmen Sie zu, um fortzufahren.",
-		MsgCheckbox: "Bitte setzen Sie das Häkchen oder lassen Sie das Feld leer.",
-		MsgExpired:  "Das Formular ist abgelaufen. Bitte senden Sie es erneut.",
-		MsgCaptcha:  "Bitte bestätigen Sie, dass Sie kein Roboter sind.",
-		MsgFailed:   "Etwas ist schiefgelaufen. Bitte versuchen Sie es in einer Minute erneut.",
+		MsgRequired:    "Bitte füllen Sie dieses Feld aus.",
+		MsgChoose:      "Bitte wählen Sie eine Option.",
+		MsgTooLong:     "Diese Antwort ist zu lang.",
+		MsgNumber:      "Bitte geben Sie eine Zahl ein.",
+		MsgPercent:     "Bitte geben Sie eine Zahl von 0 bis 100 ein.",
+		MsgDate:        "Bitte geben Sie ein Datum als JJJJ-MM-TT ein.",
+		MsgOption:      "Bitte wählen Sie eine der Optionen.",
+		MsgEmail:       "Bitte geben Sie eine gültige E-Mail-Adresse ein.",
+		MsgURL:         "Bitte geben Sie eine gültige Webadresse ein.",
+		MsgPhone:       "Bitte geben Sie eine gültige Telefonnummer ein.",
+		MsgConsent:     "Bitte stimmen Sie zu, um fortzufahren.",
+		MsgCheckbox:    "Bitte setzen Sie das Häkchen oder lassen Sie das Feld leer.",
+		MsgExpired:     "Das Formular ist abgelaufen. Bitte senden Sie es erneut.",
+		MsgCaptcha:     "Bitte bestätigen Sie, dass Sie kein Roboter sind.",
+		MsgFailed:      "Etwas ist schiefgelaufen. Bitte versuchen Sie es in einer Minute erneut.",
+		MsgTooMany:     "Das sind zu viele Einträge; bitte entfernen Sie einige.",
+		MsgSpeakerName: "Bitte geben Sie für jede Ko-Referentin und jeden Ko-Referenten einen Namen an.",
+		MsgClosed:      "Dieses Formular ist geschlossen und nimmt keine Einsendungen mehr an.",
 	},
 }
 
@@ -430,6 +494,46 @@ func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldError
 	errs := FieldErrors{}
 	fail := func(key, msg string) { errs[key] = FormMessage(f.Language, msg) }
 	for _, ff := range f.Fields {
+		if ff.Type == FieldSpeakers {
+			cs := rawCoSpeakers(raw, ff.Key)
+			if len(cs) == 0 {
+				if ff.Required {
+					fail(ff.Key, MsgRequired)
+				}
+				continue
+			}
+			if len(cs) > MaxCoSpeakers {
+				fail(ff.Key, MsgTooMany)
+				continue
+			}
+			bad := ""
+			for i := range cs {
+				c := &cs[i]
+				switch {
+				case c.Name == "":
+					bad = MsgSpeakerName
+				case len([]rune(c.Name)) > maxTextLen:
+					bad = MsgTooLong
+				case len([]rune(c.Bio)) > maxBioLen:
+					bad = MsgTooLong
+				case c.Email != "":
+					e, ok := NormalizeEmail(c.Email)
+					if !ok {
+						bad = MsgEmail
+					}
+					c.Email = e
+				}
+				if bad != "" {
+					break
+				}
+			}
+			if bad != "" {
+				fail(ff.Key, bad)
+				continue
+			}
+			answers[ff.Key] = coSpeakersAnswer(cs)
+			continue
+		}
 		vals := rawValues(raw[ff.Key])
 		if ff.Type == FieldHidden && len(vals) == 0 && ff.Default != "" {
 			vals = []string{ff.Default}
@@ -457,7 +561,9 @@ func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldError
 			continue
 		}
 		if len(vals) == 0 {
-			if ff.Required {
+			if ff.Required && (ff.Type == FieldSelect || ff.Type == FieldMultiselect) {
+				fail(ff.Key, MsgChoose)
+			} else if ff.Required {
 				fail(ff.Key, MsgRequired)
 			}
 			continue
@@ -490,8 +596,8 @@ func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldError
 			}
 			answers[ff.Key] = v
 		case FieldNumber, FieldMoney, FieldPercent:
-			n, err := strconv.ParseFloat(strings.ReplaceAll(strings.ReplaceAll(v, " ", ""), ",", "."), 64)
-			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			n, ok := ParseFormNumber(v, f.Language)
+			if !ok {
 				fail(ff.Key, MsgNumber)
 				continue
 			}
@@ -624,22 +730,20 @@ func init() {
 		foxmail.com aliyun.com 139.com naver.com hanmail.net daum.net kakao.com nate.com yahoo.co.jp
 		docomo.ne.jp ezweb.ne.jp softbank.ne.jp rediffmail.com sify.com uol.com.br bol.com.br ig.com.br
 		hushmail.com lavabit.com runbox.com mailfence.com disroot.org riseup.net cock.li duck.com
-		yopmail.com mailinator.com guerrillamail.com 10minutemail.com temp-mail.org trashmail.com
-		sharklasers.com getnada.com dispostable.com maildrop.cc
 	`) {
 		freeMailDomains[d] = true
 	}
 }
 
 // IsFreeMailDomain reports a public mail provider's domain (gmail.com,
-// yahoo.co.uk, mail.ru, proton.me and the like), which never stands for a
-// company.
+// yahoo.co.uk, mail.ru, proton.me and the like) or a disposable one
+// (IsDisposableDomain), which never stands for a company.
 func IsFreeMailDomain(domain string) bool {
 	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if d == "" {
 		return false
 	}
-	if freeMailDomains[d] {
+	if freeMailDomains[d] || disposableDomains[d] {
 		return true
 	}
 	first, rest, ok := strings.Cut(d, ".")
@@ -686,8 +790,23 @@ type SubmissionPlan struct {
 	Deal *Deal `json:"deal,omitempty"`
 	// Touch is the engaged touch to log on the person (or the company).
 	Touch *Touch `json:"touch,omitempty"`
+	// Repeat is the open deal or lead an earlier submission of the same
+	// person to the same form opened within the repeat window: this one is
+	// added to it (a note and a touch) instead of opening another, and
+	// Deal is nil. RepeatOf is that earlier submission.
+	Repeat   *Deal  `json:"repeat,omitempty"`
+	RepeatOf string `json:"repeat_of,omitempty"`
+	// CoSpeakers are the people the co-speakers answer names: found by
+	// email or to create (New), all put on the deal.
+	CoSpeakers []PlannedPerson `json:"co_speakers,omitempty"`
 	// linkPerson moves the person to the company once both have ids.
 	linkPerson bool
+}
+
+// PlannedPerson is a person a submission names besides its sender.
+type PlannedPerson struct {
+	Person Person `json:"person"`
+	New    bool   `json:"new,omitempty"`
 }
 
 // Link gives the new person and company their ids and the submission its
@@ -757,6 +876,14 @@ func readFormAnswers(f Form, answers map[string]any) formAnswers {
 	return fa
 }
 
+// DealAnswers are the answers a form puts on its deal: the title (the
+// answer mapped to deal.title, "" without one) and the deal.* custom
+// field values by key.
+func DealAnswers(f Form, answers map[string]any) (string, map[string]any) {
+	fa := readFormAnswers(f, answers)
+	return fa.builtin["deal.title"], fa.custom[EntityDeal]
+}
+
 // PlanSubmission decides what a normalized submission creates and reuses.
 //
 // The company: by the website's domain, else the email's domain unless it
@@ -795,8 +922,16 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 	website := b["company.website"]
 	siteDomain := NormalizeDomain(website)
 	mailDomain := EmailDomain(email)
+	// A free or disposable mail domain never stands for a company, nor
+	// does a placeholder typed as the company ("-", "n/a", "freelance").
 	if IsFreeMailDomain(mailDomain) {
 		mailDomain = ""
+	}
+	if IsFreeMailDomain(siteDomain) {
+		siteDomain = ""
+	}
+	if IsPlaceholderCompany(companyName) {
+		companyName = ""
 	}
 
 	// The person by email or LinkedIn first: their company helps when the
@@ -959,8 +1094,49 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 		plan.PersonFields = nil
 	}
 
+	// A repeat: the person's earlier submission of this form within the
+	// window opened a deal or lead that is still open. A call for papers
+	// (a form the committee reviews) takes several talks from one speaker,
+	// each a deal of its own.
+	if (t.Kind == TargetLead || t.Kind == TargetDeal) && plan.Person != nil && !plan.PersonNew && !f.Review {
+		if w := d.Settings.CRM.RepeatWindow(); w > 0 {
+			plan.Repeat, plan.RepeatOf = repeatDeal(d, f, plan.Person.ID, now, w)
+		}
+	}
+
+	// The co-speakers.
+	for _, ff := range f.Fields {
+		if ff.Type != FieldSpeakers {
+			continue
+		}
+		for _, c := range CoSpeakersOf(answers[ff.Key]) {
+			pp := PlannedPerson{}
+			found := false
+			if c.Email != "" {
+				for _, p := range d.People {
+					if strings.EqualFold(strings.TrimSpace(p.Email), c.Email) {
+						pp.Person, found = p, true
+						break
+					}
+				}
+			}
+			if plan.Person != nil && ((c.Email != "" && strings.EqualFold(c.Email, plan.Person.Email)) || (found && pp.Person.ID == plan.Person.ID)) {
+				continue
+			}
+			if !found {
+				seg := t.Segment
+				if seg == "" {
+					seg = SegmentOther
+				}
+				pp.Person = Person{Name: c.Name, Email: c.Email, Segment: seg, Owner: t.Owner, Source: source, CreatedAt: at, CreatedBy: by}
+				pp.New = true
+			}
+			plan.CoSpeakers = append(plan.CoSpeakers, pp)
+		}
+	}
+
 	// The lead or deal.
-	if (t.Kind == TargetLead || t.Kind == TargetDeal) && (plan.Person != nil || plan.Company != nil) {
+	if (t.Kind == TargetLead || t.Kind == TargetDeal) && (plan.Person != nil || plan.Company != nil) && plan.Repeat == nil {
 		deal := Deal{
 			Title:        dealTitle(f, b["deal.title"], plan),
 			Owner:        t.Owner,
@@ -999,6 +1175,40 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 	}
 	plan.Link(pid, cid, "")
 	return plan
+}
+
+// repeatDeal finds the open deal or lead that the person's latest earlier
+// submission of the form within the window opened (or joined), and that
+// submission's id.
+func repeatDeal(d Dataset, f Form, personID string, now time.Time, window time.Duration) (*Deal, string) {
+	open := map[string]int{}
+	for i, dl := range d.CRM.Deals {
+		if dl.Status == DealOpen || dl.Status == DealLead {
+			open[dl.ID] = i
+		}
+	}
+	var best *Submission
+	for i := range d.CRM.Submissions {
+		x := &d.CRM.Submissions[i]
+		if x.FormID != f.ID || x.PersonID != personID || x.DealID == "" || x.Status == SubmissionSpam || x.Status == SubmissionHeld {
+			continue
+		}
+		if _, ok := open[x.DealID]; !ok {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, x.At)
+		if err != nil || now.Sub(at) > window || at.After(now) {
+			continue
+		}
+		if best == nil || x.At > best.At {
+			best = x
+		}
+	}
+	if best == nil {
+		return nil, ""
+	}
+	c := d.CRM.Deals[open[best.DealID]]
+	return &c, best.ID
 }
 
 // dealTitle fills the title template; a placeholder without a value takes

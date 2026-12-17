@@ -63,7 +63,7 @@ func (s *Server) browserWorker(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) problem(w http.ResponseWriter, err error) {
 	if e, ok := service.AsError(err); ok {
-		api.WriteProblem(w, e.Status, e.Code, e.Detail)
+		api.WriteProblemDebug(w, e.Status, e.Code, e.Detail, e.Debug)
 		return
 	}
 	s.cfg.Logger.Warn("content browser", "err", err)

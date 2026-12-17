@@ -5,6 +5,8 @@ import type { CampaignCheck, DnsCheck } from "./campaignsApi";
 import type { Form, FormField } from "./formsApi";
 import { blocked, blocksKey, checklist, claudePrompt, dnsRows, emailDoc, filterBlockKinds, imagesOff, moveBlock, newBlock, pct, rampPlan, rates, zoneFile } from "./campaignlogic";
 import {
+  answerText,
+  aoeInput,
   customAccepts,
   duplicate,
   embedSnippet,
@@ -80,8 +82,25 @@ describe("form builder rules", () => {
     expect(mapsToOptions("text", defs, "lead").map((o) => o.value)).not.toContain("company.old");
     expect(mapsToOptions("consent", defs, "deal").map((o) => o.value)).toEqual(["person.gdpr"]);
     expect(mapsToOptions("consent", defs, "deal", "deal.gone").map((o) => o.value)).toContain("deal.gone");
+    const coc = { key: "coc", entity: "deal", label: "CoC", type: "select", options: [{ value: "Yes", label: "Yes" }] } as (typeof defs)[number];
+    expect(mapsToOptions("consent", [...defs, coc], "deal").map((o) => o.value)).toEqual(["person.gdpr", "deal.coc"]);
+    expect(mapsToOptions("speakers", defs, "deal")).toEqual([]);
     expect(customAccepts("textarea", "text")).toBe(true);
     expect(customAccepts("person", "hidden")).toBe(false);
+  });
+
+  it("does not count the server's counts and records as changes", () => {
+    const f = emptyForm("CFP");
+    const view = { ...f, id: "x", path: "/f/cfp", submissions: 3, new: 1, spam: 0, held: 0, warnings: [], closed: false, review_closed_at: "2026-12-17T10:00:00Z", review_closed_by: "tim" };
+    expect(sameForm(f, view)).toBe(true);
+  });
+
+  it("writes co-speakers and deadlines", () => {
+    expect(answerText([{ name: "Lin Wu", email: "lin@example.org" }, { name: "Max" }])).toBe("Lin Wu (lin@example.org), Max");
+    expect(aoeInput("2027-03-01T23:59:00-12:00")).toBe("2027-03-01T23:59");
+    expect(aoeInput("2027-03-02T11:59:00Z")).toBe("2027-03-01T23:59");
+    expect(aoeInput("")).toBe("");
+    expect(isIdentityField({ key: "co", label: "Co", type: "speakers" })).toBe(true);
   });
 
   it("places the server's problems on their fields", () => {
@@ -190,7 +209,7 @@ describe("campaign rules", () => {
     expect(blocked(lines)).toBe(true);
     const ok = checklist({ blocking: false, issues: [] }, { recipients: 10, allowanceLeft: 50, tested: true });
     expect(blocked(ok)).toBe(false);
-    expect(ok.find((l) => l.id === "volume")?.label).toBe("Volume of 10 fits today's allowance of 50");
+    expect(ok.find((l) => l.id === "volume")?.label).toBe("10 recipients fit today's allowance of 50 emails");
   });
 
   it("plans the ramp and computes rates", () => {
@@ -265,5 +284,17 @@ describe("mail rules", () => {
     expect(validAddress("a@x")).toBe(false);
     expect([...openByDefault(5)].sort()).toEqual([3, 4]);
     expect([...openByDefault(1)]).toEqual([0]);
+  });
+});
+
+describe("server-only checks (R9-9)", () => {
+  it("offer no Fix and show the setting only to administrators", () => {
+    const check = { blocking: true, issues: [{ code: "no_relay", severity: "error" as const, message: "Campaign mail cannot be sent yet: the server has no outgoing mail server.", hint: "AEMARKET_SMTP_HOST" }] };
+    const people = checklist(check, { recipients: 1, allowanceLeft: 10, tested: true });
+    const relay = people.find((l) => l.id === "relay")!;
+    expect(relay.fix).toBeUndefined();
+    expect(relay.messages.join(" ")).not.toContain("AEMARKET_");
+    const admin = checklist(check, { recipients: 1, allowanceLeft: 10, tested: true, admin: true });
+    expect(admin.find((l) => l.id === "relay")!.messages[0]).toContain("AEMARKET_SMTP_HOST");
   });
 });

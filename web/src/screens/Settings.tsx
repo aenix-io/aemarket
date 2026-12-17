@@ -1,18 +1,47 @@
 // Settings: the thresholds and rhythm of the method, the weekly targets, the report currency and
-// FX table, the Pipedrive targets, and the research rules the agent follows.
+// FX table, the workspace's locale, the deals the outreach opens in the CRM, and the research
+// rules the agent follows.
 
 import { useState } from "react";
 
 import { salesApi } from "../api";
 import { AsyncButton, Field } from "../components";
-import { segmentLabel } from "../kinds";
-import { useSales } from "../context";
+import { Link, useSales } from "../context";
 import { HelpTip } from "../HelpTip";
+import { routeHref } from "../routes";
 import type { Settings } from "../types";
-import { formatLong } from "../ui/dates";
+import { DEFAULT_LOCALE, formatDayFull, formatNumber, zoneId, zoneName } from "../ui/format";
+
+/** The locales offered in Settings → Dates and numbers, in this order. */
+export const LOCALES: readonly { tag: string; name: string }[] = [
+  { tag: "en-GB", name: "English (UK)" },
+  { tag: "en-US", name: "English (US)" },
+  { tag: "de-DE", name: "German (Germany)" },
+  { tag: "fr-FR", name: "French (France)" },
+  { tag: "ru-RU", name: "Russian (Russia)" },
+];
+
+/** localeSample: how a locale writes a date, a time and a number, for the
+ *  locale select: "English (UK): 18 Dec 2026, 16:53, 1,600.50". */
+export function localeSample(tag: string): string {
+  const known = LOCALES.find((l) => l.tag === tag);
+  let name = known?.name ?? tag;
+  try {
+    if (!known) {
+      name = new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag;
+    }
+    const at = new Date(Date.UTC(2026, 11, 18, 16, 53));
+    const day = new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(at);
+    const time = new Intl.DateTimeFormat(tag, { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(at);
+    const n = new Intl.NumberFormat(tag, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(1600.5);
+    return `${name}: ${day}, ${time}, ${n}`;
+  } catch {
+    return name;
+  }
+}
 
 /** longDay: "9 April 2026". */
-const longDay = (day: string) => formatLong(day).replace(/^[A-Za-z]+, /, "");
+const longDay = (day: string) => formatDayFull(day);
 
 export interface FxRow {
   code: string;
@@ -22,10 +51,6 @@ export interface FxRow {
 function num(v: string): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
-}
-
-function optNum(v: string): number | undefined {
-  return v.trim() === "" ? undefined : num(v);
 }
 
 /** fxTableOf: the fx table the rows make, or the error of each row that is
@@ -69,8 +94,7 @@ export function SettingsScreen() {
     offer_window_days: String(s.offer_window_days),
     event_lookahead_days: String(s.event_lookahead_days),
     currency: s.currency,
-    pipeline_id: s.pipedrive.pipeline_id === undefined ? "" : String(s.pipedrive.pipeline_id),
-    stage_id: s.pipedrive.stage_id === undefined ? "" : String(s.pipedrive.stage_id),
+    locale: s.locale || DEFAULT_LOCALE,
     deal_title_suffix: s.pipedrive.deal_title_suffix ?? "",
     research_rules: s.research_rules,
     t_touches: String(s.weekly_targets?.touches ?? 0),
@@ -96,17 +120,6 @@ export function SettingsScreen() {
     k_products: (s.k8s_blog?.products ?? []).join(", "),
     k_fork: s.k8s_blog?.fork ?? "",
   });
-  // The pipeline and stage a pushed deal of each category lands in; empty
-  // falls back to the general pipeline and stage above.
-  const dealSegments = state.segments.filter((x) => x.deals).map((x) => x.id);
-  const [targets, setTargets] = useState<Record<string, { pipeline: string; stage: string }>>(() =>
-    Object.fromEntries(
-      dealSegments.map((seg) => {
-        const t = s.pipedrive.targets?.[seg];
-        return [seg, { pipeline: t?.pipeline_id ? String(t.pipeline_id) : "", stage: t?.stage_id ? String(t.stage_id) : "" }];
-      }),
-    ),
-  );
   const [fx, setFx] = useState<FxRow[]>(() => Object.entries(s.fx ?? {}).map(([code, rate]) => ({ code, rate: String(rate) })));
   const [fxErrors, setFxErrors] = useState<Record<number, string>>({});
   const [weekStart, setWeekStart] = useState<"monday" | "sunday">(s.week_start === "sunday" ? "sunday" : "monday");
@@ -120,12 +133,6 @@ export function SettingsScreen() {
       toast({ text: "Fix the exchange rates before saving", tone: "error" });
       return;
     }
-    const targetTable: Record<string, { pipeline_id?: number; stage_id?: number }> = {};
-    for (const [seg, t] of Object.entries(targets)) {
-      if (t.pipeline.trim() !== "") {
-        targetTable[seg] = { pipeline_id: num(t.pipeline), stage_id: optNum(t.stage) };
-      }
-    }
     const body: Partial<Settings> = {
       people_per_company: num(v.people_per_company),
       snooze_returns_per_day: num(v.snooze_returns_per_day),
@@ -138,14 +145,12 @@ export function SettingsScreen() {
       offer_window_days: num(v.offer_window_days),
       event_lookahead_days: num(v.event_lookahead_days),
       currency: v.currency.trim().toUpperCase(),
+      locale: v.locale,
       fx: fxTable,
       week_start: weekStart,
-      pipedrive: {
-        pipeline_id: optNum(v.pipeline_id),
-        stage_id: optNum(v.stage_id),
-        deal_title_suffix: v.deal_title_suffix,
-        targets: targetTable,
-      },
+      // Only the title suffix: the old Pipedrive ids stay as they are, kept
+      // for the read-only import.
+      pipedrive: { deal_title_suffix: v.deal_title_suffix },
       research_rules: v.research_rules,
       mail: {
         daily_cap: num(v.m_daily_cap),
@@ -299,43 +304,30 @@ export function SettingsScreen() {
           </div>
         </div>
 
-        <h2 className="sales-h2 sales-field-wide">
-          Pipedrive
-          <HelpTip id="settings.pipedrive" />
+        <h2 className="sales-h2 sales-field-wide" data-fb="settings.locale">
+          Dates and numbers
         </h2>
-        {numField("Pipeline id (any category)", "pipeline_id", 0, "settings.pipeline_id")}
-        {numField("Stage id (any category)", "stage_id", 0, "settings.stage_id")}
-        <div className="sales-field sales-field-wide" data-fb="settings.pipedrive.targets">
-          <span className="sales-field-label">
-            Where a hand-over lands, by category (pipeline id, stage id)
-            <HelpTip id="settings.targets_by_category" />
-          </span>
-          <div className="sales-fx">
-            {dealSegments.map((seg) => (
-              <div key={seg} className="sales-fx-row">
-                <span className="sales-target-seg">{segmentLabel(seg)}</span>
-                <input
-                  aria-label={`${segmentLabel(seg)} pipeline id`}
-                  type="number"
-                  min={0}
-                  placeholder="pipeline"
-                  value={targets[seg]?.pipeline ?? ""}
-                  readOnly={ro}
-                  onChange={(e) => setTargets((t) => ({ ...t, [seg]: { ...(t[seg] ?? { stage: "" }), pipeline: e.target.value } }))}
-                />
-                <input
-                  aria-label={`${segmentLabel(seg)} stage id`}
-                  type="number"
-                  min={0}
-                  placeholder="stage"
-                  value={targets[seg]?.stage ?? ""}
-                  readOnly={ro}
-                  onChange={(e) => setTargets((t) => ({ ...t, [seg]: { ...(t[seg] ?? { pipeline: "" }), stage: e.target.value } }))}
-                />
-              </div>
+        <Field label="Locale" wide>
+          <select value={v.locale} disabled={ro} onChange={(e) => set({ locale: e.target.value })}>
+            {[...LOCALES.map((l) => l.tag), ...(LOCALES.some((l) => l.tag === v.locale) ? [] : [v.locale])].map((tag) => (
+              <option key={tag} value={tag}>
+                {localeSample(tag)}
+              </option>
             ))}
-          </div>
-        </div>
+          </select>
+        </Field>
+        <p className="sales-muted sales-field-wide">
+          Dates, times, numbers and money are written in this locale for everyone in the workspace, while the interface text stays English. Times are shown in the
+          server&rsquo;s time zone, {zoneName()} ({zoneId()}).
+        </p>
+
+        <h2 className="sales-h2 sales-field-wide" data-fb="settings.deals">
+          Deals from the outreach
+        </h2>
+        <p className="sales-muted sales-field-wide">
+          Where a company&rsquo;s deal starts is set in{" "}
+          <Link href={routeHref({ view: "crm", crm: "settings", query: { section: "targets" } })}>CRM Settings → Where deals start</Link>.
+        </p>
         <Field label="Deal title suffix" help="settings.deal_title_suffix" wide>
           <input value={v.deal_title_suffix} readOnly={ro} onChange={(e) => set({ deal_title_suffix: e.target.value })} />
         </Field>
@@ -358,7 +350,7 @@ export function SettingsScreen() {
         </h2>
         {numField("Credits a month (Apollo, Clay)", "e_monthly_credits", 0, "settings.enrichment.credits")}
         <p className="sales-muted sales-field-wide">
-          Spent this month: {state.credits.spent} of {state.credits.budget}.
+          Spent this month: {formatNumber(state.credits.spent)} of {formatNumber(state.credits.budget)} credits.
         </p>
         <Field label="Clay routine: people" help="settings.enrichment.clay">
           <input value={v.e_clay_people} readOnly={ro} onChange={(e) => set({ e_clay_people: e.target.value })} />

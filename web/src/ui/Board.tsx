@@ -17,6 +17,8 @@ import { AvatarStack, Avatar, Chip } from "./primitives";
 import { useShortcutDocs } from "./Shortcuts";
 import { useToast } from "./Toast";
 import { measureTargets, useDrag } from "./useDrag";
+import { count, formatNumber } from "./format";
+import { userName } from "../users";
 
 export const WON = "__won";
 export const LOST = "__lost";
@@ -228,7 +230,7 @@ export function Board(p: BoardProps) {
           if (collapsed[s.id]) {
             return (
               <div key={s.id} role="listitem" className={`ui-bcol ui-bcol-collapsed${isTarget ? " ui-bcol-target" : ""}`} data-drop-id={s.id}>
-                <button type="button" className="ui-bcol-strip" aria-label={`${s.label}, ${t.count} deals. Expand column`} onClick={() => setCollapsed((c) => ({ ...c, [s.id]: false }))}>
+                <button type="button" className="ui-bcol-strip" aria-label={`${s.label}, ${count(t.count, "deal")}. Expand column`} onClick={() => setCollapsed((c) => ({ ...c, [s.id]: false }))}>
                   <span className="ui-bcol-strip-text">
                     {s.label} · <span className="ui-tnum">{t.count}</span>
                   </span>
@@ -239,10 +241,10 @@ export function Board(p: BoardProps) {
           let slot = 0;
           const shownIds = ids;
           return (
-            <section key={s.id} role="listitem" aria-label={`${s.label}: ${t.count} deals`} className={`ui-bcol${isTarget || isKbdTarget ? " ui-bcol-target" : ""}`}>
+            <section key={s.id} role="listitem" aria-label={`${s.label}: ${count(t.count, "deal")}`} className={`ui-bcol${isTarget || isKbdTarget ? " ui-bcol-target" : ""}`}>
               <header className="ui-bcol-head">
                 <div className="ui-bcol-title">
-                  <h3>{s.label}</h3>
+                  <h3 title={s.label}>{s.label}</h3>
                   <button
                     ref={(el) => {
                       if (el) headRefs.current.set(s.id, el);
@@ -256,10 +258,10 @@ export function Board(p: BoardProps) {
                     <Icon name="more" size={14} />
                   </button>
                 </div>
-                <div className="ui-bcol-stats ui-tnum" title={`${t.count} deals, total ${formatMoney(t.sum, p.currency)}, weighted at ${s.probability}%: ${formatMoney(Math.round(t.weighted), p.currency)}`}>
-                  <span>{t.count}</span>
+                <div className="ui-bcol-stats ui-tnum" title={`${count(t.count, "deal")}, total ${formatMoney(t.sum, p.currency)}, weighted at ${s.probability}%: ${formatMoney(Math.round(t.weighted), p.currency)}`}>
+                  <span>{formatNumber(t.count)}</span>
                   <span className={p.big === "total" ? "ui-strong" : undefined}>{formatCompact(t.sum, p.currency)}</span>
-                  <span className={p.big !== "total" ? "ui-strong" : undefined}>w {formatCompact(t.weighted, p.currency)}</span>
+                  <span className={p.big !== "total" ? "ui-strong" : undefined} aria-label={`weighted ${formatCompact(t.weighted, p.currency)}`}>weighted {formatCompact(t.weighted, p.currency)}</span>
                 </div>
                 <div className="ui-prob" role="img" aria-label={`Probability ${s.probability}%`}>
                   <span style={{ width: `${s.probability}%` }} />
@@ -432,7 +434,7 @@ export function CardView({ card, stage, today, compact, open, source, picked, ta
           {(card.people?.length || card.owner) && (
             <div className="ui-bcard-people">
               {card.people?.length ? <AvatarStack names={card.people} size={22} /> : <span />}
-              {card.owner && <Avatar name={card.owner} size={20} title={`Owner: ${card.owner}`} />}
+              {card.owner && <Avatar name={userName(card.owner)} size={20} title={`Owner: ${userName(card.owner)}`} />}
             </div>
           )}
         </>

@@ -71,7 +71,7 @@ func (s *Service) mailLog() *slog.Logger {
 }
 
 var errNoReader = &Error{Status: http.StatusPreconditionFailed, Code: "mailNotSyncable",
-	Detail: "the mailbox provider on this server cannot read whole threads"}
+	Detail: "This mailbox cannot show whole conversations on this server."}
 
 // reader opens a mailbox for the CRM.
 func (s *Service) reader(m model.Mailbox) (connectors.MailReader, error) {
@@ -79,7 +79,7 @@ func (s *Service) reader(m model.Mailbox) (connectors.MailReader, error) {
 		return nil, errNoMail
 	}
 	if m.Token == "" {
-		return nil, errf(http.StatusConflict, "mailboxSignedOut", "%s is not signed in: connect it again", m.Email)
+		return nil, errf(http.StatusConflict, "mailboxSignedOut", "The mailbox %s is disconnected. Connect it again.", m.Email)
 	}
 	tok, err := s.V3.Box.Open(m.Token)
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *Service) ReconsentMailbox(actor, id, redirectURI string) (string, error
 		return "", err
 	}
 	if model.MailboxOwner(m) != actor {
-		return "", errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they sign it in", m.Email, model.MailboxOwner(m))
+		return "", errf(http.StatusForbidden, "notYourMailbox", "The mailbox %s belongs to %s; only they can connect it.", m.Email, model.MailboxOwner(m))
 	}
 	return s.ConnectMailbox(actor, m.Email, redirectURI)
 }

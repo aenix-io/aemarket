@@ -39,7 +39,7 @@ func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]Tim
 		}
 	}
 	if n != 1 {
-		return nil, invalid("name exactly one of company_id, person_id and deal_id")
+		return nil, invalid("Choose one company, one person or one deal.")
 	}
 	d := s.store.Data()
 	var deal model.Deal

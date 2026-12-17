@@ -3,8 +3,8 @@
 // show the post picked for them), and today's rows prepared for someone.
 // Pure. Design: docs/design/assistant-prep.md.
 
-import { absoluteDate } from "./format";
 import type { ActionGroup, ActionItem, ActionKind, ExclusionReason, Person, PrepItem, SnoozeReason } from "./types";
+import { formatDay } from "./ui/format";
 
 export const EXCLUSION_REASONS: readonly { value: ExclusionReason; label: string }[] = [
   { value: "broken_account", label: "Broken account" },
@@ -106,12 +106,7 @@ export function snoozeLabel(r: SnoozeReason | string): string {
 
 /** shortDate: "22 Dec" for a day of the current year as the server counts it, "22 Dec 2027" for another. */
 export function shortDate(day: string, today: string): string {
-  const full = absoluteDate(day); // "Tue, 22 Dec 2026"
-  const m = /^\w+, (\d+ \w+) (\d+)$/.exec(full);
-  if (!m) {
-    return day;
-  }
-  return m[2] === today.slice(0, 4) ? m[1] : `${m[1]} ${m[2]}`;
+  return formatDay(day, today);
 }
 
 /** snoozeLine: "Snoozed until 22 Dec · Quiet on LinkedIn · by leonella", "" when the person is not snoozed today. */

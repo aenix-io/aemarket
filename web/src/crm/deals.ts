@@ -8,6 +8,7 @@ import { addMonths } from "../ui/dates";
 import type { Column, Filter, Row, SavedView, Sort, ViewColumn } from "../ui/table";
 import type { FieldDef, FieldValue, Money, Option } from "../ui/types";
 import type { Activity, CrmData, CrmPipeline, CrmStage, Deal, DealInput, DealView, LineItem, Lists } from "./dealsApi";
+import { ownerOptions } from "../users";
 
 /** Names: how the screens resolve the records a deal points to. */
 export interface Names {
@@ -245,7 +246,7 @@ export function dealDefs(x: DealDefsInput): FieldDef[] {
       "owner",
       "Owner",
       "select",
-      x.owners.map((o) => ({ value: o, label: o, color: "gray" })),
+      ownerOptions(x.owners).map((o) => ({ ...o, color: "gray" })),
     ),
     def("amount", "Amount", "money"),
     def("currency", "Currency", "text"),
@@ -260,8 +261,8 @@ export function dealDefs(x: DealDefsInput): FieldDef[] {
         color: "teal",
       })),
     ),
-    def("contract_months", "Contract, months", "number"),
-    def("probability", "Probability", "percent", undefined, "The owner's own probability; empty takes the stage's."),
+    def("contract_months", "Contract length, months", "number"),
+    def("probability", "Probability", "percent", undefined, "The owner's own probability; when it is empty, the stage's probability applies."),
     def(
       "forecast",
       "Forecast",
@@ -276,12 +277,12 @@ export function dealDefs(x: DealDefsInput): FieldDef[] {
     def("deal_type", "Deal type", "select", listOptions(x.lists.deal_types, "purple")),
     def("source", "Source", "select", listOptions(x.lists.sources, "orange")),
     def("source_detail", "Source detail", "text"),
-    def("utm", "UTM", "text"),
+    def("utm", "Campaign tags (UTM)", "text"),
     def("partner_company_id", "Partner", "company"),
     def("competitors", "Competitors", "multiselect", []),
     def("labels", "Labels", "multiselect", []),
     def("next_step", "Next step", "text"),
-    def("next_step_at", "Next step on", "date"),
+    def("next_step_at", "Next step date", "date"),
     def("won_at", "Won on", "date"),
     def("lost_at", "Lost on", "date"),
     def("lost_reason", "Lost reason", "select", listOptions(x.lists.lost_reasons, "red")),

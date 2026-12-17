@@ -3,6 +3,7 @@
 // app asks confirmLeave() before it navigates, which shows a dialog with
 // Save, Discard and Stay, and the browser asks on reload or close.
 
+import { count } from "./format";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Modal } from "./Overlay";
@@ -50,7 +51,7 @@ export function leaveText(entries: readonly UnsavedEntry[]): string {
   if (entries.length === 1) {
     return `${entries[0].label} has changes that are not saved.`;
   }
-  return `${entries.length} places on this page have changes that are not saved: ${entries.map((e) => e.label).join(", ")}.`;
+  return `${count(entries.length, "place")} on this page have changes that are not saved: ${entries.map((e) => e.label).join(", ")}.`;
 }
 
 let seq = 0;

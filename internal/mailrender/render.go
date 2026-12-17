@@ -273,7 +273,7 @@ func (r *renderer) footer(m Message) {
 	addr := strings.ReplaceAll(esc(strings.TrimSpace(m.PostalAddress)), "\n", "<br />")
 	r.w(`<p class="dm-muted" style="`, style, `padding-bottom:8px;">`, esc(t.CompanyName), "<br />", addr, "</p>\n")
 	r.w(`<p class="dm-muted" style="`, style, `"><a class="dm-link" href="`, sales.UnsubscribePlaceholder, `" style="color:`, t.Muted,
-		`;text-decoration:underline;">Unsubscribe</a> from these emails.</p>`, "\n")
+		`;text-decoration:underline;">`, esc(footerOf(m.Lang).Unsubscribe), `</a></p>`, "\n")
 	r.w("</td></tr>\n")
 }
 

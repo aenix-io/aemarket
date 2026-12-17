@@ -72,7 +72,7 @@ func (s *Service) MailThreads(v Visitor, q MailThreadFilter) (MailThreadPage, er
 	switch q.Link {
 	case "", "linked", "unlinked":
 	default:
-		return MailThreadPage{}, invalid("link is linked or unlinked")
+		return MailThreadPage{}, invalid("Show either linked or unlinked conversations.")
 	}
 	d := s.store.Data()
 	mine := map[string]bool{}
@@ -93,7 +93,7 @@ func (s *Service) MailThreads(v Visitor, q MailThreadFilter) (MailThreadPage, er
 	for _, x := range d.CRM.Deals {
 		deals[x.ID] = x.Title
 	}
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	needle := model.Fold(strings.TrimSpace(q.Query))
 	var hits []model.MailThread
 	for _, t := range d.CRM.Mail {
 		switch {
@@ -147,16 +147,16 @@ func hasString(xs []string, x string) bool {
 }
 
 func threadMatches(t model.MailThread, needle string) bool {
-	if strings.Contains(strings.ToLower(t.Subject), needle) {
+	if strings.Contains(model.Fold(t.Subject), needle) {
 		return true
 	}
 	for _, p := range t.Participants {
-		if strings.Contains(strings.ToLower(p), needle) {
+		if strings.Contains(model.Fold(p), needle) {
 			return true
 		}
 	}
 	if n := len(t.Messages); n > 0 {
-		return strings.Contains(strings.ToLower(t.Messages[n-1].BodyText), needle)
+		return strings.Contains(model.Fold(t.Messages[n-1].BodyText), needle)
 	}
 	return false
 }

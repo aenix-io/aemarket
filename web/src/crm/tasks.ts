@@ -4,6 +4,7 @@
 
 import { addDays, addMonths, toDate } from "../ui/dates";
 import type { ActivityKind, NextStepView, TaskView } from "./api";
+import { dayOf, formatClock, formatDay, formatTime, fromZoneInput, toZoneInput } from "../ui/format";
 
 export type Bucket = "overdue" | "today" | "tomorrow" | "week" | "later" | "none";
 
@@ -183,25 +184,20 @@ export interface SnoozeChoice {
   when: string;
 }
 
-const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** localDay: the local calendar day of a moment, YYYY-MM-DD. */
+/** localDay: the workspace's calendar day of a moment, YYYY-MM-DD. */
 export function localDay(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return dayOf(d.toISOString());
 }
 
-/** atNine: 09:00 local time of a day. */
+/** atNine: 09:00 of a day in the workspace's time zone. */
 export function atNine(day: string): Date {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d, 9, 0, 0, 0);
+  return new Date(fromZoneInput(`${day}T09:00`));
 }
 
-/** formatWhen: "Today 15:00", "Tomorrow 09:00", "Mon 21 Dec, 09:00". */
+/** formatWhen: "Today 15:00", "Tomorrow 09:00", "Mon 21 Dec, 09:00", in
+ *  the workspace's time zone and clock. */
 export function formatWhen(at: Date, now: Date): string {
-  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const time = formatTime(at);
   const day = localDay(at);
   const today = localDay(now);
   if (day === today) {
@@ -210,8 +206,7 @@ export function formatWhen(at: Date, now: Date): string {
   if (day === addDays(today, 1)) {
     return `Tomorrow ${time}`;
   }
-  const year = at.getFullYear() !== now.getFullYear() ? ` ${at.getFullYear()}` : "";
-  return `${WD[at.getDay()]} ${at.getDate()} ${MON[at.getMonth()]}${year}, ${time}`;
+  return `${formatDay(day, today, { weekday: true })}, ${time}`;
 }
 
 /** snoozeChoices: later today (+3 h, rounded up to the quarter hour; only
@@ -223,11 +218,11 @@ export function snoozeChoices(now: Date): SnoozeChoice[] {
   const later = new Date(now.getTime() + 3 * 3600_000);
   later.setSeconds(0, 0);
   later.setMinutes(Math.ceil(later.getMinutes() / 15) * 15);
-  if (localDay(later) === today && later.getHours() < 21) {
+  if (localDay(later) === today && Number(toZoneInput(later).slice(11, 13)) < 21) {
     out.push({ id: "later", label: "Later today", at: later, when: "" });
   }
   out.push({ id: "tomorrow", label: "Tomorrow", at: atNine(addDays(today, 1)), when: "" });
-  const wd = now.getDay();
+  const wd = toDate(today).getUTCDay();
   const toMonday = wd === 1 ? 7 : (8 - wd) % 7;
   out.push({ id: "monday", label: "Monday", at: atNine(addDays(today, toMonday)), when: "" });
   out.push({ id: "week", label: "Next week", at: atNine(addDays(today, 7)), when: "" });
@@ -278,7 +273,7 @@ export function relativeDue(day: string | undefined, time: string | undefined, t
     return "No date";
   }
   const diff = Math.round((toDate(day).getTime() - toDate(today).getTime()) / 86_400_000);
-  const t = time ? ` ${time}` : "";
+  const t = time ? ` ${formatClock(time)}` : "";
   if (diff === 0) {
     return `Today${t}`;
   }
@@ -291,7 +286,5 @@ export function relativeDue(day: string | undefined, time: string | undefined, t
   if (diff < 0) {
     return `${-diff} days ago`;
   }
-  const d = toDate(day);
-  const year = day.slice(0, 4) !== today.slice(0, 4) ? ` ${day.slice(0, 4)}` : "";
-  return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}${year}${t}`;
+  return `${formatDay(day, today, { weekday: true })}${t}`;
 }

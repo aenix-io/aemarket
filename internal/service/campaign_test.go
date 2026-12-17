@@ -495,3 +495,49 @@ func TestSESNotifications(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Readiness checks that only an administrator can fix say so in words; the
+// settings to make go in the hint, never in the message.
+func TestCampaignChecksKeepSettingsForAdministrators(t *testing.T) {
+	w := newCampaignWorld(t)
+	c := w.campaign(t)
+	w.f.Svc.Campaigns = service.CampaignDeps{Resolver: w.dns}
+	chk := salestest.Must[service.CampaignCheck](t)(w.f.Svc.LintCampaign(context.Background(), c.ID))
+	hints := map[string]string{}
+	for _, is := range chk.Issues {
+		if strings.Contains(is.Message, "AEMARKET_") || strings.Contains(is.Message, "sales.yaml") {
+			t.Errorf("%s names a setting: %s", is.Code, is.Message)
+		}
+		hints[is.Code] = is.Hint
+	}
+	for code, want := range map[string]string{"no_relay": "AEMARKET_SMTP_HOST", "no_unsubscribe_secret": "AEMARKET_SECRET_KEY", "no_unsubscribe_url": "AEMARKET_PUBLIC_URL"} {
+		if !strings.Contains(hints[code], want) {
+			t.Errorf("%s: hint %q, want %s", code, hints[code], want)
+		}
+	}
+}
+
+// A campaign in German ends with a German footer, and its unsubscribe link
+// asks the page for German.
+func TestCampaignLanguageReachesFooterAndLink(t *testing.T) {
+	w := newCampaignWorld(t)
+	svc, ctx := w.f.Svc, context.Background()
+	c := w.campaign(t)
+	if _, err := svc.UpdateCampaign("tim", c.ID, service.CampaignInput{Language: salestest.Str("fr")}); err == nil {
+		t.Fatal("a language without a footer is refused")
+	}
+	c = salestest.Must[model.Campaign](t)(svc.UpdateCampaign("tim", c.ID, service.CampaignInput{Language: salestest.Str("de")}))
+	pv := salestest.Must[service.CampaignPreview](t)(svc.PreviewCampaign(c.ID))
+	if !strings.Contains(pv.HTML, `lang="de"`) || !strings.Contains(pv.HTML, "Von diesen E-Mails abmelden.") || !strings.Contains(pv.Text, "Von diesen E-Mails abmelden: ") ||
+		!strings.Contains(pv.HTML, "Sie erhalten diese E-Mail") {
+		t.Fatalf("the German footer: %s", pv.Text)
+	}
+	res := salestest.Must[[]service.TestSendResult](t)(svc.TestSendCampaign(ctx, "tim", c.ID, []string{"tim@aenix.io"}))
+	if len(res) != 1 || res[0].Error != "" {
+		t.Fatalf("test send: %+v", res)
+	}
+	mails := w.relay.Mails()
+	if data := mails[len(mails)-1].Data; !strings.Contains(data, "lang=de") && !strings.Contains(data, "lang=3Dde") {
+		t.Fatal("the unsubscribe link carries the campaign's language")
+	}
+}

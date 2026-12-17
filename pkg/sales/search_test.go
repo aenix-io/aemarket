@@ -2,21 +2,6 @@ package sales
 
 import "testing"
 
-func TestFold(t *testing.T) {
-	for in, want := range map[string]string{
-		"Müller":     "muller",
-		"ÉCOLE":      "ecole",
-		"Straße":     "strasse",
-		"Ёлка":       "елка",
-		"Łódź":       "lodz",
-		"plain text": "plain text",
-	} {
-		if got := Fold(in); got != want {
-			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func searchData() Dataset {
 	return Dataset{
 		Companies: []Company{{ID: "c1", Name: "Equinix", Domain: "equinix.com"}, {ID: "c2", Name: "Müller AG", Domain: "mueller.de"}},

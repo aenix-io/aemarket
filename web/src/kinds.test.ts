@@ -145,7 +145,7 @@ describe("attention", () => {
     expect(attentionLabel("news", "company")).toBe("news to act on");
     expect(attentionLabel("research", "company")).toBe("research due");
     expect(attentionLabel("invite_guest")).toBe("invite as a guest");
-    expect(attentionLabel("push")).toBe("push to Pipedrive");
+    expect(attentionLabel("push")).toBe("ready for a deal");
   });
 
   it("ranks by the most urgent code; none ranks last", () => {

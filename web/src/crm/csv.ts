@@ -9,6 +9,7 @@
 // which the spreadsheet shows as text. Numbers stay numbers, negative ones
 // included.
 
+import { csvSeparator } from "../ui/format";
 import { crmApi } from "./api";
 
 export type CsvCell = string | number | null | undefined;
@@ -18,7 +19,9 @@ export type CsvCell = string | number | null | undefined;
 export type CsvSeparator = "," | ";" | "\t";
 
 export interface CsvOptions {
-  /** separator: "," unless chosen. */
+  /** separator: the one the workspace's locale expects in a spreadsheet
+   *  (ui/format.ts csvSeparator: ";" where it writes a decimal comma)
+   *  unless chosen. */
   separator?: CsvSeparator;
 }
 
@@ -30,18 +33,20 @@ export function neutralize(s: string): string {
 }
 
 /** csvCell: one value, neutralized and quoted when it holds the separator,
- *  a quote, a tab or a line break; a number keeps at most two decimals. */
+ *  a quote, a tab or a line break; a number keeps at most two decimals,
+ *  without grouping, and a decimal comma where the separator is ";". */
 export function csvCell(v: CsvCell, separator: CsvSeparator = ","): string {
   if (v === null || v === undefined) {
     return "";
   }
-  const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "") : neutralize(v);
+  const n = typeof v === "number" ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "") : "";
+  const s = typeof v === "number" ? (separator === ";" ? n.replace(".", ",") : n) : neutralize(v);
   return s.includes(separator) || /["\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /** toCsv: rows to a CSV text with CRLF line ends, as RFC 4180 has it. */
 export function toCsv(rows: readonly (readonly CsvCell[])[], opts: CsvOptions = {}): string {
-  const sep = opts.separator ?? ",";
+  const sep = opts.separator ?? csvSeparator();
   return rows.map((r) => r.map((c) => csvCell(c, sep)).join(sep)).join("\r\n") + "\r\n";
 }
 

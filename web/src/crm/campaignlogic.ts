@@ -4,6 +4,7 @@
 
 import type { IconName } from "../ui";
 import type { Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./campaignsApi";
+import { count } from "../ui/format";
 
 export const BLOCK_KINDS: readonly { type: BlockType; label: string; icon: IconName; keywords: string[] }[] = [
   { type: "heading", label: "Heading", icon: "text", keywords: ["title", "h1", "h2"] },
@@ -175,7 +176,7 @@ interface Group {
 const GROUPS: readonly Group[] = [
   { id: "dns", label: "Sending domain: SPF, DKIM, DMARC and MX pass", codes: ["deliverability"], fix: "setup" },
   { id: "sender", label: "Sender on the sending domain with a postal address", codes: ["no_sender", "sender"], fix: "sender" },
-  { id: "relay", label: "Relay connected", codes: ["no_relay"], fix: "setup" },
+  { id: "relay", label: "Outgoing mail server connected", codes: ["no_relay"], fix: "setup" },
   { id: "unsubscribe", label: "Unsubscribe: one-click header and a visible link", codes: ["no_unsubscribe", "no_unsubscribe_secret", "no_unsubscribe_url"], fix: "setup" },
   { id: "subject", label: "Subject line", codes: [], prefix: "subject_", fix: "subject" },
   { id: "preheader", label: "Preheader", codes: ["preheader_empty"], fix: "preheader" },
@@ -192,13 +193,20 @@ function groupOf(i: LintIssue): Group | undefined {
 /** checklist: the pre-send checklist: every check as a line, passed ones
  *  included; an error blocks, a warning does not. Volume and the test send
  *  are added from what the screen knows. */
-export function checklist(check: CampaignCheck, extra: { recipients: number; allowanceLeft: number; tested: boolean }): ChecklistLine[] {
+/** SERVER_CODES: issues only a server setting fixes; their lines offer no
+ *  Fix, and administrators see the setting instead. */
+const SERVER_CODES = new Set(["no_relay", "no_unsubscribe_secret", "no_unsubscribe_url"]);
+
+export function checklist(check: CampaignCheck, extra: { recipients: number; allowanceLeft: number; tested: boolean; admin?: boolean }): ChecklistLine[] {
   const lines: ChecklistLine[] = GROUPS.map((g) => ({ id: g.id, label: g.label, state: "pass" as CheckState, messages: [], fix: g.fix }));
   const other: ChecklistLine = { id: "other", label: "Other checks", state: "pass", messages: [] };
   for (const i of check.issues) {
     const g = groupOf(i);
     const line = g ? lines.find((l) => l.id === g.id) ?? other : other;
-    line.messages.push(i.message);
+    line.messages.push(extra.admin && i.hint ? `${i.message} Server setting: ${i.hint}.` : i.message);
+    if (SERVER_CODES.has(i.code)) {
+      line.fix = undefined;
+    }
     if (i.severity === "error") {
       line.state = "fail";
     } else if (i.severity === "warning" && line.state === "pass") {
@@ -212,10 +220,10 @@ export function checklist(check: CampaignCheck, extra: { recipients: number; all
   if (extra.recipients > extra.allowanceLeft) {
     vol.state = "warn";
     vol.messages.push(
-      `${extra.recipients} recipients and ${Math.max(0, extra.allowanceLeft)} left in today's allowance: the warm-up spreads the campaign over several days.`,
+      `The campaign has ${count(extra.recipients, "recipient")} and today's allowance has ${count(Math.max(0, extra.allowanceLeft), "email")} left, so the warm-up spreads the campaign over several days.`,
     );
   } else {
-    vol.label = `Volume of ${extra.recipients} fits today's allowance of ${Math.max(0, extra.allowanceLeft)}`;
+    vol.label = `${count(extra.recipients, "recipient")} fit today's allowance of ${count(Math.max(0, extra.allowanceLeft), "email")}`;
   }
   lines.push(vol);
   lines.push({

@@ -66,6 +66,9 @@ import {
   type Item,
 } from "./tasks";
 import "./crm.css";
+import { ownerOptions, userName } from "../users";
+import { kindLabel } from "../kinds";
+import { formatClock, formatMoney, withZone, zoneName } from "../ui/format";
 
 export const KIND_ICON: Record<ActivityKind, IconName> = {
   task: "task",
@@ -879,7 +882,7 @@ export function TasksInbox(p: TasksInboxProps) {
               { id: "reschedule", label: "Reschedule", icon: "calendar", run: () => setOverlay({ kind: "reschedule", items: targets(), anchor: { current: listRef.current } }) },
               ...owners.map((o) => ({
                 id: `owner:${o}`,
-                label: `Assign to ${o}`,
+                label: `Assign to ${userName(o)}`,
                 icon: "person" as IconName,
                 run: () => {
                   p.onReassign(targets(), o);
@@ -1079,11 +1082,11 @@ function TaskRow({
           )}
         </span>
       </div>
-      <span className={`crm-row-due ui-tnum${overdue ? " ui-danger-text" : ""}`} title={day ? formatDate(day, today) : undefined}>
+      <span className={`crm-row-due ui-tnum${overdue ? " ui-danger-text" : ""}`} title={day ? (t?.due_time ? withZone(`${formatDate(day, today)}, ${formatClock(t.due_time)}`) : formatDate(day, today)) : undefined}>
         {t?.snoozed_until && !done && <Icon name="snooze" size={12} label="Snoozed" />}
         {due}
       </span>
-      {everyone && owner && owner !== me ? <Avatar name={owner} size={20} title={owner} /> : <span className="crm-avatar-ph" />}
+      {everyone && owner && owner !== me ? <Avatar name={userName(owner)} size={20} title={userName(owner)} /> : <span className="crm-avatar-ph" />}
       {canWrite && !done && (
         <button
           ref={snoozeRef}
@@ -1363,10 +1366,11 @@ export function NewTask({ today, me, owners, onCancel, onCreate }: { today: stri
         <DatePicker label="Due" value={effDue} onChange={setDue} today={today} placeholder="No date" />
         <label className="crm-time">
           <Icon name="clock" size={14} />
-          <span className="ui-visually-hidden">Time</span>
+          <span className="ui-visually-hidden">Time, {zoneName()}</span>
           <input className="ui-input-bare ui-tnum" type="time" value={effTime} onChange={(e) => setTime(e.target.value)} />
+          {effTime && <span className="ui-faint">{zoneName()}</span>}
         </label>
-        <Select label="Owner" value={owner} onChange={(v) => setOwner(v || me)} options={owners.map((o) => ({ value: o, label: o === me ? `${o} (me)` : o }))} />
+        <Select label="Owner" value={owner} onChange={(v) => setOwner(v || me)} options={ownerOptions(owners, me)} />
         <LinkPicker
           links={links}
           onAdd={(l) => setLinks((ls) => (l.kind !== "person" ? [...ls.filter((x) => x.kind !== l.kind), l] : ls.some((x) => x.id === l.id) ? ls : [...ls, l]))}
@@ -1619,7 +1623,7 @@ function ItemPane({
           {t && canWrite && !t.done && (
             <label className="crm-time">
               <Icon name="clock" size={14} />
-              <span className="ui-visually-hidden">Time</span>
+              <span className="ui-visually-hidden">Time, {zoneName()}</span>
               <input
                 className="ui-input-bare ui-tnum"
                 type="time"
@@ -1627,6 +1631,7 @@ function ItemPane({
                 disabled={!t.due}
                 onBlur={(e) => e.target.value !== (t.due_time ?? "") && void onUpdate(t, { due_time: e.target.value }).catch(() => undefined)}
               />
+              {t.due_time && <span className="ui-faint">{zoneName()}</span>}
             </label>
           )}
         </dd>
@@ -1634,7 +1639,7 @@ function ItemPane({
           <>
             <dt>Snoozed</dt>
             <dd>
-              until {formatWhen(new Date(t.snoozed_until), new Date())}
+              until {withZone(formatWhen(new Date(t.snoozed_until), new Date()))}
               {canWrite && (
                 <button type="button" className="ui-link-btn crm-unsnooze" onClick={() => void onUpdate(t, { remind_at: "" }).catch(() => undefined)}>
                   Wake up now
@@ -1742,7 +1747,6 @@ function DealSummary({ id, today }: { id: string; today: string }) {
   if (!deal) {
     return <Skeleton shape="text" count={2} />;
   }
-  const money = new Intl.NumberFormat("en", { style: "currency", currency: deal.report_currency || "USD", maximumFractionDigits: 0 });
   return (
     <section className="crm-deal-sum" aria-label="The deal">
       <div className="crm-label">Deal</div>
@@ -1754,7 +1758,7 @@ function DealSummary({ id, today }: { id: string; today: string }) {
         </span>
       </div>
       <div className="crm-deal-sum-row ui-tnum">
-        <span>{deal.amount_report ? money.format(deal.amount_report) : "No amount"}</span>
+        <span>{deal.amount_report ? formatMoney(deal.amount_report, deal.report_currency || "USD") : "No amount"}</span>
         {deal.expected_close && <span className={deal.past_expected_close ? "ui-danger-text" : "ui-faint"}>closes {formatDate(deal.expected_close, today)}</span>}
         {deal.next_step && <span className="ui-faint">next: {deal.next_step}</span>}
       </div>
@@ -1790,7 +1794,7 @@ export function toTimeline(entries: TimelineEntry[]): TimelineItem[] {
     } else if (e.file) {
       out.push({ id: `f:${e.file.id}`, kind: "system", at: e.file.at, title: `File: ${e.file.name}`, by: e.file.by });
     } else if (e.touch) {
-      out.push({ id: `o:${e.touch.id}`, kind: "touch", at: e.touch.at, title: `Touch: ${e.touch.kind}`, body: e.touch.note, by: e.touch.by });
+      out.push({ id: `o:${e.touch.id}`, kind: "touch", at: e.touch.at, title: kindLabel(e.touch.kind), body: e.touch.note, by: userName(e.touch.by) });
     } else if (e.campaign) {
       out.push({ id: `c:${e.campaign.campaign_id ?? e.at}`, kind: "mail", at: e.at, title: `Campaign: ${e.campaign.subject ?? e.campaign.name ?? ""}` });
     }

@@ -9,6 +9,7 @@ package sales
 
 import (
 	"strings"
+	"time"
 )
 
 // Segment is the kind of account a company is.
@@ -608,13 +609,17 @@ type Settings struct {
 	ConnectAfterReactions int `yaml:"connect_after_reactions" json:"connect_after_reactions"`
 	// BatchSize is the companies due per day; 0 is automatic (a fifth of
 	// the active companies, between 20 and 30).
-	BatchSize          int                `yaml:"batch_size" json:"batch_size"`
-	ResearchCycleDays  int                `yaml:"research_cycle_days" json:"research_cycle_days"`
-	OfferWindowDays    int                `yaml:"offer_window_days" json:"offer_window_days"`
-	EventLookaheadDays int                `yaml:"event_lookahead_days" json:"event_lookahead_days"`
-	ResearchRules      string             `yaml:"research_rules" json:"research_rules"`
-	Currency           string             `yaml:"currency" json:"currency"`
-	FX                 map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
+	BatchSize          int    `yaml:"batch_size" json:"batch_size"`
+	ResearchCycleDays  int    `yaml:"research_cycle_days" json:"research_cycle_days"`
+	OfferWindowDays    int    `yaml:"offer_window_days" json:"offer_window_days"`
+	EventLookaheadDays int    `yaml:"event_lookahead_days" json:"event_lookahead_days"`
+	ResearchRules      string `yaml:"research_rules" json:"research_rules"`
+	Currency           string `yaml:"currency" json:"currency"`
+	// Locale is the BCP 47 tag dates, times, numbers and money are written
+	// in across the interface (en-GB, en-US, de-DE); the interface text
+	// stays English. Empty is DefaultLocale.
+	Locale string             `yaml:"locale,omitempty" json:"locale,omitempty"`
+	FX     map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
 	// FXDates are the days (YYYY-MM-DD) each rate of FX was set, by
 	// currency; the service stamps them when a rate changes, and a table
 	// saved before they existed takes the day sales.yaml last changed.
@@ -660,6 +665,25 @@ type Settings struct {
 type CRMSettings struct {
 	RemindByMail   bool   `yaml:"remind_by_mail,omitempty" json:"remind_by_mail"`
 	ServiceMailbox string `yaml:"service_mailbox,omitempty" json:"service_mailbox"`
+	// FormRepeatHours is the window in which a person's second submission
+	// of the same form joins the open deal or lead the first one opened,
+	// instead of opening another: 0 means DefaultFormRepeatHours, a
+	// negative number switches the joining off.
+	FormRepeatHours int `yaml:"form_repeat_hours,omitempty" json:"form_repeat_hours"`
+}
+
+// DefaultFormRepeatHours is the repeat window of a form submission.
+const DefaultFormRepeatHours = 24
+
+// RepeatWindow is the repeat window of form submissions; zero when off.
+func (c CRMSettings) RepeatWindow() time.Duration {
+	switch {
+	case c.FormRepeatHours < 0:
+		return 0
+	case c.FormRepeatHours == 0:
+		return DefaultFormRepeatHours * time.Hour
+	}
+	return time.Duration(c.FormRepeatHours) * time.Hour
 }
 
 // WeeklyTargets are a week's goals for the outreach.
@@ -685,6 +709,31 @@ Record nothing you cannot link to a source. Close every company with sales_mark_
 // DefaultPeopleBatchSize is the day's share of people without a company.
 const DefaultPeopleBatchSize = 20
 
+// DefaultLocale is the locale of a workspace that has not chosen one.
+const DefaultLocale = "en-GB"
+
+// ValidLocale says whether tag looks like a BCP 47 language tag the
+// interface can format with: a language of two or three letters and
+// optional subtags of two to eight letters or digits.
+func ValidLocale(tag string) bool {
+	parts := strings.Split(tag, "-")
+	if len(parts[0]) < 2 || len(parts[0]) > 3 {
+		return false
+	}
+	for i, p := range parts {
+		if len(p) < 2 || len(p) > 8 {
+			return false
+		}
+		for _, r := range p {
+			letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+			if !letter && (i == 0 || r < '0' || r > '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // DefaultSettings are the settings of a fresh sales repository.
 func DefaultSettings() Settings {
 	return Settings{
@@ -697,6 +746,7 @@ func DefaultSettings() Settings {
 		EventLookaheadDays:    30,
 		ResearchRules:         DefaultResearchRules,
 		Currency:              "USD",
+		Locale:                DefaultLocale,
 		WeekStart:             WeekMonday,
 		FX:                    map[string]float64{"EUR": 1.08, "GBP": 1.27, "CHF": 1.12},
 		Pipedrive:             PipedriveSettings{DealTitleSuffix: "Cozystack", Targets: DefaultPipedriveTargets()},
@@ -731,6 +781,9 @@ func (s Settings) Normalized() Settings {
 	d := DefaultSettings()
 	if s.StaleDays <= 0 {
 		s.StaleDays = d.StaleDays
+	}
+	if !ValidLocale(s.Locale) {
+		s.Locale = d.Locale
 	}
 	if s.ConnectAfterTouches < 0 {
 		s.ConnectAfterTouches = d.ConnectAfterTouches

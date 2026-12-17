@@ -10,8 +10,7 @@ import (
 
 // The command palette's record search (docs/design/crm-ux.md 3.2): one
 // query over deals, companies, people, forms and campaigns, matched without
-// regard to case or accents, so "muller" finds "Müller" and "ё" matches
-// "е". Pure.
+// regard to case or accents (Fold), so "muller" finds "Müller". Pure.
 
 // SearchKinds are the record kinds the search returns, in the order of the
 // prefixes the palette offers.
@@ -24,46 +23,6 @@ type SearchHit struct {
 	Label  string `json:"label"`
 	Detail string `json:"detail,omitempty"`
 	Score  int    `json:"-"`
-}
-
-// foldMap replaces letters with diacritics by their base letter. Letters
-// that decompose into two (ß, æ, œ) become two letters.
-var foldMap = map[rune]string{
-	'à': "a", 'á': "a", 'â': "a", 'ã': "a", 'ä': "a", 'å': "a", 'ā': "a", 'ă': "a", 'ą': "a",
-	'ç': "c", 'ć': "c", 'č': "c", 'ĉ': "c", 'ċ': "c",
-	'ď': "d", 'đ': "d", 'ð': "d",
-	'è': "e", 'é': "e", 'ê': "e", 'ë': "e", 'ē': "e", 'ė': "e", 'ę': "e", 'ě': "e",
-	'ğ': "g", 'ģ': "g",
-	'ì': "i", 'í': "i", 'î': "i", 'ï': "i", 'ī': "i", 'į': "i", 'ı': "i",
-	'ķ': "k", 'ĺ': "l", 'ļ': "l", 'ľ': "l", 'ł': "l",
-	'ñ': "n", 'ń': "n", 'ņ': "n", 'ň': "n",
-	'ò': "o", 'ó': "o", 'ô': "o", 'õ': "o", 'ö': "o", 'ø': "o", 'ō': "o", 'ő': "o",
-	'ŕ': "r", 'ř': "r",
-	'ś': "s", 'š': "s", 'ş': "s", 'ș': "s", 'ß': "ss",
-	'ť': "t", 'ţ': "t", 'ț': "t", 'þ': "th",
-	'ù': "u", 'ú': "u", 'û': "u", 'ü': "u", 'ū': "u", 'ů': "u", 'ű': "u", 'ų': "u",
-	'ý': "y", 'ÿ': "y",
-	'ź': "z", 'ż': "z", 'ž': "z",
-	'æ': "ae", 'œ': "oe",
-	'ё': "е",
-}
-
-// Fold lower-cases s and removes accents, for matching only.
-func Fold(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		r = unicode.ToLower(r)
-		if rep, ok := foldMap[r]; ok {
-			b.WriteString(rep)
-			continue
-		}
-		if unicode.Is(unicode.Mn, r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // matchScore scores a folded query against a folded label and keywords:

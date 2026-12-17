@@ -30,7 +30,8 @@ describe("CSV", () => {
 
   it("uses the separator chosen, quoting what holds it", () => {
     const rows = [["Name", "Amount"], ["Acme; Inc.", 1.5], ["Beta, GmbH", -2]];
-    expect(toCsv(rows, { separator: ";" })).toBe('Name;Amount\r\n"Acme; Inc.";1.5\r\nBeta, GmbH;-2\r\n');
+    // a semicolon file is for a spreadsheet that writes a decimal comma
+    expect(toCsv(rows, { separator: ";" })).toBe('Name;Amount\r\n"Acme; Inc.";1,5\r\nBeta, GmbH;-2\r\n');
     expect(toCsv(rows, { separator: "\t" })).toBe("Name\tAmount\r\nAcme; Inc.\t1.5\r\nBeta, GmbH\t-2\r\n");
     expect(toCsv(rows)).toBe('Name,Amount\r\nAcme; Inc.,1.5\r\n"Beta, GmbH",-2\r\n');
   });

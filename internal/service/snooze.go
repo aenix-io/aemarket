@@ -93,17 +93,17 @@ func (s *Service) SnoozePeople(actor string, ids []string, in SnoozeInput) (Batc
 		days = model.SnoozeDays[0]
 	}
 	if !model.ValidSnoozeDays(days) {
-		return newBatch(), invalid("days is 14, 30, 60 or 90")
+		return newBatch(), invalid("Snooze for 14, 30, 60 or 90 days.")
 	}
 	reason := model.SnoozeReason(strings.TrimSpace(in.Reason))
 	if reason == "" {
 		reason = model.SnoozeQuietLinkedIn
 	}
 	if !reason.Valid() {
-		return newBatch(), invalid("unknown reason %q (quiet_linkedin, other)", in.Reason)
+		return newBatch(), invalid("The reason is a quiet LinkedIn or other, not \"%s\".", in.Reason)
 	}
 	if len(ids) == 0 {
-		return newBatch(), invalid("give the people: person_ids")
+		return newBatch(), invalid("Choose the people.")
 	}
 	today, _ := model.Day(s.Today())
 	base := today.Add(time.Duration(days) * 24 * time.Hour).Format("2006-01-02")
@@ -127,7 +127,7 @@ func (s *Service) SnoozePeople(actor string, ids []string, in SnoozeInput) (Batc
 // UnsnoozePeople brings snoozed people back now. One commit.
 func (s *Service) UnsnoozePeople(actor string, ids []string) (BatchResult, error) {
 	if len(ids) == 0 {
-		return newBatch(), invalid("give the people: person_ids")
+		return newBatch(), invalid("Choose the people.")
 	}
 	changed, res := s.batch(ids, func(_ []model.Person, p *model.Person) (string, error) {
 		if p.Snoozed == nil {
@@ -182,10 +182,10 @@ func (s *Service) onePerson(id string, run func() (BatchResult, error)) (model.P
 func (s *Service) ExcludePeople(actor string, ids []string, in ExcludeInput) (BatchResult, error) {
 	reason := model.ExclusionReason(strings.TrimSpace(in.Reason))
 	if !reason.Valid() {
-		return newBatch(), invalid("unknown reason %q (broken_account, wrong_person, not_relevant, duplicate, other)", in.Reason)
+		return newBatch(), invalid("The reason is a broken account, the wrong person, not relevant, a duplicate or other, not \"%s\".", in.Reason)
 	}
 	if len(ids) == 0 {
-		return newBatch(), invalid("give the people: person_ids")
+		return newBatch(), invalid("Choose the people.")
 	}
 	note, at := strings.TrimSpace(in.Note), s.stamp()
 	changed, res := s.batch(ids, func(_ []model.Person, p *model.Person) (string, error) {
@@ -208,7 +208,7 @@ type PostItem struct {
 // SetPosts records the posts to comment on for many people. One commit.
 func (s *Service) SetPosts(actor string, items []PostItem) (BatchResult, error) {
 	if len(items) == 0 {
-		return newBatch(), invalid("give the posts: person_id, url and about each")
+		return newBatch(), invalid("Give each post its person, address and a note about it.")
 	}
 	byID := map[string]PostInput{}
 	ids := make([]string, 0, len(items))
@@ -238,9 +238,9 @@ func postPick(rawURL, rawAbout, actor, at string) (*model.PostPick, error) {
 	u, about := strings.TrimSpace(rawURL), strings.TrimSpace(rawAbout)
 	switch {
 	case !model.ValidPostURL(u):
-		return nil, invalid("the post's url is an http or https address")
+		return nil, invalid("The post's address must start with http:// or https://.")
 	case !model.ValidPostAbout(about):
-		return nil, invalid("about is one line of at most %d characters", model.PostAboutMax)
+		return nil, invalid("The note about the post is one line of at most %d characters.", model.PostAboutMax)
 	}
 	return &model.PostPick{URL: u, About: about, By: actor, At: at}, nil
 }

@@ -146,6 +146,9 @@ func loadFormsInto(ctx context.Context, st *store.Store, actor string, fs []mode
 				_, _ = fmt.Fprintf(stdout, "           %s\n", line)
 			}
 		}
+		for _, w := range r.Warnings {
+			_, _ = fmt.Fprintf(stdout, "           warning: %s\n", w)
+		}
 	}
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "\nDry run: nothing written.")

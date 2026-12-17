@@ -170,7 +170,8 @@ A form has `slug`, `title`, `language`, `fields`, `target` and delivery
 settings:
 
 - `fields`: each with a `key`, `label`, `type` (as custom fields, plus
-  `consent` and `hidden`), `required`, `options`, `placeholder`, `help`, and
+  `consent`, `hidden` and `speakers`, the structured co-speakers of a call
+  for papers: up to four with a name, an email and a bio), `required`, `options`, `placeholder`, `help`, and
   `maps_to`: `person.name`, `person.first_name`, `person.last_name`,
   `person.email`, `person.title`, `person.linkedin`, `person.phone`,
   `company.name`, `company.website`, `company.country`, `deal.title`,
@@ -179,13 +180,64 @@ settings:
 - `target`: `lead` or `deal` with `pipeline_id` and `stage_id`, the `source`,
   the deal title template (`{company} — {form}`) and the `owner`;
 - `redirect_url` or a thank-you message, `notify` (logins mailed on each
-  submission), `allowed_origins` for embedding, `active`.
+  submission), `allowed_origins` for embedding, `active`;
+- `deadline` (RFC 3339; a call for papers states it in AoE, UTC−12) and
+  `closed_message`: after the deadline the page shows the message and a
+  submission is refused with 410; before it, each sender gets a private edit
+  link (`/f/{slug}/edit/{token}`, only the token's SHA-256 is stored) that
+  changes the answers, the deal's title and fields and the co-speakers and
+  notes what changed;
+- for a call for papers (`review: true`), `review_closed_at` and
+  `review_closed_by` (set by closing the review) and `decision_mail`, the
+  subject and text of the accept, reject and waiting-list mails with
+  `{name}`, `{talk}` and `{form}` (empty parts use the standard text).
+
+A choice of the form that the target select field lacks is reported as a
+warning (`FormView.warnings`); a submission with it adds the option to the
+field and says so in its notification. A ticked checkbox or consent fills a
+select field of a single option (a code of conduct's "Yes"). Numbers accept
+thousand separators: "50,000" and, on a German form, "50.000" are 50000; the
+decimal mark follows the form's language.
 
 A submission keeps every answer, the UTM parameters and the page it came from,
 the visitor's IP and user agent, and what it created: `person_id`,
-`company_id`, `deal_id`. Its `status` is `new`, `processed` or `spam`. For a
-CFP, submissions also hold `reviews`: `by`, `score` (1–5), `comment`; the
-review screen shows the average and lets the program committee sort by it.
+`company_id`, `deal_id`, with `created` recording which of them it made and
+a print of each as it was made. Its `status` is `new`, `processed`, `held`
+(waiting for a person to look at it) or `spam`. For a CFP, submissions also
+hold `reviews` (`by`, `score` 1–5, `comment`, or `abstain`), the reviewers'
+declared `conflicts`, and the admins' `decision` (`accepted`, `rejected`,
+`waitlisted`) with `decision_sent` once its mail went.
+
+Screening scores the signals of a submission: the honeypot weighs 3, a fill
+sooner than 3 seconds 1, a disposable email domain 1. A score of 3 is spam;
+anything less than that but above 0 is held. Neither spam nor a held submission creates records;
+releasing either (status `new` or `processed`) runs the normal processing
+once. Marking a processed submission spam may undo it (`undo: true`): the
+deal or lead, the person and the company it created are removed when
+nothing changed them since and nothing else refers to them (other
+submissions, activities, notes, mail, files, touches); its own touch and
+note always go. Spam can be deleted.
+
+A second submission by the same person to the same form within
+`form_repeat_hours` (a CRM setting, 24 by default, -1 off) joins the open
+deal or lead of the first as a note and a touch, with one notification that
+says so; a call for papers takes each talk as a deal of its own. Free mail
+and disposable domains never create or match a company by domain, and
+placeholder company names ("-", "n/a", "freelance", "self-employed",
+"none", "private") create no company.
+
+The review of a call for papers is blind: while it is open, nobody sees the
+answers that tell who sent a talk (mapped to the person or company, email,
+phone, co-speakers, or keyed like name, bio, links), nor the person, the
+company and where it came from, in the screen, REST and MCP alike. A
+reviewer may abstain (counted apart from the scores) or declare a conflict
+of interest; a conflict is also found when the reviewer's email domain
+(not free mail) is a speaker's. A conflicted reviewer neither sees nor
+scores the talk, and their score leaves the statistics. Closing the review
+locks the scores and shows the speakers and the conflicts to the admins;
+the admins then decide on each talk, preview and send the decision mails
+from the service mailbox (to the speaker and the co-speakers), and promote
+the best scored talk from the waiting list.
 
 Public endpoints, without sign-in, CORS limited to the form's origins:
 
@@ -248,7 +300,13 @@ and every block and drill-down list exports to CSV.
   category, without leaving the application. A graph sequence's
   `create_deal` on a meeting does the same through the executor's hook,
   with the person of the meeting; a company that already has its deal is
-  left as it is.
+  left as it is. Every Dream 100 screen offers "Create deal" in place of the
+  push (the dossier, the side panel, Actions → Hand over); a company with a
+  deal shows "In CRM" and links the deal (`/crm/deals/<id>`), the map's
+  stage and filter say "In CRM" and "Ready for a deal", and Progress counts
+  "In CRM". Dream 100 Settings no longer carries Pipedrive pipeline and stage
+  ids; it points to CRM Settings → Where deals start. Pipedrive stays only as
+  the source of the read-only import until it is switched off.
 - The company dossier shows its deals, activities, notes, mail and files;
   the person dossier the same for the person.
 - Actions gets two groups: "Deals: next steps due" (overdue tasks and next
@@ -256,11 +314,20 @@ and every block and drill-down list exports to CSV.
   close).
 - The Pipeline screen is replaced by Deals: a board per pipeline (drag a card
   to move the stage), a table with column choice and filters, and the deal
-  card.
-- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`, `crm_update_deal`,
+  card. The Dream 100 Pipeline tab (`GET /api/pipeline`, MCP
+  `sales_pipeline`) keeps its shape and reads the CRM's own deals instead of
+  Pipedrive: open and weighted pipeline, won and lost, forecast by close
+  month and deals by stage, in the report currency.
+- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`,
+  `crm_create_deal_from_company` (the hand-over: `company_id`, `person_ids`;
+  the same as `crm_create_deal` with `handover` true; the old
+  `sales_push_to_pipedrive` is its deprecated alias and creates nothing in
+  Pipedrive), `crm_update_deal`,
   `crm_move_deal`, `crm_add_activity`, `crm_complete_activity`, `crm_add_note`,
   `crm_timeline`, `crm_dashboard`, `crm_forms`, `crm_submissions` (with
-  `set_status`) and `crm_review`.
+  `set_status` and `undo`), `crm_review` (with `abstain`) and `crm_cfp`
+  (conflicts for reviewers; closing the review, decisions, their mails and
+  the waiting list for admins).
 
 ## Migration from Pipedrive
 
@@ -379,6 +446,24 @@ which change the pipelines, the managed lists and the hand-over targets for
 everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
 key leaves a field as it is and an empty string clears it.
 
+The interface and the help call calls, meetings and to-dos "tasks"; the
+REST routes and the MCP tools keep their original name "activity"
+(`/api/crm/activities`, `crm_add_activity`, `crm_complete_activity`), so
+existing clients keep working. A task in the interface is one activity in
+the API, whatever its kind. In the same way the Companies and People
+screens read the routes `/api/crm/accounts` and `/api/crm/contacts`.
+
+A problem carries a stable `code`, a `detail` written for people and, when
+the cause is technical (a decoder error, a missing server setting), a
+`debug` part with the specifics. The interface maps codes to sentences that
+say what to do and shows `debug` only to administrators, under "Technical
+details"; environment variable names never reach the `detail`.
+
+Dates, times, numbers and money in the interface are written in the
+workspace's locale (`settings.locale`, en-GB by default; the interface text
+stays English) and the server's time zone (`AEMARKET_TZ`); `GET /api/state`
+returns both as `locale` and `time_zone`.
+
 `GET /api/state` carries the CRM in `crm`: `config` (the pipelines with their
 stages, the field definitions, the stored layouts and the lists), `layouts`
 (each entity's card as it is drawn, every field placed), `report_currency`,
@@ -444,16 +529,24 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/activities/{id}/reminded` | write | the reminder was seen: the bell stops showing it |
 | `GET /api/crm/notifications` | read | the signed-in user's bell: `unseen` and the unseen `notifications`, newest first; `?all=1` the latest 200 seen or not |
 | `POST /api/crm/notifications/seen` | write | `{"ids": […]}` marks the caller's notifications seen, every one without ids; another user's id is not found |
-| `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox) |
-| `GET /api/crm/forms` | read, review | the forms by title; a reviewer gets only the calls for papers that list them in `reviewers`, without the target, notifications and spam count, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
+| `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox); `form_repeat_hours` (0 is 24, -1 off, at most 720) |
+| `GET /api/crm/forms` | read, review | the forms by title, each with `path` (`/f/{slug}`), the counts `submissions`, `new`, `spam` and `held`, `warnings`, and `closed` after the deadline; a reviewer gets only the calls for papers that list them in `reviewers`, without the target, notifications, spam and held counts and warnings |
 | `GET /api/crm/forms/{id}` | read | one form, by id or slug |
 | `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
-| `GET /api/crm/submissions` | read, review | for a reviewer only the non-spam submissions of their forms, with the speaker's identity removed (`BlindSubmission`) and `q` searching only what is left; `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
-| `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: blind, and `404` outside their forms); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
-| `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam"}`; spam removes nothing it created |
-| `POST /api/crm/submissions/{id}/review` | write, review | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
+| `GET /api/crm/submissions` | read, review | `?form=` (id or slug), `status=` (new, processed, held, spam; every one but spam by default), `q=` (in the answers the caller may see), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews. A reviewer gets only the submissions of their forms that are neither spam nor held. While a form's review is blind every caller (an admin until it is closed) gets the talk without its speakers (`BlindSubmission`, `speakers_hidden: true`), and a talk the caller has a conflict with is left out |
+| `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: `404` outside their forms; a conflict `403 conflictOfInterest`); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`) or the review is closed; before that `stats` has the count only |
+| `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam", "undo": false}`; releasing a held or spam submission that never went through processes it; spam with `undo: true` removes what it created and nobody changed |
+| `GET /api/crm/submissions/{id}/undo` | read | what marking it spam would remove: `items` of `kind`, `id`, `name`, `remove` and `why` it stays |
+| `DELETE /api/crm/submissions/{id}` | write | delete a spam submission; any other is `409 notSpam` |
+| `POST /api/crm/submissions/{id}/review` | write, review | `{"score": 1–5, "comment": "…"}` or `{"abstain": true}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart. A closed review is `409 reviewClosed`, a conflict `403 conflictOfInterest`; a reviewer scores only the forms naming them |
+| `POST /api/crm/submissions/{id}/conflict` | write, review | `{"reason": "…"}` declares the caller's conflict of interest; `DELETE` withdraws it |
+| `POST /api/crm/submissions/{id}/decision` | admin | `{"decision": "accepted" \| "rejected" \| "waitlisted" \| ""}` once the review is closed |
+| `POST /api/crm/forms/{id}/review` | admin | `{"closed": true}` closes the review (locks the scores, shows the speakers to the admins); `false` reopens it |
+| `GET /api/crm/forms/{id}/decisions` | admin | the decision mails not sent yet, as they will go: `to`, `subject`, `body`, or the `problem` that stops one |
+| `POST /api/crm/forms/{id}/decisions/send` | admin | `{}` or `{"ids": […]}` sends them from the service mailbox, each recorded right after it went |
+| `POST /api/crm/forms/{id}/waitlist/promote` | admin | accept the best scored talk on the waiting list |
 | `GET /api/crm/dashboard` | read | the Dashboards screen: `from`, `to` (days), `pipeline_id`, `owner`, `segment`, `source` (repeated or comma-separated) |
 | `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
 | `PATCH /api/crm/notes/{id}` | write | edit it |
@@ -949,9 +1042,10 @@ page.
 
 ### Spam protection
 
-- **Honeypot.** A filled `_website` marks the submission as spam.
+- **Honeypot.** A filled `_website` is a strong spam signal.
 - **Fill time.** The token is an HMAC of the form's slug and the render time.
-  A submission sooner than 3 seconds after rendering is spam; a token older
+  A submission sooner than 3 seconds after rendering is a weak signal: alone
+  it is held for review, with the honeypot it is spam; a token older
   than 24 hours, made for another form or forged is refused with a fresh
   token, so a visitor who left the tab open just sends again.
 - **Rate limit.** At most 5 submissions a minute and 30 an hour from one IP
@@ -968,7 +1062,13 @@ page.
   lead costs more than one spam submission.
 
 Spam is answered like a success, so a bot learns nothing, and is stored with
-status `spam` without creating a person, a company or a deal.
+status `spam` without creating a person, a company or a deal. A held
+submission is answered normally and waits under "Needs review".
+
+On a site that is not among the allowed origins, the embed script sends
+nothing: it writes to the browser console which origin to add (Forms →
+the form → Settings → Allowed sites) and shows "This form is not set up for
+this site" in place of the form.
 
 ### What the service implements
 
@@ -982,7 +1082,8 @@ type Backend interface {
 ```
 
 `Submit` receives answers already checked by `sales.NormalizeSubmission`,
-stores the submission (status `spam` when `meta.Spam`), and for a real one
+stores the submission (status `spam` when `meta.Spam`, `held` when the
+screening score says so), and for a real one
 applies `sales.PlanSubmission`: it gives the new records ids with
 `SubmissionPlan.Link`, writes the person, the company, the lead or deal and
 the `engaged` touch, merges `PersonFields` and `CompanyFields` into their

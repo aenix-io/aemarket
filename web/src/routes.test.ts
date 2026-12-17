@@ -195,3 +195,10 @@ describe("sections and the CRM", () => {
     expect(routeHref(parseRoute("/crm/campaigns/c1", ""))).toBe("/campaigns/c1");
   });
 });
+
+describe("an unknown address (R9-8)", () => {
+  it("opens Actions and remembers what was asked for", () => {
+    expect(parseRoute("/nonexistent", "")).toMatchObject({ view: "actions", missing: "/nonexistent" });
+    expect(parseRoute("/", "").missing).toBeUndefined();
+  });
+});

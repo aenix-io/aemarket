@@ -88,7 +88,7 @@ describe("the deal record", () => {
     expect(html).toContain("Beta — support");
     expect(html).toContain('aria-current="step"');
     expect(html).toContain("Proposal for 25 days");
-    expect(html).toContain("Next: Send the order form");
+    expect(html).toContain("Next step: Send the order form");
     expect(html).toContain("Key facts");
     expect(html).toContain(">Money<");
     expect(html).toContain("Add line item");
@@ -104,8 +104,8 @@ describe("the deal record", () => {
     expect(deals({}, "d4")).toContain("Reopen");
   });
 
-  it("says a missing deal is not on file", () => {
-    expect(deals({}, "nope")).toContain("This deal is not on file");
+  it("says a missing deal was not found", () => {
+    expect(deals({}, "nope")).toContain("This deal was not found");
   });
 
   it("is view only for a reader", () => {
@@ -191,8 +191,9 @@ describe("Create deal on a company", () => {
         </SalesProvider>
       </AppProviders>,
     );
-    expect(html).toContain("Open deal");
+    expect(html).toContain(">In CRM<");
     expect(html).toContain('href="/crm/deals/d1"');
+    expect(html).not.toContain("Pipedrive");
   });
 
   it("asks the title and the people", () => {

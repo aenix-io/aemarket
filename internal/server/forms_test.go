@@ -184,15 +184,30 @@ func TestFormSubmissionEndToEnd(t *testing.T) {
 		t.Fatalf("a notification is mailed once: %+v", res)
 	}
 
-	// The same person again: reused, a second deal, no new person.
+	// The same person again within the repeat window: reused, no second
+	// deal; the answers go to the open one as a note, and one
+	// notification says so.
 	tok = w.token(t)
 	*w.now = w.now.Add(10 * time.Second)
 	if code, body := w.post(t, url.Values{"_token": {tok}, "name": {"Anna Berg"}, "email": {"ANNA@acme.io"}, "consent": {"true"}}); code != http.StatusOK {
 		t.Fatalf("again: %d %s", code, body)
 	}
 	d = f.Store.Data()
-	if len(d.People) != 1 || len(d.CRM.Deals) != 2 || len(d.CRM.Submissions) != 2 {
-		t.Fatalf("the person is found by email: people %d deals %d", len(d.People), len(d.CRM.Deals))
+	if len(d.People) != 1 || len(d.CRM.Deals) != 1 || len(d.CRM.Submissions) != 2 || len(d.CRM.Notes) != 1 || d.CRM.Notes[0].DealID != deal.ID {
+		t.Fatalf("the person is found by email, the deal joined: people %d deals %d notes %+v", len(d.People), len(d.CRM.Deals), d.CRM.Notes)
+	}
+	if b := f.Svc.Notifications("tim", false); b.Unseen != 2 || !strings.Contains(b.Notifications[0].Body, "sent the form “Book a demo” again") {
+		t.Fatalf("one notification for the repeat: %+v", b.Notifications[0])
+	}
+	// After the window, a second deal.
+	*w.now = w.now.Add(25 * time.Hour)
+	tok = w.token(t)
+	*w.now = w.now.Add(10 * time.Second)
+	if code, body := w.post(t, url.Values{"_token": {tok}, "name": {"Anna Berg"}, "email": {"anna@acme.io"}, "consent": {"true"}}); code != http.StatusOK {
+		t.Fatalf("later: %d %s", code, body)
+	}
+	if d = f.Store.Data(); len(d.CRM.Deals) != 2 {
+		t.Fatalf("after the window a new deal: %d", len(d.CRM.Deals))
 	}
 
 	// A missing required answer is a field error with a fresh token.
@@ -208,9 +223,10 @@ func TestFormSpamCreatesNothing(t *testing.T) {
 	f := w.f
 	before := f.Store.Data()
 	tok := w.token(t)
-	// Sent a second after the page was rendered: a bot.
+	// Sent a second after the page was rendered with the honeypot filled:
+	// a bot.
 	*w.now = w.now.Add(time.Second)
-	code, body := w.post(t, url.Values{"_token": {tok}, "name": {"Bot"}, "email": {"bot@spam.example"}, "consent": {"true"}})
+	code, body := w.post(t, url.Values{"_token": {tok}, "_website": {"http://spam"}, "name": {"Bot"}, "email": {"bot@spam.example"}, "consent": {"true"}})
 	if code != http.StatusOK || strings.Contains(body, "submission_id") {
 		t.Fatalf("spam is answered like a success, without the id: %d %s", code, body)
 	}
@@ -230,7 +246,7 @@ func TestFormSpamCreatesNothing(t *testing.T) {
 		}
 		reasons[x.SpamReason] = true
 	}
-	if !reasons["too fast"] || !reasons["honeypot"] {
+	if !reasons["honeypot, too fast"] || !reasons["honeypot"] {
 		t.Fatalf("the reasons are kept: %v", reasons)
 	}
 	if len(d.People) != len(before.People) || len(d.Companies) != len(before.Companies) || len(d.CRM.Deals) != 0 ||
@@ -238,10 +254,10 @@ func TestFormSpamCreatesNothing(t *testing.T) {
 		t.Fatalf("spam created records: people %d companies %d deals %d notifications %d", len(d.People), len(d.Companies), len(d.CRM.Deals), len(d.CRM.Notifications))
 	}
 	// The submissions list hides spam unless asked.
-	if list, _ := f.Svc.Submissions("tim", service.SubmissionFilter{}); len(list) != 0 {
+	if list, _ := f.Svc.Submissions(vis("tim"), service.SubmissionFilter{}); len(list) != 0 {
 		t.Fatalf("spam is not listed by default: %d", len(list))
 	}
-	if list, _ := f.Svc.Submissions("tim", service.SubmissionFilter{Status: "spam"}); len(list) != 2 {
+	if list, _ := f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Status: "spam"}); len(list) != 2 {
 		t.Fatalf("spam on request: %d", len(list))
 	}
 }
@@ -257,6 +273,11 @@ func TestFormsKey(t *testing.T) {
 	if string(server.FormsKey("", "")) == string(server.FormsKey("", "")) {
 		t.Fatal("without either, a random key")
 	}
+}
+
+// vis is a user who reads and writes; admin also administers.
+func vis(login string) service.Visitor {
+	return service.Visitor{Login: login, CanRead: true, CanWrite: true}
 }
 
 func TestParseTrustedProxies(t *testing.T) {

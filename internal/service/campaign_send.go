@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -43,7 +44,7 @@ func (s *Service) unsubscribeBase(d model.Dataset) (string, error) {
 		base = strings.TrimRight(s.Campaigns.PublicURL, "/") + "/u"
 	}
 	if !strings.HasPrefix(base, "https://") {
-		return "", errors.New("unsubscribe links need an https address: set AEMARKET_PUBLIC_URL or campaigns.unsubscribe_base_url in sales.yaml")
+		return "", errNoPublicURL
 	}
 	return base, nil
 }
@@ -56,7 +57,7 @@ func (s *Service) message(d model.Dataset, c model.Campaign, r mailrender.Render
 	}
 	base, err := s.unsubscribeBase(d)
 	if err != nil {
-		return mailsend.Message{}, invalid("%v", err)
+		return mailsend.Message{}, err
 	}
 	tok, err := mailsend.UnsubscribeToken(s.Campaigns.UnsubscribeSecret, to.Email, tokenCampaign)
 	if err != nil {
@@ -66,6 +67,7 @@ func (s *Service) message(d model.Dataset, c model.Campaign, r mailrender.Render
 	if err != nil {
 		return mailsend.Message{}, invalid("%v", err)
 	}
+	link = withLanguage(link, c.Language)
 	st := campaignSettings(d)
 	h, t := mailsend.Personalize(r.HTML, r.Text, link)
 	m := mailsend.Message{From: mail.Address{Name: snd.FromName, Address: snd.FromEmail}, To: mail.Address{Name: to.Name, Address: to.Email},
@@ -491,7 +493,14 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 }
 
 // ErrSESOff answers the SNS route when no topic is configured.
-var ErrSESOff = &Error{Status: http.StatusNotFound, Code: "unknownRoute", Detail: "the relay's notifications are not switched on (AEMARKET_SES_TOPIC_ARNS)"}
+var ErrSESOff = &Error{Status: http.StatusNotFound, Code: "unknownRoute", Detail: "This address does not lead anywhere.",
+	Debug: "the relay's notifications are not switched on: set AEMARKET_SES_TOPIC_ARNS"}
+
+// errNoPublicURL refuses unsubscribe links when the server does not know
+// its public https address.
+var errNoPublicURL = &Error{Status: http.StatusPreconditionFailed, Code: "publicURLMissing",
+	Detail: "Unsubscribe links cannot be made yet: the server does not know its public address. An administrator needs to set it.",
+	Debug:  "unsubscribe links need an https address: set AEMARKET_PUBLIC_URL or campaigns.unsubscribe_base_url in sales.yaml"}
 
 // HandleSNS reads a POST of Amazon SNS: a subscription confirmation is
 // confirmed by opening its address once; a notification's bounces,
@@ -543,11 +552,23 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 
 // ---- unsubscribe ----
 
+// withLanguage adds the page's language to an unsubscribe link, so the
+// page answers in the campaign's language.
+func withLanguage(link, lang string) string {
+	sep := "?"
+	if strings.Contains(link, "?") {
+		sep = "&"
+	}
+	return link + sep + "lang=" + url.QueryEscape(mailrender.BaseLanguage(lang))
+}
+
 // UnsubscribeInfo is what the unsubscribe page shows.
 type UnsubscribeInfo struct {
 	Email    string `json:"email"`
 	Campaign string `json:"campaign,omitempty"`
 	Company  string `json:"company"`
+	// Language is the campaign's language (en, de or ru), for the page.
+	Language string `json:"language,omitempty"`
 	Test     bool   `json:"test,omitempty"`
 	Done     bool   `json:"done"`
 }
@@ -560,12 +581,18 @@ func (s *Service) UnsubscribeLookup(token string) (UnsubscribeInfo, error) {
 	}
 	email, cid, err := mailsend.VerifyUnsubscribeToken(s.Campaigns.UnsubscribeSecret, token)
 	if err != nil {
-		return UnsubscribeInfo{}, errf(http.StatusBadRequest, "badToken", "%v", err)
+		return UnsubscribeInfo{}, failed(http.StatusBadRequest, "badToken", "The unsubscribe link is not valid.", err)
 	}
-	info := UnsubscribeInfo{Email: email, Company: s.theme().CompanyName, Test: strings.HasPrefix(cid, "test:")}
+	info := UnsubscribeInfo{Email: email, Company: strings.TrimSpace(s.theme().CompanyName), Test: strings.HasPrefix(cid, "test:")}
 	d := s.store.Data()
+	if info.Company == "" {
+		info.Company = strings.TrimSpace(campaignSettings(d).CompanyName)
+	}
 	if c, err := s.campaign(d, strings.TrimPrefix(cid, "test:")); err == nil {
 		info.Campaign = c.Name
+		if c.Language != "" {
+			info.Language = mailrender.BaseLanguage(c.Language)
+		}
 	}
 	_, info.Done = model.Suppressed(d.CRM.Suppressions, email)
 	return info, nil

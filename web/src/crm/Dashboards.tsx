@@ -42,6 +42,9 @@ import {
 } from "./dashboard";
 import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
 import "./crm.css";
+import { formatNumber, formatPercent } from "../ui/format";
+import { errorText } from "./useLoad";
+import { ownerOptions, userName } from "../users";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
 
@@ -353,7 +356,7 @@ function filterOptions(d: Dashboard | null, me: string): Record<FilterKey, Optio
   }
   return {
     pipeline: (d?.pipelines ?? []).map((x) => ({ value: x.id, label: x.name })),
-    owner: [...owners].sort().map((o) => ({ value: o, label: o })),
+    owner: ownerOptions(owners),
     segment: SEGMENTS.map((s) => ({ value: s, label: SEGMENT_LABEL[s] ?? s })),
     // "No source" last, like "No segment".
     source: [...sources].sort((a, b) => Number(a === "none") - Number(b === "none") || a.localeCompare(b)).map((s) => ({ value: s, label: sourceLabel(s) })),
@@ -609,7 +612,7 @@ function Kpis({ c, only }: { c: BlockCtx; only?: KpiId[] }) {
       <KpiTile
         key="created"
         label="New deals and leads"
-        value={created.toLocaleString("en")}
+        value={formatNumber(created)}
         sub={`created ${c.periodText}`}
         delta={delta(created, prevCreated, "count")}
         compareLabel={c.cmpLabel ? `compared with the ${c.cmpLabel}` : undefined}
@@ -727,7 +730,7 @@ function PipelineFunnel({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
         title="Open pipeline by stage"
         subtitle={`${m.compact(pl.amount)} · ${plural(pl.count, "deal")} now`}
         rows={rows}
-        format={measure === "value" ? m.compact : (v) => v.toLocaleString("en")}
+        format={measure === "value" ? m.compact : (v) => formatNumber(v)}
         valueLabel={measure === "value" ? "Value" : "Deals"}
         innerLabel={measure === "value" ? "Weighted" : undefined}
         controls={controls}
@@ -1041,7 +1044,7 @@ function WinRateBlock({ c }: { c: BlockCtx }) {
           subtitle="won of won and lost"
           categories={cats}
           series={series}
-          format={(v) => `${Math.round(v * 100)}%`}
+          format={(v) => formatPercent(v)}
           max={1}
           extra={(i) => `${months[i].won} won, ${months[i].lost} lost`}
           empty={empty}
@@ -1211,7 +1214,7 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
           inner: s.advanced,
           note: s.entered === 0 ? "none entered" : `${pct(s.rate)} moved on${s.median_days !== null && s.median_days !== undefined ? ` · median ${days(s.median_days)}` : ""}`,
         }))}
-        format={(v) => v.toLocaleString("en")}
+        format={(v) => formatNumber(v)}
         valueLabel="Entered"
         innerLabel="Moved on"
         controls={
@@ -1243,7 +1246,7 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
                 })
               }
             >
-              {plural(excluded, "deal")} imported from Pipedrive {excluded === 1 ? "is" : "are"} left out: {excluded === 1 ? "its" : "their"} stage history is rebuilt from two dates, not recorded
+              {plural(excluded, "deal")} imported from Pipedrive {excluded === 1 ? "is" : "are"} left out, because Pipedrive kept only two dates of {excluded === 1 ? "its" : "their"} stage history.
             </button>
           ) : undefined
         }
@@ -1284,7 +1287,7 @@ function LostReasons({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
         subtitle={`deals lost ${c.periodText}`}
         labelHead="Reason"
         rows={rows}
-        format={measure === "count" ? (v) => v.toLocaleString("en") : m.compact}
+        format={measure === "count" ? (v) => formatNumber(v) : m.compact}
         valueLabel={measure === "count" ? "Deals" : "Value"}
         controls={
           <Seg
@@ -1329,14 +1332,14 @@ function SourcesBlock({ c }: { c: BlockCtx }) {
       key: "leads",
       label: "Leads",
       get: (r) => r.leads,
-      fmt: (v) => v.toLocaleString("en"),
+      fmt: (v) => formatNumber(v),
       slot: 1,
     },
     {
       key: "deals",
       label: "Deals",
       get: (r) => r.deals,
-      fmt: (v) => v.toLocaleString("en"),
+      fmt: (v) => formatNumber(v),
       slot: 2,
     },
     {
@@ -1455,7 +1458,7 @@ function HygieneTiles({ c }: { c: BlockCtx }) {
           <KpiTile
             key={t.key}
             label={t.label}
-            value={h[t.key].count.toLocaleString("en")}
+            value={formatNumber(h[t.key].count)}
             sub={t.key === "no_amount" ? t.sub : `${t.sub} · ${m.compact(h[t.key].amount)}`}
             onOpen={() =>
               c.drill({
@@ -1573,9 +1576,9 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
     const ids = [...new Set(rs.flatMap((w) => w.deal_ids))];
     c.drill({
       title: `Activity in the week of ${cats[i]}`,
-      what: owner ? `done by ${owner}` : "done by everyone",
+      what: owner ? `done by ${userName(owner)}` : "done by everyone",
       ids,
-      note: `${plural(acts, "activity", "activities")} done, ${ids.length} ${ids.length === 1 ? "deal" : "deals"} among them.`,
+      note: `${plural(acts, "task")} done, ${plural(ids.length, "deal")} among them.`,
       filter: owner ? { key: "owner", value: owner, label: owner } : undefined,
     });
   };
@@ -1620,18 +1623,18 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       <Widget span={12} csv={c.csv("Activities done per week", weekRows)}>
         {owners.length > 1 ? (
           <ColumnChart
-            title="Activities done per week by owner"
+            title="Tasks done per week by owner"
             categories={cats}
             series={grouped}
             format={(v) => String(Math.round(v))}
-            exact={(v) => plural(v, "activity", "activities")}
+            exact={(v) => plural(v, "task")}
             counts
             empty={empty}
             onPick={(i) => drillWeek(i)}
           />
         ) : (
           <StackedColumnChart
-            title="Activities done per week"
+            title="Tasks done per week"
             subtitle={owners[0] ? `by ${owners[0]}` : undefined}
             categories={cats}
             keys={KIND_KEYS}
@@ -1647,7 +1650,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       {owners.length > 1 && (
         <Widget span={12} csv={c.csv("Activities done per week by type", weekRows)}>
           <StackedColumnChart
-            title="Activities done per week by type"
+            title="Tasks done per week by type"
             categories={cats}
             keys={KIND_KEYS}
             values={weeks.map((ws) => {
@@ -1685,7 +1688,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
                   {o.subject}
                 </a>
                 <span className="ui-danger-text ui-tnum">{plural(o.days_overdue, "day")} overdue</span>
-                {o.owner && <span className="ui-faint">{o.owner}</span>}
+                {o.owner && <span className="ui-faint">{userName(o.owner)}</span>}
               </li>
             ))}
           </ul>
@@ -1834,11 +1837,11 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
                         </button>
                       </th>
                       <td className="sales-num">
-                        {r.companies.toLocaleString("en")}
+                        {formatNumber(r.companies)}
                         <InlineBar value={r.companies} max={maxCo} />
                       </td>
                       <td className="sales-num">
-                        {r.companies_with_deal.toLocaleString("en")} <span className="ui-faint">({share}%)</span>
+                        {formatNumber(r.companies_with_deal)} <span className="ui-faint">({share}%)</span>
                       </td>
                       <td className="sales-num">{r.open_deals}</td>
                       <td className="sales-num">
@@ -1870,7 +1873,7 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
             inner: r.companies_with_deal,
             note: `${r.companies_with_deal} with a deal · ${r.open_deals} open`,
           }))}
-          format={(v) => v.toLocaleString("en")}
+          format={(v) => formatNumber(v)}
           valueLabel="Companies"
           innerLabel="With a deal"
           empty={rows.length === 0 ? "No companies are tracked yet." : undefined}
@@ -1947,7 +1950,7 @@ function CsvButton({ csv }: { csv: CsvExport }) {
     try {
       await exportCsv({ entity: csv.entity ?? "dashboard", name: csv.name, rows: csv.rows(), view: csv.title });
     } catch (e) {
-      toast.toast({ tone: "error", text: `“${csv.title}” was not exported: ${e instanceof Error ? e.message : String(e)}` });
+      toast.toast({ tone: "error", text: `“${csv.title}” was not exported. ${errorText(e)}` });
     }
   };
   return (

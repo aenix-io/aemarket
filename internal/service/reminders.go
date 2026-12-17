@@ -261,9 +261,9 @@ func recordNames(d model.Dataset, companyID string, personIDs []string) (string,
 
 func (s *Service) activityBody(d model.Dataset, a model.Activity, deal model.Deal) string {
 	var b strings.Builder
-	when := a.Due
-	if a.DueTime != "" {
-		when += " " + a.DueTime
+	when := s.mailDay(a.Due)
+	if a.DueTime != "" && when != "" {
+		when += " at " + s.mailTime(a.DueTime)
 	}
 	if when != "" {
 		fmt.Fprintf(&b, "%s is due %s.\n", activityTitle(a), when)
@@ -295,7 +295,11 @@ func (s *Service) nextStepBody(d model.Dataset, x model.Deal) string {
 	if step == "" {
 		step = "The next step"
 	}
-	fmt.Fprintf(&b, "%s of the deal %q is due %s.\n", step, x.Title, x.NextStepAt)
+	if when := s.mailDay(x.NextStepAt); when != "" {
+		fmt.Fprintf(&b, "%s of the deal “%s” is due %s.\n", step, x.Title, when)
+	} else {
+		fmt.Fprintf(&b, "%s of the deal “%s” is due.\n", step, x.Title)
+	}
 	company, people := recordNames(d, x.CompanyID, x.PersonIDs)
 	if company != "" {
 		fmt.Fprintf(&b, "Company: %s %s\n", company, s.link("companies", x.CompanyID))
@@ -524,7 +528,67 @@ func (s *Service) SetCRMSettings(actor string, in model.CRMSettings) (model.Sett
 	if in.RemindByMail && in.ServiceMailbox == "" {
 		return model.Settings{}, invalid("mailing reminders needs a service mailbox")
 	}
+	if in.FormRepeatHours < -1 || in.FormRepeatHours > 24*30 {
+		return model.Settings{}, invalid("the repeat window is 0 to 720 hours, or -1 to treat every submission as new")
+	}
 	st := d.Settings
 	st.CRM = in
 	return st, s.store.Apply(actor, "edit the CRM's mail settings", store.Change{Settings: &st})
+}
+
+// mailDay writes a day of a reminder for people: "Friday, 18 December
+// 2026". A value that is not a day is kept as it is.
+func (s *Service) mailDay(day string) string {
+	t, err := time.Parse("2006-01-02", strings.TrimSpace(day))
+	if err != nil {
+		return strings.TrimSpace(day)
+	}
+	return t.Format("Monday, 2 January 2006")
+}
+
+// mailTime writes a time of day of a reminder with its zone: "09:00
+// Prague time", "09:00 UTC".
+func (s *Service) mailTime(hhmm string) string {
+	return strings.TrimSpace(hhmm) + " " + s.zoneWords()
+}
+
+// zoneWords names the zone times are read in: the city of its IANA name
+// ("Prague time"), "UTC", or for the server's unnamed system zone its
+// abbreviation.
+func (s *Service) zoneWords() string {
+	loc := s.Location
+	if loc == nil || loc == time.Local || loc.String() == "Local" {
+		abbr, _ := s.Now().In(time.Local).Zone()
+		if abbr == "" {
+			return "UTC"
+		}
+		return abbr
+	}
+	name := loc.String()
+	if name == "UTC" || name == "Etc/UTC" || name == "Etc/GMT" || name == "GMT" {
+		return "UTC"
+	}
+	city := name[strings.LastIndex(name, "/")+1:]
+	return strings.ReplaceAll(city, "_", " ") + " time"
+}
+
+// mailMoment writes a moment for people in the zone times are read in:
+// "Friday, 18 December 2026 at 09:00 Prague time".
+func (s *Service) mailMoment(t time.Time) string {
+	loc := s.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	t = t.In(loc)
+	return t.Format("Monday, 2 January 2006") + " at " + s.mailTime(t.Format("15:04"))
+}
+
+// UserNames maps each login to the display name the access policy gives
+// it, for the logins that have one.
+func (s *Service) UserNames() map[string]string {
+	p, err := s.store.Policy()
+	if err != nil {
+		return map[string]string{}
+	}
+	return p.DisplayNames()
 }
