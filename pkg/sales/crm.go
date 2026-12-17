@@ -636,4 +636,8 @@ type CRMData struct {
 	Files       []File
 	Forms       []Form
 	Submissions []Submission
+	// Campaigns: the newsletter service (campaign.go).
+	Campaigns    []Campaign
+	Senders      []SenderIdentity
+	Suppressions []Suppression
 }
