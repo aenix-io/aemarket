@@ -150,7 +150,6 @@ type Service struct {
 
 	reportMu  sync.Mutex
 	report    *model.Report
-	reportAt  time.Time
 	reportTTL time.Duration
 	pushMu    sync.Mutex
 }

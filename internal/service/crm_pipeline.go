@@ -50,29 +50,7 @@ func crmPipelineReport(d model.Dataset, now time.Time) model.Report {
 	}
 	sort.SliceStable(deals, func(i, j int) bool { return deals[i].ID < deals[j].ID })
 
-	pipes := append([]model.Pipeline(nil), d.CRM.Config.Pipelines...)
-	sort.SliceStable(pipes, func(i, j int) bool { return pipes[i].Order < pipes[j].Order })
-	pipeID := map[string]int64{}
-	stageID := map[string]int64{}
-	var pdPipes []model.PDPipeline
-	var pdStages []model.PDStage
-	var nextStage int64
-	for _, p := range pipes {
-		if p.Archived && !openOn[p.ID] {
-			continue
-		}
-		id := int64(len(pdPipes) + 1)
-		pipeID[p.ID] = id
-		pdPipes = append(pdPipes, model.PDPipeline{ID: id, Name: p.Name})
-		for i, sg := range p.Stages {
-			if !sg.IsKind(model.StageOpen) {
-				continue
-			}
-			nextStage++
-			stageID[p.ID+"\x00"+sg.ID] = nextStage
-			pdStages = append(pdStages, model.PDStage{ID: nextStage, PipelineID: id, Name: sg.Name, Order: i, Probability: float64(sg.Probability)})
-		}
-	}
+	pdPipes, pdStages, pipeID, stageID := reportPipelines(d, openOn)
 
 	companies := map[string]string{}
 	for _, c := range d.Companies {
@@ -184,4 +162,32 @@ func pdDay(s string) string {
 		}
 	}
 	return ""
+}
+
+// reportPipelines maps the pipelines (archived ones only when they still
+// hold open deals) and their open stages to the report's numbered ones;
+// stageID is keyed by the pipeline and the stage id, NUL-separated.
+func reportPipelines(d model.Dataset, openOn map[string]bool) (pdPipes []model.PDPipeline, pdStages []model.PDStage,
+	pipeID, stageID map[string]int64) {
+	pipes := append([]model.Pipeline(nil), d.CRM.Config.Pipelines...)
+	sort.SliceStable(pipes, func(i, j int) bool { return pipes[i].Order < pipes[j].Order })
+	pipeID, stageID = map[string]int64{}, map[string]int64{}
+	var nextStage int64
+	for _, p := range pipes {
+		if p.Archived && !openOn[p.ID] {
+			continue
+		}
+		id := int64(len(pdPipes) + 1)
+		pipeID[p.ID] = id
+		pdPipes = append(pdPipes, model.PDPipeline{ID: id, Name: p.Name})
+		for i, sg := range p.Stages {
+			if !sg.IsKind(model.StageOpen) {
+				continue
+			}
+			nextStage++
+			stageID[p.ID+"\x00"+sg.ID] = nextStage
+			pdStages = append(pdStages, model.PDStage{ID: nextStage, PipelineID: id, Name: sg.Name, Order: i, Probability: float64(sg.Probability)})
+		}
+	}
+	return pdPipes, pdStages, pipeID, stageID
 }

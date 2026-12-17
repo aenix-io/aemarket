@@ -134,6 +134,34 @@ func (in DealInput) apply(x *model.Deal) {
 	set(&x.NextStepAt, in.NextStepAt)
 }
 
+// checkLineItems validates a deal's line items (trimming their product
+// names) against the list of products, when there is one.
+func checkLineItems(lists model.Lists, items []model.LineItem) error {
+	products := map[string]bool{}
+	for _, p := range lists.Products {
+		products[p.Name] = true
+	}
+	for i := range items {
+		li := &items[i]
+		li.Product = strings.TrimSpace(li.Product)
+		switch {
+		case li.Product == "":
+			return invalid("line item %d needs a product", i+1)
+		case len(products) > 0 && !products[li.Product]:
+			return invalid("\"%s\" is not in the list of products.", li.Product)
+		case li.Quantity <= 0:
+			return invalid("The quantity of %s must be above zero.", li.Product)
+		case li.UnitPrice < 0:
+			return invalid("The price of %s cannot be negative.", li.Product)
+		case li.DiscountPct < 0 || li.DiscountPct > 100:
+			return invalid("The discount on %s must be between 0 and 100 percent.", li.Product)
+		case !validBilling(li.Billing):
+			return invalid("The billing of %s must be one-time, monthly or annual, not \"%s\".", li.Product, li.Billing)
+		}
+	}
+	return nil
+}
+
 // checkDeal validates a deal against the records and the lists, and
 // recomputes the amount from the line items.
 func checkDeal(d model.Dataset, x *model.Deal) error {
@@ -179,27 +207,8 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 			return NotFound("stage", x.StageID)
 		}
 	}
-	products := map[string]bool{}
-	for _, p := range lists.Products {
-		products[p.Name] = true
-	}
-	for i := range x.Items {
-		li := &x.Items[i]
-		li.Product = strings.TrimSpace(li.Product)
-		switch {
-		case li.Product == "":
-			return invalid("line item %d needs a product", i+1)
-		case len(products) > 0 && !products[li.Product]:
-			return invalid("\"%s\" is not in the list of products.", li.Product)
-		case li.Quantity <= 0:
-			return invalid("The quantity of %s must be above zero.", li.Product)
-		case li.UnitPrice < 0:
-			return invalid("The price of %s cannot be negative.", li.Product)
-		case li.DiscountPct < 0 || li.DiscountPct > 100:
-			return invalid("The discount on %s must be between 0 and 100 percent.", li.Product)
-		case !validBilling(li.Billing):
-			return invalid("The billing of %s must be one-time, monthly or annual, not \"%s\".", li.Product, li.Billing)
-		}
+	if err := checkLineItems(lists, x.Items); err != nil {
+		return err
 	}
 	if t, ok := x.ItemsTotal(); ok {
 		x.Amount = math.Round(t*100) / 100
@@ -655,7 +664,7 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 			f.CompanyID != "" && x.CompanyID != f.CompanyID && x.PartnerCompanyID != f.CompanyID,
 			f.PersonID != "" && !slices.Contains(x.PersonIDs, f.PersonID),
 			q != "" && !strings.Contains(model.Fold(x.Title), q),
-			f.Stale && !(x.Rotting || x.PastExpectedClose),
+			f.Stale && !x.Rotting && !x.PastExpectedClose,
 			f.Due && !x.NextStepDue:
 			continue
 		}

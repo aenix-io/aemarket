@@ -216,30 +216,7 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		}
 	}
 	if p := plan.Person; p != nil {
-		fields := m.merge(model.EntityPerson, p.Fields, plan.PersonFields)
-		// A checked consent field records the person's consent; a
-		// marketing consent given once is never withdrawn by a later form.
-		given := model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.IP)
-		// On a double opt-in form the marketing part waits for the link
-		// mailed to the person (confirmPending, after the commit); the
-		// consent to be contacted counts now.
-		given, pending := model.SplitForDoubleOptIn(f, given)
-		if pending != nil && p.MarketingConsent() {
-			pending = nil
-		}
-		consent := model.MergeConsent(p.Consent, given)
-		consentChanged := consent != p.Consent || pending != nil
-		if plan.PersonNew || plan.PersonChanged || consentChanged || !sameFields(fields, p.Fields) {
-			p.Fields, p.Consent = fields, consent
-			if pending != nil {
-				p.PendingConsent = pending
-			}
-			ch.People = append(ch.People, *p)
-		}
-		sub.PersonID, who = p.ID, p.Name
-		if plan.PersonNew {
-			created.Person, created.PersonPrint = true, model.RecordPrint(*p)
-		}
+		who = submissionPerson(f, sub, p, &plan, m, now, &ch, created)
 	}
 	var speakerIDs []string
 	for i := range plan.CoSpeakers {
@@ -277,24 +254,7 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		created.Deal, created.DealPrint = true, model.RecordPrint(x)
 	}
 	if r := plan.Repeat; r != nil {
-		sub.DealID, sub.RepeatOf = r.ID, plan.RepeatOf
-		n := model.Note{ID: newID(now), Body: repeatNote(f, *sub), By: model.FormBy, At: sub.At, DealID: r.ID, CompanyID: r.CompanyID}
-		if sub.PersonID != "" {
-			n.PersonIDs = []string{sub.PersonID}
-		}
-		ch.CRM.Notes = []model.Note{n}
-		created.NoteID = n.ID
-		added := false
-		for _, id := range speakerIDs {
-			if !slices.Contains(r.PersonIDs, id) {
-				r.PersonIDs = append(r.PersonIDs, id)
-				added = true
-			}
-		}
-		if added {
-			r.UpdatedAt = sub.At
-			ch.CRM.Deals = append(ch.CRM.Deals, *r)
-		}
+		submissionRepeat(f, sub, r, plan.RepeatOf, speakerIDs, now, &ch, created)
 	}
 	if plan.Touch != nil {
 		t := *plan.Touch
@@ -317,6 +277,61 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		who = "someone"
 	}
 	return ch, who, nil
+}
+
+// submissionPerson merges the submission into its person p (their fields
+// and consent) and answers the person's name.
+func submissionPerson(f model.Form, sub *model.Submission, p *model.Person, plan *model.SubmissionPlan, m *fieldMerger, now time.Time,
+	ch *store.Change, created *model.SubmissionCreated) string {
+	fields := m.merge(model.EntityPerson, p.Fields, plan.PersonFields)
+	// A checked consent field records the person's consent; a
+	// marketing consent given once is never withdrawn by a later form.
+	given := model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.IP)
+	// On a double opt-in form the marketing part waits for the link
+	// mailed to the person (confirmPending, after the commit); the
+	// consent to be contacted counts now.
+	given, pending := model.SplitForDoubleOptIn(f, given)
+	if pending != nil && p.MarketingConsent() {
+		pending = nil
+	}
+	consent := model.MergeConsent(p.Consent, given)
+	consentChanged := consent != p.Consent || pending != nil
+	if plan.PersonNew || plan.PersonChanged || consentChanged || !sameFields(fields, p.Fields) {
+		p.Fields, p.Consent = fields, consent
+		if pending != nil {
+			p.PendingConsent = pending
+		}
+		ch.People = append(ch.People, *p)
+	}
+	sub.PersonID = p.ID
+	if plan.PersonNew {
+		created.Person, created.PersonPrint = true, model.RecordPrint(*p)
+	}
+	return p.Name
+}
+
+// submissionRepeat files a repeated submission under the deal r it
+// repeats: a note, and the co-speakers added to the deal.
+func submissionRepeat(f model.Form, sub *model.Submission, r *model.Deal, repeatOf string, speakerIDs []string, now time.Time,
+	ch *store.Change, created *model.SubmissionCreated) {
+	sub.DealID, sub.RepeatOf = r.ID, repeatOf
+	n := model.Note{ID: newID(now), Body: repeatNote(f, *sub), By: model.FormBy, At: sub.At, DealID: r.ID, CompanyID: r.CompanyID}
+	if sub.PersonID != "" {
+		n.PersonIDs = []string{sub.PersonID}
+	}
+	ch.CRM.Notes = []model.Note{n}
+	created.NoteID = n.ID
+	added := false
+	for _, id := range speakerIDs {
+		if !slices.Contains(r.PersonIDs, id) {
+			r.PersonIDs = append(r.PersonIDs, id)
+			added = true
+		}
+	}
+	if added {
+		r.UpdatedAt = sub.At
+		ch.CRM.Deals = append(ch.CRM.Deals, *r)
+	}
 }
 
 // repeatNote is the note a repeat submission leaves on the deal it joins.

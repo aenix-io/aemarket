@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -78,8 +79,7 @@ func (g *fakeGmail) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		var n int
-		fmt.Sscan(start, &n)
+		n, _ := strconv.Atoi(start)
 		var added []string
 		for i := n; i < len(g.msgs); i++ {
 			added = append(added, fmt.Sprintf(`{"message":{"id":%q,"labelIds":["INBOX"]}}`, g.msgs[i].id))

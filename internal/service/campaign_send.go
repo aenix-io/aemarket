@@ -43,7 +43,7 @@ func (s *Service) unsubscribeBase(d model.Dataset) (string, error) {
 	if base == "" && s.Campaigns.PublicURL != "" {
 		base = strings.TrimRight(s.Campaigns.PublicURL, "/") + "/u"
 	}
-	if !strings.HasPrefix(base, "https://") && !(s.Campaigns.AllowLoopbackLinks && loopbackURL(base)) {
+	if !strings.HasPrefix(base, "https://") && (!s.Campaigns.AllowLoopbackLinks || !loopbackURL(base)) {
 		return "", errNoPublicURL
 	}
 	return base, nil
@@ -266,41 +266,12 @@ func (s *Service) startCampaign(d model.Dataset, c model.Campaign) (model.Campai
 func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campaign) (bool, error) {
 	st := campaignSettings(d)
 	now := s.Now().UTC()
-	var queued []model.AudienceMember
 	people := map[string]model.Person{}
 	for _, p := range d.People {
 		people[p.ID] = p
 	}
-	// The ground each recipient is mailed on decides their footer. Like a
-	// suppression, a ground lost since the campaign started (consent
-	// withdrawn, the basis set to none, the person erased) holds at
-	// sending: the recipient is skipped before the batch is marked. Other
-	// changes (a segment, a tag) do not move the frozen list.
-	grounds := map[string]string{}
-	for _, r := range c.Recipients {
-		if p, ok := people[r.PersonID]; ok && r.Status == model.RecipientQueued {
-			if g, _ := model.MailGround(p, c.Audience); g != "" {
-				grounds[strings.ToLower(r.Email)] = g
-			}
-		}
-	}
-	var suppressed []model.RecipientResult
-	for _, r := range c.Recipients {
-		if r.Status != model.RecipientQueued {
-			continue
-		}
-		if why, ok := model.Suppressed(d.CRM.Suppressions, r.Email); ok {
-			r.Status, r.At, r.Error = model.RecipientFailed, now.Format(time.RFC3339), "suppressed: "+string(why)
-			suppressed = append(suppressed, r)
-			continue
-		}
-		if _, ok := grounds[strings.ToLower(r.Email)]; !ok {
-			r.Status, r.At, r.Error = model.RecipientFailed, now.Format(time.RFC3339), "no longer in the audience: no consent or legal basis to mail"
-			suppressed = append(suppressed, r)
-			continue
-		}
-		queued = append(queued, model.AudienceMember{PersonID: r.PersonID, Email: r.Email, Name: people[r.PersonID].Name, CompanyID: people[r.PersonID].CompanyID})
-	}
+	grounds := sendGrounds(c, people)
+	queued, suppressed := partitionQueued(d, c, people, grounds, now)
 	if len(queued) == 0 {
 		c.Status, c.SentAt, c.UpdatedAt = model.CampaignSent, s.stamp(), s.stamp()
 		ch := campaignWrite(c)
@@ -334,71 +305,9 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	var list []model.Suppression
 	listChanged := false
 	if len(batch) > 0 {
-		renders := map[string]mailrender.Rendered{}
-		var snd model.SenderIdentity
-		msgs := make([]mailsend.Message, 0, len(batch))
-		sending := make([]model.RecipientResult, 0, len(batch))
-		at := s.Now().UTC().Format(time.RFC3339)
-		for _, b := range batch {
-			g := grounds[strings.ToLower(b.Email)]
-			r, ok := renders[g]
-			if !ok {
-				var err error
-				if r, snd, err = s.renderFor(d, c, g); err != nil {
-					return true, err
-				}
-				renders[g] = r
-			}
-			m, err := s.message(d, c, r, snd, b, c.ID)
-			if err != nil {
-				return true, err
-			}
-			m.MessageID = mailsend.StableMessageID(c.ID, b.Email, st.SendingDomain)
-			msgs = append(msgs, m)
-			sending = append(sending, model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at, Status: model.RecipientSending,
-				MessageID: m.MessageID, Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])})
-		}
-		// The batch is recorded as being sent, with its Message-IDs, before
-		// the relay gets it: a crash after this commit leaves the recipients
-		// "sending", and the next round marks them unknown instead of
-		// mailing them again. The suppressed ones go in the same commit.
-		mark := append(append([]model.RecipientResult(nil), suppressed...), sending...)
-		if err := s.store.Apply("campaigns", fmt.Sprintf("campaign %s: sending %d", c.Name, len(sending)),
-			store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: mark}}}}); err != nil {
+		var err error
+		if results, list, listChanged, err = s.sendMessages(ctx, d, c, batch, grounds, mx, suppressed); err != nil {
 			return true, err
-		}
-		results = nil
-		sent := s.Campaigns.Mailer.SendBatch(ctx, msgs)
-		at = s.Now().UTC().Format(time.RFC3339)
-		for i := range batch {
-			res := sending[i]
-			res.At = at
-			switch err := sent[i].Err; {
-			case err == nil:
-				res.Status = model.RecipientSent
-				if sent[i].MessageID != "" {
-					res.MessageID = sent[i].MessageID
-				}
-			case mailsend.Permanent(err) && model.HardRefusal(err.Error()):
-				// The receiver says the address does not exist or is
-				// disabled: a hard bounce, recorded against the "sending"
-				// entry, suppressed at once and counted in the bounce rate.
-				res.Status, res.Error = model.RecipientBouncedHard, err.Error()
-				if list == nil {
-					list = append([]model.Suppression(nil), d.CRM.Suppressions...)
-				}
-				var added bool
-				list, added = model.AddSuppression(list, model.Suppression{Email: res.Email, Reason: model.SuppressHardBounce, At: at,
-					Source: c.ID, Note: err.Error()})
-				listChanged = listChanged || added
-			case mailsend.Permanent(err):
-				res.Status, res.Error = model.RecipientFailed, err.Error()
-			default:
-				// A temporary refusal: the recipient goes back to the queue
-				// for the next round.
-				res.Status, res.MessageID, res.Provider = model.RecipientQueued, "", ""
-			}
-			results = append(results, res)
 		}
 	}
 	if len(results) == 0 {
@@ -415,6 +324,133 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
 	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, sentN), store.Change{CRM: ch})
+}
+
+// sendGrounds maps each queued recipient's address to the ground they are
+// mailed on, which decides their footer. Like a suppression, a ground lost
+// since the campaign started (consent withdrawn, the basis set to none, the
+// person erased) holds at sending: the recipient is skipped before the batch
+// is marked. Other changes (a segment, a tag) do not move the frozen list.
+func sendGrounds(c model.Campaign, people map[string]model.Person) map[string]string {
+	grounds := map[string]string{}
+	for _, r := range c.Recipients {
+		if p, ok := people[r.PersonID]; ok && r.Status == model.RecipientQueued {
+			if g, _ := model.MailGround(p, c.Audience); g != "" {
+				grounds[strings.ToLower(r.Email)] = g
+			}
+		}
+	}
+	return grounds
+}
+
+// partitionQueued splits the queued recipients into the ones to mail and
+// the ones that fail now: suppressed, or without a ground to mail them on.
+func partitionQueued(d model.Dataset, c model.Campaign, people map[string]model.Person, grounds map[string]string,
+	now time.Time) ([]model.AudienceMember, []model.RecipientResult) {
+	var queued []model.AudienceMember
+	var suppressed []model.RecipientResult
+	for _, r := range c.Recipients {
+		if r.Status != model.RecipientQueued {
+			continue
+		}
+		if why, ok := model.Suppressed(d.CRM.Suppressions, r.Email); ok {
+			r.Status, r.At, r.Error = model.RecipientFailed, now.Format(time.RFC3339), "suppressed: "+string(why)
+			suppressed = append(suppressed, r)
+			continue
+		}
+		if _, ok := grounds[strings.ToLower(r.Email)]; !ok {
+			r.Status, r.At, r.Error = model.RecipientFailed, now.Format(time.RFC3339), "no longer in the audience: no consent or legal basis to mail"
+			suppressed = append(suppressed, r)
+			continue
+		}
+		queued = append(queued, model.AudienceMember{PersonID: r.PersonID, Email: r.Email, Name: people[r.PersonID].Name, CompanyID: people[r.PersonID].CompanyID})
+	}
+	return queued, suppressed
+}
+
+// sendMessages renders, marks and sends a batch and answers the recipients'
+// results and, when a hard bounce suppressed an address, the new list.
+func (s *Service) sendMessages(ctx context.Context, d model.Dataset, c model.Campaign, batch []model.AudienceMember,
+	grounds map[string]string, mx map[string][]string, suppressed []model.RecipientResult,
+) (results []model.RecipientResult, list []model.Suppression, listChanged bool, err error) {
+	msgs, sending, err := s.batchMessages(d, c, batch, grounds, mx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	// The batch is recorded as being sent, with its Message-IDs, before
+	// the relay gets it: a crash after this commit leaves the recipients
+	// "sending", and the next round marks them unknown instead of
+	// mailing them again. The suppressed ones go in the same commit.
+	mark := append(append([]model.RecipientResult(nil), suppressed...), sending...)
+	if err := s.store.Apply("campaigns", fmt.Sprintf("campaign %s: sending %d", c.Name, len(sending)),
+		store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: mark}}}}); err != nil {
+		return nil, nil, false, err
+	}
+	sent := s.Campaigns.Mailer.SendBatch(ctx, msgs)
+	at := s.Now().UTC().Format(time.RFC3339)
+	for i := range batch {
+		res := sending[i]
+		res.At = at
+		switch err := sent[i].Err; {
+		case err == nil:
+			res.Status = model.RecipientSent
+			if sent[i].MessageID != "" {
+				res.MessageID = sent[i].MessageID
+			}
+		case mailsend.Permanent(err) && model.HardRefusal(err.Error()):
+			// The receiver says the address does not exist or is
+			// disabled: a hard bounce, recorded against the "sending"
+			// entry, suppressed at once and counted in the bounce rate.
+			res.Status, res.Error = model.RecipientBouncedHard, err.Error()
+			if list == nil {
+				list = append([]model.Suppression(nil), d.CRM.Suppressions...)
+			}
+			var added bool
+			list, added = model.AddSuppression(list, model.Suppression{Email: res.Email, Reason: model.SuppressHardBounce, At: at,
+				Source: c.ID, Note: err.Error()})
+			listChanged = listChanged || added
+		case mailsend.Permanent(err):
+			res.Status, res.Error = model.RecipientFailed, err.Error()
+		default:
+			// A temporary refusal: the recipient goes back to the queue
+			// for the next round.
+			res.Status, res.MessageID, res.Provider = model.RecipientQueued, "", ""
+		}
+		results = append(results, res)
+	}
+	return results, list, listChanged, nil
+}
+
+// batchMessages renders one message per recipient of the batch (one render
+// per ground) and the "sending" entries that record them.
+func (s *Service) batchMessages(d model.Dataset, c model.Campaign, batch []model.AudienceMember, grounds map[string]string,
+	mx map[string][]string) ([]mailsend.Message, []model.RecipientResult, error) {
+	st := campaignSettings(d)
+	renders := map[string]mailrender.Rendered{}
+	var snd model.SenderIdentity
+	msgs := make([]mailsend.Message, 0, len(batch))
+	sending := make([]model.RecipientResult, 0, len(batch))
+	at := s.Now().UTC().Format(time.RFC3339)
+	for _, b := range batch {
+		g := grounds[strings.ToLower(b.Email)]
+		r, ok := renders[g]
+		if !ok {
+			var err error
+			if r, snd, err = s.renderFor(d, c, g); err != nil {
+				return nil, nil, err
+			}
+			renders[g] = r
+		}
+		m, err := s.message(d, c, r, snd, b, c.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		m.MessageID = mailsend.StableMessageID(c.ID, b.Email, st.SendingDomain)
+		msgs = append(msgs, m)
+		sending = append(sending, model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at, Status: model.RecipientSending,
+			MessageID: m.MessageID, Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])})
+	}
+	return msgs, sending, nil
 }
 
 // reconcileSending settles the recipients a stopped server left "sending":
@@ -461,165 +497,212 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
-	d := s.store.Data()
-	type loc struct{ campaign, idx int }
-	byMsgID := map[string]loc{}
-	byEmail := map[string]loc{}
+	r := newEventRound(s, s.store.Data())
+	for _, ev := range events {
+		if r.applySeed(ev) {
+			continue
+		}
+		r.applyRecipient(ev)
+	}
+	r.suppressSoftBounces()
+	ch := r.change()
+	if len(ch.CampaignResults) == 0 && ch.EditSuppressions == nil && len(ch.EditCampaigns) == 0 {
+		return 0, nil
+	}
+	if err := s.store.Apply("ses", fmt.Sprintf("relay events: %d", len(events)), store.Change{CRM: ch}); err != nil {
+		return r.n, err
+	}
+	// A complaint or a bounce may cross the hold level: hold now rather
+	// than at the next tick.
+	_ = s.checkHold()
+	return r.n, nil
+}
+
+// recipientLoc is a recipient (or a seed) by its campaign's index and its
+// own index in the campaign.
+type recipientLoc struct{ campaign, idx int }
+
+// eventRound applies one call's relay events to the dataset they were read
+// against and collects the change to write.
+type eventRound struct {
+	s                   *Service
+	d                   model.Dataset
+	byMsgID, byEmail    map[string]recipientLoc
+	seedByMsgID         map[string]recipientLoc
+	seedCampaigns       map[int]model.Campaign
+	changed             map[string]map[string]model.RecipientResult
+	list                []model.Suppression
+	suppressionsChanged bool
+	n                   int
+	softBounced         map[string]bool
+}
+
+func newEventRound(s *Service, d model.Dataset) *eventRound {
+	r := &eventRound{s: s, d: d, byMsgID: map[string]recipientLoc{}, byEmail: map[string]recipientLoc{},
+		seedByMsgID: map[string]recipientLoc{}, seedCampaigns: map[int]model.Campaign{},
+		changed: map[string]map[string]model.RecipientResult{}, softBounced: map[string]bool{},
+		list: append([]model.Suppression(nil), d.CRM.Suppressions...)}
 	for ci, c := range d.CRM.Campaigns {
-		for ri, r := range c.Recipients {
-			if r.Status == model.RecipientQueued {
+		for ri, x := range c.Recipients {
+			if x.Status == model.RecipientQueued {
 				continue
 			}
-			if r.MessageID != "" {
-				byMsgID[bareID(r.MessageID)] = loc{ci, ri}
+			if x.MessageID != "" {
+				r.byMsgID[bareID(x.MessageID)] = recipientLoc{ci, ri}
 			}
-			e := strings.ToLower(r.Email)
-			if prev, ok := byEmail[e]; !ok || d.CRM.Campaigns[prev.campaign].Recipients[prev.idx].At < r.At {
-				byEmail[e] = loc{ci, ri}
+			e := strings.ToLower(x.Email)
+			if prev, ok := r.byEmail[e]; !ok || d.CRM.Campaigns[prev.campaign].Recipients[prev.idx].At < x.At {
+				r.byEmail[e] = recipientLoc{ci, ri}
 			}
 		}
 	}
-	type seedLoc struct{ campaign, idx int }
-	seedByMsgID := map[string]seedLoc{}
 	for ci, c := range d.CRM.Campaigns {
 		for si, x := range c.Seeds {
 			if x.MessageID != "" {
-				seedByMsgID[bareID(x.MessageID)] = seedLoc{ci, si}
+				r.seedByMsgID[bareID(x.MessageID)] = recipientLoc{ci, si}
 			}
 		}
 	}
-	seedCampaigns := map[int]model.Campaign{}
-	changed := map[string]map[string]model.RecipientResult{}
-	list := append([]model.Suppression(nil), d.CRM.Suppressions...)
-	suppressionsChanged := false
-	n := 0
-	softBounced := map[string]bool{}
-	for _, ev := range events {
-		if sl, isSeed := seedByMsgID[bareID(ev.MessageID)]; isSeed && ev.MessageID != "" {
-			c, seen := seedCampaigns[sl.campaign]
-			if !seen {
-				c = d.CRM.Campaigns[sl.campaign]
-				c.Seeds = append([]model.SeedResult(nil), c.Seeds...)
-			}
-			at := ev.At
-			if at == "" {
-				at = s.stamp()
-			}
-			x := c.Seeds[sl.idx]
-			r, did := model.ApplyRecipientEvent(model.RecipientResult{Status: x.Status}, ev.Kind.Status(), at, ev.Detail)
-			if did {
-				x.Status, x.EventAt = r.Status, at
-				if ev.Detail != "" {
-					x.Error = ev.Detail
-				}
-				c.Seeds[sl.idx] = x
-				seedCampaigns[sl.campaign] = c
-				n++
-			}
-			// A seed is the owner's own inbox: its events suppress nothing.
-			continue
+	return r
+}
+
+// eventAt is when the event happened, now when the relay did not say.
+func (r *eventRound) eventAt(ev mailsend.Event) string {
+	if ev.At == "" {
+		return r.s.stamp()
+	}
+	return ev.At
+}
+
+// applySeed applies an event about a seed and reports whether it was one.
+// A seed is the owner's own inbox: its events suppress nothing.
+func (r *eventRound) applySeed(ev mailsend.Event) bool {
+	sl, isSeed := r.seedByMsgID[bareID(ev.MessageID)]
+	if !isSeed || ev.MessageID == "" {
+		return false
+	}
+	c, seen := r.seedCampaigns[sl.campaign]
+	if !seen {
+		c = r.d.CRM.Campaigns[sl.campaign]
+		c.Seeds = append([]model.SeedResult(nil), c.Seeds...)
+	}
+	at := r.eventAt(ev)
+	x := c.Seeds[sl.idx]
+	res, did := model.ApplyRecipientEvent(model.RecipientResult{Status: x.Status}, ev.Kind.Status(), at, ev.Detail)
+	if did {
+		x.Status, x.EventAt = res.Status, at
+		if ev.Detail != "" {
+			x.Error = ev.Detail
 		}
-		l, ok := byMsgID[bareID(ev.MessageID)]
-		if !ok || ev.MessageID == "" {
-			l, ok = byEmail[strings.ToLower(ev.Email)]
+		c.Seeds[sl.idx] = x
+		r.seedCampaigns[sl.campaign] = c
+		r.n++
+	}
+	return true
+}
+
+// applyRecipient applies an event about a recipient (found by Message-ID,
+// else by address) and the suppression it calls for.
+func (r *eventRound) applyRecipient(ev mailsend.Event) {
+	d := r.d
+	l, ok := r.byMsgID[bareID(ev.MessageID)]
+	if !ok || ev.MessageID == "" {
+		l, ok = r.byEmail[strings.ToLower(ev.Email)]
+	}
+	status := ev.Kind.Status()
+	at := r.eventAt(ev)
+	if ok {
+		c := d.CRM.Campaigns[l.campaign]
+		cur := c.Recipients[l.idx]
+		if prev, seen := r.changed[c.ID][strings.ToLower(cur.Email)]; seen {
+			cur = prev
 		}
-		status := ev.Kind.Status()
-		at := ev.At
-		if at == "" {
-			at = s.stamp()
+		if next, did := model.ApplyRecipientEvent(cur, status, at, ev.Detail); did {
+			if ev.SESMessageID != "" {
+				next.RelayID = ev.SESMessageID
+			}
+			if r.changed[c.ID] == nil {
+				r.changed[c.ID] = map[string]model.RecipientResult{}
+			}
+			r.changed[c.ID][strings.ToLower(next.Email)] = next
+			r.n++
 		}
+	}
+	if reason, sup := model.SuppressionFor(status); sup {
+		src := "ses"
 		if ok {
-			c := d.CRM.Campaigns[l.campaign]
-			cur := c.Recipients[l.idx]
-			if prev, seen := changed[c.ID][strings.ToLower(cur.Email)]; seen {
-				cur = prev
-			}
-			if next, did := model.ApplyRecipientEvent(cur, status, at, ev.Detail); did {
-				if ev.SESMessageID != "" {
-					next.RelayID = ev.SESMessageID
-				}
-				if changed[c.ID] == nil {
-					changed[c.ID] = map[string]model.RecipientResult{}
-				}
-				changed[c.ID][strings.ToLower(next.Email)] = next
-				n++
-			}
+			src = d.CRM.Campaigns[l.campaign].ID
 		}
-		if reason, sup := model.SuppressionFor(status); sup {
-			src := "ses"
-			if ok {
-				src = d.CRM.Campaigns[l.campaign].ID
+		var added bool
+		r.list, added = model.AddSuppression(r.list, model.Suppression{Email: ev.Email, Reason: reason, At: at, Source: src, Note: ev.Detail})
+		r.suppressionsChanged = r.suppressionsChanged || added
+	}
+	if status == model.RecipientBouncedSoft && ok {
+		r.softBounced[strings.ToLower(ev.Email)] = true
+	}
+}
+
+// suppressSoftBounces suppresses the addresses whose soft bounces reached
+// the configured count in a row (a mailbox full for months is as dead as a
+// missing one).
+func (r *eventRound) suppressSoftBounces() {
+	if len(r.softBounced) == 0 {
+		return
+	}
+	d := r.d
+	after := append([]model.Campaign(nil), d.CRM.Campaigns...)
+	for i := range after {
+		if put, has := r.changed[after[i].ID]; has {
+			rs := append([]model.RecipientResult(nil), after[i].Recipients...)
+			for j := range rs {
+				if x, hit := put[strings.ToLower(rs[j].Email)]; hit {
+					rs[j] = x
+				}
 			}
+			after[i].Recipients = rs
+		}
+	}
+	limit := campaignSettings(d).SoftBounceLimit
+	emails := make([]string, 0, len(r.softBounced))
+	for e := range r.softBounced {
+		emails = append(emails, e)
+	}
+	sort.Strings(emails)
+	for _, e := range emails {
+		if k := model.SoftBouncesInARow(after, e); k >= limit {
 			var added bool
-			list, added = model.AddSuppression(list, model.Suppression{Email: ev.Email, Reason: reason, At: at, Source: src, Note: ev.Detail})
-			suppressionsChanged = suppressionsChanged || added
-		}
-		if status == model.RecipientBouncedSoft && ok {
-			softBounced[strings.ToLower(ev.Email)] = true
+			r.list, added = model.AddSuppression(r.list, model.Suppression{Email: e, Reason: model.SuppressSoftBounce, At: r.s.stamp(), Source: "ses",
+				Note: fmt.Sprintf("%d soft bounces in a row", k)})
+			r.suppressionsChanged = r.suppressionsChanged || added
 		}
 	}
-	// Soft bounces suppress after the configured count in a row (a mailbox
-	// full for months is as dead as a missing one).
-	if len(softBounced) > 0 {
-		after := append([]model.Campaign(nil), d.CRM.Campaigns...)
-		for i := range after {
-			if put, has := changed[after[i].ID]; has {
-				rs := append([]model.RecipientResult(nil), after[i].Recipients...)
-				for j := range rs {
-					if x, hit := put[strings.ToLower(rs[j].Email)]; hit {
-						rs[j] = x
-					}
-				}
-				after[i].Recipients = rs
-			}
-		}
-		limit := campaignSettings(d).SoftBounceLimit
-		emails := make([]string, 0, len(softBounced))
-		for e := range softBounced {
-			emails = append(emails, e)
-		}
-		sort.Strings(emails)
-		for _, e := range emails {
-			if k := model.SoftBouncesInARow(after, e); k >= limit {
-				var added bool
-				list, added = model.AddSuppression(list, model.Suppression{Email: e, Reason: model.SuppressSoftBounce, At: s.stamp(), Source: "ses",
-					Note: fmt.Sprintf("%d soft bounces in a row", k)})
-				suppressionsChanged = suppressionsChanged || added
-			}
-		}
-	}
+}
+
+// change is the write the round's events call for.
+func (r *eventRound) change() store.CRMChange {
 	ch := store.CRMChange{}
-	ids := make([]string, 0, len(changed))
-	for id := range changed {
+	ids := make([]string, 0, len(r.changed))
+	for id := range r.changed {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
 		cr := store.CampaignResults{CampaignID: id}
-		for _, r := range changed[id] {
-			cr.Results = append(cr.Results, r)
+		for _, x := range r.changed[id] {
+			cr.Results = append(cr.Results, x)
 		}
 		ch.CampaignResults = append(ch.CampaignResults, cr)
 	}
-	if suppressionsChanged {
-		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
+	if r.suppressionsChanged {
+		ch.EditSuppressions = model.SuppressionAdds(r.list[len(r.d.CRM.Suppressions):])
 	}
-	for _, c := range seedCampaigns {
+	for _, c := range r.seedCampaigns {
 		if ch.EditCampaigns == nil {
 			ch.EditCampaigns = map[string]func(model.Campaign) model.Campaign{}
 		}
 		ch.EditCampaigns[c.ID] = withSeeds(c.Seeds)
 	}
-	if len(ch.CampaignResults) == 0 && ch.EditSuppressions == nil && len(ch.EditCampaigns) == 0 {
-		return 0, nil
-	}
-	if err := s.store.Apply("ses", fmt.Sprintf("relay events: %d", len(events)), store.Change{CRM: ch}); err != nil {
-		return n, err
-	}
-	// A complaint or a bounce may cross the hold level: hold now rather
-	// than at the next tick.
-	_ = s.checkHold()
-	return n, nil
+	return ch
 }
 
 // ErrSESOff answers the SNS route when no topic is configured.

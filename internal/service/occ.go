@@ -126,7 +126,7 @@ func checkMerge[T any](tx *store.Tx, d model.Dataset, e recordEdit[T], cur T) er
 	}
 	setID(&base, e.ID)
 	mine := base
-	if _, _, err := e.Apply(d, &mine); err != nil {
+	if !replays(d, e, &mine) {
 		// The edit does not apply to the old record; judge it on the
 		// current one alone.
 		return nil
@@ -247,4 +247,11 @@ func BaseVersion(ifMatch, body string) string {
 		v = strings.TrimSpace(body)
 	}
 	return v
+}
+
+// replays reports whether the edit applies to rec (the record at its base
+// version), leaving the edited record in rec.
+func replays[T any](d model.Dataset, e recordEdit[T], rec *T) bool {
+	_, _, err := e.Apply(d, rec)
+	return err == nil
 }

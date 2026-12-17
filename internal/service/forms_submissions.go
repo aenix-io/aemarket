@@ -106,7 +106,7 @@ func reviewClosed(f model.Form) bool { return f.ReviewClosedAt != "" }
 
 // speakersHidden reports a form whose review hides the speakers from v.
 func speakersHidden(f model.Form, v Visitor) bool {
-	return f.Review && !(reviewClosed(f) && v.CanAdmin)
+	return f.Review && (!reviewClosed(f) || !v.CanAdmin)
 }
 
 // hiddenFor reports a talk v may not see: one they have a conflict with,
@@ -161,7 +161,7 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 	if v.Answers == nil {
 		v.Answers = map[string]any{}
 	}
-	if f.Review && !(v.ReviewClosed && r.v.CanAdmin) {
+	if f.Review && (!v.ReviewClosed || !r.v.CanAdmin) {
 		v.Conflicts = nil
 	} else if f.Review {
 		// The admins see the found conflicts too.

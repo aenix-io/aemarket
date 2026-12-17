@@ -84,7 +84,6 @@ func TestFormSubmissionQueuedWhileTheStoreCannotWrite(t *testing.T) {
 	if !ann {
 		t.Fatal("the person was created")
 	}
-
 }
 
 // Queued submissions go through the same rules when the queue is applied:

@@ -140,7 +140,7 @@ func (s *Service) RecoverMail() (int, error) {
 		}
 		var e journalEntry
 		if err := json.Unmarshal(raw, &e); err != nil || e.ID == "" {
-			errs = append(errs, fmt.Errorf("mail journal: %s does not decode: %v", name, err))
+			errs = append(errs, fmt.Errorf("mail journal: %s does not decode: %w", name, err))
 			continue
 		}
 		p := &pendingMail{PendingMail: e.PendingMail}

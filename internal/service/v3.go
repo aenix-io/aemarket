@@ -417,23 +417,23 @@ type MailboxInput struct {
 
 // ownMailbox is a mailbox the visitor manages: their own, or any for an
 // admin.
-func (s *Service) ownMailbox(v Visitor, id string) (model.Mailbox, error) {
+func (s *Service) ownMailbox(v Visitor, id string) error {
 	m, err := s.mailbox(s.store.Data(), id)
 	if err != nil {
-		return m, err
+		return err
 	}
 	if !v.CanWrite {
-		return m, errf(http.StatusForbidden, "readOnly", "edit access required")
+		return errf(http.StatusForbidden, "readOnly", "edit access required")
 	}
 	if owner := model.MailboxOwner(m); !v.CanAdmin && owner != v.Login {
-		return m, errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they or an admin manage it", m.Email, owner)
+		return errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they or an admin manage it", m.Email, owner)
 	}
-	return m, nil
+	return nil
 }
 
 // UpdateMailboxAs edits a mailbox the visitor manages (ownMailbox).
 func (s *Service) UpdateMailboxAs(ctx context.Context, v Visitor, id string, in MailboxInput) (model.Mailbox, error) {
-	if _, err := s.ownMailbox(v, id); err != nil {
+	if err := s.ownMailbox(v, id); err != nil {
 		return model.Mailbox{}, err
 	}
 	return s.UpdateMailbox(ctx, v.Login, id, in)
@@ -441,7 +441,7 @@ func (s *Service) UpdateMailboxAs(ctx context.Context, v Visitor, id string, in 
 
 // RemoveMailboxAs removes a mailbox the visitor manages (ownMailbox).
 func (s *Service) RemoveMailboxAs(ctx context.Context, v Visitor, id string) error {
-	if _, err := s.ownMailbox(v, id); err != nil {
+	if err := s.ownMailbox(v, id); err != nil {
 		return err
 	}
 	return s.RemoveMailbox(ctx, v.Login, id)

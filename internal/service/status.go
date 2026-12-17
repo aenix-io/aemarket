@@ -349,10 +349,7 @@ func (s *Service) OpsStatus() Status {
 
 	// Files that do not decode.
 	if bad := s.unreadableFiles(); len(bad) > 0 {
-		var lines []string
-		for _, p := range bad {
-			lines = append(lines, p)
-		}
+		lines := append([]string(nil), bad...)
 		add(StatusItem{Key: "unreadable", Title: "Data files that do not read", State: StatusRed,
 			Detail: fmt.Sprintf("%d files of the data repository do not decode and are left out of the CRM until they are fixed in git: %s", len(bad), strings.Join(lines, ", "))})
 	} else {

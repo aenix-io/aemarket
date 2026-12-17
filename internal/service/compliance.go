@@ -56,7 +56,7 @@ func (s *Service) publicBase(override string) (string, error) {
 	if base == "" {
 		base = strings.TrimRight(s.Campaigns.PublicURL, "/")
 	}
-	if !strings.HasPrefix(base, "https://") && !(s.Campaigns.AllowLoopbackLinks && loopbackURL(base)) {
+	if !strings.HasPrefix(base, "https://") && (!s.Campaigns.AllowLoopbackLinks || !loopbackURL(base)) {
 		return "", errors.New("links need the server's https address: set AEMARKET_PUBLIC_URL")
 	}
 	return base, nil
@@ -123,9 +123,8 @@ func (s *Service) ClickRedirect(token string) (string, error) {
 	if !model.ValidURL(target) || strings.HasPrefix(strings.ToLower(target), "mailto:") {
 		return "", errf(http.StatusBadRequest, "badToken", "The link is not valid.")
 	}
-	d := s.store.Data()
-	c, err := s.campaign(d, cid)
-	if err != nil {
+	c, found := s.clickedCampaign(cid)
+	if !found {
 		return target, nil
 	}
 	secret := s.Campaigns.UnsubscribeSecret
@@ -146,6 +145,13 @@ func (s *Service) ClickRedirect(token string) (string, error) {
 		}
 	}
 	return target, nil
+}
+
+// clickedCampaign finds the campaign a click token names; a click on a
+// campaign that is gone still redirects, it only records nothing.
+func (s *Service) clickedCampaign(id string) (model.Campaign, bool) {
+	c, err := s.campaign(s.store.Data(), id)
+	return c, err == nil
 }
 
 // ---- the sending hold ----

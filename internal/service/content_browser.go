@@ -142,7 +142,7 @@ func (s *Service) ClaimBrowserJob(worker string) (*pub.BrowserJob, error) {
 		return jobs[i].ID < jobs[j].ID
 	})
 	for _, j := range jobs {
-		if j.Status != pub.JobQueued && !(j.Status == pub.JobTaken && leaseOver(j, now)) {
+		if j.Status != pub.JobQueued && (j.Status != pub.JobTaken || !leaseOver(j, now)) {
 			continue
 		}
 		j.Status, j.TakenBy, j.TakenAt = pub.JobTaken, worker, now.UTC().Format(time.RFC3339)

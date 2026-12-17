@@ -68,7 +68,7 @@ func (s *Service) StartUpload(actor, name, ctype string, size int64) (UploadStat
 		return UploadState{}, err
 	}
 	u := &upload{ID: id, Name: name, Type: ctype, Size: size, Path: filepath.Join(dir, id), Actor: actor, Started: s.Now()}
-	f, err := os.OpenFile(u.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(u.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return UploadState{}, err
 	}

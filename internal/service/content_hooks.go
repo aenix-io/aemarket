@@ -59,8 +59,9 @@ func (s *Service) articlePublishedHook(actor, articleID string, p ArticlePublica
 		}
 		kept = append(kept, q)
 	}
-	a.Publications = append(kept, content.Publication{Destination: dest, Account: p.AccountID, URL: p.URL,
+	kept = append(kept, content.Publication{Destination: dest, Account: p.AccountID, URL: p.URL,
 		RemoteID: p.RemoteID, At: at, VariantID: p.VariantID})
+	a.Publications = kept
 	a.UpdatedAt = s.stamp()
 	return s.store.Apply(actor, "record the "+dest+" publication of "+a.ShownTitle(),
 		store.Change{ContentSection: store.ContentChange{Articles: []content.Article{a}}})

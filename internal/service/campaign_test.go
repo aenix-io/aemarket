@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -450,7 +451,7 @@ func TestSendersSuppressionsAndDesign(t *testing.T) {
 func TestSESNotifications(t *testing.T) {
 	w := newCampaignWorld(t)
 	svc, ctx := w.f.Svc, context.Background()
-	if _, err := svc.HandleSNS(ctx, []byte("{}")); err != service.ErrSESOff {
+	if _, err := svc.HandleSNS(ctx, []byte("{}")); !errors.Is(err, service.ErrSESOff) {
 		t.Fatalf("off without topics: %v", err)
 	}
 	signer := snstest.New(t)

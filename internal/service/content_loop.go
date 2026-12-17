@@ -284,6 +284,25 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 		n := s.failVariant(&v, "The account's credentials could not be read: "+err.Error(), "noCredentials")
 		return apply("content: no credentials for "+v.ID, v, n)
 	}
+	req, fields := s.publishRequest(p, v, a, cred)
+	timeout := publishTimeout
+	if v.Destination == pub.DestYouTube {
+		timeout = videoTimeout
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	out, perr := pubr.Publish(pctx, *req)
+	cancel()
+	v = req.Variant
+	v.Fields = fields
+	if perr == nil {
+		return s.publishSucceeded(v, req, out, res)
+	}
+	return s.publishFailed(p, info, a, v, prev, perr, res)
+}
+
+// publishRequest is the request a connector gets for the variant; fields
+// are the variant's own fields, which the record keeps.
+func (s *Service) publishRequest(p store.PublishData, v pub.Variant, a pub.Account, cred content.Credentials) (*content.Request, map[string]string) {
 	if v.Result.Steps == nil {
 		// One map shared by the request's copies, so the steps a connector
 		// saves reach the record.
@@ -299,7 +318,7 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 		}
 		v.Fields["canonical_url"] = d.CanonicalURL
 	}
-	req := content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
+	req := &content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
 	if v.VideoID != "" {
 		if x, ok := findVideo(p.Videos, v.VideoID); ok {
 			req.Video = &x
@@ -311,46 +330,47 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 		return s.store.Apply(ContentActor, fmt.Sprintf("content: %s of the post %s done", step, cur.ID),
 			store.Change{Publish: store.PublishChange{Variants: []pub.Variant{cur}}})
 	}
-	timeout := publishTimeout
-	if v.Destination == pub.DestYouTube {
-		timeout = videoTimeout
-	}
-	pctx, cancel := context.WithTimeout(ctx, timeout)
-	out, perr := pubr.Publish(pctx, req)
-	cancel()
-	v = req.Variant
-	v.Fields = fields
-	var notes []model.Notification
+	return req, fields
+}
+
+// publishSucceeded records a post the connector published or handed off.
+func (s *Service) publishSucceeded(v pub.Variant, req *content.Request, out content.Published, res *ContentTickResult) error {
 	var videos []pub.Video
-	if perr == nil {
-		v.Result.RemoteID, v.Result.URL, v.Result.Error, v.Result.ErrorCode = out.RemoteID, out.URL, "", ""
-		if out.CostUSD > 0 {
-			v.Result.CostUSD = out.CostUSD
-		}
-		if out.HandedOff {
-			v.Status = pub.StatusHandedOff
-			v.Result.Handoff = out.Handoff
-			res.HandedOff++
-		} else {
-			v.Status = pub.StatusPublished
-			v.Result.PublishedAt = s.stamp()
-			res.Published++
-		}
-		if req.Video != nil && out.RemoteID != "" {
-			x := *req.Video
-			x.Result.VideoID, x.Result.URL = out.RemoteID, out.URL
-			if x.Result.Processing == "" {
-				x.Result.Processing = "processing"
-			}
-			videos = append(videos, x)
-		}
-		err := s.store.Apply(ContentActor, fmt.Sprintf("content: the %s post %s is %s", v.Destination, v.ID, v.Status),
-			store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}, Videos: videos}})
-		if err == nil && v.Status == pub.StatusPublished {
-			s.recordPublication(ContentActor, v)
-		}
-		return err
+	v.Result.RemoteID, v.Result.URL, v.Result.Error, v.Result.ErrorCode = out.RemoteID, out.URL, "", ""
+	if out.CostUSD > 0 {
+		v.Result.CostUSD = out.CostUSD
 	}
+	if out.HandedOff {
+		v.Status = pub.StatusHandedOff
+		v.Result.Handoff = out.Handoff
+		res.HandedOff++
+	} else {
+		v.Status = pub.StatusPublished
+		v.Result.PublishedAt = s.stamp()
+		res.Published++
+	}
+	if req.Video != nil && out.RemoteID != "" {
+		x := *req.Video
+		x.Result.VideoID, x.Result.URL = out.RemoteID, out.URL
+		if x.Result.Processing == "" {
+			x.Result.Processing = "processing"
+		}
+		videos = append(videos, x)
+	}
+	err := s.store.Apply(ContentActor, fmt.Sprintf("content: the %s post %s is %s", v.Destination, v.ID, v.Status),
+		store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}, Videos: videos}})
+	if err == nil && v.Status == pub.StatusPublished {
+		s.recordPublication(ContentActor, v)
+	}
+	return err
+}
+
+// publishFailed records a refused publish: an expired account disconnects,
+// a temporary failure retries later with the status it had (prev), and
+// anything else fails the post.
+func (s *Service) publishFailed(p store.PublishData, info pub.DestInfo, a pub.Account, v pub.Variant, prev pub.Status,
+	perr error, res *ContentTickResult) error {
+	var notes []model.Notification
 	var acctChange *[]pub.Account
 	fl, known := content.AsFailure(perr)
 	maxAttempts := s.Publish.MaxAttempts

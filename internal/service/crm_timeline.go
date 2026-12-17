@@ -87,6 +87,33 @@ func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]Tim
 			out = append(out, TimelineEntry{Kind: "note", At: x.At, Note: &x})
 		}
 	}
+	out = append(out, mailTimeline(d, v, on)...)
+	for i := range d.Touches {
+		t := d.Touches[i]
+		var hit bool
+		switch {
+		case companyID != "":
+			hit = t.CompanyID == companyID
+		case personID != "":
+			hit = t.PersonID == personID
+		default:
+			hit = t.PersonID != "" && slices.Contains(deal.PersonIDs, t.PersonID) && t.At >= dayOf(deal.CreatedAt)
+		}
+		if hit {
+			out = append(out, TimelineEntry{Kind: "touch", At: t.At, Touch: &t})
+		}
+	}
+	people, since := timelinePeople(d, companyID, personID, deal)
+	out = append(out, campaignTimeline(d, people, since)...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
+	return out, nil
+}
+
+// mailTimeline is the threads and files on the timeline (on picks them);
+// a thread the visitor may not read shows redacted, and its files not at
+// all.
+func mailTimeline(d model.Dataset, v Visitor, on func(dID, cID string, pIDs []string) bool) []TimelineEntry {
+	var out []TimelineEntry
 	hidden := map[string]bool{} // the threads the visitor may not read
 	hiddenFiles := map[string]bool{}
 	for i := range d.CRM.Mail {
@@ -114,25 +141,14 @@ func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]Tim
 			out = append(out, TimelineEntry{Kind: "file", At: x.At, File: &x})
 		}
 	}
-	for i := range d.Touches {
-		t := d.Touches[i]
-		var hit bool
-		switch {
-		case companyID != "":
-			hit = t.CompanyID == companyID
-		case personID != "":
-			hit = t.PersonID == personID
-		default:
-			hit = t.PersonID != "" && slices.Contains(deal.PersonIDs, t.PersonID) && t.At >= dayOf(deal.CreatedAt)
-		}
-		if hit {
-			out = append(out, TimelineEntry{Kind: "touch", At: t.At, Touch: &t})
-		}
-	}
-	// The campaign messages: the person's, the company's people's, or
-	// those of the deal's people since it was created.
-	people := map[string]bool{}
-	since := ""
+	return out
+}
+
+// timelinePeople is whose campaign messages the timeline shows: the
+// person's, the company's people's, or those of the deal's people since
+// (a day) it was created.
+func timelinePeople(d model.Dataset, companyID, personID string, deal model.Deal) (people map[string]bool, since string) {
+	people = map[string]bool{}
 	switch {
 	case companyID != "":
 		for _, p := range d.People {
@@ -148,9 +164,7 @@ func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]Tim
 		}
 		since = dayOf(deal.CreatedAt)
 	}
-	out = append(out, campaignTimeline(d, people, since)...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
-	return out, nil
+	return people, since
 }
 
 // dayOf is the day part of a moment, "" when there is none.

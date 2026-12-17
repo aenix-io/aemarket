@@ -186,7 +186,7 @@ func (s *Service) CreatePipeline(actor string, in PipelineInput) (model.Pipeline
 	if err := s.applyStages(d, &p, *in.Stages); err != nil {
 		return p, err
 	}
-	ps := append(d.CRM.Config.Pipelines, p)
+	ps := append(slices.Clip(d.CRM.Config.Pipelines), p)
 	return p, s.putPipelines(actor, "add pipeline "+p.Name, ps)
 }
 
@@ -442,7 +442,7 @@ func (s *Service) CreateField(actor, entity string, in FieldInput) (model.FieldD
 	for n := 2; taken[f.Key]; n++ {
 		f.Key = fmt.Sprintf("%s_%d", base, n)
 	}
-	fs := append(d.CRM.Config.Fields, f)
+	fs := append(slices.Clip(d.CRM.Config.Fields), f)
 	return f, s.putFields(actor, "add "+string(e)+" field "+f.Label, fs)
 }
 
@@ -534,52 +534,11 @@ var phoneRe = regexp.MustCompile(`^\+?[0-9][0-9 ()\-.]{3,24}$`)
 // stored.
 func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 	bad := func(want string) error { return invalid("%s must be %s.", f.Label, want) }
-	str := func() (string, error) {
-		s, ok := v.(string)
-		if !ok {
-			return "", bad("text")
-		}
-		return strings.TrimSpace(s), nil
-	}
 	switch f.Type {
-	case model.FieldText, model.FieldTextarea:
-		s, err := str()
-		if err != nil {
-			return nil, err
-		}
-		if f.Type == model.FieldText && strings.ContainsAny(s, "\r\n") {
-			return nil, bad("on one line")
-		}
-		if len(s) > 20000 {
-			return nil, bad("at most 20000 characters")
-		}
-		return s, nil
 	case model.FieldNumber, model.FieldMoney, model.FieldPercent:
-		var n float64
-		switch x := v.(type) {
-		case float64:
-			n = x
-		case float32:
-			n = float64(x)
-		case int:
-			n = float64(x)
-		case int64:
-			n = float64(x)
-		default:
-			return nil, bad("a number")
-		}
-		if f.Type == model.FieldPercent && (n < 0 || n > 100) {
-			return nil, bad("a percentage from 0 to 100")
-		}
-		return n, nil
-	case model.FieldDate:
-		s, err := str()
-		if err != nil || !isDay(s) {
-			return nil, bad("a date")
-		}
-		return s, nil
+		return numberFieldValue(f, v, bad)
 	case model.FieldSelect:
-		s, err := str()
+		s, err := textOf(v, bad)
 		if err != nil {
 			return nil, err
 		}
@@ -590,89 +549,143 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 		}
 		return nil, invalid("\"%s\" is not an option of %s", s, f.Label)
 	case model.FieldMultiselect:
-		var list []string
-		switch x := v.(type) {
-		case []string:
-			list = x
-		case []any:
-			for _, y := range x {
-				s, ok := y.(string)
-				if !ok {
-					return nil, bad("a list of options")
-				}
-				list = append(list, s)
-			}
-		default:
-			return nil, bad("a list of options")
-		}
-		out := []string{}
-		for _, s := range list {
-			ok := false
-			for _, o := range f.Options {
-				ok = ok || o.Value == s
-			}
-			if !ok {
-				return nil, invalid("\"%s\" is not an option of %s", s, f.Label)
-			}
-			if !slices.Contains(out, s) {
-				out = append(out, s)
-			}
-		}
-		return out, nil
+		return multiselectFieldValue(f, v, bad)
 	case model.FieldCheckbox:
 		b, ok := v.(bool)
 		if !ok {
 			return nil, bad("yes or no")
 		}
 		return b, nil
-	case model.FieldURL:
-		s, err := str()
-		if err != nil {
-			return nil, err
-		}
-		u, perr := url.Parse(s)
-		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, bad("a web address starting with http:// or https://")
-		}
-		return s, nil
-	case model.FieldEmail:
-		s, err := str()
-		if err != nil {
-			return nil, err
-		}
-		a, perr := mail.ParseAddress(s)
-		if perr != nil || a.Address != s {
-			return nil, bad("an email address")
+	case model.FieldCompany, model.FieldPerson:
+		return referenceFieldValue(d, f, v, bad)
+	case model.FieldText, model.FieldTextarea, model.FieldDate, model.FieldURL, model.FieldEmail, model.FieldPhone:
+		return textFieldValue(f, v, bad)
+	}
+	return nil, invalid("%s has an unknown type \"%s\"", f.Label, f.Type)
+}
+
+// textOf reads a text value, trimmed.
+func textOf(v any, bad func(string) error) (string, error) {
+	s, ok := v.(string)
+	if !ok {
+		return "", bad("text")
+	}
+	return strings.TrimSpace(s), nil
+}
+
+// textFieldValue checks a value of a field stored as text: text, a date,
+// a web or email address, a phone number.
+func textFieldValue(f model.FieldDef, v any, bad func(string) error) (any, error) {
+	s, err := textOf(v, bad)
+	switch f.Type {
+	case model.FieldDate:
+		if err != nil || !isDay(s) {
+			return nil, bad("a date")
 		}
 		return s, nil
 	case model.FieldPhone:
-		s, err := str()
 		if err != nil || !phoneRe.MatchString(s) {
 			return nil, bad("a phone number")
 		}
 		return s, nil
-	case model.FieldCompany:
-		s, err := str()
-		if err != nil {
-			return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch f.Type {
+	case model.FieldURL:
+		u, perr := url.Parse(s)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, bad("a web address starting with http:// or https://")
 		}
+	case model.FieldEmail:
+		a, perr := mail.ParseAddress(s)
+		if perr != nil || a.Address != s {
+			return nil, bad("an email address")
+		}
+	default:
+		if f.Type == model.FieldText && strings.ContainsAny(s, "\r\n") {
+			return nil, bad("on one line")
+		}
+		if len(s) > 20000 {
+			return nil, bad("at most 20000 characters")
+		}
+	}
+	return s, nil
+}
+
+// numberFieldValue checks a number, money or percent value.
+func numberFieldValue(f model.FieldDef, v any, bad func(string) error) (any, error) {
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case float32:
+		n = float64(x)
+	case int:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	default:
+		return nil, bad("a number")
+	}
+	if f.Type == model.FieldPercent && (n < 0 || n > 100) {
+		return nil, bad("a percentage from 0 to 100")
+	}
+	return n, nil
+}
+
+// multiselectFieldValue checks a list of options and drops repeats.
+func multiselectFieldValue(f model.FieldDef, v any, bad func(string) error) (any, error) {
+	var list []string
+	switch x := v.(type) {
+	case []string:
+		list = x
+	case []any:
+		for _, y := range x {
+			s, ok := y.(string)
+			if !ok {
+				return nil, bad("a list of options")
+			}
+			list = append(list, s)
+		}
+	default:
+		return nil, bad("a list of options")
+	}
+	out := []string{}
+	for _, s := range list {
+		ok := false
+		for _, o := range f.Options {
+			ok = ok || o.Value == s
+		}
+		if !ok {
+			return nil, invalid("\"%s\" is not an option of %s", s, f.Label)
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// referenceFieldValue checks the id of a company or a person that exists.
+func referenceFieldValue(d model.Dataset, f model.FieldDef, v any, bad func(string) error) (any, error) {
+	s, err := textOf(v, bad)
+	if err != nil {
+		return nil, err
+	}
+	if f.Type == model.FieldCompany {
 		if _, ok := findCompany(d, s); !ok {
 			return nil, NotFound("company", s)
 		}
 		return s, nil
-	case model.FieldPerson:
-		s, err := str()
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range d.People {
-			if p.ID == s {
-				return s, nil
-			}
-		}
-		return nil, NotFound("person", s)
 	}
-	return nil, invalid("%s has an unknown type \"%s\"", f.Label, f.Type)
+	for _, p := range d.People {
+		if p.ID == s {
+			return s, nil
+		}
+	}
+	return nil, NotFound("person", s)
 }
 
 // applyFieldValues sets custom field values on a record's map: a nil value

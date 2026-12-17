@@ -239,22 +239,63 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 		return EraseResult{}, err
 	}
 	e, _ := model.NormalizeEmail(p.Email)
-	res := EraseResult{PersonID: p.ID}
-	ch := store.Change{DeletePeople: []string{p.ID}}
+	x := &erasure{d: d, id: p.ID, email: e, res: EraseResult{PersonID: p.ID}, ch: store.Change{DeletePeople: []string{p.ID}}}
+	x.records()
+	x.links()
+	x.threads()
+	x.files()
+	x.suppressions(s.stamp())
+	x.undo()
+	// The erasure goes into the audit log in the same commit.
+	x.ch.CRM.Audit = append(x.ch.CRM.Audit, model.AuditEvent{ID: newID(s.Now()), At: s.stamp(), Actor: actor, Kind: model.AuditErase,
+		What: "person", Count: 1, Detail: trimTo(fmt.Sprintf("data subject request: person %s erased (%s)", p.ID, reason), 500)})
+	if err := s.store.Apply(actor, fmt.Sprintf("erase person %s on a data subject request: %s", p.ID, reason), x.ch); err != nil {
+		return x.res, err
+	}
+	return x.res, nil
+}
+
+// erasure collects the change that erases one person (id, with the
+// normalized address email, empty when they have none) and its counts.
+type erasure struct {
+	d     model.Dataset
+	id    string
+	email string
+	res   EraseResult
+	ch    store.Change
+}
+
+// scrub replaces the person's address in a text.
+func (x *erasure) scrub(text string) string {
+	if x.email == "" {
+		return text
+	}
+	return regexp.MustCompile(`(?i)`+regexp.QuoteMeta(x.email)).ReplaceAllString(text, erasedMark)
+}
+
+// without drops the person from a list of person ids.
+func (x *erasure) without(ids []string) []string {
+	return slices.DeleteFunc(append([]string(nil), ids...), func(v string) bool { return v == x.id })
+}
+
+// records deletes or anonymizes the person's touches, signals,
+// submissions, campaign recipients and drafts.
+func (x *erasure) records() {
+	d, ch, res, id, e := x.d, &x.ch, &x.res, x.id, x.email
 	for _, t := range d.Touches {
-		if t.PersonID == p.ID {
+		if t.PersonID == id {
 			ch.DeleteTouches = append(ch.DeleteTouches, t.ID)
 			res.Touches++
 		}
 	}
-	for _, x := range d.Signals {
-		if x.PersonID == p.ID {
-			x.PersonID, x.PersonName = "", erasedMark
-			ch.Signals = append(ch.Signals, x)
+	for _, sg := range d.Signals {
+		if sg.PersonID == id {
+			sg.PersonID, sg.PersonName = "", erasedMark
+			ch.Signals = append(ch.Signals, sg)
 		}
 	}
 	for _, sb := range d.CRM.Submissions {
-		if submissionOf(sb, p.ID, e) {
+		if submissionOf(sb, id, e) {
 			ch.CRM.DeleteSubmissions = append(ch.CRM.DeleteSubmissions, sb.ID)
 			res.Submissions++
 		}
@@ -273,22 +314,19 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 		}
 	}
 	for _, dr := range d.Drafts {
-		if dr.PersonID == p.ID || (e != "" && strings.EqualFold(dr.To, e)) {
+		if dr.PersonID == id || (e != "" && strings.EqualFold(dr.To, e)) {
 			ch.DeleteDrafts = append(ch.DeleteDrafts, dr.ID)
 			res.Drafts++
 		}
 	}
-	scrub := func(text string) string {
-		if e == "" {
-			return text
-		}
-		return regexp.MustCompile(`(?i)`+regexp.QuoteMeta(e)).ReplaceAllString(text, erasedMark)
-	}
-	without := func(ids []string) []string {
-		return slices.DeleteFunc(append([]string(nil), ids...), func(x string) bool { return x == p.ID })
-	}
+}
+
+// links deletes the notes and activities only about the person and takes
+// the person off the shared ones and off deals.
+func (x *erasure) links() {
+	d, ch, res, id := x.d, &x.ch, &x.res, x.id
 	for _, n := range d.CRM.Notes {
-		if !slices.Contains(n.PersonIDs, p.ID) {
+		if !slices.Contains(n.PersonIDs, id) {
 			continue
 		}
 		res.Notes++
@@ -296,11 +334,11 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 			ch.CRM.DeleteNotes = append(ch.CRM.DeleteNotes, n.ID)
 			continue
 		}
-		n.PersonIDs, n.Body = without(n.PersonIDs), scrub(n.Body)
+		n.PersonIDs, n.Body = x.without(n.PersonIDs), x.scrub(n.Body)
 		ch.CRM.Notes = append(ch.CRM.Notes, n)
 	}
 	for _, a := range d.CRM.Activities {
-		if !slices.Contains(a.PersonIDs, p.ID) {
+		if !slices.Contains(a.PersonIDs, id) {
 			continue
 		}
 		res.Activities++
@@ -308,16 +346,16 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 			ch.CRM.DeleteActivities = append(ch.CRM.DeleteActivities, a.ID)
 			continue
 		}
-		a.PersonIDs, a.Note = without(a.PersonIDs), scrub(a.Note)
+		a.PersonIDs, a.Note = x.without(a.PersonIDs), x.scrub(a.Note)
 		ch.CRM.Activities = append(ch.CRM.Activities, a)
 	}
 	for _, dl := range d.CRM.Deals {
-		if !slices.Contains(dl.PersonIDs, p.ID) && dl.PrimaryPersonID != p.ID {
+		if !slices.Contains(dl.PersonIDs, id) && dl.PrimaryPersonID != id {
 			continue
 		}
 		res.Deals++
-		dl.PersonIDs = without(dl.PersonIDs)
-		if dl.PrimaryPersonID == p.ID {
+		dl.PersonIDs = x.without(dl.PersonIDs)
+		if dl.PrimaryPersonID == id {
 			dl.PrimaryPersonID = ""
 			if len(dl.PersonIDs) > 0 {
 				dl.PrimaryPersonID = dl.PersonIDs[0]
@@ -325,16 +363,22 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 		}
 		ch.CRM.Deals = append(ch.CRM.Deals, dl)
 	}
-	// Every thread is read here, the private ones included: the erasure
-	// works on the stored data, not on what the admin may see.
-	for _, t := range d.CRM.Mail {
-		if !threadOf(t, p.ID, e) {
+}
+
+// threads deletes the mail threads only about the person and scrubs the
+// address from the shared ones. Every thread is read here, the private ones
+// included: the erasure works on the stored data, not on what the admin may
+// see.
+func (x *erasure) threads() {
+	e := x.email
+	for _, t := range x.d.CRM.Mail {
+		if !threadOf(t, x.id, e) {
 			continue
 		}
-		res.Threads++
-		others := without(t.PersonIDs)
+		x.res.Threads++
+		others := x.without(t.PersonIDs)
 		if len(others) == 0 && t.DealID == "" && t.CompanyID == "" {
-			ch.CRM.DeleteMail = append(ch.CRM.DeleteMail, t.ID)
+			x.ch.CRM.DeleteMail = append(x.ch.CRM.DeleteMail, t.ID)
 			continue
 		}
 		t.PersonIDs = others
@@ -346,53 +390,60 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 				m.From = erasedMark
 			}
 			m.To, m.Cc, m.Bcc = scrubList(m.To, e), scrubList(m.Cc, e), scrubList(m.Bcc, e)
-			m.Subject, m.BodyText, m.BodyHTML = scrub(m.Subject), scrub(m.BodyText), scrub(m.BodyHTML)
+			m.Subject, m.BodyText, m.BodyHTML = x.scrub(m.Subject), x.scrub(m.BodyText), x.scrub(m.BodyHTML)
 		}
 		t.Messages = msgs
-		ch.CRM.Mail = append(ch.CRM.Mail, t)
+		x.ch.CRM.Mail = append(x.ch.CRM.Mail, t)
 	}
-	for _, f := range d.CRM.Files {
-		if !slices.Contains(f.PersonIDs, p.ID) {
+}
+
+// files deletes the files only about the person and takes the person off
+// the shared ones.
+func (x *erasure) files() {
+	for _, f := range x.d.CRM.Files {
+		if !slices.Contains(f.PersonIDs, x.id) {
 			continue
 		}
-		res.Files++
+		x.res.Files++
 		if len(f.PersonIDs) == 1 && f.DealID == "" && f.CompanyID == "" && f.ThreadID == "" {
-			ch.CRM.DeleteFiles = append(ch.CRM.DeleteFiles, f.ID)
+			x.ch.CRM.DeleteFiles = append(x.ch.CRM.DeleteFiles, f.ID)
 			continue
 		}
-		f.PersonIDs = without(f.PersonIDs)
-		ch.CRM.Files = append(ch.CRM.Files, f)
+		f.PersonIDs = x.without(f.PersonIDs)
+		x.ch.CRM.Files = append(x.ch.CRM.Files, f)
 	}
-	// The suppression list keeps no address of the person: their entries
-	// become hashes, and an erased entry makes sure nothing mails them.
-	if e != "" {
-		h := model.HashEmail(e)
-		erased := model.Suppression{Hash: h, Reason: model.SuppressErased, At: s.stamp(), Source: "erase:" + p.ID}
-		ch.CRM.EditSuppressions = func(cur []model.Suppression) []model.Suppression {
-			for i := range cur {
-				if strings.EqualFold(cur[i].Email, e) {
-					cur[i].Email, cur[i].Hash, cur[i].Note = "", h, ""
-				}
+}
+
+// suppressions makes the suppression list keep no address of the person:
+// their entries become hashes, and an erased entry makes sure nothing mails
+// them.
+func (x *erasure) suppressions(at string) {
+	e := x.email
+	if e == "" {
+		return
+	}
+	h := model.HashEmail(e)
+	erased := model.Suppression{Hash: h, Reason: model.SuppressErased, At: at, Source: "erase:" + x.id}
+	x.ch.CRM.EditSuppressions = func(cur []model.Suppression) []model.Suppression {
+		for i := range cur {
+			if strings.EqualFold(cur[i].Email, e) {
+				cur[i].Email, cur[i].Hash, cur[i].Note = "", h, ""
 			}
-			cur, _ = model.AddSuppression(cur, erased)
-			return cur
+		}
+		cur, _ = model.AddSuppression(cur, erased)
+		return cur
+	}
+}
+
+// undo drops the reversible changes that hold the person (the Trash, the
+// undo list): an erased person cannot be restored.
+func (x *erasure) undo() {
+	for _, u := range x.d.CRM.Undo {
+		if undoHolds(u, x.id, x.email) {
+			x.ch.CRM.DeleteUndo = append(x.ch.CRM.DeleteUndo, u.ID)
+			x.res.Undo++
 		}
 	}
-	// Reversible changes that hold the person (the Trash, the undo list)
-	// go: an erased person cannot be restored.
-	for _, u := range d.CRM.Undo {
-		if undoHolds(u, p.ID, e) {
-			ch.CRM.DeleteUndo = append(ch.CRM.DeleteUndo, u.ID)
-			res.Undo++
-		}
-	}
-	// The erasure goes into the audit log in the same commit.
-	ch.CRM.Audit = append(ch.CRM.Audit, model.AuditEvent{ID: newID(s.Now()), At: s.stamp(), Actor: actor, Kind: model.AuditErase,
-		What: "person", Count: 1, Detail: trimTo(fmt.Sprintf("data subject request: person %s erased (%s)", p.ID, reason), 500)})
-	if err := s.store.Apply(actor, fmt.Sprintf("erase person %s on a data subject request: %s", p.ID, reason), ch); err != nil {
-		return res, err
-	}
-	return res, nil
 }
 
 // scrubList replaces an address in a list of addresses (plain or with a

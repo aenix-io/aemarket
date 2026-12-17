@@ -114,7 +114,7 @@ func (s *Service) DrainFormQueue() (int, error) {
 		}
 		var q queuedSubmission
 		if err := json.Unmarshal(raw, &q); err != nil || q.ID == "" {
-			return applied, fmt.Errorf("forms queue: %s does not decode: %v", name, err)
+			return applied, fmt.Errorf("forms queue: %s does not decode: %w", name, err)
 		}
 		_, err = s.submit(q.Form, q.Answers, q.Meta, q.ID, q.EditKey)
 		var we writeFailed

@@ -292,7 +292,7 @@ func (in BulkInput) check(person bool) error {
 	}
 	if in.Segment != nil {
 		seg := model.Segment(strings.TrimSpace(*in.Segment))
-		if !(person && seg == "") && !seg.Valid() {
+		if (!person || seg != "") && !seg.Valid() {
 			return invalid("unknown segment \"%s\" (dream100, integrator, industry, science, foundation, community, other)", seg)
 		}
 	}
