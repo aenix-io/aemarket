@@ -422,3 +422,121 @@ The rules:
 - every decision is in the sequence's history, the week-ahead plan replays
   the graph, and the playbook is checked as it is typed (unknown step ids,
   unreachable steps, cycles without a wait).
+
+## Forms: embedding
+
+The form engine serves three public endpoints without sign-in
+(`internal/forms`, mounted by the server next to the API):
+
+| Endpoint | What it returns |
+| --- | --- |
+| `GET /f/{slug}` | the form as a page of its own: server-rendered HTML that works without JavaScript, with labels, help texts, errors next to each field, the consent checkbox and a layout for phones; `?utm_source=…` and other `utm_*` parameters of the page address, the referring page and answers named by key (`?email=…`) are carried into the form |
+| `GET /f/{slug}.js` | the embed script: vanilla JavaScript without dependencies that renders the form into every `<div data-aemarket-form="{slug}">` of the page |
+| `POST /f/{slug}` | a submission, as JSON (`Content-Type: application/json`) or form-encoded |
+| `OPTIONS /f/{slug}` | the CORS preflight of an embedded form |
+
+An inactive or unknown form answers 404 everywhere. The page and the script
+are never cached, because each carries a freshly signed token.
+
+To put a form on one of our sites, add its origin (`https://aenix.io`, no
+path) to the form's `allowed_origins` and paste:
+
+```html
+<div data-aemarket-form="demo-request"></div>
+<script src="https://aemarket.example.com/f/demo-request.js" async></script>
+```
+
+The script posts to the server it was loaded from, so the snippet needs no
+other settings. It sends the answers with the page address, `document.referrer`
+and the `utm_*` parameters of the page, shows the errors under the fields
+after a failed attempt and moves the focus to the first one, and then either
+follows the form's `redirect_url` or replaces the form with its thank-you
+message. Several forms, or the same form twice, may share one page.
+
+The look follows our brand (Lato, the accent `#0971EB`) and is overridden by
+CSS variables set on the container or any ancestor:
+
+```css
+.contact {
+  --aemarket-form-font: Inter, sans-serif;
+  --aemarket-form-accent: #c2185b;       /* the button and the focus ring */
+  --aemarket-form-accent-text: #fff;
+  --aemarket-form-text: #1a1f36;
+  --aemarket-form-muted: #5b6275;        /* help texts, "optional" */
+  --aemarket-form-bg: transparent;
+  --aemarket-form-field-bg: #fff;
+  --aemarket-form-border: #c9cfdb;
+  --aemarket-form-error: #c62828;
+  --aemarket-form-radius: 4px;
+  --aemarket-form-gap: 20px;
+  --aemarket-form-max-width: 640px;
+}
+```
+
+The classes (`aemarket-form`, `aemarket-form__field`, `aemarket-form__input`,
+`aemarket-form__submit` and so on) are stable for finer styling.
+
+### The submission request and its answers
+
+A submission body holds the answers by field key and these service fields:
+
+| Key | Meaning |
+| --- | --- |
+| `_token` | the signed token from the page or the script |
+| `_website` | the honeypot: hidden from people, must stay empty |
+| `cf-turnstile-response` | the Cloudflare Turnstile response, when Turnstile is on |
+| `_page`, `_referrer` | the page the form is on and the page before it |
+| `_utm_source`, `_utm_medium`, `_utm_campaign`, `_utm_content`, `_utm_term` | the campaign; without them the server reads `utm_*` from `_page` |
+
+A multiselect is a list of values (repeated keys when form-encoded), a
+checkbox or consent `true` or `false`.
+
+| Status | Body (JSON) |
+| --- | --- |
+| 200 | `{"ok": true, "redirect_url": "…"}` or `{"ok": true, "thank_you": "…"}`, with `submission_id` |
+| 422 | `{"ok": false, "errors": {"email": "…", "_form": "…"}, "token": "…"}`: messages in the form's language (English, Russian, German); `_form` is about the whole form (an expired token, a failed captcha), and `token` replaces the old one for the next attempt |
+| 403 | the request came from an origin outside `allowed_origins` |
+| 404 | no such active form |
+| 429 | too many submissions from the address; `Retry-After` says when to try again |
+
+A browser posting the standalone page gets HTML instead: the page again with
+the errors and the visitor's answers (422), a redirect (303) or the thank-you
+page.
+
+### Spam protection
+
+- **Honeypot.** A filled `_website` marks the submission as spam.
+- **Fill time.** The token is an HMAC of the form's slug and the render time.
+  A submission sooner than 3 seconds after rendering is spam; a token older
+  than 24 hours, made for another form or forged is refused with a fresh
+  token, so a visitor who left the tab open just sends again.
+- **Rate limit.** At most 5 submissions a minute and 30 an hour from one IP
+  address (token buckets in memory; behind the ingress the address is the last
+  `X-Forwarded-For` entry).
+- **Turnstile.** With a site key and a secret configured, the widget is added
+  to every form and its response is verified with Cloudflare; when Cloudflare
+  cannot be reached, the submission is accepted with a note, because a lost
+  lead costs more than one spam submission.
+
+Spam is answered like a success, so a bot learns nothing, and is stored with
+status `spam` without creating a person, a company or a deal.
+
+### What the service implements
+
+The handler is built over an interface the CRM service implements:
+
+```go
+type Backend interface {
+	FormBySlug(slug string) (sales.Form, bool)
+	Submit(ctx context.Context, form sales.Form, answers map[string]any, meta forms.SubmissionMeta) (sales.Submission, error)
+}
+```
+
+`Submit` receives answers already checked by `sales.NormalizeSubmission`,
+stores the submission (status `spam` when `meta.Spam`), and for a real one
+applies `sales.PlanSubmission`: it gives the new records ids with
+`SubmissionPlan.Link`, writes the person, the company, the lead or deal and
+the `engaged` touch, merges `PersonFields` and `CompanyFields` into their
+custom fields, and notifies the `notify` logins. A `sales.FieldErrors` error
+is shown to the visitor as field errors. A form is checked with
+`sales.ValidateForm` before it is saved.
