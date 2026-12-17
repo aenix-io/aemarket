@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -44,7 +46,13 @@ func TestCDPPage(t *testing.T) {
 	t.Logf("browser: %s", chrome)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, smokePage) }))
 	defer srv.Close()
-	b := &cdpBrowsers{profiles: t.TempDir(), chrome: chrome, headless: true, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	out := &lockedBuffer{}
+	b := &cdpBrowsers{profiles: t.TempDir(), chrome: chrome, headless: true, log: slog.New(slog.NewTextHandler(io.Discard, nil)), output: out}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the browser's output:\n%s", out.String())
+		}
+	})
 	defer b.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -92,4 +100,23 @@ func TestCDPPage(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(png), "\x89PNG") {
 		t.Fatalf("screenshot: %v", err)
 	}
+}
+
+// lockedBuffer collects the browser's output, written from its own
+// goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

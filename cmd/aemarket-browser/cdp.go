@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -26,6 +27,8 @@ type cdpBrowsers struct {
 	// user namespaces).
 	noSandbox bool
 	log       *slog.Logger
+	// output, when set, receives Chromium's own stdout and stderr.
+	output io.Writer
 
 	mu       sync.Mutex
 	browsers map[string]*cdpBrowser
@@ -61,6 +64,9 @@ func (b *cdpBrowsers) start(accountID string) (*cdpBrowser, error) {
 	}
 	if b.chrome != "" {
 		opts = append(opts, chromedp.ExecPath(b.chrome))
+	}
+	if b.output != nil {
+		opts = append(opts, chromedp.CombinedOutput(b.output))
 	}
 	actx, acancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	bctx, bcancel := chromedp.NewContext(actx)
