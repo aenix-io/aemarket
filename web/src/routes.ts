@@ -22,16 +22,37 @@ export type View =
   | "access"
   | "help"
   | "crm"
+  | "content"
   | "ui";
 
-export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "ui">;
+export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "content" | "ui">;
 
 export interface Route {
   view: View;
   id?: string;
   /** crm: the CRM screen of /crm/<crm>[/<id>]. */
   crm?: CrmTab;
+  /** content: the Content screen of /content/<content>[/<id>]. */
+  content?: ContentTab;
   query: Record<string, string>;
+}
+
+/** The Content section's screens (docs/design/content.md), as horizontal
+ *  tabs under /content/<tab>; the editor's address names the article. */
+export type ContentTab = "articles" | "editor" | "posts" | "videos" | "channels";
+
+export const CONTENT_TABS: readonly { tab: ContentTab; label: string }[] = [
+  { tab: "articles", label: "Articles" },
+  { tab: "editor", label: "Editor" },
+  { tab: "posts", label: "Posts" },
+  { tab: "videos", label: "Videos" },
+  { tab: "channels", label: "Channels" },
+];
+
+const CONTENT_SET = new Set<string>(CONTENT_TABS.map((t) => t.tab));
+
+export function contentHref(tab: ContentTab, id?: string, query: Record<string, string> = {}): string {
+  return routeHref({ view: "content", content: tab, id, query });
 }
 
 /** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
@@ -82,7 +103,7 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
 export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help");
@@ -95,6 +116,9 @@ export const BOTTOM_ITEMS: readonly Tab[] = ["mailboxes", "import", "settings", 
 export function sectionOf(route: Route): SectionId | null {
   if (route.view === "crm") {
     return "crm";
+  }
+  if (route.view === "content") {
+    return "content";
   }
   if (route.view === "ui") {
     return null;
@@ -150,6 +174,19 @@ export function parseRoute(pathname: string, search: string): Route {
     }
     return { view: "crm", crm, query: parts.length === 1 || CRM_SET.has(parts[1]) ? query : {} };
   }
+  if (parts[0] === "content" && parts.length <= 3) {
+    const content = (parts[1] && CONTENT_SET.has(parts[1]) ? parts[1] : "articles") as ContentTab;
+    if (parts.length === 3 && CONTENT_SET.has(parts[1])) {
+      let id = parts[2];
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // keep it raw
+      }
+      return { view: "content", content, id, query };
+    }
+    return { view: "content", content, query: parts.length === 1 || CONTENT_SET.has(parts[1]) ? query : {} };
+  }
   if (parts.length === 2 && (parts[0] === "companies" || parts[0] === "people")) {
     let id = parts[1];
     try {
@@ -177,6 +214,9 @@ export function routeHref(route: Route): string {
     case "crm":
       path += `/crm/${route.crm ?? "deals"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
+    case "content":
+      path += `/content/${route.content ?? "articles"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
+      break;
     default:
       path += `/${route.view}`;
   }
@@ -203,9 +243,9 @@ export function withQuery(route: Route, patch: Record<string, string | undefined
   return { ...route, query };
 }
 
-export function tabOf(view: Exclude<View, "crm" | "ui">): Tab;
-export function tabOf(view: View): Tab | "crm" | "ui";
-export function tabOf(view: View): Tab | "crm" | "ui" {
+export function tabOf(view: Exclude<View, "crm" | "content" | "ui">): Tab;
+export function tabOf(view: View): Tab | "crm" | "content" | "ui";
+export function tabOf(view: View): Tab | "crm" | "content" | "ui" {
   if (view === "company") {
     return "companies";
   }

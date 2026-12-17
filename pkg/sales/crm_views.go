@@ -12,7 +12,7 @@ import (
 // crm/views.yaml.
 
 // ViewEntities are the lists a view can belong to.
-var ViewEntities = []string{"company", "person", "deal", "task", "submission"}
+var ViewEntities = []string{"company", "person", "deal", "task", "submission", "article"}
 
 // ViewColumn is one visible column and its width in pixels.
 type ViewColumn struct {

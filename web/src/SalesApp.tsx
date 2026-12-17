@@ -13,7 +13,8 @@ import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CRM_SCREENS } from "./crm/screens";
-import { BOTTOM_ITEMS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+import { ContentScreen } from "./content/ContentScreen";
+import { BOTTOM_ITEMS, CONTENT_TABS, contentHref, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
 import { ImportScreen } from "./screens/Import";
@@ -393,7 +394,7 @@ function SalesShell() {
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
   const view = route.view;
-  const active = view === "crm" || view === "ui" ? null : tabOf(view);
+  const active = view === "crm" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
   const sections: ShellSection[] =
@@ -416,6 +417,14 @@ function SalesShell() {
             chord: "r",
             tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
           },
+          {
+            id: "content",
+            label: "Content",
+            icon: "note",
+            href: contentHref("articles"),
+            chord: "w",
+            tabs: CONTENT_TABS.map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
+          },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
             label: TABS.find((x) => x.tab === t)?.label ?? t,
@@ -426,7 +435,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "content" ? (route.content ?? "articles") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
 
   const account = (
@@ -510,6 +519,8 @@ function SalesShell() {
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               {view === "crm" ? (
                 <CrmScreen route={route} />
+              ) : view === "content" ? (
+                <ContentScreen route={route} />
               ) : view === "ui" ? (
                 state.can_admin ? (
                   <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>

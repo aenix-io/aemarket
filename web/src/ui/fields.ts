@@ -100,6 +100,9 @@ export interface FieldEnv {
   currency: string;
   /** records: the companies and people relation fields pick from. */
   records: RecordRef[];
+  /** recordHref: where a related record's chip links to; chips are plain
+   *  without it. */
+  recordHref?: (ref: RecordRef) => string;
 }
 
 function optionLabel(options: Option[] | undefined, v: string): string {
@@ -130,7 +133,8 @@ export function displayText(def: Pick<FieldDef, "type" | "options">, v: FieldVal
       return (v as string[]).map((x) => optionLabel(def.options, x)).join(", ");
     case "company":
     case "person":
-      return env.records.find((r) => r.id === v)?.name ?? String(v);
+      // a list of related records (an article's people) reads as names
+      return (Array.isArray(v) ? v : [String(v)]).map((x) => env.records.find((r) => r.id === x)?.name ?? x).join(", ");
     default:
       return String(v);
   }
