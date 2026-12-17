@@ -9,6 +9,7 @@ import type { TimelineItem } from "../ui/timeline";
 import type { FieldDef, FieldEntity, FieldType, FieldValue, Money, Option } from "../ui/types";
 import type { AccountRow, CompanyRecord, ConsentState, ContactRow, DealView, PersonRecord, TimelineEntry } from "./types";
 import { ownerOptions } from "../users";
+import { count } from "../ui/format";
 
 /** CUSTOM: the prefix of a custom field's column key, so a custom "phone"
  *  never meets the built-in one. */
@@ -794,7 +795,7 @@ export function timelineItems(entries: TimelineEntry[], names: TimelineNames, ta
         at: m.at,
         title: m.subject || "(no subject)",
         body: last ? `${from}: ${excerpt(last.body_text)}` : undefined,
-        meta: m.messages.length > 1 ? `${m.messages.length} messages` : undefined,
+        meta: m.messages.length > 1 ? count(m.messages.length, "message") : undefined,
         tags: tags(m.deal_id, m.person_ids),
       });
     } else if (e.file) {

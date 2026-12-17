@@ -13,6 +13,7 @@ import { formsApi, type DealOption, type FormView, type Submission } from "./for
 import type { CRMConfig } from "./types";
 import { answerText, isIdentityField, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
+import { count } from "../ui/format";
 
 export default function CfpReview({ form, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
   const { setQuery } = useSales();
@@ -86,7 +87,7 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
       if (n) {
         go(n);
       } else {
-        toast.toast({ tone: "success", text: `You scored all ${order.length} submissions.` });
+        toast.toast({ tone: "success", text: `You scored all ${count(order.length, "submission")}.` });
       }
     }
     setSaving(true);
@@ -273,7 +274,7 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
     await Promise.all(xs.map((s) => formsApi.moveDeal(s.deal_id as string, stage, pipeline.id).catch((e) => failed.push(errorText(e)))));
     const name = stages.find((x) => x.id === stage)?.name ?? "the stage";
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${xs.length} deals were not moved to ${name}: ${failed[0]}` });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(xs.length, "deal")} could not be moved to ${name}. ${failed[0]}` });
     } else {
       toast.change(`${xs.length} ${xs.length === 1 ? "talk" : "talks"} moved to ${name}${missing ? `; ${missing} without a deal stayed` : ""}`, async () => {
         const stageIds = new Map((pipeline?.stages ?? []).map((st) => [st.name, st.id]));

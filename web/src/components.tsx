@@ -19,6 +19,7 @@ import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from 
 import { crmHref } from "./routes";
 import type { Attention, Company, CompanyStage, PersonStage } from "./types";
 import { formatNumber } from "./ui/format";
+import { count } from "./ui/format";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
   return (
@@ -516,7 +517,7 @@ function Pager({ win, total, set }: { win: PageWindow; total: number; set: (inde
 /** Touches/reactions as "3 / 1", spelled out in the title. */
 export function TouchCount({ ours, theirs }: { ours: number; theirs: number }) {
   return (
-    <span title={`${ours} touches of ours, ${theirs} reactions of theirs`}>
+    <span title={`${count(ours, "touch", "touches")} of ours, ${count(theirs, "reaction")} of theirs`}>
       {ours} / {theirs}
     </span>
   );

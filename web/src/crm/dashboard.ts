@@ -134,7 +134,7 @@ export function delta(cur: number | null | undefined, prev: number | null | unde
   }
   if (kind === "days") {
     const d = Math.round(diff);
-    return { text: d === 0 ? "No change" : `${d > 0 ? "▲" : "▼"} ${Math.abs(d)} days`, tone: tone(d) };
+    return { text: d === 0 ? "No change" : `${d > 0 ? "▲" : "▼"} ${count(Math.abs(d), "day")}`, tone: tone(d) };
   }
   if (prev === 0) {
     if (cur === 0) {
