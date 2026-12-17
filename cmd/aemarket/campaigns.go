@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aenix-io/aemarket/internal/deliverability"
 	"github.com/aenix-io/aemarket/internal/mailsend"
 	"github.com/aenix-io/aemarket/internal/service"
 )
@@ -62,11 +63,31 @@ func parseCampaigns(env func(string) string, secretKey string) (campaignConfig, 
 }
 
 // wireCampaigns gives the service its relay, DNS, unsubscribe secret and
-// SNS verifier. The dev fakes call no outside service, so no relay then.
+// SNS verifier. The dev fakes call no outside service: a local demo gets a
+// relay in memory that reports deliveries, bounces and complaints, a DNS
+// that passes every check, and links on the loopback address.
 func wireCampaigns(c serveConfig, svc *service.Service, log *slog.Logger) {
 	deps := service.CampaignDeps{UnsubscribeSecret: c.Campaigns.UnsubscribeSecret, PublicURL: c.PublicURL, Log: log}
 	if c.Campaigns.SMTP != nil && !c.DevFakeConnectors {
 		deps.Mailer = mailsend.NewSMTPSender(*c.Campaigns.SMTP)
+	}
+	if c.DevFakeConnectors {
+		deps.Mailer = &mailsend.MemoryRelay{OnEvents: func(evs []mailsend.Event) {
+			if _, err := svc.CampaignEvents(evs); err != nil {
+				log.Warn("dev relay: events", "err", err)
+			}
+		}}
+		deps.Resolver = &deliverability.PassingResolver{Include: func() string { return svc.Settings().Campaigns.Normalized().RelaySPFInclude }}
+		deps.DefaultDKIMSelectors = []string{"demo"}
+		deps.AllowLoopbackLinks = true
+		if deps.PublicURL == "" {
+			deps.PublicURL = "http://" + c.Listen
+		}
+		if len(deps.UnsubscribeSecret) < mailsend.MinSecretLen {
+			m := hmac.New(sha256.New, []byte(devKey))
+			m.Write([]byte("aemarket unsubscribe links"))
+			deps.UnsubscribeSecret = m.Sum(nil)
+		}
 	}
 	if len(c.Campaigns.SESTopics) > 0 {
 		deps.SNS = &mailsend.SNSVerifier{TopicARNs: c.Campaigns.SESTopics}

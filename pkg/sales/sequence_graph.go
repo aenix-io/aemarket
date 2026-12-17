@@ -917,6 +917,12 @@ func (g *grapher) email(i, idx int, step *Step, cur PersonView) bool {
 		}
 		return g.hold(i, "a draft to "+cur.Name+" waits for approval")
 	}
+	// Nothing more goes to a person who asked not to be mailed (an
+	// opt-out reply, an unsubscribe: the executor marks them declined).
+	if contains(g.st.Declined, p.PersonID) {
+		g.end(i, PersonDeclined, cur.Name+" asked not to be mailed")
+		return false
+	}
 	// Nothing more can be mailed to an address that bounced.
 	if contains(g.st.Bounced, p.PersonID) {
 		g.end(i, PersonBounced, "the address of "+cur.Name+" bounced")

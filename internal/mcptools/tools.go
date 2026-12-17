@@ -448,6 +448,9 @@ type importIn struct {
 	Segment   string                `json:"segment" jsonschema:"dream100, integrator, industry, science, foundation, community or other — for companies created by this import"`
 	Tier      int                   `json:"tier,omitempty"`
 	DryRun    bool                  `json:"dry_run,omitempty"`
+	// LegalBasis is required when people are imported.
+	LegalBasis string `json:"legal_basis,omitempty" jsonschema:"for people: consent, legitimate_interest, contract or none — why they may be mailed"`
+	LegalNote  string `json:"legal_note,omitempty" jsonschema:"where the list comes from and why its basis holds"`
 }
 
 func (t *tools) importRecords(ctx context.Context, _ *mcp.CallToolRequest, in importIn) (*mcp.CallToolResult, any, error) {
@@ -459,7 +462,13 @@ func (t *tools) importRecords(ctx context.Context, _ *mcp.CallToolRequest, in im
 	if len(in.People) == 0 {
 		format = "companies"
 	}
-	plan, err := t.svc.Import(v.Login, format, in.Companies, in.People, in.Segment, in.Tier, in.DryRun)
+	var basis *model.LegalBasis
+	if len(in.People) > 0 {
+		if basis, err = service.ImportBasis(in.LegalBasis, in.LegalNote); err != nil {
+			return nil, nil, err
+		}
+	}
+	plan, err := t.svc.ImportWithBasis(v.Login, format, in.Companies, in.People, in.Segment, in.Tier, in.DryRun, basis)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -128,10 +128,14 @@ func ConsentOf(p Person, suppressed map[string]Suppression) ConsentState {
 	return ConsentGiven
 }
 
-// SuppressionIndex maps each suppressed address to its suppression.
+// SuppressionIndex maps each suppressed address to its active
+// suppression; lifted entries are history and suppress nothing.
 func SuppressionIndex(xs []Suppression) map[string]Suppression {
 	out := make(map[string]Suppression, len(xs))
 	for _, s := range xs {
+		if !s.Active() {
+			continue
+		}
 		if e, ok := NormalizeEmail(s.Email); ok {
 			out[e] = s
 		}

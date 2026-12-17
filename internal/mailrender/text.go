@@ -28,6 +28,9 @@ func PlainText(m Message, t Theme) string {
 		footer = append(footer, strings.TrimSpace(l))
 	}
 	footer = append(footer, "", "Unsubscribe: "+sales.UnsubscribePlaceholder)
+	if u := strings.TrimSpace(m.PrivacyURL); u != "" && sales.ValidURL(u) {
+		footer = append(footer, "Privacy notice: "+u)
+	}
 	parts = append(parts, strings.Join(footer, "\n"))
 	return strings.Join(parts, "\n\n") + "\n"
 }

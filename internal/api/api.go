@@ -291,21 +291,35 @@ func (h *Handler) registerAdmin(mux *http.ServeMux) {
 	write := h.write
 
 	mux.HandleFunc("PATCH "+Prefix+"/settings", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		before := h.svc.Settings()
 		st := h.svc.Settings()
 		if decode(w, r, &st) {
+			// The sending settings (the newsletter's and the sequences') are
+			// compliance settings: only an admin changes them.
+			if !v.CanAdmin && !service.SameSendingSettings(before, st) {
+				WriteProblem(w, http.StatusForbidden, "adminRequired", "only an admin changes the sending settings (campaigns and mail)")
+				return
+			}
 			out, err := h.svc.UpdateSettings(v.Login, st)
 			reply(w, http.StatusOK, out, err)
 		}
 	}))
 	mux.HandleFunc("POST "+Prefix+"/import", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
-			CSV     string `json:"csv"`
-			Segment string `json:"segment"`
-			Tier    int    `json:"tier"`
-			DryRun  bool   `json:"dry_run"`
+			CSV        string `json:"csv"`
+			Segment    string `json:"segment"`
+			Tier       int    `json:"tier"`
+			DryRun     bool   `json:"dry_run"`
+			LegalBasis string `json:"legal_basis"`
+			LegalNote  string `json:"legal_note"`
 		}
 		if decode(w, r, &in) {
-			plan, err := h.svc.ImportCSV(v.Login, in.CSV, in.Segment, in.Tier, in.DryRun)
+			basis, err := service.ImportBasis(in.LegalBasis, in.LegalNote)
+			if err != nil {
+				reply(w, http.StatusOK, nil, err)
+				return
+			}
+			plan, err := h.svc.ImportCSVWithBasis(v.Login, in.CSV, in.Segment, in.Tier, in.DryRun, basis)
 			reply(w, http.StatusOK, plan, err)
 		}
 	}))

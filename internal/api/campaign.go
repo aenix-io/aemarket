@@ -22,6 +22,10 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+base, write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.CampaignInput
 		if decode(w, r, &in) {
+			if in.Audience != nil && in.Audience.LegitimateInterest && !v.CanAdmin {
+				WriteProblem(w, http.StatusForbidden, "adminRequired", "only an admin sends a campaign to people with a legitimate interest")
+				return
+			}
 			c, err := h.svc.CreateCampaign(v.Login, in)
 			reply(w, http.StatusCreated, c, err)
 		}
@@ -43,6 +47,13 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+base+"/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.CampaignInput
 		if decode(w, r, &in) {
+			if in.Audience != nil && !v.CanAdmin {
+				cur, err := h.svc.Campaign(r.PathValue("id"))
+				if err == nil && in.Audience.LegitimateInterest != cur.Audience.LegitimateInterest {
+					WriteProblem(w, http.StatusForbidden, "adminRequired", "only an admin sends a campaign to people with a legitimate interest")
+					return
+				}
+			}
 			c, err := h.svc.UpdateCampaign(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, c, err)
 		}
@@ -138,11 +149,37 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 			reply(w, http.StatusCreated, s, err)
 		}
 	}))
+	// Lifting a suppression needs a reason and a confirmation in the body;
+	// the entry stays on the list as history.
 	mux.HandleFunc("DELETE "+Prefix+"/crm/suppressions/{email}", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		replyEmpty(w, h.svc.Unsuppress(v.Login, r.PathValue("email")))
+		var in service.UnsuppressInput
+		if r.ContentLength != 0 && !decode(w, r, &in) {
+			return
+		}
+		replyEmpty(w, h.svc.Unsuppress(v.Login, r.PathValue("email"), in))
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/deliverability/resume", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		if decode(w, r, &in) {
+			rep, err := h.svc.ResumeSending(r.Context(), v.Login, in.Reason)
+			reply(w, http.StatusOK, rep, err)
+		}
+	}))
+	mux.HandleFunc("POST "+base+"/{id}/seed-test", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		c, err := h.svc.SeedTestCampaign(r.Context(), v.Login, r.PathValue("id"))
+		reply(w, http.StatusOK, map[string]any{"seeds": orEmptySeeds(c.Seeds)}, err)
 	}))
 
 	mux.HandleFunc("GET "+Prefix+"/crm/deliverability", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.Deliverability(r.Context(), r.URL.Query().Get("refresh") == "1"))
 	}))
+}
+
+func orEmptySeeds(xs []model.SeedResult) []model.SeedResult {
+	if xs == nil {
+		return []model.SeedResult{}
+	}
+	return xs
 }

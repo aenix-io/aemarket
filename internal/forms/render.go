@@ -37,7 +37,21 @@ func thankYou(f sales.Form) string {
 	if f.ThankYou != "" {
 		return f.ThankYou
 	}
+	if f.Marketing && f.DoubleOptInOn() {
+		if w, ok := confirmWords[strings.ToLower(lang(f))]; ok {
+			return w
+		}
+		return confirmWords["en"]
+	}
 	return word(f.Language, "thanks")
+}
+
+// confirmWords thank the visitor of a double opt-in newsletter form and
+// send them to their inbox for the confirmation link.
+var confirmWords = map[string]string{
+	"en": "Thank you. We sent you an email: open the link in it to confirm your subscription.",
+	"ru": "Спасибо. Мы отправили вам письмо: откройте ссылку в нём, чтобы подтвердить подписку.",
+	"de": "Vielen Dank. Wir haben Ihnen eine E-Mail geschickt: Öffnen Sie den Link darin, um Ihr Abonnement zu bestätigen.",
 }
 
 func lang(f sales.Form) string {

@@ -42,32 +42,29 @@ func (s *Service) unsubscribeBase(d model.Dataset) (string, error) {
 	if base == "" && s.Campaigns.PublicURL != "" {
 		base = strings.TrimRight(s.Campaigns.PublicURL, "/") + "/u"
 	}
-	if !strings.HasPrefix(base, "https://") {
+	if !strings.HasPrefix(base, "https://") && !(s.Campaigns.AllowLoopbackLinks && loopbackURL(base)) {
 		return "", errors.New("unsubscribe links need an https address: set AEMARKET_PUBLIC_URL or campaigns.unsubscribe_base_url in sales.yaml")
 	}
 	return base, nil
 }
 
 // message is one recipient's message: the rendered parts with their own
-// unsubscribe link, the bulk headers and the feedback id.
+// unsubscribe link (an opaque token: no address in the link), the links
+// through the click redirect when the campaign tracks clicks, the bulk
+// headers and the feedback id.
 func (s *Service) message(d model.Dataset, c model.Campaign, r mailrender.Rendered, snd model.SenderIdentity, to model.AudienceMember, tokenCampaign string) (mailsend.Message, error) {
-	if len(s.Campaigns.UnsubscribeSecret) < mailsend.MinSecretLen {
-		return mailsend.Message{}, errNoUnsubscribeSecret
-	}
-	base, err := s.unsubscribeBase(d)
-	if err != nil {
-		return mailsend.Message{}, invalid("%v", err)
-	}
-	tok, err := mailsend.UnsubscribeToken(s.Campaigns.UnsubscribeSecret, to.Email, tokenCampaign)
+	link, err := s.unsubscribeLink(d, to.Email, tokenCampaign)
 	if err != nil {
 		return mailsend.Message{}, err
 	}
-	link, err := mailsend.UnsubscribeURL(base, tok)
-	if err != nil {
-		return mailsend.Message{}, invalid("%v", err)
-	}
 	st := campaignSettings(d)
-	h, t := mailsend.Personalize(r.HTML, r.Text, link)
+	html, text := r.HTML, r.Text
+	if c.ClickTracking && !strings.HasPrefix(tokenCampaign, "test:") {
+		if html, text, err = s.trackLinks(d, c.ID, to.Email, html, text); err != nil {
+			return mailsend.Message{}, err
+		}
+	}
+	h, t := mailsend.Personalize(html, text, link)
 	m := mailsend.Message{From: mail.Address{Name: snd.FromName, Address: snd.FromEmail}, To: mail.Address{Name: to.Name, Address: to.Email},
 		ReplyTo: snd.ReplyTo, Subject: c.Subject, HTML: h, Text: t, MessageIDDomain: st.SendingDomain, ListUnsubscribeURL: link,
 		FeedbackID: c.ID + ":" + snd.ID + ":campaign:aemarket", Date: s.Now(), Headers: map[string]string{"X-Campaign-ID": c.ID}}
@@ -199,8 +196,19 @@ func (s *Service) SendCampaigns(ctx context.Context) error {
 	if checks, _ := s.dnsChecks(ctx, false); deliverability.Blocking(checks) {
 		return errors.New("the sending domain's DNS fails a check: nothing is sent until it is fixed")
 	}
+	if err := s.checkHold(); err != nil {
+		return err
+	}
+	d = s.store.Data()
 	sort.SliceStable(due, func(i, j int) bool { return due[i].ScheduledAt < due[j].ScheduledAt })
 	for _, c := range due {
+		if err := s.checkHold(); err != nil {
+			return err
+		}
+		d = s.store.Data()
+		if cur, err := s.campaign(d, c.ID); err == nil {
+			c = cur
+		}
 		if c.Status == model.CampaignScheduled {
 			started, err := s.startCampaign(d, c)
 			if err != nil {
@@ -296,13 +304,26 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	order := model.SendOrder(ready, d.Touches, mx, now, st.EngagedDays)
 	batch, _ := model.NextBatch(order, n, st.ProviderPerHour, model.SentSince(d.CRM.Campaigns, now.Truncate(time.Hour)), mx)
 	results := suppressed
+	var list []model.Suppression
+	listChanged := false
 	if len(batch) > 0 {
-		r, snd, err := s.render(d, c)
-		if err != nil {
-			return true, err
+		grounds := map[string]string{}
+		for _, m := range model.BuildAudience(c, d).Recipients {
+			grounds[m.Email] = m.Basis
 		}
+		renders := map[string]mailrender.Rendered{}
+		var snd model.SenderIdentity
 		msgs := make([]mailsend.Message, 0, len(batch))
 		for _, b := range batch {
+			g := grounds[b.Email]
+			r, ok := renders[g]
+			if !ok {
+				var err error
+				if r, snd, err = s.renderFor(d, c, g); err != nil {
+					return true, err
+				}
+				renders[g] = r
+			}
 			m, err := s.message(d, c, r, snd, b, c.ID)
 			if err != nil {
 				return true, err
@@ -317,6 +338,18 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 			switch err := sent[i].Err; {
 			case err == nil:
 				res.Status, res.MessageID = model.RecipientSent, sent[i].MessageID
+			case mailsend.Permanent(err) && model.HardRefusal(err.Error()):
+				// The receiver says the address does not exist or is
+				// disabled: a hard bounce, suppressed at once and counted in
+				// the bounce rate.
+				res.Status, res.Error = model.RecipientBouncedHard, err.Error()
+				if list == nil {
+					list = append([]model.Suppression(nil), d.CRM.Suppressions...)
+				}
+				var added bool
+				list, added = model.AddSuppression(list, model.Suppression{Email: b.Email, Reason: model.SuppressHardBounce, At: at,
+					Source: c.ID, Note: err.Error()})
+				listChanged = listChanged || added
 			case mailsend.Permanent(err):
 				res.Status, res.Error = model.RecipientFailed, err.Error()
 			default:
@@ -330,8 +363,11 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	if len(results) == 0 {
 		return true, nil
 	}
-	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, len(results)-len(suppressed)),
-		store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: results}}}})
+	ch := store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: results}}}
+	if listChanged {
+		ch.Suppressions = &list
+	}
+	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, len(results)-len(suppressed)), store.Change{CRM: ch})
 }
 
 // ---- the relay's events ----
@@ -365,11 +401,46 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 			}
 		}
 	}
+	type seedLoc struct{ campaign, idx int }
+	seedByMsgID := map[string]seedLoc{}
+	for ci, c := range d.CRM.Campaigns {
+		for si, x := range c.Seeds {
+			if x.MessageID != "" {
+				seedByMsgID[bareID(x.MessageID)] = seedLoc{ci, si}
+			}
+		}
+	}
+	seedCampaigns := map[int]model.Campaign{}
 	changed := map[string]map[string]model.RecipientResult{}
 	list := append([]model.Suppression(nil), d.CRM.Suppressions...)
 	suppressionsChanged := false
 	n := 0
+	softBounced := map[string]bool{}
 	for _, ev := range events {
+		if sl, isSeed := seedByMsgID[bareID(ev.MessageID)]; isSeed && ev.MessageID != "" {
+			c, seen := seedCampaigns[sl.campaign]
+			if !seen {
+				c = d.CRM.Campaigns[sl.campaign]
+				c.Seeds = append([]model.SeedResult(nil), c.Seeds...)
+			}
+			at := ev.At
+			if at == "" {
+				at = s.stamp()
+			}
+			x := c.Seeds[sl.idx]
+			r, did := model.ApplyRecipientEvent(model.RecipientResult{Status: x.Status}, ev.Kind.Status(), at, ev.Detail)
+			if did {
+				x.Status, x.EventAt = r.Status, at
+				if ev.Detail != "" {
+					x.Error = ev.Detail
+				}
+				c.Seeds[sl.idx] = x
+				seedCampaigns[sl.campaign] = c
+				n++
+			}
+			// A seed is the owner's own inbox: its events suppress nothing.
+			continue
+		}
 		l, ok := byMsgID[bareID(ev.MessageID)]
 		if !ok || ev.MessageID == "" {
 			l, ok = byEmail[strings.ToLower(ev.Email)]
@@ -402,8 +473,41 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 				src = d.CRM.Campaigns[l.campaign].ID
 			}
 			var added bool
-			list, added = model.AddSuppression(list, model.Suppression{Email: ev.Email, Reason: reason, At: at, Source: src})
+			list, added = model.AddSuppression(list, model.Suppression{Email: ev.Email, Reason: reason, At: at, Source: src, Note: ev.Detail})
 			suppressionsChanged = suppressionsChanged || added
+		}
+		if status == model.RecipientBouncedSoft && ok {
+			softBounced[strings.ToLower(ev.Email)] = true
+		}
+	}
+	// Soft bounces suppress after the configured count in a row (a mailbox
+	// full for months is as dead as a missing one).
+	if len(softBounced) > 0 {
+		after := append([]model.Campaign(nil), d.CRM.Campaigns...)
+		for i := range after {
+			if put, has := changed[after[i].ID]; has {
+				rs := append([]model.RecipientResult(nil), after[i].Recipients...)
+				for j := range rs {
+					if x, hit := put[strings.ToLower(rs[j].Email)]; hit {
+						rs[j] = x
+					}
+				}
+				after[i].Recipients = rs
+			}
+		}
+		limit := campaignSettings(d).SoftBounceLimit
+		emails := make([]string, 0, len(softBounced))
+		for e := range softBounced {
+			emails = append(emails, e)
+		}
+		sort.Strings(emails)
+		for _, e := range emails {
+			if k := model.SoftBouncesInARow(after, e); k >= limit {
+				var added bool
+				list, added = model.AddSuppression(list, model.Suppression{Email: e, Reason: model.SuppressSoftBounce, At: s.stamp(), Source: "ses",
+					Note: fmt.Sprintf("%d soft bounces in a row", k)})
+				suppressionsChanged = suppressionsChanged || added
+			}
 		}
 	}
 	ch := store.CRMChange{}
@@ -422,10 +526,24 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 	if suppressionsChanged {
 		ch.Suppressions = &list
 	}
-	if len(ch.CampaignResults) == 0 && ch.Suppressions == nil {
+	seedIdx := make([]int, 0, len(seedCampaigns))
+	for i := range seedCampaigns {
+		seedIdx = append(seedIdx, i)
+	}
+	sort.Ints(seedIdx)
+	for _, i := range seedIdx {
+		ch.Campaigns = append(ch.Campaigns, seedCampaigns[i])
+	}
+	if len(ch.CampaignResults) == 0 && ch.Suppressions == nil && len(ch.Campaigns) == 0 {
 		return 0, nil
 	}
-	return n, s.store.Apply("ses", fmt.Sprintf("relay events: %d", len(events)), store.Change{CRM: ch})
+	if err := s.store.Apply("ses", fmt.Sprintf("relay events: %d", len(events)), store.Change{CRM: ch}); err != nil {
+		return n, err
+	}
+	// A complaint or a bounce may cross the hold level: hold now rather
+	// than at the next tick.
+	_ = s.checkHold()
+	return n, nil
 }
 
 // ErrSESOff answers the SNS route when no topic is configured.
@@ -485,22 +603,80 @@ type UnsubscribeInfo struct {
 }
 
 // UnsubscribeLookup reads a token for the confirmation page, changing
-// nothing (link scanners open every link).
+// nothing (link scanners open every link). The token names a message and
+// an address key; the address is found among the addresses that message
+// went to.
 func (s *Service) UnsubscribeLookup(token string) (UnsubscribeInfo, error) {
+	info, _, err := s.unsubscribeClaim(token)
+	return info, err
+}
+
+func (s *Service) unsubscribeClaim(token string) (UnsubscribeInfo, mailsend.UnsubscribeClaim, error) {
 	if len(s.Campaigns.UnsubscribeSecret) < mailsend.MinSecretLen {
-		return UnsubscribeInfo{}, errNoUnsubscribeSecret
+		return UnsubscribeInfo{}, mailsend.UnsubscribeClaim{}, errNoUnsubscribeSecret
 	}
-	email, cid, err := mailsend.VerifyUnsubscribeToken(s.Campaigns.UnsubscribeSecret, token)
+	cl, err := mailsend.ParseUnsubscribeToken(s.Campaigns.UnsubscribeSecret, token)
 	if err != nil {
-		return UnsubscribeInfo{}, errf(http.StatusBadRequest, "badToken", "%v", err)
+		return UnsubscribeInfo{}, cl, errf(http.StatusBadRequest, "badToken", "%v", err)
 	}
-	info := UnsubscribeInfo{Email: email, Company: s.theme().CompanyName, Test: strings.HasPrefix(cid, "test:")}
 	d := s.store.Data()
-	if c, err := s.campaign(d, strings.TrimPrefix(cid, "test:")); err == nil {
+	info := UnsubscribeInfo{Company: s.theme().CompanyName, Test: strings.HasPrefix(cl.Ref, "test:")}
+	info.Email = s.addressOf(d, cl)
+	cid := strings.TrimPrefix(strings.TrimPrefix(cl.Ref, "test:"), "seed:")
+	if c, err := s.campaign(d, cid); err == nil {
 		info.Campaign = c.Name
 	}
-	_, info.Done = model.Suppressed(d.CRM.Suppressions, email)
-	return info, nil
+	if info.Email == "" {
+		// The address is no longer held (the person was erased): there is
+		// nothing left to mail.
+		info.Done = !info.Test
+		return info, cl, nil
+	}
+	_, info.Done = model.Suppressed(d.CRM.Suppressions, info.Email)
+	return info, cl, nil
+}
+
+// addressOf finds the address an unsubscribe claim names: the first
+// version's tokens carry it; the opaque ones are matched by the address
+// key among the recipients of the campaign, the seeds, the draft of a
+// sequence email, and the people.
+func (s *Service) addressOf(d model.Dataset, cl mailsend.UnsubscribeClaim) string {
+	if cl.Email != "" {
+		return cl.Email
+	}
+	secret := s.Campaigns.UnsubscribeSecret
+	match := func(e string) bool { return e != "" && mailsend.AddressKey(secret, e) == cl.AddrKey }
+	ref := cl.Ref
+	switch {
+	case strings.HasPrefix(ref, "seq:"):
+		id := strings.TrimPrefix(ref, "seq:")
+		for _, dr := range d.Drafts {
+			if dr.ID == id && match(strings.ToLower(dr.To)) {
+				return strings.ToLower(dr.To)
+			}
+		}
+	case strings.HasPrefix(ref, "test:"):
+		return ""
+	default:
+		if c, err := s.campaign(d, strings.TrimPrefix(ref, "seed:")); err == nil {
+			for _, r := range c.Recipients {
+				if match(strings.ToLower(r.Email)) {
+					return strings.ToLower(r.Email)
+				}
+			}
+			for _, x := range c.Seeds {
+				if match(strings.ToLower(x.Email)) {
+					return strings.ToLower(x.Email)
+				}
+			}
+		}
+	}
+	for _, p := range d.People {
+		if e, ok := model.NormalizeEmail(p.Email); ok && match(e) {
+			return e
+		}
+	}
+	return ""
 }
 
 // Unsubscribe takes an address off all campaign and sequence mail at once
@@ -508,21 +684,20 @@ func (s *Service) UnsubscribeLookup(token string) (UnsubscribeInfo, error) {
 // list and the campaign's recipient is marked unsubscribed. A test
 // message's link changes nothing.
 func (s *Service) Unsubscribe(token string) (UnsubscribeInfo, error) {
-	info, err := s.UnsubscribeLookup(token)
-	if err != nil || info.Test {
+	info, cl, err := s.unsubscribeClaim(token)
+	if err != nil || info.Test || info.Email == "" {
 		info.Done = err == nil
 		return info, err
 	}
-	_, cid, _ := mailsend.VerifyUnsubscribeToken(s.Campaigns.UnsubscribeSecret, token)
 	d := s.store.Data()
 	at := s.stamp()
 	ch := store.CRMChange{}
 	list, added := model.AddSuppression(append([]model.Suppression(nil), d.CRM.Suppressions...),
-		model.Suppression{Email: info.Email, Reason: model.SuppressUnsubscribed, At: at, Source: cid})
+		model.Suppression{Email: info.Email, Reason: model.SuppressUnsubscribed, At: at, Source: cl.Ref})
 	if added {
 		ch.Suppressions = &list
 	}
-	if c, err := s.campaign(d, cid); err == nil {
+	if c, err := s.campaign(d, cl.Ref); err == nil {
 		for _, r := range c.Recipients {
 			if strings.EqualFold(r.Email, info.Email) {
 				if next, did := model.ApplyRecipientEvent(r, model.RecipientUnsubscribed, at, ""); did {
@@ -535,7 +710,7 @@ func (s *Service) Unsubscribe(token string) (UnsubscribeInfo, error) {
 	if ch.Suppressions == nil && ch.CampaignResults == nil {
 		return info, nil
 	}
-	return info, s.store.Apply("unsubscribe", "unsubscribe "+info.Email, store.Change{CRM: ch})
+	return info, s.store.Apply("unsubscribe", "unsubscribe "+mailsend.AddressKey(s.Campaigns.UnsubscribeSecret, info.Email), store.Change{CRM: ch})
 }
 
 // campaignTimeline is the campaign messages the people got, as timeline

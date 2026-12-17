@@ -65,6 +65,7 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 	plan.Link(newID(now), newID(now), sub.ID)
 	ch := store.Change{}
 	who := ""
+	var confirm *model.Person
 	if c := plan.Company; c != nil {
 		fields := mergeFieldValues(d, model.EntityCompany, c.Fields, plan.CompanyFields)
 		if plan.CompanyNew || plan.CompanyChanged || !sameFields(fields, c.Fields) {
@@ -77,10 +78,21 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 		fields := mergeFieldValues(d, model.EntityPerson, p.Fields, plan.PersonFields)
 		// A checked consent field records the person's consent; a
 		// marketing consent given once is never withdrawn by a later form.
-		consent := model.MergeConsent(p.Consent, model.ConsentFromSubmission(f, answers, now.UTC().Format(time.RFC3339), meta.IP))
-		consentChanged := consent != p.Consent
+		given := model.ConsentFromSubmission(f, answers, now.UTC().Format(time.RFC3339), meta.IP)
+		// On a double opt-in form the marketing part waits for the link
+		// mailed to the person; the consent to be contacted counts now.
+		given, pending := model.SplitForDoubleOptIn(f, given)
+		if pending != nil && p.MarketingConsent() {
+			pending = nil
+		}
+		consent := model.MergeConsent(p.Consent, given)
+		consentChanged := consent != p.Consent || pending != nil
 		if plan.PersonNew || plan.PersonChanged || consentChanged || !sameFields(fields, p.Fields) {
 			p.Fields, p.Consent = fields, consent
+			if pending != nil {
+				p.PendingConsent = pending
+				confirm = p
+			}
 			ch.People = append(ch.People, *p)
 		}
 		sub.PersonID, who = p.ID, p.Name
@@ -113,6 +125,13 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 		return sub, err
 	}
 	s.kickNotifier()
+	if confirm != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := s.sendConsentConfirmation(ctx, f, *confirm); err != nil {
+			slog.Warn("forms: the double opt-in confirmation was not mailed; the consent stays pending", "form", f.Slug, "err", err)
+		}
+	}
 	return sub, nil
 }
 

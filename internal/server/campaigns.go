@@ -18,6 +18,7 @@ func (s *Server) registerCampaigns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /u", s.unsubscribe)
 	mux.HandleFunc("POST /u/{token}", s.unsubscribe)
 	mux.HandleFunc("POST /hooks/ses", s.sesHook)
+	s.registerCompliance(mux)
 }
 
 func unsubscribeToken(r *http.Request) string {
@@ -36,8 +37,8 @@ h1{font-size:22px;margin:0 0 12px}p{margin:0 0 16px;color:#4a5468}
 button{font:inherit;font-weight:600;color:#fff;background:#0971EB;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}
 @media (prefers-color-scheme:dark){body{background:#12151c;color:#e8ecf3}main{background:#1b2029}p{color:#b6bfcf}}</style></head>
 <body><main>{{if .Error}}<h1>This link does not work</h1><p>{{.Error}}</p>
-{{else if .Done}}<h1>You are unsubscribed</h1><p>{{.Email}} will get no more newsletters from {{.Company}}.{{if .Test}} This was a test message, so nothing changed.{{end}}</p>
-{{else}}<h1>Unsubscribe from {{.Company}}</h1><p>{{.Email}} will get no more newsletters from us{{if .Campaign}}, starting with “{{.Campaign}}”{{end}}.</p>
+{{else if .Done}}<h1>You are unsubscribed</h1><p>{{if .Email}}{{.Email}}{{else}}This address{{end}} will get no more email from {{.Company}}.{{if .Test}} This was a test message, so nothing changed.{{end}}</p>
+{{else}}<h1>Unsubscribe from {{.Company}}</h1><p>{{if .Email}}{{.Email}}{{else}}This address{{end}} will get no more email from us{{if .Campaign}}, starting with “{{.Campaign}}”{{end}}.</p>
 <form method="post"><button type="submit">Unsubscribe</button></form>{{end}}</main></body></html>`))
 
 type unsubscribeView struct {

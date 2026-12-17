@@ -51,6 +51,13 @@ type CampaignDeps struct {
 	// HTTP confirms SNS subscriptions; nil is a client with a timeout.
 	HTTP *http.Client
 	Log  *slog.Logger
+	// AllowLoopbackLinks accepts an http base on a loopback host for the
+	// unsubscribe, click and confirmation links: a local demo only
+	// (--dev-fake-connectors).
+	AllowLoopbackLinks bool
+	// DefaultDKIMSelectors are checked when the settings name none: the
+	// local demo's fake DNS signs with them.
+	DefaultDKIMSelectors []string
 }
 
 // campaignState is the sender's memory between ticks.
@@ -135,6 +142,8 @@ type CampaignInput struct {
 	Preheader *string         `json:"preheader,omitempty" jsonschema:"the line inboxes show after the subject"`
 	Blocks    *[]model.Block  `json:"blocks,omitempty"`
 	Audience  *model.Audience `json:"audience,omitempty"`
+	// ClickTracking sends the links through /c/<token> and records clicks.
+	ClickTracking *bool `json:"click_tracking,omitempty"`
 }
 
 func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
@@ -152,6 +161,9 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 	}
 	if in.Audience != nil {
 		c.Audience = *in.Audience
+	}
+	if in.ClickTracking != nil {
+		c.ClickTracking = *in.ClickTracking
 	}
 	switch {
 	case c.Name == "":
@@ -198,7 +210,8 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 // CreateCampaign starts a campaign as a draft.
 func (s *Service) CreateCampaign(actor string, in CampaignInput) (model.Campaign, error) {
 	d := s.store.Data()
-	c := model.Campaign{ID: newID(s.Now()), Status: model.CampaignDraft, Blocks: []model.Block{}, CreatedAt: s.stamp(), CreatedBy: actor, UpdatedAt: s.stamp()}
+	c := model.Campaign{ID: newID(s.Now()), Status: model.CampaignDraft, Blocks: []model.Block{}, CreatedAt: s.stamp(), CreatedBy: actor, UpdatedAt: s.stamp(),
+		ClickTracking: campaignSettings(d).ClickTracking}
 	if in.SenderID == nil && len(d.CRM.Senders) > 0 {
 		c.SenderID = d.CRM.Senders[0].ID
 	}
@@ -368,14 +381,34 @@ func limitPerReason(skips []model.AudienceSkip, n int) []model.AudienceSkip {
 	return out
 }
 
-// render renders a campaign with its sender's footer.
+// render renders a campaign with its sender's footer, for people who
+// gave marketing consent.
 func (s *Service) render(d model.Dataset, c model.Campaign) (mailrender.Rendered, model.SenderIdentity, error) {
+	return s.renderFor(d, c, model.GroundConsent)
+}
+
+// footerNote says why a recipient gets the campaign, by the ground they
+// are mailed on; a legitimate interest never claims an agreement.
+func (s *Service) footerNote(ground string) string {
+	co := s.theme().CompanyName
+	switch ground {
+	case model.GroundLegitimateInterest:
+		return "You get this because of your business relationship with " + co + ". If you would rather not get these emails, unsubscribe below and we will not send you any more."
+	case model.GroundService:
+		return "You get this because you contacted " + co + " about a request."
+	}
+	return "You get this because you agreed to hear from " + co + "."
+}
+
+// renderFor renders a campaign with its sender's footer for recipients
+// mailed on a ground: the note, the postal address, the privacy notice.
+func (s *Service) renderFor(d model.Dataset, c model.Campaign, ground string) (mailrender.Rendered, model.SenderIdentity, error) {
 	snd, ok := sender(d, c.SenderID)
 	if !ok {
 		return mailrender.Rendered{}, snd, invalid("the campaign has no sender: pick one of the sender identities")
 	}
 	r, err := mailrender.Render(mailrender.Message{Subject: c.Subject, Preheader: c.Preheader, Blocks: c.Blocks,
-		PostalAddress: snd.PostalAddress, FooterNote: "You get this because you agreed to hear from " + s.theme().CompanyName + "."}, s.theme())
+		PostalAddress: snd.PostalAddress, FooterNote: s.footerNote(ground), PrivacyURL: campaignSettings(d).PrivacyURL}, s.theme())
 	if err != nil {
 		return r, snd, invalid("%v", err)
 	}
@@ -459,6 +492,15 @@ func (s *Service) lint(ctx context.Context, d model.Dataset, c model.Campaign) C
 		add("no_audience", model.LintError, "Choose who the campaign goes to: segments, tags, people or forms.")
 	} else if n := len(model.BuildAudience(c, d).Recipients); n == 0 {
 		add("empty_audience", model.LintError, "Nobody in the audience can get the campaign (no address, no consent or suppressed).")
+	}
+	if c.Audience.LegitimateInterest {
+		add("legitimate_interest", model.LintWarning, "The campaign also goes to people with a legitimate interest; their footer says why they get it and how to stop it.")
+	}
+	if strings.TrimSpace(st.PrivacyURL) == "" {
+		add("no_privacy_url", model.LintWarning, "No privacy notice is linked in the footer: set its address in Sending settings.")
+	}
+	if held := st.State; held.Held() {
+		add("sending_held", model.LintError, "Sending is on hold: "+held.HeldReason+". An admin resumes it on the Deliverability screen.")
 	}
 	if s.Campaigns.Mailer == nil {
 		add("no_relay", model.LintError, errNoRelay.Detail+".")
@@ -608,6 +650,9 @@ func (s *Service) PutSender(actor string, x model.SenderIdentity) (model.SenderI
 	x.ID = strings.TrimSpace(x.ID)
 	x.FromName, x.FromEmail, x.ReplyTo = strings.TrimSpace(x.FromName), strings.ToLower(strings.TrimSpace(x.FromEmail)), strings.TrimSpace(x.ReplyTo)
 	x.PostalAddress = strings.TrimSpace(x.PostalAddress)
+	if x.PostalAddress == "" {
+		x.PostalAddress = strings.TrimSpace(campaignSettings(d).PostalAddress)
+	}
 	if x.ID == "" {
 		// The same address edits its identity rather than adding another.
 		for _, y := range d.CRM.Senders {
@@ -668,7 +713,8 @@ func (s *Service) DeleteSender(actor, id string) error {
 	return s.store.Apply(actor, "remove sender "+id, store.Change{CRM: store.CRMChange{Senders: &list}})
 }
 
-// Suppressions lists the suppressed addresses, newest first.
+// Suppressions lists the suppression list with its history (lifted
+// entries carry Removed), newest first.
 func (s *Service) Suppressions() []model.Suppression {
 	out := append([]model.Suppression{}, s.store.Data().CRM.Suppressions...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
@@ -680,8 +726,8 @@ func (s *Service) Suppress(actor, email string, reason model.SuppressionReason) 
 	if reason == "" {
 		reason = model.SuppressManual
 	}
-	if !reason.Valid() {
-		return model.Suppression{}, invalid("unknown reason %q (unsubscribed, hard_bounce, complaint, manual)", reason)
+	if !reason.Valid() || reason == model.SuppressErased {
+		return model.Suppression{}, invalid("unknown reason %q (unsubscribed, hard_bounce, soft_bounce, complaint, reply_opt_out, manual)", reason)
 	}
 	e, ok := model.NormalizeEmail(email)
 	if !ok {
@@ -692,27 +738,43 @@ func (s *Service) Suppress(actor, email string, reason model.SuppressionReason) 
 	if !changed {
 		return x, errf(http.StatusConflict, "alreadySuppressed", "%s is already suppressed", e)
 	}
-	return x, s.store.Apply(actor, "suppress "+e, store.Change{CRM: store.CRMChange{Suppressions: &list}})
+	return x, s.store.Apply(actor, "suppress an address by hand", store.Change{CRM: store.CRMChange{Suppressions: &list}})
 }
 
-// Unsuppress takes an address off the list; only an address put there by
-// hand or by mistake should be: an unsubscribe or a complaint is the
-// person's word.
-func (s *Service) Unsuppress(actor, email string) error {
+// UnsuppressInput is why an admin lifts a suppression, confirmed.
+type UnsuppressInput struct {
+	Reason  string `json:"reason"`
+	Confirm bool   `json:"confirm"`
+}
+
+// Unsuppress lifts the active suppression of an address: the caller is an
+// admin (the API checks), gives a reason and confirms. The entry stays on
+// the list with who lifted it, when and why: an unsubscribe or a complaint
+// is the person's word, and its record is the proof. An erased person's
+// entry is never lifted.
+func (s *Service) Unsuppress(actor, email string, in UnsuppressInput) error {
 	e, _ := model.NormalizeEmail(email)
-	var list []model.Suppression
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" || !in.Confirm {
+		return invalid("say why the address may get mail again, and confirm: the entry stays as history")
+	}
+	list := append([]model.Suppression(nil), s.store.Data().CRM.Suppressions...)
 	found := false
-	for _, x := range s.store.Data().CRM.Suppressions {
-		if strings.EqualFold(x.Email, e) {
-			found = true
+	for i := range list {
+		x := list[i]
+		if !x.Active() || x.Email == "" || !strings.EqualFold(x.Email, e) {
 			continue
 		}
-		list = append(list, x)
+		if x.Reason == model.SuppressErased {
+			return errf(http.StatusConflict, "erased", "an erased person's suppression cannot be lifted")
+		}
+		list[i].Removed = &model.SuppressionRemoval{By: actor, At: s.stamp(), Reason: reason}
+		found = true
 	}
 	if !found {
 		return NotFound("suppression", email)
 	}
-	return s.store.Apply(actor, "unsuppress "+e, store.Change{CRM: store.CRMChange{Suppressions: &list}})
+	return s.store.Apply(actor, "lift a suppression: "+reason, store.Change{CRM: store.CRMChange{Suppressions: &list}})
 }
 
 // ---- deliverability ----
@@ -730,7 +792,11 @@ func (s *Service) dnsChecks(ctx context.Context, force bool) ([]deliverability.C
 	st.mu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	checks := deliverability.Run(cctx, s.resolver(), deliverability.ParamsFrom(campaignSettings(s.store.Data())))
+	params := deliverability.ParamsFrom(campaignSettings(s.store.Data()))
+	if len(params.DKIMSelectors) == 0 {
+		params.DKIMSelectors = s.Campaigns.DefaultDKIMSelectors
+	}
+	checks := deliverability.Run(cctx, s.resolver(), params)
 	now := s.Now()
 	st.mu.Lock()
 	st.checks, st.checkedAt = checks, now
@@ -756,6 +822,12 @@ type DeliverabilityReport struct {
 	// screen: the start, the growth per clean day, the cap and the
 	// thresholds that stop it.
 	Ramp model.RampSettings `json:"ramp"`
+	// BlockingChecks counts the checks that block sending (DKIM included).
+	BlockingChecks int `json:"blocking_checks"`
+	// Hold is the sending hold and the latest sends' rates.
+	Hold HoldReport `json:"hold"`
+	// Settings are the sending settings with their defaults.
+	Settings model.CampaignSettings `json:"settings"`
 }
 
 // Deliverability checks the sending setup (from the cache of 10 minutes
@@ -771,7 +843,18 @@ func (s *Service) Deliverability(ctx context.Context, refresh bool) Deliverabili
 	return DeliverabilityReport{SendingDomain: st.SendingDomain, MainDomain: st.MainDomain, CheckedAt: at.UTC().Format(time.RFC3339),
 		Blocking: deliverability.Blocking(checks), Checks: checks, Allowance: s.allowance(d),
 		SentToday: model.SentOn(d.CRM.Campaigns, s.Now().UTC().Format("2006-01-02")), History: hist, Suppressed: len(d.CRM.Suppressions),
-		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil, Ramp: st.Normalized().Ramp}
+		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil, Ramp: st.Normalized().Ramp,
+		BlockingChecks: blockingCount(checks), Hold: s.holdReport(d), Settings: st}
+}
+
+func blockingCount(checks []deliverability.Check) int {
+	n := 0
+	for _, c := range checks {
+		if c.Status == deliverability.Fail {
+			n++
+		}
+	}
+	return n
 }
 
 // ---- the design system for an agent composing a campaign ----

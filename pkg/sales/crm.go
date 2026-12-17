@@ -635,7 +635,10 @@ type Form struct {
 	// Marketing marks a form whose consent checkbox is consent to
 	// marketing mail (a newsletter sign-up); otherwise only a consent field
 	// keyed marketing_consent is (ConsentFromSubmission).
-	Marketing   bool           `yaml:"marketing,omitempty" json:"marketing,omitempty"`
+	Marketing bool `yaml:"marketing,omitempty" json:"marketing,omitempty"`
+	// DoubleOptIn makes a marketing consent count only after the person
+	// opens the confirmation link mailed to them; unset is on.
+	DoubleOptIn *bool          `yaml:"double_opt_in,omitempty" json:"double_opt_in"`
 	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
 	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`

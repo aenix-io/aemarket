@@ -76,7 +76,7 @@ func TestCampaignsOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sender := map[string]any{"from_name": "Ænix", "from_email": "news@news.aenix.io", "postal_address": "Prague"}
+	sender := map[string]any{"from_name": "Ænix", "from_email": "news@news.aenix.io", "postal_address": "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}
 	if code, out := call(t, writer, "POST", "/api/crm/senders", sender); code != http.StatusForbidden {
 		t.Fatalf("a writer adds no sender: %d %v", code, out)
 	}
@@ -123,7 +123,13 @@ func TestCampaignsOverHTTP(t *testing.T) {
 	if code, out := call(t, admin, "POST", "/api/crm/suppressions", map[string]any{"email": "x@acme.com"}); code != http.StatusCreated || out["reason"] != "manual" {
 		t.Fatalf("suppress: %d %v", code, out)
 	}
-	if code, _ := call(t, admin, "DELETE", "/api/crm/suppressions/x@acme.com", nil); code != http.StatusNoContent {
+	if code, _ := call(t, admin, "DELETE", "/api/crm/suppressions/x@acme.com", nil); code != http.StatusBadRequest {
+		t.Fatalf("unsuppress without a reason: %d", code)
+	}
+	if code, _ := call(t, writer, "DELETE", "/api/crm/suppressions/x@acme.com", map[string]any{"reason": "typo", "confirm": true}); code != http.StatusForbidden {
+		t.Fatalf("an editor lifts no suppression: %d", code)
+	}
+	if code, _ := call(t, admin, "DELETE", "/api/crm/suppressions/x@acme.com", map[string]any{"reason": "typo", "confirm": true}); code != http.StatusNoContent {
 		t.Fatalf("unsuppress: %d", code)
 	}
 	if code, out := call(t, reader, "GET", "/api/crm/deliverability", nil); code != http.StatusOK || out["blocking"] != false || out["relay"] != true {

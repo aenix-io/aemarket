@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,18 @@ func Raw(from, fromName string, msg connectors.Message) string {
 	if msg.InReplyTo != "" {
 		h("In-Reply-To", msg.InReplyTo)
 		h("References", msg.InReplyTo)
+	}
+	keys := make([]string, 0, len(msg.Headers))
+	for k := range msg.Headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := msg.Headers[k]
+		if k == "" || strings.ContainsAny(k, ": \r\n") || strings.ContainsAny(v, "\r\n") {
+			continue
+		}
+		h(k, v)
 	}
 	b.WriteString("\r\n")
 	body := base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(msg.Body, "\n", "\r\n")))
