@@ -13,16 +13,18 @@ func (h *Handler) registerOps(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/status", admin(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.OpsStatus())
 	}))
-	mux.HandleFunc("GET "+Prefix+"/crm/trash", admin(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
-		out, err := h.svc.UndoList(model.UndoDelete)
+	// The Trash is for editors too: each sees the deletes they may read.
+	mux.HandleFunc("GET "+Prefix+"/crm/trash", h.write(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
+		out, err := h.svc.UndoList(v, model.UndoDelete)
 		reply(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("GET "+Prefix+"/crm/activity-log", admin(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
-		out, err := h.svc.UndoList(model.UndoBulk)
+	mux.HandleFunc("GET "+Prefix+"/crm/activity-log", admin(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
+		out, err := h.svc.UndoList(v, model.UndoBulk)
 		reply(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("POST "+Prefix+"/crm/undo/{id}/revert", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		out, err := h.svc.RevertUndo(v.Login, r.PathValue("id"))
+	// Who may revert which change is the service's rule (RevertUndo).
+	mux.HandleFunc("POST "+Prefix+"/crm/undo/{id}/revert", h.write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		out, err := h.svc.RevertUndo(v, r.PathValue("id"))
 		reply(w, http.StatusOK, out, err)
 	}))
 }

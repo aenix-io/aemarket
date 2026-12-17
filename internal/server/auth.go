@@ -17,6 +17,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/aenix-io/aemarket/internal/api"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 const sessionCookie = "aemarket_session"
@@ -248,6 +249,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.admitted(session) {
+		s.audit(session, model.AuditSignIn, p.Provider, "refused: "+session.Principal)
 		s.renderLogin(w, r, true)
 		return
 	}
@@ -256,6 +258,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, 500, "sessionFailed", "could not save session")
 		return
 	}
+	s.audit(session, model.AuditSignIn, p.Provider, session.Principal)
 	s.auth.cookie(w, sessionCookie, id, int(sessionTTL/time.Second))
 	http.Redirect(w, r, p.Return, http.StatusFound)
 }
@@ -336,12 +339,31 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.auth.mu.Lock()
+		if session, ok := s.auth.sessions[c.Value]; ok {
+			defer s.audit(session, model.AuditSignOut, "", session.Principal)
+		}
 		delete(s.auth.sessions, c.Value)
 		_ = s.auth.saveLocked()
 		s.auth.mu.Unlock()
 	}
 	s.auth.cookie(w, sessionCookie, "", -1)
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+}
+
+// audit records a sign-in or a sign-out by the user the session resolves
+// to (its principal when the policy does not know it); a failure to write
+// it is logged, and the sign-in goes on.
+func (s *Server) audit(session persistedSession, kind model.AuditKind, provider, detail string) {
+	if s.svc == nil {
+		return // a server without the sales service (some tests)
+	}
+	actor := session.Principal
+	if g, err := s.grant(session); err == nil && g.User != "" {
+		actor = g.User
+	}
+	if _, err := s.svc.RecordAudit(actor, kind, provider, 0, detail); err != nil {
+		s.cfg.Logger.Warn("audit", "kind", kind, "actor", actor, "err", err)
+	}
 }
 
 // refreshSession serializes GitHub's single-use refresh token exchange.

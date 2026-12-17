@@ -40,6 +40,8 @@ const (
 const (
 	DefaultMinFill = 3 * time.Second
 	DefaultMaxAge  = 24 * time.Hour
+	// DefaultMaxUses is how many submissions one rendered form sends.
+	DefaultMaxUses = 3
 )
 
 // The token errors.
@@ -52,22 +54,63 @@ var (
 	ErrTooFast = errors.New("forms: submitted too fast")
 	// ErrExpired is a token older than the maximum age.
 	ErrExpired = errors.New("forms: form token expired")
+	// ErrUsedUp is a token that has already sent MaxUses submissions.
+	ErrUsedUp = errors.New("forms: form token used up")
 )
 
 // Guard signs the render token of a form and checks it on submission: the
 // token carries the form's slug and the render time, so a submission proves
 // it comes from a form we rendered, for this form, no sooner than MinFill
 // and no later than MaxAge after rendering.
+//
+// A token also sends at most MaxUses submissions: the uses are counted in
+// memory until the token expires.
 type Guard struct {
 	key     []byte
 	MinFill time.Duration
 	MaxAge  time.Duration
+	MaxUses int
+
+	mu   sync.Mutex
+	uses map[string]tokenUse
+}
+
+type tokenUse struct {
+	n     int
+	until time.Time
 }
 
 // NewGuard makes a guard signing with key (HMAC-SHA256), with the default
-// minimum fill time and maximum age.
+// minimum fill time, maximum age and uses.
 func NewGuard(key []byte) *Guard {
-	return &Guard{key: append([]byte(nil), key...), MinFill: DefaultMinFill, MaxAge: DefaultMaxAge}
+	return &Guard{key: append([]byte(nil), key...), MinFill: DefaultMinFill, MaxAge: DefaultMaxAge, MaxUses: DefaultMaxUses}
+}
+
+// Use counts one submission with a token that passed Check: ErrUsedUp
+// once it has sent MaxUses. Tokens past MaxAge are forgotten as it goes.
+func (g *Guard) Use(token string, now time.Time) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.uses == nil {
+		g.uses = map[string]tokenUse{}
+	}
+	if len(g.uses)%256 == 255 {
+		for k, u := range g.uses {
+			if now.After(u.until) {
+				delete(g.uses, k)
+			}
+		}
+	}
+	u, ok := g.uses[token]
+	if !ok || now.After(u.until) {
+		u = tokenUse{until: now.Add(g.MaxAge + g.MinFill)}
+	}
+	if g.MaxUses > 0 && u.n >= g.MaxUses {
+		return ErrUsedUp
+	}
+	u.n++
+	g.uses[token] = u
+	return nil
 }
 
 var b64 = base64.RawURLEncoding
@@ -123,6 +166,11 @@ type Rate struct {
 // DefaultRates are the per-IP limits of submissions: 5 a minute and 30 an
 // hour.
 var DefaultRates = []Rate{{Limit: 5, Per: time.Minute}, {Limit: 30, Per: time.Hour}}
+
+// DefaultFormRates are the limits of one form's submissions from every
+// address together: 20 a minute and 200 an hour, far above a real form's
+// traffic and far below what fills the CRM with leads.
+var DefaultFormRates = []Rate{{Limit: 20, Per: time.Minute}, {Limit: 200, Per: time.Hour}}
 
 type bucket struct {
 	tokens []float64

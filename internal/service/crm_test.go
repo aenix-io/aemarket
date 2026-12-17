@@ -474,7 +474,7 @@ func TestFilesAndTimeline(t *testing.T) {
 	if png.Type != "image/png" {
 		t.Fatalf("sniffed %s", png.Type)
 	}
-	_, rd, err := f.Svc.OpenFile(file.ID)
+	_, rd, err := f.Svc.OpenFile(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, file.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestFilesAndTimeline(t *testing.T) {
 	salestest.Must[model.Touch](t)(f.Svc.LogTouch("tim", service.TouchInput{Kind: "comment_post", PersonID: anna.ID, At: "2026-11-20"}))
 	salestest.Must[model.Note](t)(f.Svc.CreateNote("tim", service.NoteInput{Body: salestest.Str("n"), PersonIDs: sp(anna.ID)}))
 	salestest.Must[model.Activity](t)(f.Svc.CreateActivity("tim", service.ActivityInput{Subject: salestest.Str("a"), Due: salestest.Str("2026-12-05"), CompanyID: &co.ID}))
-	tl := salestest.Must[[]service.TimelineEntry](t)(f.Svc.Timeline(co.ID, "", ""))
+	tl := salestest.Must[[]service.TimelineEntry](t)(f.Svc.Timeline(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, co.ID, "", ""))
 	var kinds []string
 	for _, e := range tl {
 		kinds = append(kinds, e.Kind)
@@ -500,14 +500,14 @@ func TestFilesAndTimeline(t *testing.T) {
 	if strings.Join(kinds, ",") != "activity,note,file,file,touch" && strings.Join(kinds, ",") != "activity,file,file,note,touch" {
 		t.Fatalf("company timeline %v", kinds)
 	}
-	tl = salestest.Must[[]service.TimelineEntry](t)(f.Svc.Timeline("", anna.ID, ""))
+	tl = salestest.Must[[]service.TimelineEntry](t)(f.Svc.Timeline(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, "", anna.ID, ""))
 	if len(tl) != 3 {
 		t.Fatalf("person timeline %+v", tl)
 	}
-	if _, err := f.Svc.Timeline(co.ID, anna.ID, ""); err == nil {
+	if _, err := f.Svc.Timeline(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, co.ID, anna.ID, ""); err == nil {
 		t.Fatal("two records at once")
 	}
-	if err := f.Svc.DeleteFile("tim", file.ID); err != nil {
+	if err := f.Svc.DeleteFile(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, file.ID); err != nil {
 		t.Fatal(err)
 	}
 }

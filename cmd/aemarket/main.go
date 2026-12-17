@@ -160,6 +160,8 @@ Environment (secrets are read from the environment only):
   AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
   AEMARKET_TURNSTILE_SITE_KEY, AEMARKET_TURNSTILE_SECRET
                             Cloudflare Turnstile in every public form (optional)
+  AEMARKET_TRUSTED_PROXIES     the networks of our own proxies (the ingress), comma-separated CIDRs; only
+                            behind them the forms read X-Forwarded-For (default: trust no proxy)
   AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT (default 587), AEMARKET_SMTP_USER, AEMARKET_SMTP_PASSWORD
                             the relay campaigns are sent through, e.g. Amazon SES (optional)
   AEMARKET_UNSUBSCRIBE_SECRET  signs the unsubscribe links, 32 characters or more
@@ -266,6 +268,11 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	if (c.Auth.TurnstileSiteKey == "") != (c.Auth.TurnstileSecret == "") {
 		return c, errors.New("set both AEMARKET_TURNSTILE_SITE_KEY and AEMARKET_TURNSTILE_SECRET, or neither")
 	}
+	proxies, err := server.ParseTrustedProxies(env("AEMARKET_TRUSTED_PROXIES"))
+	if err != nil {
+		return c, err
+	}
+	c.Auth.TrustedProxies = proxies
 	if c.SecretKey != "" {
 		if _, err := secretbox.New(c.SecretKey); err != nil {
 			return c, err

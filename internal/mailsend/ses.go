@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -95,16 +96,42 @@ func HTTPCertFetcher(client *http.Client) CertFetcher {
 	}
 }
 
-// ValidCertURL reports a signing certificate URL SNS can have: https on a
-// host under amazonaws.com, a .pem path, no credentials or port.
+// snsHost is the host of SNS's own endpoints in a region,
+// sns.<region>.amazonaws.com (amazonaws.com.cn in China). Any other host
+// under amazonaws.com, an S3 bucket among them, can be anyone's.
+var snsHost = regexp.MustCompile(`^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$`)
+
+// ValidCertURL reports a signing certificate URL SNS can have: https on
+// SNS's regional host, a .pem path, no credentials, port or query.
 func ValidCertURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	return strings.HasSuffix(host, ".amazonaws.com") && len(host) > len(".amazonaws.com") &&
-		strings.HasSuffix(u.Path, ".pem")
+	return snsHost.MatchString(u.Hostname()) && strings.HasSuffix(u.Path, ".pem")
+}
+
+// ErrNotVerified is the one answer to a notification that fails the
+// checks: an unknown topic, a certificate from elsewhere, a certificate
+// that cannot be fetched and a signature that does not match read the
+// same, so a caller learns neither which topics exist nor anything about
+// our network. Unwrap gives the reason, for the server's log.
+var ErrNotVerified = errors.New("the SNS notification could not be verified")
+
+type verifyError struct{ cause error }
+
+func (e verifyError) Error() string        { return ErrNotVerified.Error() }
+func (e verifyError) Is(target error) bool { return target == ErrNotVerified }
+func (e verifyError) Unwrap() error        { return e.cause }
+
+// Verify checks an envelope's signature against its certificate, which
+// must come from SNS's own host, and the topic against the allowed list.
+// Every failure is ErrNotVerified; errors.Unwrap names the reason.
+func (v *SNSVerifier) Verify(ctx context.Context, e SNSEnvelope) error {
+	if err := v.verify(ctx, e); err != nil {
+		return verifyError{err}
+	}
+	return nil
 }
 
 // SNSVerifier checks SNS messages and reads SES notifications from them.
@@ -154,9 +181,7 @@ func (v *SNSVerifier) cert(ctx context.Context, certURL string) (*x509.Certifica
 	return c, nil
 }
 
-// Verify checks an envelope's signature against its certificate, which
-// must come from amazonaws.com, and the topic against the allowed list.
-func (v *SNSVerifier) Verify(ctx context.Context, e SNSEnvelope) error {
+func (v *SNSVerifier) verify(ctx context.Context, e SNSEnvelope) error {
 	if len(v.TopicARNs) > 0 {
 		ok := false
 		for _, t := range v.TopicARNs {
@@ -170,7 +195,7 @@ func (v *SNSVerifier) Verify(ctx context.Context, e SNSEnvelope) error {
 		}
 	}
 	if !ValidCertURL(e.SigningCertURL) {
-		return fmt.Errorf("SNS signing certificate URL %q is not on amazonaws.com", e.SigningCertURL)
+		return fmt.Errorf("SNS signing certificate URL %q is not on an SNS host", e.SigningCertURL)
 	}
 	s, err := e.stringToSign()
 	if err != nil {
@@ -270,8 +295,8 @@ func (v *SNSVerifier) Parse(ctx context.Context, body []byte) (Notification, err
 	switch e.Type {
 	case SNSSubscriptionConfirmation, SNSUnsubscribeConfirmation:
 		u, err := url.Parse(e.SubscribeURL)
-		if err != nil || u.Scheme != "https" || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".amazonaws.com") {
-			return Notification{}, fmt.Errorf("SNS SubscribeURL %q is not on amazonaws.com", e.SubscribeURL)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !snsHost.MatchString(u.Hostname()) {
+			return Notification{}, fmt.Errorf("SNS SubscribeURL %q is not on an SNS host", e.SubscribeURL)
 		}
 		n.SubscribeURL = e.SubscribeURL
 		return n, nil

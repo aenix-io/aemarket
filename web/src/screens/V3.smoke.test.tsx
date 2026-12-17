@@ -17,7 +17,9 @@ function draw(view: Route["view"], el: ReactElement, query: Route["query"] = {},
 
 describe("the Mailboxes screen", () => {
   it("lists each mailbox with today's cap, the warm-up score and its state", () => {
-    const html = draw("mailboxes", <MailboxesScreen />);
+    const admin = salesState();
+    admin.can_admin = true;
+    const html = draw("mailboxes", <MailboxesScreen />, {}, admin);
     expect(html).toContain("timur@aenix.io");
     expect(html).toContain("<strong>3</strong> <span class=\"sales-muted\">of 38 today</span>");
     expect(html).toContain('aria-valuenow="86"');
@@ -26,6 +28,19 @@ describe("the Mailboxes screen", () => {
     expect(html).toContain(">Resume<");
     expect(html).toContain("Connect a Google mailbox");
     expect(html).toContain("at least 70");
+  });
+
+  it("lets an editor connect a mailbox and manage only their own", () => {
+    const s = salesState();
+    s.can_admin = false;
+    s.can_write = true;
+    s.mailboxes = s.mailboxes.map((m, i) => ({ ...m, owner: i === 0 ? s.me : "someone-else" }));
+    const html = draw("mailboxes", <MailboxesScreen />, {}, s);
+    expect(html).toContain("Connect a Google mailbox");
+    expect(html).toContain("You connect and manage your own mailbox");
+    expect(html.match(/>Pause</g)?.length ?? 0).toBe(1);
+    expect(html).not.toContain(">Resume<");
+    expect(html).not.toContain("Read warm-up scores now");
   });
 
   it("says why a mailbox cannot be connected instead of offering the button", () => {

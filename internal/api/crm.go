@@ -218,9 +218,9 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 			reply(w, http.StatusCreated, x, err)
 		}
 	}))
-	mux.HandleFunc("GET "+Prefix+"/crm/timeline", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+	mux.HandleFunc("GET "+Prefix+"/crm/timeline", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		q := r.URL.Query()
-		tl, err := h.svc.Timeline(q.Get("company_id"), q.Get("person_id"), q.Get("deal_id"))
+		tl, err := h.svc.Timeline(v, q.Get("company_id"), q.Get("person_id"), q.Get("deal_id"))
 		reply(w, http.StatusOK, tl, err)
 	}))
 }
@@ -330,8 +330,8 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 		f, err := h.svc.UploadFile(v.Login, hdr.Filename, file, links)
 		reply(w, http.StatusCreated, f, err)
 	}))
-	mux.HandleFunc("GET "+Prefix+"/files/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		f, rd, err := h.svc.OpenFile(r.PathValue("id"))
+	mux.HandleFunc("GET "+Prefix+"/files/{id}", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		f, rd, err := h.svc.OpenFile(v, r.PathValue("id"))
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -358,6 +358,6 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 		http.ServeContent(w, r, "", at, rd)
 	}))
 	mux.HandleFunc("DELETE "+Prefix+"/files/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		replyEmpty(w, h.svc.DeleteFile(v.Login, r.PathValue("id")))
+		replyEmpty(w, h.svc.DeleteFile(v, r.PathValue("id")))
 	}))
 }

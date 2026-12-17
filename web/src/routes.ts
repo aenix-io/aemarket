@@ -137,11 +137,12 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 export type SectionId = "dream100" | "crm" | "outreach" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** The Outreach section: the sequences and the mailboxes they send from
- *  (admins only); their addresses stay /sequences and /mailboxes. */
+ *  (whoever may edit: each connects their own, admins manage all); their
+ *  addresses stay /sequences and /mailboxes. */
 const OUTREACH = new Set<Tab>(["sequences", "mailboxes"]);
-export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean }[] = [
+export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean; write?: boolean }[] = [
   { tab: "sequences", label: "Sequences" },
-  { tab: "mailboxes", label: "Mailboxes", admin: true },
+  { tab: "mailboxes", label: "Mailboxes", write: true },
 ];
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */

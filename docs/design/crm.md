@@ -122,7 +122,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it. One conversion serves the deal card, the lists, the dashboards and MCP: a closed deal at its fixed rate, the rest at the table's; a currency without a positive rate counts at par and sets `fx_missing`, never 0. The view's `fx` says which rate was used and since when (`set_on`: the day the table's rate was set, kept in `fx_dates` of `sales.yaml`, or the close day for a fixed rate). A table saved over the API replaces the one on record, so a currency left out is removed, and every rate must be above 0.
 
 ### Activity
 
@@ -230,6 +230,17 @@ segment and source, every number linking to the deals behind it:
 - outreach to revenue: for Dream 100 and integrators, the companies with a
   deal, the pipeline and won value per segment, next to the outreach funnel.
 
+Days, months and weeks are read in the workspace's time zone (the server's
+`AEMARKET_TZ`), and weeks start on `week_start` of `sales.yaml` (`monday` by
+default, or `sunday`). The screen names the rates it converted at with their
+days and the currencies without a rate. The source and segment filters take
+`none` for the deals without one. Conversion and days in stage count only
+deals whose stage history was recorded in the application: a deal imported
+from Pipedrive has a history rebuilt from two dates, so it is left out and
+the block says how many were. A drill-down lists exactly the deals its number
+counts (a forecast bucket lists the deals left out of the forecast apart),
+and every block and drill-down list exports to CSV.
+
 ## aemarket integration
 
 - The Pipedrive hand-over becomes "Create deal": the same rule and button, a
@@ -255,9 +266,26 @@ segment and source, every number linking to the deals behind it:
 
 `aemarket crm import-pipedrive --dump <dir>` reads a dump made by
 `aemarket crm dump-pipedrive` (the API token from the environment) and writes
-one commit per object kind. It is idempotent by `pipedrive_id`: run again, it
-updates what changed and adds what is new, so the switch can be rehearsed and
-then repeated on the day.
+one commit per object kind, each naming the run
+(`import from Pipedrive (run 20261217T101500Z): 398 deals and leads`). It is
+idempotent by `pipedrive_id`: run again, it updates what changed in Pipedrive
+and adds what is new, so the switch can be rehearsed and then repeated on the
+day.
+
+A re-run never overwrites a change made in aemarket. Every record the import
+writes (pipelines, deals, leads, activities, notes, mail threads, files)
+carries `pipedrive_sync`: the hash of the record as written and the hash of
+the Pipedrive object it came from. A re-run updates the record only while it
+still hashes to what the import wrote; otherwise aemarket's version stays,
+counted as "kept", and when Pipedrive changed the object as well the report
+lists it as "changed in both aemarket and Pipedrive, kept aemarket's". For
+records an earlier import wrote without the hash, the hash of the file at the
+last import commit stands in.
+
+`--undo` puts back every file the latest run changed (or `--run <run>`), as it
+was before the run, in one commit, and deletes the copied file bytes no record
+points at any more. It refuses when a later commit changed a file of the run
+and lists those files; `--partial` undoes the rest and lists what it kept.
 
 - Pipelines and stages are kept as they are, with Pipedrive ids remembered.
 - Where "Create deal" opens a category's deal (`crm_targets`) is written for
@@ -265,15 +293,36 @@ then repeated on the day.
   99 "Meeting scheduled" of pipeline 17 "Dream 100", integrators' at stage 62
   "Demo scheduled" of pipeline 11 "Integrators" (their imported ids `pd-17`,
   `pd-99`, `pd-11`, `pd-62`); a target an admin set stays.
-- Organizations match existing companies by domain, then by normalized name;
-  unmatched ones are created with segment `other`. People match by email, then
-  LinkedIn, then name within the company.
-- Custom fields with at least one value, and every field a live web form fills,
-  become field definitions with their labels and options; empty leftovers
-  ("unused select — safe to delete") are skipped.
-- Leads become deals with status `lead`.
-- Activities, notes (HTML to Markdown), mail threads and real attachments come
-  over with their links; inline mail images are stored for the mail bodies.
+- Organizations merge into an existing company only by an exact domain with
+  the same normalized name; people only by an email address with the same name
+  (case and diacritics aside), never a test record ("TEST", "delete me") into a
+  real one. Every other likeness (the domain under another name, the name
+  alone, the address under another name, the LinkedIn profile, the name within
+  the company) gives a separate record, listed in `crm/duplicates.yaml` and in
+  the report for a person to merge or dismiss. Unmatched companies are created
+  with segment `other`.
+- A person's first address is `email` and the others `emails`; the first phone
+  is `phone` and the others `phones`. A matched person gets the addresses and
+  numbers they lack.
+- Every custom field becomes a field definition with its label and options,
+  also one without a value yet (a form or an automation may fill it); only a
+  field its own label calls a leftover ("unused select — safe to delete") is
+  skipped when it has no value.
+- Leads become deals with status `lead`. A won or lost deal gets `closed_fx`
+  from the settings' rate table at the import.
+- Activities, notes (HTML to Markdown, with the edit time), mail threads (with
+  Bcc) and real attachments come over with their links; inline mail images are
+  stored for the mail bodies. Pipedrive's due dates and times are UTC and
+  become the day and wall-clock time in `AEMARKET_TZ` (`--tz`). An activity's
+  outcome and priority keep their Pipedrive labels. A thread whose messages
+  are all unsent drafts is skipped.
+- A mail thread's company is the company of the deal Pipedrive links it to,
+  else the other side's organisation, else the company of a person or tracked
+  domain among the other side's addresses; its people are the ones the other
+  side is linked to and the ones on record under any of those addresses. Our
+  own side (the Pipedrive users, the mailboxes, the access policy's users, the
+  campaign domains, `--own-domain`) and companies named like test records
+  decide nothing.
 - The single Pipedrive user maps to `tym83`.
 
 The switch: import, compare counts and sums with Pipedrive on a report, move
@@ -395,15 +444,15 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/notifications` | read | the signed-in user's bell: `unseen` and the unseen `notifications`, newest first; `?all=1` the latest 200 seen or not |
 | `POST /api/crm/notifications/seen` | write | `{"ids": […]}` marks the caller's notifications seen, every one without ids; another user's id is not found |
 | `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox) |
-| `GET /api/crm/forms` | read | the forms by title, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
+| `GET /api/crm/forms` | read, review | the forms by title; a reviewer gets only the calls for papers that list them in `reviewers`, without the target, notifications and spam count, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
 | `GET /api/crm/forms/{id}` | read | one form, by id or slug |
 | `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
-| `GET /api/crm/submissions` | read | `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
-| `GET /api/crm/submissions/{id}` | read | one submission; reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
+| `GET /api/crm/submissions` | read, review | for a reviewer only the non-spam submissions of their forms, with the speaker's identity removed (`BlindSubmission`) and `q` searching only what is left; `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
+| `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: blind, and `404` outside their forms); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
 | `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam"}`; spam removes nothing it created |
-| `POST /api/crm/submissions/{id}/review` | write | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
+| `POST /api/crm/submissions/{id}/review` | write, review | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
 | `GET /api/crm/dashboard` | read | the Dashboards screen: `from`, `to` (days), `pipeline_id`, `owner`, `segment`, `source` (repeated or comma-separated) |
 | `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
 | `PATCH /api/crm/notes/{id}` | write | edit it |
@@ -436,8 +485,11 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state |
 | `POST /api/crm/mail/mailboxes/{id}/reconsent` | write | the Google consent address to widen the caller's own mailbox's scopes |
 | `POST /api/crm/mail/sync` | write | read the caller's mailboxes now |
-| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages |
-| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add |
+| `GET /api/crm/mail/threads` | read | the threads the caller may read (see "Private threads") |
+| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages; someone else's private thread is `403 privateThread` |
+| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add; `shared` (true or false) only by the thread's owner or an admin |
+| `POST /api/crm/exports` | write | record an export before the browser writes the CSV: `{"entity": "people", "count": 120, "view": "…"}`; the entity is people, companies, deals, submissions, recipients, accounts, tasks or dashboard (a dashboard block; its drill-down list is deals). Every export goes through it: the record lists and the dashboards, built by `web/src/crm/csv.ts`, which neutralizes formulas, starts the file with a UTF-8 byte order mark and takes a comma, semicolon or tab as the separator |
+| `GET /api/crm/audit` | admin | the audit log, newest first, at most 1000: `?month=2026-12`, `kind=` (`sign_in`, `sign_out`, `export`), `actor=` |
 | `POST /api/crm/mail/draft` | read | the context to write a message: `person_id`, `company_id`, `deal_id` or `thread_id`, `purpose` |
 | `POST /api/crm/mail/send` | write | `mailbox_id` (the caller's own), `to`, `cc`, `subject`, `body_html` or `body_text`, `thread_id`, `in_reply_to`, `deal_id`; `202` with a `pending_id`, sent ten seconds later |
 | `GET /api/crm/mail/{pending_id}` | write | what became of a held message: `pending`, `sent`, `failed`, `cancelled` |
@@ -465,6 +517,20 @@ whose participants include a person on record (or whose address domain belongs
 to a tracked company), and links each thread to the people, the company and
 the company's single open deal (or the deal the user picks). Mail stays in the
 user's Gmail; aemarket stores the copy it shows.
+
+**Private threads.** A thread belongs to the owner of the mailbox it came from
+(`owner`), and a thread imported from Pipedrive to its Pipedrive user, with
+Pipedrive's `shared_flag`. A thread is private unless `shared`: the mailbox's
+`share_threads` setting gives the default for the threads synced from it, and
+the thread's owner or an admin switches each thread in the reading pane. The
+owner and admins read a private thread; everyone else sees on a timeline only
+"A private email thread of <owner>" with its date, without the subject, the
+participants, the messages and the attachments, and the thread is missing
+from their mail list, search, files, drafts and replies. The service layer
+(`ReadableThread`, `pkg/sales` `ThreadVisible` and `RedactThread`) enforces
+this for REST, MCP and the timelines alike. A thread stored before owners
+were recorded has no owner and is read by admins only until the next
+Pipedrive import fills it.
 
 From any person, company or deal card, "Write" opens a composer: from one of
 the user's mailboxes, to the people of the record, with templates, the
@@ -624,13 +690,18 @@ constant time, and `UnsubscribeURL` puts it in the `t` parameter of the
 unsubscribe endpoint.
 
 `SNSVerifier.Parse` reads what SNS posts: it accepts only the configured
-topics, fetches the signing certificate only from an https host under
-amazonaws.com (the fetcher is injectable and the certificate cached),
+topics, fetches the signing certificate only over https from SNS's own hosts
+(`sns.<region>.amazonaws.com`, or `.amazonaws.com.cn`) with a path ending in
+`.pem`, so an S3 bucket under amazonaws.com cannot serve a forged one (the
+fetcher is injectable and the certificate cached),
 checks the signature (versions 1 and 2), returns the `SubscribeURL` of a
 subscription confirmation for the caller to open once, and turns SES
 bounce, complaint and delivery notifications into events with the
 recipient's address, the SES message id and our Message-ID; a permanent
-bounce is hard, the others soft.
+bounce is hard, the others soft. Every refusal (an unknown topic, a certificate
+from another host, a bad signature) is the same `ErrNotVerified`, so a caller
+cannot tell which check failed; the server logs the reason and answers
+without internal addresses.
 
 ### Deliverability (`internal/deliverability`)
 
@@ -883,8 +954,13 @@ page.
   than 24 hours, made for another form or forged is refused with a fresh
   token, so a visitor who left the tab open just sends again.
 - **Rate limit.** At most 5 submissions a minute and 30 an hour from one IP
-  address (token buckets in memory; behind the ingress the address is the last
-  `X-Forwarded-For` entry).
+  address, and at most 20 a minute and 200 an hour to one form whatever the
+  address (token buckets in memory, per replica). The address is the direct
+  peer; `X-Forwarded-For` counts only on a request from a proxy in
+  `AEMARKET_TRUSTED_PROXIES`, and then the rightmost entry that is not a
+  trusted proxy is the client.
+- **Token uses.** One rendered token carries at most 3 submissions; the
+  fourth is refused with a fresh token.
 - **Turnstile.** With a site key and a secret configured, the widget is added
   to every form and its response is verified with Cloudflare; when Cloudflare
   cannot be reached, the submission is accepted with a note, because a lost

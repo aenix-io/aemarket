@@ -134,10 +134,18 @@ func dumpPipedrive(args []string, env func(string) string, stderr io.Writer) err
 }
 
 const importUsage = `Usage: aemarket crm import-pipedrive --dump DIR [--dry-run] [flags]
+       aemarket crm import-pipedrive --undo [--run RUN] [--partial] [--dry-run] [flags]
 
 Plans the import of a Pipedrive dump against the data repository, prints
-the report and, without --dry-run, writes it: one commit per object kind.
-Running it again updates what changed in Pipedrive and adds what is new.
+the report and, without --dry-run, writes it: one commit per object kind,
+each naming the run. Running it again updates what changed in Pipedrive
+and adds what is new; a record changed in aemarket since the import wrote
+it is kept as aemarket has it and, when Pipedrive changed it too, listed.
+
+--undo puts back what an import run changed (the latest run by default),
+in one commit. It refuses when a later commit changed a file of the run
+and lists those files; with --partial it undoes the rest and lists what
+it kept.
 
 Environment:
   AEMARKET_GIT_TOKEN   the server's credential for the data repository
@@ -156,6 +164,11 @@ type importConfig struct {
 	Committer   gitstore.Identity
 	AuthorEmail string
 	Options     pdimport.Options
+	// Undo undoes the import run Run ("" the latest); Partial undoes what
+	// later commits did not change.
+	Undo    bool
+	Run     string
+	Partial bool
 }
 
 // listFlag collects a repeated flag.
@@ -187,6 +200,12 @@ func parseImport(args []string, env func(string) string, stderr io.Writer) (impo
 	fs.SetOutput(stderr)
 	var c importConfig
 	fs.StringVar(&c.Dump, "dump", "", "the dump directory made by dump-pipedrive")
+	fs.BoolVar(&c.Undo, "undo", false, "undo an import run instead of importing")
+	fs.StringVar(&c.Run, "run", "", "with --undo: the run to undo (default: the latest not undone)")
+	fs.BoolVar(&c.Partial, "partial", false, "with --undo: undo what later commits did not change, keep the rest")
+	tz := fs.String("tz", pickEnv(env, "AEMARKET_TZ", ""), "the workspace's time zone Pipedrive's UTC due times are converted to (AEMARKET_TZ; default the system's)")
+	var ownDomains listFlag
+	fs.Var(&ownDomains, "own-domain", "a mail domain of our own side, besides the settings', the mailboxes' and the users' (repeatable)")
 	fs.BoolVar(&c.DryRun, "dry-run", false, "print the plan, write nothing")
 	fs.StringVar(&c.RepoURL, "data-repo", pickEnv(env, "AEMARKET_REPO", ""), "the private sales data repository, HTTPS clone URL (AEMARKET_REPO)")
 	fs.StringVar(&c.DataDir, "data", pickEnv(env, "AEMARKET_DATA", "data"), "where the clone lives (AEMARKET_DATA)")
@@ -207,8 +226,11 @@ func parseImport(args []string, env func(string) string, stderr io.Writer) (impo
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	if c.Dump == "" {
+	if c.Dump == "" && !c.Undo {
 		return c, errors.New("--dump is required")
+	}
+	if (c.Run != "" || c.Partial) && !c.Undo {
+		return c, errors.New("--run and --partial go with --undo")
 	}
 	c.RepoURL = strings.TrimSpace(c.RepoURL)
 	if c.RepoURL == "" {
@@ -223,8 +245,14 @@ func parseImport(args []string, env func(string) string, stderr io.Writer) (impo
 		return c, err
 	}
 	c.GitToken = env("AEMARKET_GIT_TOKEN")
+	loc := time.Local
+	if z := strings.TrimSpace(*tz); z != "" {
+		if loc, err = time.LoadLocation(z); err != nil {
+			return c, fmt.Errorf("--tz: %w", err)
+		}
+	}
 	c.Options = pdimport.Options{UserMap: um, DefaultOwner: strings.TrimSpace(*actor), Actor: strings.TrimSpace(*actor),
-		Now: time.Now().UTC().Format(time.RFC3339), FormFields: formFields}
+		Now: time.Now().UTC().Format(time.RFC3339), FormFields: formFields, Location: loc, OwnDomains: ownDomains}
 	return c, nil
 }
 
@@ -233,9 +261,11 @@ func importPipedrive(args []string, env func(string) string, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	dump, err := pdimport.Load(c.Dump)
-	if err != nil {
-		return err
+	var dump pdimport.Dump
+	if !c.Undo {
+		if dump, err = pdimport.Load(c.Dump); err != nil {
+			return err
+		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	opts := gitstore.Options{Committer: c.Committer}
@@ -251,6 +281,21 @@ func importPipedrive(args []string, env func(string) string, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	filesDir := c.FilesDir
+	if filesDir == "" {
+		filesDir = filepath.Join(c.DataDir, "files")
+	}
+	if c.Undo {
+		return undoImport(ctx, st, c, filesDir)
+	}
+	if p, err := st.Policy(); err == nil {
+		for _, u := range p.Users {
+			c.Options.OwnAddresses = append(c.Options.OwnAddresses, u.Emails...)
+		}
+	}
+	if c.Options.LastWritten, err = lastWritten(st); err != nil {
+		return err
+	}
 	r, err := pdimport.Plan(dump, st.Data(), c.Options)
 	if err != nil {
 		return err
@@ -263,37 +308,47 @@ func importPipedrive(args []string, env func(string) string, stderr io.Writer) e
 	if !r.OK() {
 		return pdimport.ErrChecksFailed
 	}
-	filesDir := c.FilesDir
-	if filesDir == "" {
-		filesDir = filepath.Join(c.DataDir, "files")
-	}
 	w, err := newImportWriter(st, filesDir)
 	if err != nil {
 		return err
 	}
+	w.run = time.Now().UTC().Format("20060102T150405Z")
 	if err := pdimport.Apply(w, c.Options.Actor, r); err != nil {
 		return err
 	}
 	if err := st.Sync(ctx); err != nil {
 		return fmt.Errorf("written, but the push failed (the commits stay in the clone): %w", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "\nWritten: %d records, %d files.\n", r.Writes(), len(r.Blobs))
+	if r.Writes() == 0 {
+		_, _ = fmt.Fprintf(stdout, "\nWritten: 0 records, %d files.\n", len(r.Blobs))
+		return nil
+	}
+	_, _ = fmt.Fprintf(stdout, "\nWritten: %d records, %d files (run %s; undo with --undo --run %s).\n", r.Writes(), len(r.Blobs), w.run, w.run)
 	return nil
 }
 
 // newImportWriter is the store's import writer: the records go into the
 // data repository, the file bytes into the blob store.
-func newImportWriter(st *store.Store, filesDir string) (pdimport.Writer, error) {
+func newImportWriter(st *store.Store, filesDir string) (*importWriter, error) {
 	blobs, err := blobstore.New(filesDir)
 	if err != nil {
 		return nil, err
 	}
-	return importWriter{st: st, blobs: blobs}, nil
+	return &importWriter{st: st, blobs: blobs}, nil
 }
 
 type importWriter struct {
 	st    *store.Store
 	blobs *blobstore.Store
+	// run names the import run in its commits' summaries.
+	run string
+}
+
+func (w importWriter) summary(what string) string {
+	if w.run == "" {
+		return "import from Pipedrive: " + what
+	}
+	return pdimport.CommitSummary(w.run, what)
 }
 
 // maxImportBlob is the largest file the import copies.
@@ -327,7 +382,7 @@ func (w importWriter) ApplyImport(actor string, r pdimport.Result) error {
 				ps = append(ps, p)
 			}
 		}
-		if err := w.st.Apply(actor, fmt.Sprintf("import from Pipedrive: %d pipelines", len(r.Pipelines)), store.Change{CRM: store.CRMChange{Pipelines: &ps}}); err != nil {
+		if err := w.st.Apply(actor, w.summary(fmt.Sprintf("%d pipelines", len(r.Pipelines))), store.Change{CRM: store.CRMChange{Pipelines: &ps}}); err != nil {
 			return err
 		}
 	}
@@ -344,7 +399,7 @@ func (w importWriter) ApplyImport(actor string, r pdimport.Result) error {
 				fs = append(fs, f)
 			}
 		}
-		if err := w.st.Apply(actor, fmt.Sprintf("import from Pipedrive: %d fields", len(r.Fields)), store.Change{CRM: store.CRMChange{Fields: &fs}}); err != nil {
+		if err := w.st.Apply(actor, w.summary(fmt.Sprintf("%d fields", len(r.Fields))), store.Change{CRM: store.CRMChange{Fields: &fs}}); err != nil {
 			return err
 		}
 	}
@@ -360,12 +415,13 @@ func (w importWriter) ApplyImport(actor string, r pdimport.Result) error {
 		{"notes", len(r.Notes), store.Change{CRM: store.CRMChange{Notes: r.Notes}}},
 		{"mail threads", len(r.Mail), store.Change{CRM: store.CRMChange{Mail: r.Mail}}},
 		{"files", len(r.Files), store.Change{CRM: store.CRMChange{Files: r.Files}}},
+		{"possible duplicates", dupCount(r.Duplicates), store.Change{CRM: store.CRMChange{Duplicates: r.Duplicates}}},
 	}
 	for _, s := range steps {
 		if s.n == 0 {
 			continue
 		}
-		if err := w.st.Apply(actor, fmt.Sprintf("import from Pipedrive: %d %s", s.n, s.what), s.c); err != nil {
+		if err := w.st.Apply(actor, w.summary(fmt.Sprintf("%d %s", s.n, s.what)), s.c); err != nil {
 			return fmt.Errorf("%s: %w", s.what, err)
 		}
 	}
@@ -391,7 +447,7 @@ func (w importWriter) applyTargets(actor string, targets map[string]sales.CRMTar
 		return nil
 	}
 	st.CRMTargets = next
-	if err := w.st.Apply(actor, fmt.Sprintf("import from Pipedrive: %d deal targets", added), store.Change{Settings: &st}); err != nil {
+	if err := w.st.Apply(actor, w.summary(fmt.Sprintf("%d deal targets", added)), store.Change{Settings: &st}); err != nil {
 		return fmt.Errorf("deal targets: %w", err)
 	}
 	return nil

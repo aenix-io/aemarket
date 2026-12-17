@@ -292,10 +292,28 @@ func (s *Service) EnrichPeople(ctx context.Context, actor string, personIDs []st
 type oauthState struct {
 	actor, redirect string
 	expires         time.Time
+	// admin may sign in again a mailbox someone else owns.
+	admin bool
 }
 
 // ConnectMailbox starts a mailbox's sign-in: the consent page's address.
+// The actor becomes the owner of a new mailbox; a known one they may sign
+// in again only when it is theirs (ConnectMailboxAs lets admins sign in
+// anyone's).
 func (s *Service) ConnectMailbox(actor, loginHint, redirectURI string) (string, error) {
+	return s.connectMailbox(actor, false, loginHint, redirectURI)
+}
+
+// ConnectMailboxAs starts a mailbox's sign-in for a visitor: an editor
+// connects their own mailbox, an admin any.
+func (s *Service) ConnectMailboxAs(v Visitor, loginHint, redirectURI string) (string, error) {
+	if !v.CanWrite {
+		return "", errf(http.StatusForbidden, "readOnly", "edit access required")
+	}
+	return s.connectMailbox(v.Login, v.CanAdmin, loginHint, redirectURI)
+}
+
+func (s *Service) connectMailbox(actor string, admin bool, loginHint, redirectURI string) (string, error) {
 	if s.V3.Reg == nil || s.V3.Reg.Mail == nil || s.V3.Box == nil {
 		return "", errNoMail
 	}
@@ -314,7 +332,7 @@ func (s *Service) ConnectMailbox(actor, loginHint, redirectURI string) (string, 
 			delete(s.oauth, k)
 		}
 	}
-	s.oauth[state] = oauthState{actor: actor, redirect: redirectURI, expires: now.Add(10 * time.Minute)}
+	s.oauth[state] = oauthState{actor: actor, admin: admin, redirect: redirectURI, expires: now.Add(10 * time.Minute)}
 	s.oauthMu.Unlock()
 	return s.V3.Reg.Mail.AuthURL(state, redirectURI, strings.TrimSpace(loginHint)), nil
 }
@@ -347,6 +365,11 @@ func (s *Service) FinishMailbox(ctx context.Context, actor, state, code string) 
 		if strings.EqualFold(x.Email, g.Email) {
 			m = x
 		}
+	}
+	// A user who signs in an address someone else already connected
+	// would take over their token: only the owner or an admin may.
+	if owner := model.MailboxOwner(m); owner != "" && owner != actor && !st.admin {
+		return model.Mailbox{}, errf(http.StatusForbidden, "notYourMailbox", "%s is connected by %s: only they or an admin sign it in again", m.Email, owner)
 	}
 	m.Token, m.HealthError = sealed, ""
 	// Each user connects their own mailbox; a sign-in again (to widen the
@@ -384,6 +407,41 @@ type MailboxInput struct {
 	Paused   *bool   `json:"paused,omitempty"`
 	DailyCap *int    `json:"daily_cap,omitempty" jsonschema:"emails a day; 0 is the settings' cap"`
 	Name     *string `json:"name,omitempty"`
+	// ShareThreads is the default of the threads synced from now on:
+	// shared with the team or private to the owner.
+	ShareThreads *bool `json:"share_threads,omitempty"`
+}
+
+// ownMailbox is a mailbox the visitor manages: their own, or any for an
+// admin.
+func (s *Service) ownMailbox(v Visitor, id string) (model.Mailbox, error) {
+	m, err := s.mailbox(s.store.Data(), id)
+	if err != nil {
+		return m, err
+	}
+	if !v.CanWrite {
+		return m, errf(http.StatusForbidden, "readOnly", "edit access required")
+	}
+	if owner := model.MailboxOwner(m); !v.CanAdmin && owner != v.Login {
+		return m, errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they or an admin manage it", m.Email, owner)
+	}
+	return m, nil
+}
+
+// UpdateMailboxAs edits a mailbox the visitor manages (ownMailbox).
+func (s *Service) UpdateMailboxAs(ctx context.Context, v Visitor, id string, in MailboxInput) (model.Mailbox, error) {
+	if _, err := s.ownMailbox(v, id); err != nil {
+		return model.Mailbox{}, err
+	}
+	return s.UpdateMailbox(ctx, v.Login, id, in)
+}
+
+// RemoveMailboxAs removes a mailbox the visitor manages (ownMailbox).
+func (s *Service) RemoveMailboxAs(ctx context.Context, v Visitor, id string) error {
+	if _, err := s.ownMailbox(v, id); err != nil {
+		return err
+	}
+	return s.RemoveMailbox(ctx, v.Login, id)
 }
 
 // UpdateMailbox pauses or resumes a mailbox (its warm-up too) or sets its cap.
@@ -400,6 +458,9 @@ func (s *Service) UpdateMailbox(ctx context.Context, actor, id string, in Mailbo
 	}
 	if in.Name != nil {
 		m.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.ShareThreads != nil {
+		m.ShareThreads = *in.ShareThreads
 	}
 	if in.Paused != nil && *in.Paused != m.Paused {
 		m.Paused = *in.Paused

@@ -71,3 +71,34 @@ func TestEmptyCollectionsMarshal(t *testing.T) {
 		t.Fatal("empty collections are missing")
 	}
 }
+
+func TestReviewerRole(t *testing.T) {
+	p := Policy{Users: map[string]User{"rev": {GitHub: "rev"}, "both": {GitHub: "both"}, "root": {GitHub: "root"}}, Admins: []string{"root"},
+		Bindings: []Binding{{Role: "reviewer", Users: []string{"rev", "both"}}, {Role: "viewer", Users: []string{"both"}}}}
+	if err := p.Validate(nil); err != nil {
+		t.Fatal(err)
+	}
+	g := p.Resolve("github:rev", nil, nil, nil)
+	if !g.Admitted || !g.Review || g.View || g.Edit || g.Admin || g.Role() != "reviewer" || g.User != "rev" {
+		t.Fatalf("reviewer: %+v %s", g, g.Role())
+	}
+	if g := p.Resolve("github:both", nil, nil, nil); !g.View || !g.Review || g.Role() != "viewer" {
+		t.Fatalf("a viewer who also reviews: %+v", g)
+	}
+	if g := p.Resolve("github:root", nil, nil, nil); g.Role() != "admin" {
+		t.Fatalf("admin: %+v", g)
+	}
+	if (Grant{}).Role() != "" {
+		t.Fatal("no grant, no role")
+	}
+	bad := p
+	bad.Roles = map[string]Role{"reviewer": {Verbs: []string{"view"}}}
+	if err := bad.Validate(nil); err == nil {
+		t.Fatal("reviewer redefined")
+	}
+	custom := p
+	custom.Roles = map[string]Role{"committee": {Verbs: []string{"review", "view"}}}
+	if err := custom.Validate(nil); err != nil {
+		t.Fatalf("a custom role with review: %v", err)
+	}
+}

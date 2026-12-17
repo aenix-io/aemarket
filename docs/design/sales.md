@@ -675,7 +675,7 @@ All bodies are JSON. Errors are `application/problem+json` like the board's.
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/access` | what the visitor may do: `{"read": true, "write": false}` |
+| `GET /api/access` | anyone signed in, a visitor without a seat included: what they may do and who they are, `{"read": true, "write": false, "login": "alice", "role": "viewer"}` (`role` is `admin`, `editor`, `viewer`, `reviewer` or empty); the policy itself stays admin-only (`/api/access/policy`) |
 | `GET /api/state` | everything the UI draws: settings, companies, people, touches, signals, events, the derived fields and today's lists |
 | `POST /api/companies`, `PATCH /api/companies/{id}`, `DELETE …` | create, edit, delete a company (delete also removes its touches and signals; its people become untracked) |
 | `POST /api/companies/{id}/pass` | mark a pass made today: `{"research": true, "note": "…"}` or `{"people": true}` |
@@ -694,8 +694,9 @@ All bodies are JSON. Errors are `application/problem+json` like the board's.
 | `GET /api/feedback`, `POST …`, `POST /api/feedback/{id}/replies`, `PATCH /api/feedback/{id}` | comments on the interface: list (`?status=`), create, reply, set the status (`{"status": "done", "reply": "…"}`) |
 | `GET /api/connectors` | what is switched on |
 | `POST /api/enrich/companies/{id}`, `POST …/enrich/find`, `POST …/enrich/people` | enrichment: `{"source": "apollo", "dry_run": true}`; find `{"company_id", "titles", "seniorities", "limit"}`; people `{"person_ids": […]}` |
-| `POST /api/mailboxes/connect`, `GET …/mailboxes/callback` | a mailbox's sign-in: `{"email": "…"}` answers the consent URL; Google returns to the callback |
-| `PATCH`, `DELETE /api/mailboxes/{id}`, `POST …/mailboxes/refresh` | pause, resume, own cap (`{"paused": true, "daily_cap": 20}`), remove; read the warm-up scores and health now |
+| `POST /api/mailboxes/connect`, `GET …/mailboxes/callback` | edit: a mailbox's sign-in: `{"email": "…"}` answers the consent URL; Google returns to the callback. An editor connects a mailbox of their own (its owner is them); a mailbox already owned by someone else is refused (`403 notYourMailbox`) unless an admin connects it |
+| `PATCH`, `DELETE /api/mailboxes/{id}` | edit: pause, resume, own cap, whether its synced threads are shared with the team by default (`{"paused": true, "daily_cap": 20, "share_threads": true}`), remove. An editor manages their own mailbox, an admin every one (`403 notYourMailbox` otherwise) |
+| `POST /api/mailboxes/refresh` | admin: read the warm-up scores and health now |
 | `GET`, `PUT`, `DELETE /api/playbooks/{id}`, `POST …/playbooks/check` | a playbook as YAML (`{"yaml": "…"}`); check validates without storing and answers `problem` (the first, as `line N: …`) and `problems` (each with its `line`) |
 | `PUT`, `DELETE /api/templates/{id}`, `POST …/templates/{id}/approve` | a template (`{"subject", "body"}`) and its approval |
 | `POST /api/sequences/{company}/start`, `/pause`, `/resume`, `/switch`, `/task-done` | `{"playbook"}`, `{"reason"}`, `{"person_id", "reason"}`, `{"person_id"}` (the person whose task is done in a graph sequence) |

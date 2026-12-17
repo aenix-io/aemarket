@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -152,17 +153,66 @@ type UndoView struct {
 	Reversible bool   `json:"reversible"`
 }
 
-// UndoList lists the reversible changes of a kind, newest first: the
-// Trash (delete) or the activity log (bulk). Reverted entries stay listed
-// until they expire, marked.
-func (s *Service) UndoList(kind model.UndoKind) ([]UndoView, error) {
+// privateIn is the owner of a private email thread an entry holds (the
+// thread itself, or a file attached to it) that v may not read, or ""
+// when v may read everything in it; "admins" for a private thread with no
+// owner. An entry with a private thread is listed and restored only for
+// the thread's owner and admins, as the thread itself is read.
+func (s *Service) privateIn(v Visitor, d model.Dataset, e model.UndoEntry) (string, bool) {
+	threads := map[string]model.MailThread{}
+	for _, t := range d.CRM.Mail {
+		threads[t.ID] = t
+	}
+	for _, t := range e.Before.Mail {
+		threads[t.ID] = t
+	}
+	check := func(t model.MailThread) (string, bool) {
+		owner := model.ThreadOwner(t, d.Mailboxes)
+		if model.ThreadVisible(t, owner, v.Login, v.CanAdmin) {
+			return "", false
+		}
+		return owner, true
+	}
+	for _, t := range e.Before.Mail {
+		if o, hidden := check(t); hidden {
+			return o, true
+		}
+	}
+	for _, f := range e.Before.Files {
+		tid := f.ThreadID
+		if tid == "" {
+			for _, t := range threads {
+				for _, m := range t.Messages {
+					if slices.Contains(m.FileIDs, f.ID) {
+						tid = t.ID
+					}
+				}
+			}
+		}
+		if t, ok := threads[tid]; ok && tid != "" {
+			if o, hidden := check(t); hidden {
+				return o, true
+			}
+		}
+	}
+	return "", false
+}
+
+// UndoList lists the reversible changes of a kind that v may see, newest
+// first: the Trash (delete) or the activity log (bulk). Reverted entries
+// stay listed until they expire, marked.
+func (s *Service) UndoList(v Visitor, kind model.UndoKind) ([]UndoView, error) {
 	if kind != model.UndoDelete && kind != model.UndoBulk {
 		return nil, invalid("kind is delete or bulk")
 	}
 	now := s.Now()
 	out := []UndoView{}
-	for _, e := range s.store.Data().CRM.Undo {
+	d := s.store.Data()
+	for _, e := range d.CRM.Undo {
 		if e.Kind != kind || e.Expired(now) {
+			continue
+		}
+		if _, hidden := s.privateIn(v, d, e); hidden {
 			continue
 		}
 		out = append(out, UndoView{UndoEntry: e, Expires: e.Expires().UTC().Format(time.RFC3339), Reversible: e.Reversible(now)})
@@ -179,8 +229,11 @@ type RevertResult struct {
 
 // RevertUndo puts an entry's records back: a deleted record when it is
 // still gone, a changed one when nobody edited it since. The entry is
-// marked reverted in the same commit.
-func (s *Service) RevertUndo(actor, id string) (RevertResult, error) {
+// marked reverted in the same commit. A bulk edit is reverted by admins;
+// an entry holding a private email thread by the thread's owner or an
+// admin.
+func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
+	actor := v.Login
 	d := s.store.Data()
 	var e model.UndoEntry
 	for _, x := range d.CRM.Undo {
@@ -190,6 +243,12 @@ func (s *Service) RevertUndo(actor, id string) (RevertResult, error) {
 	}
 	if e.ID == "" {
 		return RevertResult{}, NotFound("change", id)
+	}
+	if owner, hidden := s.privateIn(v, d, e); hidden {
+		return RevertResult{}, errf(http.StatusForbidden, "privateThread", "this change holds an email thread private to %s: only %s or an admin restores it", ownerName(owner), ownerName(owner))
+	}
+	if e.Kind == model.UndoBulk && !v.CanAdmin {
+		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "only an admin reverts a bulk edit")
 	}
 	if e.RevertedAt != "" {
 		return RevertResult{}, errf(http.StatusConflict, "alreadyReverted", "this change was already undone by %s", e.RevertedBy)

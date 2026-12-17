@@ -48,7 +48,9 @@ export default function CfpReview({ form, route, config }: { form: FormView; rou
 // ---- scoring ----
 
 function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submission[]; route: Route; onSaved: (s: Submission) => void }) {
-  const { state, setQuery, canWrite } = useSales();
+  const { state, setQuery, canWrite: editor } = useSales();
+  // A reviewer scores the forms naming them without any other right.
+  const canWrite = editor || state.role === "reviewer";
   const toast = useToast();
   const me = state.me;
   const order = useMemo(() => reviewOrder(subs.map((s) => s.id), me), [subs, me]);

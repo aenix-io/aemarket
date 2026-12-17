@@ -34,14 +34,36 @@ type Policy struct {
 	Roles    map[string]Role `json:"roles" yaml:"roles"`
 }
 
-// Grant is the current effective access for a principal.
+// Grant is the current effective access for a principal. Review is the
+// reviewer role's verb: the CFP review of the forms that name the user as
+// a reviewer, and nothing else of the CRM.
 type Grant struct {
 	User     string `json:"user"`
 	Admitted bool   `json:"admitted"`
 	View     bool   `json:"view"`
 	Edit     bool   `json:"edit"`
 	Admin    bool   `json:"admin"`
+	Review   bool   `json:"review"`
 }
+
+// Role is the name of the strongest access a grant gives: admin, editor,
+// viewer, reviewer, or "" for none.
+func (g Grant) Role() string {
+	switch {
+	case g.Admin:
+		return "admin"
+	case g.Edit:
+		return "editor"
+	case g.View:
+		return "viewer"
+	case g.Review:
+		return "reviewer"
+	}
+	return ""
+}
+
+// The verbs a role may hold.
+var verbs = []string{"view", "edit", "admin", "review"}
 
 func (p Policy) role(name string) (Role, bool) {
 	switch name {
@@ -49,6 +71,8 @@ func (p Policy) role(name string) (Role, bool) {
 		return Role{[]string{"view"}}, true
 	case "editor":
 		return Role{[]string{"view", "edit"}}, true
+	case "reviewer":
+		return Role{[]string{"review"}}, true
 	}
 	r, ok := p.Roles[name]
 	return r, ok
@@ -116,6 +140,8 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 				g.Edit = true
 			case "admin":
 				g.Admin = true
+			case "review":
+				g.Review = true
 			}
 		}
 	}
@@ -169,7 +195,7 @@ func (p Policy) Validate(bootstrap []string) error {
 	}
 	for name, r := range p.Roles {
 		for _, v := range r.Verbs {
-			if v != "view" && v != "edit" && v != "admin" {
+			if !slices.Contains(verbs, v) {
 				return problem("roles/"+name, "unknown verb")
 			}
 		}
@@ -178,6 +204,9 @@ func (p Policy) Validate(bootstrap []string) error {
 		}
 		if name == "editor" && !slices.Equal(r.Verbs, []string{"view", "edit"}) {
 			return problem("roles/"+name, "cannot redefine editor")
+		}
+		if name == "reviewer" && !slices.Equal(r.Verbs, []string{"review"}) {
+			return problem("roles/"+name, "cannot redefine reviewer")
 		}
 	}
 	for i, b := range p.Bindings {
