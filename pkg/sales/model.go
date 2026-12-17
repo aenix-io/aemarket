@@ -189,7 +189,11 @@ type Person struct {
 	Source   string   `yaml:"source,omitempty" json:"source,omitempty"`
 	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
 	Email    string   `yaml:"email,omitempty" json:"email,omitempty"`
-	Phone    string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Emails are the person's other addresses, Email being the main one.
+	Emails []string `yaml:"emails,omitempty" json:"emails,omitempty"`
+	Phone  string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Phones are the person's other numbers, Phone being the main one.
+	Phones   []string `yaml:"phones,omitempty" json:"phones,omitempty"`
 	Location string   `yaml:"location,omitempty" json:"location,omitempty"`
 	// Timezone is the person's IANA time zone (Europe/Berlin); empty is
 	// guessed from Location where a sequence's schedule needs it.

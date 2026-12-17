@@ -255,9 +255,26 @@ segment and source, every number linking to the deals behind it:
 
 `aemarket crm import-pipedrive --dump <dir>` reads a dump made by
 `aemarket crm dump-pipedrive` (the API token from the environment) and writes
-one commit per object kind. It is idempotent by `pipedrive_id`: run again, it
-updates what changed and adds what is new, so the switch can be rehearsed and
-then repeated on the day.
+one commit per object kind, each naming the run
+(`import from Pipedrive (run 20261217T101500Z): 398 deals and leads`). It is
+idempotent by `pipedrive_id`: run again, it updates what changed in Pipedrive
+and adds what is new, so the switch can be rehearsed and then repeated on the
+day.
+
+A re-run never overwrites a change made in aemarket. Every record the import
+writes (pipelines, deals, leads, activities, notes, mail threads, files)
+carries `pipedrive_sync`: the hash of the record as written and the hash of
+the Pipedrive object it came from. A re-run updates the record only while it
+still hashes to what the import wrote; otherwise aemarket's version stays,
+counted as "kept", and when Pipedrive changed the object as well the report
+lists it as "changed in both aemarket and Pipedrive, kept aemarket's". For
+records an earlier import wrote without the hash, the hash of the file at the
+last import commit stands in.
+
+`--undo` puts back every file the latest run changed (or `--run <run>`), as it
+was before the run, in one commit, and deletes the copied file bytes no record
+points at any more. It refuses when a later commit changed a file of the run
+and lists those files; `--partial` undoes the rest and lists what it kept.
 
 - Pipelines and stages are kept as they are, with Pipedrive ids remembered.
 - Where "Create deal" opens a category's deal (`crm_targets`) is written for
@@ -265,15 +282,36 @@ then repeated on the day.
   99 "Meeting scheduled" of pipeline 17 "Dream 100", integrators' at stage 62
   "Demo scheduled" of pipeline 11 "Integrators" (their imported ids `pd-17`,
   `pd-99`, `pd-11`, `pd-62`); a target an admin set stays.
-- Organizations match existing companies by domain, then by normalized name;
-  unmatched ones are created with segment `other`. People match by email, then
-  LinkedIn, then name within the company.
-- Custom fields with at least one value, and every field a live web form fills,
-  become field definitions with their labels and options; empty leftovers
-  ("unused select — safe to delete") are skipped.
-- Leads become deals with status `lead`.
-- Activities, notes (HTML to Markdown), mail threads and real attachments come
-  over with their links; inline mail images are stored for the mail bodies.
+- Organizations merge into an existing company only by an exact domain with
+  the same normalized name; people only by an email address with the same name
+  (case and diacritics aside), never a test record ("TEST", "delete me") into a
+  real one. Every other likeness (the domain under another name, the name
+  alone, the address under another name, the LinkedIn profile, the name within
+  the company) gives a separate record, listed in `crm/duplicates.yaml` and in
+  the report for a person to merge or dismiss. Unmatched companies are created
+  with segment `other`.
+- A person's first address is `email` and the others `emails`; the first phone
+  is `phone` and the others `phones`. A matched person gets the addresses and
+  numbers they lack.
+- Every custom field becomes a field definition with its label and options,
+  also one without a value yet (a form or an automation may fill it); only a
+  field its own label calls a leftover ("unused select — safe to delete") is
+  skipped when it has no value.
+- Leads become deals with status `lead`. A won or lost deal gets `closed_fx`
+  from the settings' rate table at the import.
+- Activities, notes (HTML to Markdown, with the edit time), mail threads (with
+  Bcc) and real attachments come over with their links; inline mail images are
+  stored for the mail bodies. Pipedrive's due dates and times are UTC and
+  become the day and wall-clock time in `AEMARKET_TZ` (`--tz`). An activity's
+  outcome and priority keep their Pipedrive labels. A thread whose messages
+  are all unsent drafts is skipped.
+- A mail thread's company is the company of the deal Pipedrive links it to,
+  else the other side's organisation, else the company of a person or tracked
+  domain among the other side's addresses; its people are the ones the other
+  side is linked to and the ones on record under any of those addresses. Our
+  own side (the Pipedrive users, the mailboxes, the access policy's users, the
+  campaign domains, `--own-domain`) and companies named like test records
+  decide nothing.
 - The single Pipedrive user maps to `tym83`.
 
 The switch: import, compare counts and sums with Pipedrive on a report, move
