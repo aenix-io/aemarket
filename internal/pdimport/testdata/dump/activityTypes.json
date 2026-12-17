@@ -1,0 +1,44 @@
+[
+ {
+  "id": 1,
+  "key_string": "call",
+  "name": "call",
+  "is_custom_flag": false
+ },
+ {
+  "id": 2,
+  "key_string": "meeting",
+  "name": "meeting",
+  "is_custom_flag": false
+ },
+ {
+  "id": 3,
+  "key_string": "task",
+  "name": "task",
+  "is_custom_flag": false
+ },
+ {
+  "id": 4,
+  "key_string": "deadline",
+  "name": "deadline",
+  "is_custom_flag": false
+ },
+ {
+  "id": 5,
+  "key_string": "email",
+  "name": "email",
+  "is_custom_flag": false
+ },
+ {
+  "id": 6,
+  "key_string": "lunch",
+  "name": "lunch",
+  "is_custom_flag": false
+ },
+ {
+  "id": 7,
+  "key_string": "workshop",
+  "name": "workshop",
+  "is_custom_flag": true
+ }
+]

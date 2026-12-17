@@ -1,0 +1,32 @@
+[
+ {
+  "id": 4,
+  "title": "Course seat",
+  "status": "won",
+  "pipeline_id": 4,
+  "stage_id": 41,
+  "value": 900,
+  "currency": "EUR",
+  "owner_id": 1,
+  "creator_user_id": 1,
+  "add_time": "2026-04-01T10:00:00Z",
+  "update_time": "2026-04-10T10:00:00Z",
+  "stage_change_time": "2026-04-20T12:00:00Z",
+  "won_time": "2026-04-20T12:00:00Z",
+  "lost_time": null,
+  "close_time": "2026-04-20T12:00:00Z",
+  "expected_close_date": null,
+  "lost_reason": null,
+  "probability": null,
+  "label_ids": [],
+  "origin": "ManuallyCreated",
+  "origin_id": null,
+  "channel": null,
+  "channel_id": null,
+  "is_deleted": false,
+  "is_archived": false,
+  "person_id": 5,
+  "org_id": null,
+  "custom_fields": {}
+ }
+]

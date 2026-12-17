@@ -368,10 +368,36 @@ type FieldDef struct {
 
 var keyJunk = regexp.MustCompile(`[^a-z0-9]+`)
 
-// FieldKey makes a stable key from a label: lower case, words joined by
-// underscores, at most 40 characters; "field" when nothing is left.
+// translit spells Cyrillic letters and German umlauts in Latin ones, a
+// simple GOST-like table, so a Russian or German label still makes a key of
+// its own; the soft and hard signs are dropped.
+var translit = map[rune]string{
+	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'е': "e", 'ё': "e", 'ж': "zh", 'з': "z", 'и': "i",
+	'й': "y", 'к': "k", 'л': "l", 'м': "m", 'н': "n", 'о': "o", 'п': "p", 'р': "r", 'с': "s", 'т': "t",
+	'у': "u", 'ф': "f", 'х': "kh", 'ц': "ts", 'ч': "ch", 'ш': "sh", 'щ': "shch", 'ъ': "", 'ы': "y", 'ь': "",
+	'э': "e", 'ю': "yu", 'я': "ya", 'і': "i", 'ї': "yi", 'є': "ye", 'ґ': "g",
+	'ä': "ae", 'ö': "oe", 'ü': "ue", 'ß': "ss",
+}
+
+// Transliterate spells the Cyrillic letters and German umlauts of a
+// lower-cased string in Latin; every other rune is kept.
+func Transliterate(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if t, ok := translit[r]; ok {
+			b.WriteString(t)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// FieldKey makes a stable key from a label: lower case, Cyrillic and
+// umlauts transliterated, words joined by underscores, at most 40
+// characters; "field" when nothing is left.
 func FieldKey(label string) string {
-	k := strings.Trim(keyJunk.ReplaceAllString(strings.ToLower(label), "_"), "_")
+	k := strings.Trim(keyJunk.ReplaceAllString(Transliterate(strings.ToLower(label)), "_"), "_")
 	if len(k) > 40 {
 		k = strings.TrimRight(k[:40], "_")
 	}

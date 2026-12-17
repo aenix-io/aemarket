@@ -1,0 +1,88 @@
+[
+ {
+  "id": 1001,
+  "mail_thread_id": 101,
+  "from": [
+   {
+    "email_address": "alice@acme.io",
+    "name": "Alice",
+    "linked_person_id": 1,
+    "linked_organization_id": 1
+   }
+  ],
+  "to": [
+   {
+    "email_address": "owner@example.com",
+    "name": "Owner",
+    "linked_person_id": null,
+    "linked_organization_id": null
+   }
+  ],
+  "cc": [
+   {
+    "email_address": "carol@globex.example",
+    "name": "",
+    "linked_person_id": 3,
+    "linked_organization_id": 2
+   }
+  ],
+  "bcc": null,
+  "subject": "Platform question",
+  "message_time": "2026-05-01T08:00:00.000Z",
+  "sent_flag": 0,
+  "draft_flag": 0,
+  "deleted_flag": 0,
+  "snippet": "Hi",
+  "body": "<html><head><style>p{}</style></head><body onload=\"x()\"><p>Hi <b>team</b>,</p><img src=\"cid:img-1@x\" alt=\"logo\"><img src=\"https://pipemailer.s3.amazonaws.com/a/b/attachments/abc123def?X-Amz=1\"><script>alert(1)</script></body></html>"
+ },
+ {
+  "id": 1002,
+  "mail_thread_id": 101,
+  "from": [
+   {
+    "email_address": "owner@example.com",
+    "name": "Owner",
+    "linked_person_id": null,
+    "linked_organization_id": null
+   }
+  ],
+  "to": [
+   {
+    "email_address": "alice@acme.io",
+    "name": "Alice",
+    "linked_person_id": 1,
+    "linked_organization_id": 1
+   }
+  ],
+  "cc": [],
+  "bcc": [],
+  "subject": "Re: Platform question",
+  "message_time": "2026-05-02T08:00:00.000Z",
+  "sent_flag": 1,
+  "draft_flag": 0,
+  "deleted_flag": 0,
+  "snippet": "Sure, see attached",
+  "body": null
+ },
+ {
+  "id": 1003,
+  "mail_thread_id": 101,
+  "from": [
+   {
+    "email_address": "owner@example.com",
+    "name": "Owner",
+    "linked_person_id": null,
+    "linked_organization_id": null
+   }
+  ],
+  "to": [],
+  "cc": [],
+  "bcc": [],
+  "subject": "draft",
+  "message_time": "2026-05-02T09:00:00.000Z",
+  "sent_flag": 0,
+  "draft_flag": 1,
+  "deleted_flag": 0,
+  "body": "<p>draft</p>"
+ }
+]

@@ -1,0 +1,58 @@
+[
+ {
+  "id": 1,
+  "key": "name",
+  "name": "Name",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 2,
+  "key": "phone",
+  "name": "Phone",
+  "field_type": "phone",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 200,
+  "key": "00000000000000000000000000000000000000c8",
+  "name": "Job title",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 201,
+  "key": "00000000000000000000000000000000000000c9",
+  "name": "LinkedIn",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 202,
+  "key": "00000000000000000000000000000000000000ca",
+  "name": "Summaries",
+  "field_type": "text",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 203,
+  "key": "00000000000000000000000000000000000000cb",
+  "name": "Country",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 204,
+  "key": "00000000000000000000000000000000000000cc",
+  "name": "GitHub / X",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ }
+]

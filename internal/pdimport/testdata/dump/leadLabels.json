@@ -1,0 +1,10 @@
+[
+ {
+  "id": "lab-hot",
+  "name": "Hot"
+ },
+ {
+  "id": "lab-cold",
+  "name": "Cold"
+ }
+]

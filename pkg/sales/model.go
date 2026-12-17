@@ -134,6 +134,11 @@ type Company struct {
 	// Prepared marks the company's rows of today's Actions as prepared for
 	// someone; it applies only on its date.
 	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
+	// Fields are the custom fields' values by key (docs/design/crm.md).
+	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+	// PipedriveID is the Pipedrive organization the company was imported
+	// from or matched to.
+	PipedriveID int `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	// Extra keeps the keys this version does not know, so a rewrite by an
 	// older server never drops a newer writer's fields.
 	Extra map[string]any `yaml:",inline" json:"-"`
@@ -200,8 +205,13 @@ type Person struct {
 	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
 	// Snoozed puts the person off until a day: out of the day's work, back
 	// by itself on the date.
-	Snoozed *Snooze        `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
-	Extra   map[string]any `yaml:",inline" json:"-"`
+	Snoozed *Snooze `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
+	// Fields are the custom fields' values by key (docs/design/crm.md).
+	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+	// PipedriveID is the Pipedrive person the person was imported from or
+	// matched to.
+	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.

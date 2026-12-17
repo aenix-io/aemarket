@@ -42,6 +42,7 @@ func usage(w io.Writer) {
 
 Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
+  aemarket crm <command>    dump Pipedrive and import it into the CRM
   aemarket version          print the version
 
 Run "aemarket serve -h" for the flags and the environment.
@@ -63,6 +64,8 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 			return err
 		}
 		return serve(cfg)
+	case "crm":
+		return runCRM(args[1:], env, stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stderr, version)
 		return nil

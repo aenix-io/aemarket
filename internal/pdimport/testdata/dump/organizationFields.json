@@ -1,0 +1,60 @@
+[
+ {
+  "id": 1,
+  "key": "name",
+  "name": "Name",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 300,
+  "key": "000000000000000000000000000000000000012c",
+  "name": "MAP Link",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 301,
+  "key": "000000000000000000000000000000000000012d",
+  "name": "Chat Link (Telegram/Slack)",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 302,
+  "key": "000000000000000000000000000000000000012e",
+  "name": "Client Status",
+  "field_type": "enum",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 41,
+    "label": "0. Pre-sale"
+   },
+   {
+    "id": 42,
+    "label": "1. Client"
+   }
+  ]
+ },
+ {
+  "id": 303,
+  "key": "000000000000000000000000000000000000012f",
+  "name": "Summaries",
+  "field_type": "text",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 304,
+  "key": "0000000000000000000000000000000000000130",
+  "name": "Meetings Summary",
+  "field_type": "text",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ }
+]
