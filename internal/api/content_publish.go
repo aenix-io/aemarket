@@ -303,13 +303,19 @@ func (h *Handler) registerPublish(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+p+"/accounts/{id}", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		replyEmpty(w, h.svc.DeleteAccount(r.Context(), v.Login, r.PathValue("id")))
 	}))
-	mux.HandleFunc("POST "+p+"/accounts/{id}/refresh", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		a, err := h.svc.RefreshAccount(r.Context(), v.Login, r.PathValue("id"))
-		reply(w, http.StatusOK, a, err)
-	}))
-	mux.HandleFunc("POST "+p+"/accounts/{id}/login", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		j, err := h.svc.LoginJob(v.Login, r.PathValue("id"))
-		reply(w, http.StatusCreated, j, err)
+	// One pattern for the account actions, so it stays less specific than
+	// accounts/connect/{destination} and its siblings.
+	mux.HandleFunc("POST "+p+"/accounts/{id}/{action}", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		switch r.PathValue("action") {
+		case "refresh":
+			a, err := h.svc.RefreshAccount(r.Context(), v.Login, r.PathValue("id"))
+			reply(w, http.StatusOK, a, err)
+		case "login":
+			j, err := h.svc.LoginJob(v.Login, r.PathValue("id"))
+			reply(w, http.StatusCreated, j, err)
+		default:
+			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such action: "+r.PathValue("action"))
+		}
 	}))
 
 	// ---- the browser ----
