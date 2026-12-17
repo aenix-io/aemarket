@@ -395,12 +395,12 @@ func (s *Store) TextAt(id, lang, commit string) (string, error) {
 	if !content.ValidID(id) || !content.ValidLang(lang) || !plumbing.IsHash(commit) {
 		return "", errors.New("content: bad article, language or commit")
 	}
+	c, err := s.repo.CommitObject(plumbing.NewHash(commit))
+	if err != nil {
+		return "", err // a commit that is not in the clone is not a broken index
+	}
 	var text string
-	err := s.reindexed("text at", func() error {
-		c, err := s.repo.CommitObject(plumbing.NewHash(commit))
-		if err != nil {
-			return err
-		}
+	err = s.reindexed("text at", func() error {
 		tree, err := c.Tree()
 		if err != nil {
 			return err

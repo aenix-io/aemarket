@@ -102,6 +102,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerV4(mux)
 	h.registerPrep(mux)
 	h.registerCRM(mux)
+	h.registerContent(mux)
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such route: "+r.Method+" "+r.URL.Path)
 	})
