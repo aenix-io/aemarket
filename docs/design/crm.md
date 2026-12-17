@@ -273,6 +273,78 @@ mailbox when `crm.remind_by_mail` is on. A deal's `next_step_at` is a reminder
 of its own. Activities are created from any card, from Actions, over MCP
 (`crm_add_activity`) and by a sequence step.
 
+## REST
+
+The CRM's routes live under `/api` next to the outreach's, with the same
+sign-in, the same rights and the same RFC 9457 problems. A reader may call
+every `GET`; a writer may call the rest, except the routes marked admin,
+which change the pipelines, the managed lists and the hand-over targets for
+everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
+key leaves a field as it is and an empty string clears it.
+
+`GET /api/state` carries the CRM in `crm`: `config` (the pipelines with their
+stages, the field definitions, the stored layouts and the lists), `layouts`
+(each entity's card as it is drawn, every field placed), `report_currency`,
+`targets`, `deals` (each with what is derived from it on read, below),
+`activities` and `counts` (per company, person or deal id: notes, activities,
+open activities, mail threads and files). Mail threads and files are not in
+the state; a card reads them from its timeline. Actions carries the groups
+`deal_due` ("Deals: next steps due") and `deal_stale` ("Deals going stale")
+after "Approve and send"; their rows name `deal_id` and `activity_id`.
+
+What a deal view adds to the stored deal: `pipeline_name`, `stage_name`,
+`stage_kind`, `amount_report` and `report_currency` (converted by the `fx`
+table of `sales.yaml`; a currency without a rate counts at par and sets
+`fx_missing`), `effective_probability` (the deal's own, else the stage's),
+`weighted`, `effective_forecast`, `mrr` and `arr` (from the line items'
+billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
+`next_step_due`, `next_step_overdue` and `past_expected_close`.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/crm` | read | the CRM part of the state on its own |
+| `POST /api/crm/pipelines` | admin | a pipeline: `name`, `order`, `archived`, `stages` (each `name`, `probability`, `rotting_days`, `kind`: `open`, `won`, `lost`) |
+| `PATCH /api/crm/pipelines/{id}` | admin | edit it; `stages` replaces the stages in order (an `id` keeps a stage, none adds one, one left out is removed) |
+| `DELETE /api/crm/pipelines/{id}` | admin | remove a pipeline without deals; with deals `409 pipelineHasDeals` says how many |
+| `POST /api/crm/pipelines/{id}/stages` | admin | add a stage, at `position` (0-based; the end by default) |
+| `PATCH /api/crm/pipelines/{id}/stages/{stage}` | admin | edit a stage |
+| `DELETE /api/crm/pipelines/{id}/stages/{stage}` | admin | remove a stage; one holding deals is refused with `409 stageHasDeals` and the count |
+| `PUT /api/crm/targets` | admin | where "Create deal" opens a category's deal: `{"dream100": {"pipeline_id": "…", "stage_id": "…"}}` (`crm_targets` of `sales.yaml`; no stage: the first working one) |
+| `PUT /api/crm/lists` | admin | the managed lists: `lost_reasons`, `deal_types`, `sources`, `products` (`name`, `price`, `currency`, `billing`) |
+| `POST /api/crm/fields/{entity}` | write | a custom field of `company`, `person` or `deal`: `label`, `type`, `options`, `required`, `help`; the key comes from the label and is unique for the entity |
+| `PATCH /api/crm/fields/{entity}/{key}` | write | edit a field; a type change while records hold values (`409 fieldHasValues`) or the removal of an option in use (`409 optionInUse`) is refused |
+| `DELETE /api/crm/fields/{entity}/{key}` | write | remove a field nobody filled in; otherwise archive it |
+| `PUT /api/crm/layouts/{entity}` | write | the card: `sections` with `title`, `collapsed`, `fields` and `hidden`, each key once |
+| `PATCH /api/crm/values/{entity}/{id}` | write | custom field values of a company, a person or a deal: `{"fields": {"budget": 5000, "region": null}}`, checked by type (options, numbers, days, emails, URLs, phones, record ids) |
+| `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=` |
+| `GET /api/crm/deals/{id}` | read | one deal view |
+| `POST /api/crm/deals` | write | a deal (`pipeline_id`, `stage_id`; the first pipeline's first working stage when only `status: open`) or a lead (no pipeline); the fields of the Deal table, line items make the amount |
+| `PATCH /api/crm/deals/{id}` | write | edit a deal; its stage and status change only by the routes below |
+| `DELETE /api/crm/deals/{id}` | write | remove a deal; its activities, notes, mail and files stay on the company and the people, and a company handed over into it comes back into the rotation |
+| `POST /api/crm/deals/{id}/move` | write | `stage_id` (and `pipeline_id`); a won stage wins it, a lost stage needs `lost_reason` from the list, a working stage opens it; every move goes into `stage_history` |
+| `POST /api/crm/deals/{id}/win` | write | won, into the pipeline's won stage when it has one |
+| `POST /api/crm/deals/{id}/lose` | write | lost: `reason` from the list, `note`; into the lost stage when there is one |
+| `POST /api/crm/deals/{id}/reopen` | write | open again, back in the working stage it was in last |
+| `POST /api/crm/deals/{id}/convert` | write | a lead into an open deal: `pipeline_id`, `stage_id` (defaults as on creation) |
+| `POST /api/companies/{id}/deal` | write | "Create deal" (replaces the Pipedrive hand-over): only after a commercial answer; `person_ids` (default: everyone who replied or went further), `title`, `owner`; opens in the category's target with a pinned note of the people, touches and signals; the company leaves the rotation (`pipedrive.crm_deal_id`) |
+| `GET /api/crm/timeline` | read | `?company_id=`, `?person_id=` or `?deal_id=`: activities, notes, mail threads, files and touches merged, newest first |
+| `GET /api/crm/reminders` | read | the signed-in user's open activities whose reminder went off or whose day came, and the next steps due of their open deals; each says `overdue` and `seen` |
+| `POST /api/crm/activities` | write | an activity: `kind`, `subject`, `due`, `due_time`, `duration_min`, `owner`, `deal_id`, `company_id`, `person_ids`, `note`, `location`, `remind_at` (default 09:00 of `due` in `AEMARKET_TZ`, earlier when `due_time` is earlier) |
+| `PATCH /api/crm/activities/{id}` | write | edit it; a new day moves a default reminder, a reminder set by hand stays |
+| `DELETE /api/crm/activities/{id}` | write | remove it |
+| `POST /api/crm/activities/{id}/complete` | write | `{"done": true, "note": "…"}`; a done call, meeting or lunch logs a `met` touch with each person, undone when it is opened again |
+| `POST /api/crm/activities/{id}/reminded` | write | the reminder was seen: the bell stops showing it |
+| `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
+| `PATCH /api/crm/notes/{id}` | write | edit it |
+| `DELETE /api/crm/notes/{id}` | write | remove it |
+| `POST /api/files` | write | a multipart form: `file` (at most 50 MB), `deal_id`, `company_id`, `person_ids` (repeated or comma-separated); the bytes go to the blob store, the record to `files/` |
+| `GET /api/files/{id}` | read | the bytes with their type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: attachment` (raster images `inline` unless `?download=1`); ranges and `ETag` work |
+| `DELETE /api/files/{id}` | write | remove the record; the bytes stay, as another record may share them |
+
+The blob store is a directory on a volume, `--files-dir` (`AEMARKET_FILES_DIR`),
+`<data>/files` by default: `<sha[:2]>/<sha>`, written once through a
+temporary file, so the same bytes uploaded twice are stored once.
+
 ## Mail inside the CRM
 
 Every user connects their own Google Workspace mailbox (the existing Gmail
