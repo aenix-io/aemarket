@@ -155,7 +155,7 @@ export type Tagged<T> = { data: T; tag: string } | null;
 /** requestTagged: a GET that sends the ETag of the copy held, so an
  *  unchanged answer comes back as 304 without a body. The If-None-Match
  *  header keeps the browser's own cache out of it, so the 304 reaches here. */
-export async function requestTagged<T>(path: string, tag: string | null, fetchImpl: Fetch = fetch, timeoutMs?: number): Promise<Tagged<T>> {
+export async function requestTagged<T>(path: string, tag: string | null, fetchImpl: Fetch = fetch, timeoutMs?: number, priority?: "low" | "high"): Promise<Tagged<T>> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (tag) {
     headers["If-None-Match"] = tag;
@@ -171,7 +171,11 @@ export async function requestTagged<T>(path: string, tag: string | null, fetchIm
   try {
     let res: Response;
     try {
-      res = await fetchImpl(path, { method: "GET", headers, credentials: "same-origin", cache: "no-store", signal: abort?.signal });
+      const init: RequestInit & { priority?: "low" | "high" } = { method: "GET", headers, credentials: "same-origin", cache: "no-store", signal: abort?.signal };
+      if (priority) {
+        init.priority = priority;
+      }
+      res = await fetchImpl(path, init);
     } catch (e) {
       if (timedOut) {
         throw timeoutError(timeoutMs ?? 0);
@@ -216,7 +220,9 @@ export const salesApi = {
   stateTagged: (tag: string | null) =>
     requestTagged<SalesState>("/api/state", tag, fetch, STATE_TIMEOUT_MS).then((r) => (r ? { data: normalizeState(r.data), tag: r.tag } : null)),
   me: () => request<Me>("GET", "/api/me", undefined, fetch, STATE_TIMEOUT_MS),
-  directory: (tag: string | null) => requestTagged<Directory>("/api/directory", tag, fetch, STATE_TIMEOUT_MS),
+  /** directory: the names, asked for at low priority: a screen's own data
+   *  comes first on a slow link, and the names fill in after. */
+  directory: (tag: string | null) => requestTagged<Directory>("/api/directory", tag, fetch, STATE_TIMEOUT_MS, "low"),
 
   createCompany: (body: CompanyInput) => request<unknown>("POST", "/api/companies", body),
   updateCompany: (id: string, body: CompanyInput) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),

@@ -94,7 +94,7 @@ export function useShellData(route: Route): ShellData {
     }
   }, []);
 
-  const refreshFull = useCallback(async () => {
+  const fetchFull = useCallback(async () => {
     const mine = ++fullSeq.current;
     lastFetch.current = Date.now();
     inFlight.current = true;
@@ -125,20 +125,46 @@ export function useShellData(route: Route): ShellData {
     }
   }, []);
 
-  const refreshDir = useCallback(async () => {
-    try {
-      const r = await salesApi.directory(dirTag.current);
-      if (r) {
-        dirTag.current = r.tag || null;
-        setDir(r.data);
-      }
-    } catch {
-      // The names stay as they were; the next refresh tries again.
+  // The running fetch of the state: a second ask while it runs joins it
+  // rather than downloading the state twice.
+  const fullRunning = useRef<Promise<void> | null>(null);
+  const refreshFull = useCallback((): Promise<void> => {
+    if (!fullRunning.current) {
+      fullRunning.current = fetchFull().finally(() => {
+        fullRunning.current = null;
+      });
     }
+    return fullRunning.current;
+  }, [fetchFull]);
+
+  const dirRunning = useRef<Promise<void> | null>(null);
+  const refreshDir = useCallback((): Promise<void> => {
+    if (!dirRunning.current) {
+      dirRunning.current = salesApi
+        .directory(dirTag.current)
+        .then((r) => {
+          if (r) {
+            dirTag.current = r.tag || null;
+            setDir(r.data);
+          }
+        })
+        .catch(() => {
+          // The names stay as they were; the next refresh tries again.
+        })
+        .finally(() => {
+          dirRunning.current = null;
+        });
+    }
+    return dirRunning.current;
   }, []);
 
   const refresh = useCallback(async () => {
-    const jobs: Promise<void>[] = [loadMe(), refreshDir()];
+    const jobs: Promise<void>[] = [loadMe()];
+    // The names serve the routes outside Dream 100; a Dream 100 route reads
+    // them from the state.
+    if (!needRef.current || dirTag.current) {
+      jobs.push(refreshDir());
+    }
     if (needRef.current) {
       jobs.push(refreshFull());
     } else if (fullTag.current) {
@@ -168,12 +194,16 @@ export function useShellData(route: Route): ShellData {
   }, [refresh]);
 
   // A Dream 100 route opened: load the state, or check the copy held when
-  // something was written meanwhile.
+  // something was written meanwhile. Another route opened: load the names
+  // if they are not held yet.
   useEffect(() => {
     if (needFull && (fullTag.current === null || fullStale.current)) {
       void refreshFull();
     }
-  }, [needFull, refreshFull]);
+    if (!needFull && dirTag.current === null) {
+      void refreshDir();
+    }
+  }, [needFull, refreshFull, refreshDir]);
 
   const retry = useCallback(() => {
     setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "loading" }));
@@ -183,7 +213,9 @@ export function useShellData(route: Route): ShellData {
 
   const afterWrite = useCallback(async () => {
     if (needRef.current) {
-      void refreshDir();
+      if (dirTag.current) {
+        void refreshDir();
+      }
       await refreshFull();
       return;
     }

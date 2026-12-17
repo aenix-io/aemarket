@@ -14,7 +14,7 @@ import { formatCompact, formatNumber } from "./money";
 import { Menu, Popover, Tooltip, type MenuItem } from "./Overlay";
 import { EmptyState, Skeleton } from "./primitives";
 import { useShortcutDocs } from "./Shortcuts";
-import { aggregate, aggregatesFor, AGG_LABEL, clickSort, filterRows, fitWidth, GRID_START, gridReducer, isDirty, opsFor, planPaste, scrollToRow, sortRows, stateOf, toTSV, visibleRange, type Aggregate, type Column, type Row, type SavedView, type Sort, type ViewState } from "./table";
+import { aggregate, aggregatesFor, AGG_LABEL, clickSort, filterRows, warmSearchKeys, fitWidth, GRID_START, gridReducer, isDirty, opsFor, planPaste, scrollToRow, sortRows, stateOf, toTSV, visibleRange, type Aggregate, type Column, type Row, type SavedView, type Sort, type ViewState } from "./table";
 import { useToast } from "./Toast";
 import { ColumnChooser, FilterBar, ViewTabs } from "./ViewBar";
 import { measureTargets, useDrag } from "./useDrag";
@@ -160,6 +160,7 @@ export function DataTable(p: DataTableProps) {
   // the search lags the input rather than holding it up.
   const sorted = useMemo(() => sortRows(rows, p.columns, work.sorts, p.env), [rows, p.columns, work.sorts, p.env]);
   const deferredSearch = useDeferredValue(search);
+  useEffect(() => warmSearchKeys(rows, p.columns, p.env), [rows, p.columns, p.env]);
   const shown = useMemo(() => filterRows(sorted, p.columns, work.filters, deferredSearch, p.env), [sorted, p.columns, work.filters, deferredSearch, p.env]);
   const onShownChange = p.onShownChange;
   useEffect(() => {

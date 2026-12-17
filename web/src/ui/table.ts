@@ -264,6 +264,34 @@ export function searchKey(row: Row, columns: readonly Column[], env: FieldEnv): 
   return key;
 }
 
+/** warmSearchKeys: computes the search text of the rows in small slices
+ *  while the page is idle, so the first key press in the search does not
+ *  format 25 000 rows at once. Returns a function that stops it. */
+export function warmSearchKeys(rows: readonly Row[], columns: readonly Column[], env: FieldEnv, slice = 1000): () => void {
+  let i = 0;
+  let stopped = false;
+  let handle: ReturnType<typeof setTimeout> | null = null;
+  const step = () => {
+    if (stopped) {
+      return;
+    }
+    const end = Math.min(rows.length, i + slice);
+    for (; i < end; i++) {
+      searchKey(rows[i], columns, env);
+    }
+    if (i < rows.length) {
+      handle = setTimeout(step, 0);
+    }
+  };
+  handle = setTimeout(step, 0);
+  return () => {
+    stopped = true;
+    if (handle !== null) {
+      clearTimeout(handle);
+    }
+  };
+}
+
 /** filterRows: every filter must pass (AND), plus the free-text search over
  *  every text-like column; the order of the rows is kept. */
 export function filterRows(rows: Row[], columns: Column[], filters: Filter[], search: string, env: FieldEnv): Row[] {

@@ -6,7 +6,7 @@ import { DataTable, VIRTUAL_MIN } from "./components";
 import { lightState, needsFullState } from "./shellData";
 import type { Route } from "./routes";
 import { COLUMNS, demoRows, ENV } from "./ui/demoData";
-import { filterRows, fold, sortRows } from "./ui/table";
+import { filterRows, fold, searchKey, sortRows, warmSearchKeys } from "./ui/table";
 
 const route = (view: string, query: Record<string, string> = {}): Route => ({ view, query }) as Route;
 
@@ -88,6 +88,26 @@ describe("the CRM table search", () => {
       const a = filterRows(sortRows(rows, COLUMNS, sorts, ENV), COLUMNS, [], q, ENV);
       const b = sortRows(filterRows(rows, COLUMNS, [], q, ENV), COLUMNS, sorts, ENV);
       expect(a.map((r) => r.id)).toEqual(b.map((r) => r.id));
+    }
+  });
+});
+
+describe("warming the search keys", () => {
+  it("computes every row's key in slices and can be stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      const rows = demoRows(25);
+      const stop = warmSearchKeys(rows, COLUMNS, ENV, 10);
+      await vi.runAllTimersAsync();
+      for (const r of rows) {
+        expect(searchKey(r, COLUMNS, ENV)).toBeTruthy();
+      }
+      stop();
+      const halted = warmSearchKeys(demoRows(30), COLUMNS, ENV, 10);
+      halted();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
