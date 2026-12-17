@@ -33,21 +33,8 @@ import {
   useShortcut,
   useToast,
 } from "../ui";
-import {
-  crmApi,
-  type Audience,
-  type AudiencePreview,
-  type Block,
-  type BlockType,
-  type Campaign,
-  type CampaignCheck,
-  type CampaignPreview,
-  type Deliverability,
-  type Recipient,
-  type Sender,
-  type SkipReason,
-  type TestSendResult,
-} from "./api";
+import { campaignsApi, type Audience, type AudiencePreview, type Block, type BlockType, type Campaign, type CampaignCheck, type CampaignPreview, type Deliverability, type Recipient, type Sender, type SkipReason, type TestSendResult } from "./campaignsApi";
+import { formsApi } from "./formsApi";
 import {
   BLOCK_KINDS,
   blockLabel,
@@ -126,13 +113,13 @@ function CampaignsHome({ route }: { route: Route }) {
 function CampaignList() {
   const { navigate, canWrite } = useSales();
   const toast = useToast();
-  const list = useLoad(() => crmApi.campaigns(), []);
-  const dlv = useLoad(() => crmApi.deliverability(), []);
+  const list = useLoad(() => campaignsApi.campaigns(), []);
+  const dlv = useLoad(() => campaignsApi.deliverability(), []);
   const [busy, setBusy] = useState(false);
   const create = async () => {
     setBusy(true);
     try {
-      const c = await crmApi.createCampaign({ name: `Campaign ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })}` });
+      const c = await campaignsApi.createCampaign({ name: `Campaign ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })}` });
       navigate(campaignHref(c.id));
     } catch (e) {
       toast.toast({ tone: "error", text: `The campaign was not created: ${errorText(e)}` });
@@ -247,8 +234,8 @@ type EditTab = "content" | "audience" | "send" | "results";
 function CampaignEditor({ id, route }: { id: string; route: Route }) {
   const { navigate, setQuery, canWrite, state } = useSales();
   const toast = useToast();
-  const camp = useLoad(() => crmApi.campaign(id), [id]);
-  const senders = useLoad(() => crmApi.senders(), []);
+  const camp = useLoad(() => campaignsApi.campaign(id), [id]);
+  const senders = useLoad(() => campaignsApi.senders(), []);
   const [aiOpen, setAiOpen] = useState(false);
   const c = camp.data;
   const editable = canWrite && !!c && (c.status === "draft" || c.status === "test" || c.status === "cancelled");
@@ -257,12 +244,12 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
 
   useShortcut("mod+j", () => setAiOpen((o) => !o), { label: "Ask Claude to write", group: "Campaign", allowInInput: true });
 
-  const patch = async (p: Parameters<typeof crmApi.updateCampaign>[1], what: string) => {
+  const patch = async (p: Parameters<typeof campaignsApi.updateCampaign>[1], what: string) => {
     if (!c) {
       return;
     }
     try {
-      const v = await crmApi.updateCampaign(c.id, p);
+      const v = await campaignsApi.updateCampaign(c.id, p);
       camp.set(() => v);
     } catch (e) {
       toast.toast({ tone: "error", text: `The ${what} was not saved: ${errorText(e)}`, actions: [{ label: "Retry", run: () => void patch(p, what) }] });
@@ -274,7 +261,7 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
       return;
     }
     try {
-      await crmApi.deleteCampaign(c.id);
+      await campaignsApi.deleteCampaign(c.id);
       toast.toast({ tone: "success", text: `${c.name} was deleted.` });
       navigate(campaignsHref());
     } catch (e) {
@@ -370,7 +357,7 @@ function NameField({ value, onSave, disabled }: { value: string; onSave: (v: str
 
 type Device = "desktop" | "phone";
 
-function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: Campaign; editable: boolean; senders: Sender[]; onCampaign: (c: Campaign) => void; onPatch: (p: Parameters<typeof crmApi.updateCampaign>[1], what: string) => Promise<void>; aiOpen: boolean }) {
+function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: Campaign; editable: boolean; senders: Sender[]; onCampaign: (c: Campaign) => void; onPatch: (p: Parameters<typeof campaignsApi.updateCampaign>[1], what: string) => Promise<void>; aiOpen: boolean }) {
   const toast = useToast();
   const [blocks, setBlocks] = useState<Block[]>(c.blocks ?? []);
   const [subject, setSubject] = useState(c.subject);
@@ -391,8 +378,7 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
     if (!c.blocks?.length) {
       return;
     }
-    crmApi
-      .campaignPreview(c.id)
+    campaignsApi.campaignPreview(c.id)
       .then(setPreview)
       .catch((e) => setPreviewErr(errorText(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -419,10 +405,10 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
       try {
         if (blocks.length === 0) {
           // An email without blocks has no rendering; the envelope still saves.
-          onCampaign(await crmApi.updateCampaign(c.id, { subject, preheader, blocks: [] }));
+          onCampaign(await campaignsApi.updateCampaign(c.id, { subject, preheader, blocks: [] }));
           setPreview(null);
         } else {
-          setPreview(await crmApi.setBlocks(c.id, blocks, subject, preheader));
+          setPreview(await campaignsApi.setBlocks(c.id, blocks, subject, preheader));
         }
         savedKey.current = key;
         setPreviewErr("");
@@ -447,7 +433,7 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
         return;
       }
       try {
-        const fresh = await crmApi.campaign(c.id);
+        const fresh = await campaignsApi.campaign(c.id);
         const k = blocksKey(fresh.blocks, fresh.subject, fresh.preheader);
         if (k !== savedKey.current && !pending.current) {
           const before = { blocks, subject, preheader };
@@ -456,9 +442,9 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
           setSubject(fresh.subject);
           setPreheader(fresh.preheader ?? "");
           onCampaign(fresh);
-          setPreview(fresh.blocks?.length ? await crmApi.campaignPreview(c.id) : null);
+          setPreview(fresh.blocks?.length ? await campaignsApi.campaignPreview(c.id) : null);
           toast.change("Claude changed the email", async () => {
-            const p = await crmApi.setBlocks(c.id, before.blocks, before.subject, before.preheader);
+            const p = await campaignsApi.setBlocks(c.id, before.blocks, before.subject, before.preheader);
             savedKey.current = blocksKey(before.blocks, before.subject, before.preheader);
             setBlocks(before.blocks);
             setSubject(before.subject);
@@ -896,7 +882,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
   const [a, setA] = useState<Audience>(c.audience ?? {});
   const [p, setP] = useState<AudiencePreview | null>(null);
   const [err, setErr] = useState("");
-  const forms = useLoad(() => crmApi.forms(), []);
+  const forms = useLoad(() => formsApi.forms(), []);
   const [showSkipped, setShowSkipped] = useState<string | null>(null);
   const { navigate } = useSales();
   const go = (e: React.MouseEvent, href: string) => {
@@ -909,7 +895,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
   useEffect(() => {
     const t = window.setTimeout(async () => {
       try {
-        setP(await crmApi.previewAudience(a));
+        setP(await campaignsApi.previewAudience(a));
         setErr("");
       } catch (e) {
         setErr(errorText(e));
@@ -1063,9 +1049,9 @@ function clean(a: Audience): Audience {
 function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders: Sender[]; me: string; onCampaign: (c: Campaign) => void; reload: () => void }) {
   const { setQuery, canWrite, navigate } = useSales();
   const toast = useToast();
-  const lint = useLoad<CampaignCheck>(() => crmApi.lint(c.id), [c.id, c.updated_at]);
-  const aud = useLoad(() => crmApi.campaignAudience(c.id), [c.id, c.updated_at]);
-  const dlv = useLoad<Deliverability>(() => crmApi.deliverability(), []);
+  const lint = useLoad<CampaignCheck>(() => campaignsApi.lint(c.id), [c.id, c.updated_at]);
+  const aud = useLoad(() => campaignsApi.campaignAudience(c.id), [c.id, c.updated_at]);
+  const dlv = useLoad<Deliverability>(() => campaignsApi.deliverability(), []);
   const [to, setTo] = useState("");
   const [testRes, setTestRes] = useState<TestSendResult[] | null>(null);
   const [testing, setTesting] = useState(false);
@@ -1101,7 +1087,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
     }
     setTesting(true);
     try {
-      const r = await crmApi.testSend(c.id, xs);
+      const r = await campaignsApi.testSend(c.id, xs);
       setTestRes(r);
       reload();
     } catch (e) {
@@ -1119,7 +1105,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
     setArmed(false);
     setBusy(true);
     try {
-      const v = await crmApi.schedule(c.id, mode === "later" ? new Date(at).toISOString() : undefined);
+      const v = await campaignsApi.schedule(c.id, mode === "later" ? new Date(at).toISOString() : undefined);
       onCampaign(v);
       toast.toast({ tone: "success", text: mode === "later" ? `${c.name} is scheduled for ${when(v.scheduled_at)}.` : `${c.name} is sending; the warm-up spreads it over the coming days.` });
     } catch (e) {
@@ -1133,7 +1119,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   const cancel = async () => {
     setBusy(true);
     try {
-      onCampaign(await crmApi.cancel(c.id));
+      onCampaign(await campaignsApi.cancel(c.id));
       toast.toast({ tone: "success", text: "The campaign is cancelled; nothing more is sent. Edit it and schedule it again when ready." });
     } catch (e) {
       toast.toast({ tone: "error", text: `The campaign was not cancelled: ${errorText(e)}` });
@@ -1273,7 +1259,7 @@ function ResultsTab({ c }: { c: Campaign }) {
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
   const page = 100;
-  const rec = useLoad(() => crmApi.recipients(c.id, { status, offset, limit: page }), [c.id, status, offset]);
+  const rec = useLoad(() => campaignsApi.recipients(c.id, { status, offset, limit: page }), [c.id, status, offset]);
   const s = c.stats;
   const tiles: [string, number, string][] = [
     ["Recipients", s.recipients, ""],
@@ -1357,8 +1343,8 @@ function SendingSetup() {
   const { state } = useSales();
   const admin = !!state.can_admin;
   const toast = useToast();
-  const dlv = useLoad(() => crmApi.deliverability(), []);
-  const senders = useLoad(() => crmApi.senders(), []);
+  const dlv = useLoad(() => campaignsApi.deliverability(), []);
+  const senders = useLoad(() => campaignsApi.senders(), []);
   const [checking, setChecking] = useState(false);
   const [editing, setEditing] = useState<Sender | null>(null);
 
@@ -1366,7 +1352,7 @@ function SendingSetup() {
     async (force: boolean) => {
       setChecking(force);
       try {
-        const d = await crmApi.deliverability(force);
+        const d = await campaignsApi.deliverability(force);
         dlv.set(() => d);
       } catch (e) {
         if (force) {
@@ -1386,10 +1372,10 @@ function SendingSetup() {
 
   const removeSender = async (s: Sender) => {
     try {
-      await crmApi.deleteSender(s.id);
+      await campaignsApi.deleteSender(s.id);
       senders.set((xs) => xs.filter((x) => x.id !== s.id));
       toast.change(`${s.from_email} removed`, async () => {
-        await crmApi.putSender({ ...s, id: "" });
+        await campaignsApi.putSender({ ...s, id: "" });
         await senders.reload();
       });
     } catch (e) {
@@ -1604,7 +1590,7 @@ function SenderDialog({ sender, domain, onClose, onSaved }: { sender: Sender; do
     }
     setBusy(true);
     try {
-      await crmApi.putSender({ ...s, reply_to: s.reply_to || undefined });
+      await campaignsApi.putSender({ ...s, reply_to: s.reply_to || undefined });
       onSaved();
     } catch (e) {
       setErr(errorText(e));
@@ -1673,7 +1659,7 @@ const REASON_LABEL: Record<string, string> = {
 
 function Suppressions() {
   const toast = useToast();
-  const list = useLoad(() => crmApi.suppressions(), []);
+  const list = useLoad(() => campaignsApi.suppressions(), []);
   const [q, setQ] = useState("");
   const [add, setAdd] = useState("");
   const rows = (list.data ?? []).filter((s) => !q || s.email.includes(q.toLowerCase())).sort((a, b) => (a.at < b.at ? 1 : -1));
@@ -1684,11 +1670,11 @@ function Suppressions() {
       return;
     }
     try {
-      const s = await crmApi.suppress(email);
+      const s = await campaignsApi.suppress(email);
       list.set((xs) => [s, ...xs.filter((x) => x.email !== s.email)]);
       setAdd("");
       toast.change(`${email} will get no campaign`, async () => {
-        await crmApi.unsuppress(email);
+        await campaignsApi.unsuppress(email);
         await list.reload();
       });
     } catch (e) {
@@ -1697,10 +1683,10 @@ function Suppressions() {
   };
   const remove = async (email: string) => {
     try {
-      await crmApi.unsuppress(email);
+      await campaignsApi.unsuppress(email);
       list.set((xs) => xs.filter((x) => x.email !== email));
       toast.change(`${email} can get campaigns again`, async () => {
-        await crmApi.suppress(email);
+        await campaignsApi.suppress(email);
         await list.reload();
       });
     } catch (e) {

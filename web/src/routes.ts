@@ -40,7 +40,7 @@ export interface Route {
 }
 
 /** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
-export type CrmTab = "deals" | "accounts" | "contacts" | "tasks" | "mail" | "dashboards";
+export type CrmTab = "deals" | "accounts" | "contacts" | "tasks" | "mail" | "dashboards" | "settings";
 
 export const CRM_TABS: readonly { tab: CrmTab; label: string }[] = [
   { tab: "deals", label: "Deals" },
@@ -49,9 +49,16 @@ export const CRM_TABS: readonly { tab: CrmTab; label: string }[] = [
   { tab: "tasks", label: "Tasks" },
   { tab: "mail", label: "Mail" },
   { tab: "dashboards", label: "Dashboards" },
+  { tab: "settings", label: "Settings" },
 ];
 
+/** CRM_ADMIN_TABS: the CRM tabs only admins see. */
+export const CRM_ADMIN_TABS: ReadonlySet<CrmTab> = new Set<CrmTab>(["settings"]);
+
 const CRM_SET = new Set<string>(CRM_TABS.map((t) => t.tab));
+
+/** CRM_ALIASES: other names of CRM tabs in a typed address. */
+const CRM_ALIASES: Record<string, CrmTab> = { companies: "accounts", people: "contacts" };
 
 /** The Email campaigns section (/campaigns/<tab>[/<id>]); a campaign opens
  *  at /campaigns/<id>. */
@@ -168,6 +175,9 @@ export function parseRoute(pathname: string, search: string): Route {
     return sectionRoute(parts[1], parts.slice(2), query);
   }
   if (parts[0] === "crm" && parts.length <= 3) {
+    if (parts[1] && CRM_ALIASES[parts[1]]) {
+      parts[1] = CRM_ALIASES[parts[1]];
+    }
     const crm = (parts[1] && CRM_SET.has(parts[1]) ? parts[1] : "deals") as CrmTab;
     if (parts.length === 3 && CRM_SET.has(parts[1])) {
       let id = parts[2];

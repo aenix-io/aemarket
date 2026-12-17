@@ -2,7 +2,7 @@
 // document for a sandboxed frame, quoted history folded, which messages
 // open, addresses and the reply's recipients. Pure.
 
-import type { MailMessage, MailThread } from "./api";
+import type { ThreadDetail, ThreadMessage } from "./mailApi";
 
 /** escapeHTML: text safe inside HTML. */
 export function escapeHTML(s: string): string {
@@ -52,7 +52,7 @@ const FOLD_CSS =
  *  scripts: a white sheet in both themes, links in a new tab, remote
  *  images blocked by CSP until showImages, quoted history folded until
  *  showQuote. The HTML is the server's sanitized copy. */
-export function bodyDoc(m: Pick<MailMessage, "body_html" | "body_text">, opts: { showImages: boolean; showQuote: boolean }): string {
+export function bodyDoc(m: Pick<ThreadMessage, "body_html" | "body_text">, opts: { showImages: boolean; showQuote: boolean }): string {
   const raw = m.body_html?.trim() ? m.body_html : textToHTML(m.body_text ?? "");
   // The policy blocks remote images anyway; renaming their src keeps the
   // frame from asking for them at all, so the console stays clean.
@@ -98,7 +98,7 @@ export function nameOf(s: string): string {
 /** replyRecipients: who a reply goes to: the last message's sender when
  *  it came from them, else the people we wrote to; "all" adds everyone
  *  else on the last message except our own addresses. */
-export function replyRecipients(t: Pick<MailThread, "messages">, own: readonly string[], all: boolean): { to: string[]; cc: string[] } {
+export function replyRecipients(t: Pick<ThreadDetail, "messages">, own: readonly string[], all: boolean): { to: string[]; cc: string[] } {
   const mine = new Set(own.map((a) => a.toLowerCase()));
   const last = t.messages[t.messages.length - 1];
   if (!last) {

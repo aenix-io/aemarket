@@ -12,9 +12,9 @@ import { formatDate } from "./dates";
 import { Icon, type IconName } from "./icons";
 import { Menu, type MenuItem } from "./Overlay";
 import { Chip, EmptyState, Tabs } from "./primitives";
-import { FILTER_LABEL, groupTimeline, parseTaskLine, type ItemKind, type TimelineFilter, type TimelineItem } from "./timeline";
+import { FILTER_LABEL, groupTimeline, limitGroups, parseTaskLine, TIMELINE_PAGE, type ItemKind, type TimelineFilter, type TimelineItem } from "./timeline";
 
-const KIND_ICON: Record<ItemKind, IconName> = { note: "note", task: "task", mail: "mail", call: "call", meeting: "meeting", stage: "arrow-right", change: "edit", touch: "linkedin", system: "dot" };
+const KIND_ICON: Record<ItemKind, IconName> = { note: "note", task: "task", mail: "mail", call: "call", meeting: "meeting", file: "file", stage: "arrow-right", change: "edit", touch: "linkedin", system: "dot" };
 
 export interface TimelineProps {
   items: TimelineItem[];
@@ -25,25 +25,47 @@ export interface TimelineProps {
   onToggleTask?: (id: string, done: boolean) => void;
   /** people: the people of a company timeline, for the person filter. */
   people?: string[];
+  /** pageSize: items shown before "Show more" (TIMELINE_PAGE). */
+  pageSize?: number;
+  /** filters: the type filters offered; all of them by default. */
+  filters?: TimelineFilter[];
 }
 
 function timeOf(at: string): string {
   return at.length > 10 ? at.slice(11, 16) : "";
 }
 
-export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTask, people }: TimelineProps) {
+export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTask, people, pageSize = TIMELINE_PAGE, filters }: TimelineProps) {
   const [filter, setFilter] = useState<TimelineFilter>("all");
+  const [limit, setLimit] = useState(pageSize);
+  const more = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [person, setPerson] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const menuRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const groups = useMemo(() => groupTimeline(person ? items.filter((i) => i.tags?.includes(person)) : items, today, filter, query), [items, person, today, filter, query]);
+  const all = useMemo(() => groupTimeline(person ? items.filter((i) => i.tags?.includes(person)) : items, today, filter, query), [items, person, today, filter, query]);
+  const { groups, hidden } = useMemo(() => limitGroups(all, limit), [all, limit]);
+  useEffect(() => setLimit(pageSize), [filter, query, person, pageSize]);
+  // infinite scroll: the next page loads as "Show more" comes into view
+  useEffect(() => {
+    const el = more.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) {
+        setLimit((l) => l + pageSize);
+      }
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hidden > 0, pageSize]);
   const hasMenu = !!(onPin || onDelete || onCopyLink);
   const menuItem = items.find((i) => i.id === menuFor);
   const menuItems: MenuItem[] = [];
   if (menuItem) {
-    if (onPin) {
+    if (onPin && menuItem.kind === "note") {
       menuItems.push({ id: "pin", label: menuItem.pinned ? "Unpin" : "Pin to top", icon: "flag", run: () => onPin(menuItem.id, !menuItem.pinned) });
     }
     if (onCopyLink) {
@@ -66,7 +88,13 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
         )}
         <div className="ui-tl-main">
           <button type="button" className="ui-tl-title" aria-expanded={i.body ? !!expanded : undefined} onClick={() => i.body && setOpen((o) => ({ ...o, [i.id]: !o[i.id] }))}>
-            <span className={i.done ? "ui-done" : undefined}>{i.title}</span>
+            {i.href ? (
+              <a href={i.href} className="ui-link" target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+                {i.title}
+              </a>
+            ) : (
+              <span className={i.done ? "ui-done" : undefined}>{i.title}</span>
+            )}
             {i.tags?.map((t) => (
               <Chip key={t}>{t}</Chip>
             ))}
@@ -100,7 +128,7 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
   return (
     <div className="ui-timeline">
       <div className="ui-tl-filters" role="toolbar" aria-label="Filter the timeline">
-        {(Object.keys(FILTER_LABEL) as TimelineFilter[]).map((f) => (
+        {(filters ?? (Object.keys(FILTER_LABEL) as TimelineFilter[])).map((f) => (
           <button key={f} type="button" className={`ui-pill${f === filter ? " ui-pill-on" : ""}`} aria-pressed={f === filter} onClick={() => setFilter(f)}>
             {FILTER_LABEL[f]}
           </button>
@@ -148,12 +176,17 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
           </ul>
         </section>
       ))}
+      {hidden > 0 && (
+        <button ref={more} type="button" className="ui-btn ui-btn-ghost ui-btn-small ui-tl-showmore" onClick={() => setLimit((l) => l + pageSize)}>
+          Show {Math.min(hidden, pageSize)} more of {hidden}
+        </button>
+      )}
       {menuFor && <Menu open onClose={() => setMenuFor(null)} anchor={{ current: menuRefs.current.get(menuFor) ?? null }} items={menuItems} label="Item actions" />}
     </div>
   );
 }
 
-export type ComposerKind = "note" | "task" | "mail" | "call" | "meeting";
+export type ComposerKind = "note" | "task" | "mail" | "call" | "meeting" | "file";
 
 export interface ComposerSubmit {
   kind: ComposerKind;
@@ -166,6 +199,8 @@ export interface ComposerSubmit {
   outcome?: string;
   duration?: number;
   followUp?: { subject: string; due?: string };
+  /** files: what the File tab uploads. */
+  files?: File[];
 }
 
 export interface ComposerProps {
@@ -179,6 +214,15 @@ export interface ComposerProps {
   defaultTo?: string;
   /** startOpen: render expanded (the demo page and tests). */
   startOpen?: boolean;
+  /** startKind: the tab it opens on (Write opens Mail). */
+  startKind?: ComposerKind;
+  /** kinds: the composer's tabs, in order; note, task, mail, call and
+   *  meeting by default ("file" adds the upload tab). */
+  kinds?: ComposerKind[];
+  /** connectText and connectLabel: what the Mail tab says without a
+   *  mailbox that can send, and its button. */
+  connectText?: string;
+  connectLabel?: string;
 }
 
 export const OUTCOMES = ["Connected", "No answer", "Left voicemail", "Meeting held", "No-show"];
@@ -195,19 +239,23 @@ function readDraft(recordKey: string, kind: ComposerKind): string {
   }
 }
 
-const KIND_LABEL: Record<ComposerKind, string> = { note: "Note", task: "Task", mail: "Mail", call: "Call", meeting: "Meeting" };
+const KIND_LABEL: Record<ComposerKind, string> = { note: "Note", task: "Task", mail: "Mail", call: "Call", meeting: "Meeting", file: "File" };
 const PLACEHOLDER: Record<ComposerKind, string> = {
   note: "Write a note… (Markdown)",
   task: "What to do: “call Anna tomorrow 3pm”",
   mail: "Write the message",
   call: "What was said",
   meeting: "What was agreed",
+  file: "",
 };
 
-export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen }: ComposerProps) {
-  const [kind, setKind] = useState<ComposerKind>("note");
-  const [active, setActive] = useState(!!startOpen);
-  const [text, setText] = useState(() => (typeof window === "undefined" ? "" : readDraft(recordKey, "note")));
+export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds = ["note", "task", "mail", "call", "meeting"], connectText, connectLabel }: ComposerProps) {
+  const [kind, setKind] = useState<ComposerKind>(startKind ?? kinds[0] ?? "note");
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(!!startOpen || !!startKind);
+  const [text, setText] = useState(() => (typeof window === "undefined" ? "" : readDraft(recordKey, startKind ?? kinds[0] ?? "note")));
   const [due, setDue] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [to, setTo] = useState(defaultTo ?? "");
@@ -228,6 +276,11 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
       setText(drafted ? readDraft(recordKey, kind) : "");
     }
   }, [kind, recordKey]);
+  useEffect(() => {
+    if (!mailboxes.includes(from)) {
+      setFrom(mailboxes[0] ?? "");
+    }
+  }, [mailboxes.join("\n")]);
   useEffect(() => {
     if (!drafted) {
       return;
@@ -273,6 +326,7 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
     setFollowUp(false);
     setFollowSubject("");
     setFollowDue(null);
+    setFiles([]);
     setError(null);
   };
 
@@ -306,6 +360,12 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
         }
         payload.followUp = { subject: followSubject.trim(), due: followDue ?? undefined };
       }
+    } else if (kind === "file") {
+      if (files.length === 0) {
+        setError("Choose a file or drop one here.");
+        return;
+      }
+      payload.files = files;
     } else if (!payload.text) {
       setError("The note is empty.");
       return;
@@ -352,17 +412,19 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
           setKind(k as ComposerKind);
           setError(null);
         }}
-        items={(["note", "task", "mail", "call", "meeting"] as ComposerKind[]).map((k) => ({ id: k, label: KIND_LABEL[k], icon: KIND_ICON[k] }))}
+        items={kinds.map((k) => ({ id: k, label: KIND_LABEL[k], icon: k === "file" ? "file" : KIND_ICON[k] }))}
       />
       <div role="tabpanel" id={`${idBase}-panel-${kind}`} aria-labelledby={`${idBase}-tab-${kind}`} className="ui-composer-body">
         {kind === "mail" && (
           <>
             {mailboxes.length === 0 ? (
               <div className="ui-composer-connect">
-                <span>Connect your Google mailbox to send from aemarket.</span>
-                <button type="button" className="ui-btn ui-btn-small" onClick={onConnectMailbox}>
-                  Connect
-                </button>
+                <span>{connectText ?? "Connect your Google mailbox to send from aemarket."}</span>
+                {onConnectMailbox && (
+                  <button type="button" className="ui-btn ui-btn-small" onClick={onConnectMailbox}>
+                    {connectLabel ?? "Connect"}
+                  </button>
+                )}
               </div>
             ) : (
               <label className="ui-form-row">
@@ -400,7 +462,37 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
             </button>
           </div>
         )}
-        {kind === "task" ? (
+        {kind === "file" ? (
+          <div
+            className={`ui-dropzone ui-composer-drop${dragOver ? " ui-dropzone-hot" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              setFiles((f) => [...f, ...Array.from(e.dataTransfer.files)]);
+            }}
+          >
+            <input ref={fileInput} type="file" multiple hidden aria-label="Files to attach" onChange={(e) => setFiles((f) => [...f, ...Array.from(e.target.files ?? [])])} />
+            <button type="button" className="ui-btn ui-btn-small" onClick={() => fileInput.current?.click()}>
+              <Icon name="file" size={14} />
+              Choose files
+            </button>
+            <span className="ui-faint">or drop them here, 50 MB at most each</span>
+            {files.length > 0 && (
+              <div className="ui-chips" aria-label="Files to attach">
+                {files.map((f, i) => (
+                  <Chip key={`${f.name}-${i}`} icon="file" onRemove={() => setFiles((x) => x.filter((_, j) => j !== i))} removeLabel={`Remove ${f.name}`}>
+                    {f.name}
+                  </Chip>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : kind === "task" ? (
           <input
             className="ui-input ui-composer-line"
             autoFocus={!startOpen}
@@ -468,7 +560,7 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
             </button>
           )}
           <button type="button" className="ui-btn ui-btn-primary ui-btn-small" disabled={busy} onClick={() => void submit()}>
-            {kind === "mail" ? "Send" : kind === "task" ? "Create task" : kind === "note" ? "Save note" : `Log ${kind}`}
+            {kind === "mail" ? "Send" : kind === "task" ? "Create task" : kind === "note" ? "Save note" : kind === "file" ? `Upload${files.length > 1 ? ` ${files.length} files` : ""}` : `Log ${kind}`}
           </button>
         </div>
       </div>

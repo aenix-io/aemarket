@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { useSales } from "../context";
 import { companyHref, crmHref, personHref, type Route } from "../routes";
 import { Badge, DataTable, EmptyState, ErrorState, Icon, PeekPanel, peekNeighbours, Segmented, Select, Skeleton, useToast, type Column, type FieldEnv, type FieldValue, type Row, type SavedView } from "../ui";
-import { crmApi, type FormView, type Submission, type SubmissionStatus } from "./api";
+import { formsApi, type FormView, type Submission, type SubmissionStatus } from "./formsApi";
 import { answerText } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
@@ -39,7 +39,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
   const box = (route.query.box as "inbox" | "spam") || "inbox";
   const formId = form?.id ?? "";
   const subs = useLoad(async () => {
-    const xs = await crmApi.submissions({ form: formId || undefined, status: box === "spam" ? "spam" : "", limit: 1000 });
+    const xs = await formsApi.submissions({ form: formId || undefined, status: box === "spam" ? "spam" : "", limit: 1000 });
     return box === "spam" ? xs : xs.filter((x) => x.status !== "spam");
   }, [formId, box]);
   const byForm = useMemo(() => new Map((forms ?? (form ? [form] : [])).map((f) => [f.id, f])), [forms, form]);
@@ -89,7 +89,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     const failed: string[] = [];
     await Promise.all(
       ids.map((id) =>
-        crmApi.setSubmissionStatus(id, status).catch((e) => {
+        formsApi.setSubmissionStatus(id, status).catch((e) => {
           failed.push(`${id}: ${errorText(e)}`);
         }),
       ),
@@ -100,7 +100,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
       return;
     }
     toast.change(`${ids.length} ${ids.length === 1 ? "submission" : "submissions"} marked ${status}`, async () => {
-      await Promise.all([...before.entries()].map(([id, st]) => crmApi.setSubmissionStatus(id, st)));
+      await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
       await subs.reload();
     });
     if ((box === "spam") !== (status === "spam")) {

@@ -13,7 +13,7 @@ dashboards cover what Pipedrive holds today and what we start tracking now.
 
 | Object | Count | Notes |
 | --- | --- | --- |
-| Pipelines | 14 | 89 stages; only "Dream 100" sets stage probabilities |
+| Pipelines | 14 | 89 stages; only "Dream 100" sets stage probabilities; the import gives the other pipelines' stages a ladder from 10% to 90% by order, editable in the settings |
 | Deals | 398 | 216 open, 181 lost, 1 won; EUR 223, USD 175; 63 with a value; no deal has a probability; 3 an expected close date |
 | Leads | 110 | not archived, not converted |
 | People | 943 | 5 custom fields (job title, LinkedIn, summaries, country, GitHub/X) |
@@ -55,6 +55,7 @@ crm/pipelines.yaml                  pipelines and their stages
 crm/fields.yaml                     custom field definitions for company, person and deal
 crm/layouts.yaml                    the order and sections of fields on each card
 crm/lists.yaml                      managed value lists: lost reasons, deal types, sources, products
+crm/views.yaml                      the saved views of the record lists, shared or personal
 deals/<id>.yaml                     one deal or lead
 activities/<yyyy>/<mm>/<id>.yaml    one task, call, meeting or deadline
 notes/<yyyy>/<mm>/<id>.yaml         one note
@@ -84,7 +85,8 @@ derived in memory like the pipeline report.
 
 A pipeline has `id`, `name`, `order`, `archived`, and its `stages` in order.
 A stage has `id`, `name`, `probability` (0–100), `rotting_days` (a deal left in
-the stage longer is flagged; 0 is never) and `kind`: `open` for a working
+the stage longer is flagged; 0 is never), `key_fields` (up to five deal fields
+the card shows on top while a deal is in the stage) and `kind`: `open` for a working
 stage, `won` or `lost` for a terminal stage that closes the deal (the
 Pipedrive pipelines with "Клиент", "Declined" or "Lost" stages keep them as
 stages of that kind).
@@ -95,6 +97,7 @@ stages of that kind).
 | --- | --- |
 | `title` | the deal's name |
 | `company_id`, `person_ids`, `primary_person_id` | the account, the people on the deal, the main contact |
+| `person_roles` | each person's roles in the buying committee: `decision_maker`, `champion`, `technical`, `finance`, `user` |
 | `pipeline_id`, `stage_id` | where it stands; empty on a lead |
 | `status` | `lead` (not qualified yet, outside the pipelines), `open`, `won`, `lost` |
 | `owner` | the login responsible |
@@ -119,7 +122,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
 
 ### Activity
 
@@ -257,6 +260,11 @@ updates what changed and adds what is new, so the switch can be rehearsed and
 then repeated on the day.
 
 - Pipelines and stages are kept as they are, with Pipedrive ids remembered.
+- Where "Create deal" opens a category's deal (`crm_targets`) is written for
+  each category the settings do not name yet: Dream 100 deals start at stage
+  99 "Meeting scheduled" of pipeline 17 "Dream 100", integrators' at stage 62
+  "Demo scheduled" of pipeline 11 "Integrators" (their imported ids `pd-17`,
+  `pd-99`, `pd-11`, `pd-62`); a target an admin set stays.
 - Organizations match existing companies by domain, then by normalized name;
   unmatched ones are created with segment `other`. People match by email, then
   LinkedIn, then name within the company.
@@ -356,6 +364,16 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `DELETE /api/crm/fields/{entity}/{key}` | write | remove a field nobody filled in; otherwise archive it |
 | `PUT /api/crm/layouts/{entity}` | write | the card: `sections` with `title`, `collapsed`, `fields` and `hidden`, each key once |
 | `PATCH /api/crm/values/{entity}/{id}` | write | custom field values of a company, a person or a deal: `{"fields": {"budget": 5000, "region": null}}`, checked by type (options, numbers, days, emails, URLs, phones, record ids) |
+| `GET /api/crm/config` | read | the configuration without deals or activities: `config`, the resolved `layouts`, `report_currency`, `targets`, the mail `settings`, `segments`, the `owners` on record, `deal_counts` per pipeline and stage (`""` is the pipeline's total), and per entity `field_use` (records filling each custom field) and `option_use` (records holding each option) |
+| `GET /api/crm/views/{entity}` | read | the saved views of a list (`company`, `person`, `deal`, `task`, `submission`) the caller sees: the shared ones and their own personal ones (`crm/views.yaml`) |
+| `PUT /api/crm/views/{entity}` | write | `views`: replaces what the caller sees of the list's views (each `id`, `name`, `shared`, `columns` with `key` and `width`, `filters`, `sorts`, `aggregates`, `isDefault`, `layout`: `table` or `board`); other people's personal views stay |
+| `DELETE /api/crm/views/{entity}/{id}` | write | takes one view off the list: a shared one or the caller's own personal one (`404 viewNotFound` for anything else) |
+| `GET /api/crm/companies` | read | one page of company rows (`total`, `offset`, `limit`, `items`): each with its people and alumni counts, open deals and amount and won amount in the report currency, leads, the last activity (touch, done activity, note or mail on it, its people or its deals) and the next open task. Filters, each repeated or comma-separated for "any of": `q` (name, domain), `segment`, `tier` (0 is none), `owner`, `country`, `industry`, `tag`, `open_deal=1\|0`, `field.<key>=` (a custom field's value; empty asks for an empty field), `active_since=`, `inactive_since=` (days); `sort=` a column, `-` first for descending; `offset`, `limit` (5000 at most) |
+| `GET /api/crm/companies/{id}` | read | a company's record page: `company`, its `row`, the buying committee `people` (rows with role and outreach stage), `alumni`, `deals` (open first) and `partner_deals` |
+| `POST /api/crm/companies/bulk` | write | one edit to many companies in one commit: `ids`, `owner`, `segment`, `tier`, `add_tags`, `remove_tags`; answers `changed`; an unknown id refuses the whole edit |
+| `GET /api/crm/people` | read | one page of person rows: the company's name, the effective segment, the outreach `stage`, open deals, the last activity and the `consent` state (`marketing`, `given`, `none`, or `unsubscribed`, `bounced`, `complained`, `suppressed` from the suppression list). The filters of companies (`country` matches the location) and `company_id`, `no_company=1`, `role`, `stage`, `consent`, `alumni=1\|0`, `excluded=1\|0` |
+| `GET /api/crm/people/{id}` | read | a person's record page: `person`, `row`, the `company` row, `deals`, the `suppression` of their address and the `campaigns` they got |
+| `POST /api/crm/people/bulk` | write | as for companies; an empty `segment` gives them their company's |
 | `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=` |
 | `GET /api/crm/deals/{id}` | read | one deal view |
 | `POST /api/crm/deals` | write | a deal (`pipeline_id`, `stage_id`; the first pipeline's first working stage when only `status: open`) or a lead (no pipeline); the fields of the Deal table, line items make the amount |

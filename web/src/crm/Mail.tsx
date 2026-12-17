@@ -8,7 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useSales } from "../context";
 import { companyHref, crmHref, personHref, routeHref, type Route } from "../routes";
 import { Chip, EmptyState, ErrorState, Icon, IconButton, Kbd, Modal, Popover, SandboxFrame, Segmented, Select, Skeleton, StatusDot, useShortcut, useToast } from "../ui";
-import { crmApi, type CrmMailbox, type DealOption, type MailMessage, type MailThread, type ThreadBrief, type ThreadQuery } from "./api";
+import { formsApi, type DealOption } from "./formsApi";
+import { mailApi, type MailboxView, type ThreadBrief, type ThreadDetail, type ThreadMessage, type ThreadQuery } from "./mailApi";
 import { addressOf, bodyDoc, fileSize, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
 import { errorText, useLoad } from "./useLoad";
 
@@ -43,7 +44,7 @@ type LinkFilter = "" | "linked" | "unlinked";
 export default function Mail({ route }: { route: Route }) {
   const { navigate, setQuery, canWrite } = useSales();
   const toast = useToast();
-  const boxes = useLoad(() => crmApi.mailboxes(), []);
+  const boxes = useLoad(() => mailApi.mailboxes(), []);
   // The Google sign-in runs in a popup; its callback page posts the result
   // back here, and the mailbox list reloads.
   useEffect(() => {
@@ -83,7 +84,7 @@ export default function Mail({ route }: { route: Route }) {
     async (offset: number) => {
       setLoading(true);
       try {
-        const p = await crmApi.threads({ ...JSON.parse(fkey), offset, limit: PAGE });
+        const p = await mailApi.threads({ ...JSON.parse(fkey), offset, limit: PAGE });
         setThreads((xs) => (offset === 0 ? p.threads : [...xs, ...p.threads]));
         setTotal(p.total);
         setListErr("");
@@ -120,7 +121,7 @@ export default function Mail({ route }: { route: Route }) {
     setSyncing(true);
     try {
       boxes.set(() => []);
-      const b = await crmApi.syncMail();
+      const b = await mailApi.syncMail();
       boxes.set(() => b);
       await load(0);
       const failed = b.filter((m) => m.sync.error);
@@ -133,10 +134,10 @@ export default function Mail({ route }: { route: Route }) {
     }
   };
 
-  const reconsent = async (m: CrmMailbox) => {
+  const reconsent = async (m: MailboxView) => {
     try {
       const win = window.open("", MAILBOX_MESSAGE, "width=520,height=680");
-      const { url } = await crmApi.reconsent(m.id);
+      const { url } = await mailApi.reconsent(m.id);
       openSignIn(win, url);
     } catch (e) {
       toast.toast({ tone: "error", text: `${m.email} could not be reconnected: ${errorText(e)}` });
@@ -298,7 +299,7 @@ function useDealSearch(text: string) {
     let live = true;
     const t = window.setTimeout(async () => {
       try {
-        const xs = await crmApi.deals({ q: text.trim() || undefined, limit: 20, status: text.trim() ? "" : "open" });
+        const xs = await formsApi.deals({ q: text.trim() || undefined, limit: 20, status: text.trim() ? "" : "open" });
         if (live) {
           setRes(xs);
         }
@@ -381,8 +382,7 @@ function DealFilter({ dealId, onChange }: { dealId?: string; onChange: (id: stri
   const anchor = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (dealId && !name) {
-      crmApi
-        .deal(dealId)
+      formsApi.deal(dealId)
         .then((d) => setName(d.title))
         .catch(() => setName(dealId));
     }
@@ -416,7 +416,7 @@ function DealFilter({ dealId, onChange }: { dealId?: string; onChange: (id: stri
   );
 }
 
-function LinkPicker({ thread, onLinked }: { thread: MailThread & { deal?: string }; onLinked: (t: MailThread, dealTitle: string) => void }) {
+function LinkPicker({ thread, onLinked }: { thread: ThreadDetail & { deal?: string }; onLinked: (t: ThreadDetail, dealTitle: string) => void }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const toast = useToast();
@@ -425,10 +425,10 @@ function LinkPicker({ thread, onLinked }: { thread: MailThread & { deal?: string
     setOpen(false);
     const before = thread.deal_id ?? "";
     try {
-      const t = await crmApi.linkThread(thread.id, d?.id ?? "");
+      const t = await mailApi.linkThread(thread.id, d?.id ?? "");
       onLinked(t, d?.title ?? "");
       toast.change(d ? `Linked to ${d.title}` : "Unlinked from the deal", async () => {
-        const back = await crmApi.linkThread(thread.id, before);
+        const back = await mailApi.linkThread(thread.id, before);
         onLinked(back, before ? thread.deal ?? "" : "");
       });
     } catch (e) {
@@ -459,9 +459,9 @@ function LinkPicker({ thread, onLinked }: { thread: MailThread & { deal?: string
 
 // ---- the reading pane ----
 
-function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: CrmMailbox[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string }) => void; onSent: () => void }) {
+function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: MailboxView[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string }) => void; onSent: () => void }) {
   const { navigate, canWrite } = useSales();
-  const th = useLoad(() => crmApi.thread(id), [id]);
+  const th = useLoad(() => mailApi.thread(id), [id]);
   const [dealTitle, setDealTitle] = useState<string>("");
   const [opened, setOpened] = useState<Set<number> | null>(null);
   const [images, setImages] = useState(false);
@@ -487,8 +487,7 @@ function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string;
     if (t?.deal_id && t.deal) {
       setDealTitle(t.deal);
     } else if (t?.deal_id) {
-      crmApi
-        .deal(t.deal_id)
+      formsApi.deal(t.deal_id)
         .then((d) => setDealTitle(d.title))
         .catch(() => setDealTitle(""));
     } else {
@@ -685,7 +684,7 @@ function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string;
   );
 }
 
-function snippet(m: MailMessage): string {
+function snippet(m: ThreadMessage): string {
   const text = m.body_text || (m.body_html ?? "").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ");
   return text
     .replace(/&nbsp;/g, " ")
@@ -709,9 +708,9 @@ interface Draft {
 function useSender() {
   const toast = useToast();
   return useCallback(
-    async (input: Parameters<typeof crmApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void) => {
+    async (input: Parameters<typeof mailApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void) => {
       try {
-        const p = await crmApi.sendMail(input);
+        const p = await mailApi.sendMail(input);
         let cancelled = false;
         toast.toast({
           text: `Sending to ${input.to.join(", ")}`,
@@ -722,7 +721,7 @@ function useSender() {
               run: async () => {
                 cancelled = true;
                 try {
-                  const c = await crmApi.cancelMail(p.pending_id);
+                  const c = await mailApi.cancelMail(p.pending_id);
                   if (c.status === "cancelled") {
                     restore();
                     toast.toast({ text: "Sending cancelled; the draft is back.", ms: 3000 });
@@ -743,7 +742,7 @@ function useSender() {
           }
           for (let i = 0; i < 6; i++) {
             try {
-              const s = await crmApi.pendingMail(p.pending_id);
+              const s = await mailApi.pendingMail(p.pending_id);
               if (s.status === "sent") {
                 delivered?.();
                 toast.toast({ tone: "success", text: "The email is sent.", ms: 3000 });
@@ -792,7 +791,7 @@ function checkDraft(d: Draft): string {
   return "";
 }
 
-function DraftFields({ d, set, boxes, autoFocus }: { d: Draft; set: (p: Partial<Draft>) => void; boxes: CrmMailbox[]; autoFocus: "to" | "body" }) {
+function DraftFields({ d, set, boxes, autoFocus }: { d: Draft; set: (p: Partial<Draft>) => void; boxes: MailboxView[]; autoFocus: "to" | "body" }) {
   const [showCc, setShowCc] = useState(!!d.cc);
   const senders = boxes.filter((b) => b.can_send);
   return (
@@ -836,8 +835,8 @@ function Composer({
   onRestore,
   onDelivered,
 }: {
-  boxes: CrmMailbox[];
-  thread: MailThread;
+  boxes: MailboxView[];
+  thread: ThreadDetail;
   mode: "reply" | "all" | "forward";
   own: string[];
   /** initial: a draft brought back by Undo or a failed send. */
@@ -906,11 +905,11 @@ function Composer({
   );
 }
 
-function snippetFull(m: MailMessage): string {
+function snippetFull(m: ThreadMessage): string {
   return m.body_text || (m.body_html ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
 }
 
-function ComposeDialog({ boxes, onClose, onSent }: { boxes: CrmMailbox[]; onClose: () => void; onSent: () => void }) {
+function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClose: () => void; onSent: () => void }) {
   const send = useSender();
   const [d, setD] = useState<Draft>({ from: boxes.find((b) => b.can_send)?.id ?? "", to: "", cc: "", subject: "", body: "" });
   const [err, setErr] = useState("");
@@ -999,7 +998,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       const win = window.open("", MAILBOX_MESSAGE, "width=520,height=680");
-      const { url } = await crmApi.connectMailbox(email.trim());
+      const { url } = await mailApi.connectMailbox(email.trim());
       openSignIn(win, url);
     } catch (e) {
       setErr(errorText(e));

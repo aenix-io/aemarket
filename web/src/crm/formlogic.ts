@@ -4,7 +4,7 @@
 // the reviewer's order and the blind view. Pure.
 
 import type { FieldDef, IconName, Option } from "../ui";
-import type { Form, FormField, FormFieldType, Submission, TargetKind } from "./api";
+import type { Form, FormField, FormFieldType, Submission, TargetKind } from "./formsApi";
 
 export interface PaletteItem {
   id: string;

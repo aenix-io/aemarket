@@ -59,6 +59,7 @@ export function Board(p: BoardProps) {
   const [focus, setFocus] = useState<{ col: number; index: number }>({ col: 0, index: 0 });
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const headRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const colScrollers = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -98,8 +99,14 @@ export function Board(p: BoardProps) {
     }
   };
 
+  // The Won and Lost zones float over the bottom of the board while a card
+  // is dragged; they are measured first, so a drop on them wins over the
+  // column under them.
   const drag = useDrag({
-    getTargets: (item) => measureTargets(boardRef.current, item, "y"),
+    getTargets: (item) => {
+      const all = measureTargets(rootRef.current, item, "y");
+      return [...all.filter((t) => t.id === WON || t.id === LOST), ...all.filter((t) => t.id !== WON && t.id !== LOST)];
+    },
     onDrop: (item, hit) => {
       if (!hit) {
         return;
@@ -206,7 +213,7 @@ export function Board(p: BoardProps) {
   ];
 
   return (
-    <div className={`ui-board${p.compact ? " ui-board-compact" : ""}${dragging ? " ui-board-dragging" : ""}`} aria-label={p.label ?? "Pipeline board"}>
+    <div ref={rootRef} className={`ui-board${p.compact ? " ui-board-compact" : ""}${dragging ? " ui-board-dragging" : ""}`} aria-label={p.label ?? "Pipeline board"}>
       <div ref={boardRef} className="ui-board-cols" role="list">
         {visibleStages.map((s, ci) => {
           const t = columnTotals(cards, s, p.rate);
@@ -317,15 +324,15 @@ export function Board(p: BoardProps) {
             </section>
           );
         })}
-        <div className={`ui-terminal${dragging ? " ui-terminal-on" : ""}`} aria-hidden={!dragging}>
-          <div className={`ui-dropzone ui-dropzone-won${hit?.target === WON ? " ui-dropzone-hot" : ""}`} data-drop-id={WON}>
-            <Icon name="trophy" size={20} />
-            Won
-          </div>
-          <div className={`ui-dropzone ui-dropzone-lost${hit?.target === LOST ? " ui-dropzone-hot" : ""}`} data-drop-id={LOST}>
-            <Icon name="x" size={20} />
-            Lost
-          </div>
+      </div>
+      <div className={`ui-terminal${dragging ? " ui-terminal-on" : ""}`} aria-hidden={!dragging}>
+        <div className={`ui-dropzone ui-dropzone-won${hit?.target === WON ? " ui-dropzone-hot" : ""}`} data-drop-id={WON}>
+          <Icon name="trophy" size={18} />
+          Won
+        </div>
+        <div className={`ui-dropzone ui-dropzone-lost${hit?.target === LOST ? " ui-dropzone-hot" : ""}`} data-drop-id={LOST}>
+          <Icon name="x" size={18} />
+          Lost
         </div>
       </div>
       {drag.state && byId.get(drag.state.item) && (

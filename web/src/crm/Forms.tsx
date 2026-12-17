@@ -25,7 +25,8 @@ import {
   useToast,
   type Option,
 } from "../ui";
-import { crmApi, type CRMConfig, type Form, type FormView, type Submission } from "./api";
+import { formsApi, type Form, type FormView, type Submission } from "./formsApi";
+import type { CRMConfig } from "./types";
 import { embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
@@ -62,7 +63,7 @@ export default function Forms({ route }: { route: Route }) {
 // ---- the section's Submissions and CFP review tabs ----
 
 function AllSubmissions({ route }: { route: Route }) {
-  const forms = useLoad(() => crmApi.forms(), []);
+  const forms = useLoad(() => formsApi.forms(), []);
   const form = forms.data?.find((f) => f.id === route.query.form) ?? null;
   return (
     <div className="sales-page fm-page" data-fb="forms.submissions">
@@ -82,8 +83,8 @@ function AllSubmissions({ route }: { route: Route }) {
 
 function ReviewHome({ route }: { route: Route }) {
   const { setQuery, navigate } = useSales();
-  const forms = useLoad(() => crmApi.forms(), []);
-  const config = useLoad(() => crmApi.config(), []);
+  const forms = useLoad(() => formsApi.forms(), []);
+  const config = useLoad(() => formsApi.config().then((v) => v.config), []);
   const review = (forms.data ?? []).filter((f) => f.review);
   const form = review.find((f) => f.id === route.query.form) ?? review[0];
   return (
@@ -133,8 +134,8 @@ function FormsList() {
   const { navigate, state, route, setQuery } = useSales();
   const admin = !!state.can_admin;
   const toast = useToast();
-  const forms = useLoad(() => crmApi.forms(), []);
-  const config = useLoad(() => crmApi.config(), []);
+  const forms = useLoad(() => formsApi.forms(), []);
+  const config = useLoad(() => formsApi.config().then((v) => v.config), []);
   const [creating, setCreating] = useState(false);
   const [cursor, setCursor] = useState(0);
   const q = route.query.q ?? "";
@@ -165,9 +166,9 @@ function FormsList() {
     const next = !f.active;
     forms.set((fs) => fs.map((x) => (x.id === f.id ? { ...x, active: next } : x)));
     try {
-      await crmApi.saveForm(f.id, { ...f, active: next });
+      await formsApi.saveForm(f.id, { ...f, active: next });
       toast.change(`${f.title} ${next ? "is live" : "is switched off"}`, async () => {
-        await crmApi.saveForm(f.id, { ...f, active: !next });
+        await formsApi.saveForm(f.id, { ...f, active: !next });
         await forms.reload();
       });
     } catch (e) {
@@ -324,7 +325,7 @@ function NewFormDialog({ open, onClose, onCreated, taken }: { open: boolean; onC
     }
     setBusy(true);
     try {
-      onCreated(await crmApi.createForm({ ...emptyForm(title.trim(), lang), slug: effSlug }));
+      onCreated(await formsApi.createForm({ ...emptyForm(title.trim(), lang), slug: effSlug }));
     } catch (e) {
       setErr(errorText(e));
     } finally {
@@ -414,8 +415,8 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   const { navigate, state, setQuery } = useSales();
   const admin = !!state.can_admin;
   const toast = useToast();
-  const saved = useLoad(() => crmApi.form(id), [id]);
-  const config = useLoad(() => crmApi.config(), []);
+  const saved = useLoad(() => formsApi.form(id), [id]);
+  const config = useLoad(() => formsApi.config().then((v) => v.config), []);
   const [draft, setDraftState] = useState<Form | null>(null);
   const [problems, setProblems] = useState<FormProblems | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -452,13 +453,13 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
     setPublishing(true);
     const before = stripView(saved.data);
     try {
-      const v = await crmApi.saveForm(saved.data.id, draft);
+      const v = await formsApi.saveForm(saved.data.id, draft);
       saved.set(() => v);
       setDraftState(stripView(v));
       setProblems(null);
       localStorage.removeItem(DRAFT_KEY(id));
       toast.change(`${v.title} is published`, async () => {
-        const back = await crmApi.saveForm(v.id, before);
+        const back = await formsApi.saveForm(v.id, before);
         saved.set(() => back);
         setDraftState(stripView(back));
       });
@@ -774,7 +775,7 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
 function FormShare({ form }: { form: FormView }) {
   const origin = window.location.origin;
   const link = `${origin}${form.path}`;
-  const subs = useLoad(() => crmApi.submissions({ form: form.id, limit: 200 }), [form.id]);
+  const subs = useLoad(() => formsApi.submissions({ form: form.id, limit: 200 }), [form.id]);
   const seen = useMemo(() => {
     const by = new Map<string, string>();
     for (const s of subs.data ?? ([] as Submission[])) {

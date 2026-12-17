@@ -163,6 +163,9 @@ export function compareValues(def: Pick<FieldDef, "type" | "options">, a: FieldV
     }
     case "checkbox":
       return Number(!!a) - Number(!!b);
+    case "date":
+      // ISO days order as strings; the shown "29 Aug" would not.
+      return String(a).localeCompare(String(b));
     case "select": {
       const i = def.options?.findIndex((o) => o.value === a) ?? -1;
       const j = def.options?.findIndex((o) => o.value === b) ?? -1;

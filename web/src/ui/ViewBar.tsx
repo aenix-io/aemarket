@@ -81,6 +81,7 @@ export function ViewTabs(p: ViewTabsProps) {
                 setMenuFor(v.id);
               }}
             >
+              {v.layout === "board" && <Icon name="board" size={12} label="Board" />}
               {!v.shared && <Icon name="lock" size={12} label="Personal view" />}
               {v.name}
               {on && p.dirty && <span className="ui-dirty-dot" role="img" aria-label="Changed, not saved" title="Changed, not saved" />}

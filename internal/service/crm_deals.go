@@ -23,6 +23,8 @@ type DealInput struct {
 	CompanyID       *string   `json:"company_id,omitempty"`
 	PersonIDs       *[]string `json:"person_ids,omitempty" jsonschema:"the people on the deal"`
 	PrimaryPersonID *string   `json:"primary_person_id,omitempty" jsonschema:"the main contact, one of person_ids; the first when empty"`
+	// PersonRoles replaces the roles of the deal's people.
+	PersonRoles *map[string][]string `json:"person_roles,omitempty" jsonschema:"roles by person id: decision_maker, champion, technical, finance, user"`
 	// On creation only.
 	PipelineID string `json:"pipeline_id,omitempty" jsonschema:"on creation: the pipeline; the first pipeline when empty and the deal is open"`
 	StageID    string `json:"stage_id,omitempty" jsonschema:"on creation: the stage; the pipeline's first working stage when empty"`
@@ -81,6 +83,9 @@ func (in DealInput) apply(x *model.Deal) {
 		x.PersonIDs = cleanStrings(*in.PersonIDs)
 	}
 	set(&x.PrimaryPersonID, in.PrimaryPersonID)
+	if in.PersonRoles != nil {
+		x.PersonRoles = *in.PersonRoles
+	}
 	set(&x.Owner, in.Owner)
 	if in.Amount != nil {
 		x.Amount = *in.Amount
@@ -144,6 +149,11 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 	if err := knownIDs(d, nil, x.PersonIDs); err != nil {
 		return err
 	}
+	roles, err := model.CleanPersonRoles(x.PersonRoles, x.PersonIDs)
+	if err != nil {
+		return invalid("%v", err)
+	}
+	x.PersonRoles = roles
 	switch {
 	case x.PrimaryPersonID == "" && len(x.PersonIDs) > 0:
 		x.PrimaryPersonID = x.PersonIDs[0]
@@ -341,6 +351,7 @@ func (s *Service) dealView(d model.Dataset, x model.Deal) model.DealView {
 
 func (s *Service) putDeal(actor, summary string, d model.Dataset, x model.Deal) (model.DealView, error) {
 	x.UpdatedAt = s.stamp()
+	model.FixFX(&x, d.Settings)
 	return s.dealView(d, x), s.store.Apply(actor, summary, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
 }
 
@@ -606,6 +617,8 @@ type DealFilter struct {
 	Stale      bool   `json:"stale,omitempty" jsonschema:"only open deals rotting in their stage or past the expected close"`
 	Due        bool   `json:"due,omitempty" jsonschema:"only open deals whose next step is due today or overdue"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"at most this many, newest first; 0 is all"`
+	// IDs keeps only these deals (a dashboard's drill-down); empty keeps all.
+	IDs []string `json:"ids,omitempty" jsonschema:"only these deal ids"`
 }
 
 // Deals lists the deals with their derived numbers, newest first.
@@ -614,9 +627,18 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 		return nil, invalid("unknown status %q", f.Status)
 	}
 	q := strings.ToLower(strings.TrimSpace(f.Query))
+	var only map[string]bool
+	if len(f.IDs) > 0 {
+		only = map[string]bool{}
+		for _, id := range f.IDs {
+			only[id] = true
+		}
+	}
 	out := []model.DealView{}
 	for _, x := range s.CRM().Deals {
 		switch {
+		case only != nil && !only[x.ID]:
+			continue
 		case f.Status != "" && string(x.Status) != f.Status,
 			f.PipelineID != "" && x.PipelineID != f.PipelineID,
 			f.StageID != "" && x.StageID != f.StageID,

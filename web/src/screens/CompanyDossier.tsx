@@ -9,11 +9,12 @@ import { Link, useSales } from "../context";
 import { CompanyForm, MoveForm, PersonForm, PushForm, SignalForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { CustomersSection, DeliveredThrough, EventsSection } from "../DossierV4";
+import { CompanyDealButton } from "../crm/CompanyDeal";
 import { HelpTip } from "../HelpTip";
 import { attentionLabel, segmentLabel } from "../kinds";
 import { PeopleRows } from "../PeopleRows";
 import { LogButton } from "../QuickLog";
-import { dealUrl, routeHref } from "../routes";
+import { crmHref, dealUrl, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { Person } from "../types";
 
@@ -58,6 +59,7 @@ export function CompanyDossier({ id }: { id: string }) {
         <div className="sales-dossier-meta">
           {company.domain && <ExternalLink href={`https://${company.domain.replace(/^https?:\/\//, "")}`}>{company.domain}</ExternalLink>}
           {company.linkedin && <ExternalLink href={linkedinUrl(company.linkedin)}>LinkedIn</ExternalLink>}
+          <Link href={crmHref("accounts", company.id)}>CRM record</Link>
           {company.owner && <span className="sales-muted">Owner: {company.owner}</span>}
           {company.employees ? <span className="sales-muted">{company.employees.toLocaleString("en")} employees</span> : null}
           {company.industry && <span className="sales-muted">{company.industry}</span>}
@@ -87,6 +89,7 @@ export function CompanyDossier({ id }: { id: string }) {
               <HelpTip id="company.page_touch" />
             </>
           )}
+          <CompanyDealButton company={company} />
           <span className="sales-push">
             {pushed ? (
               deal ? (

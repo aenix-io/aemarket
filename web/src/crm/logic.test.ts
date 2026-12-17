@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { FieldDef } from "../ui";
-import type { CampaignCheck, DnsCheck, Form, FormField } from "./api";
+import type { CampaignCheck, DnsCheck } from "./campaignsApi";
+import type { Form, FormField } from "./formsApi";
 import { blocked, blocksKey, checklist, claudePrompt, dnsRows, emailDoc, filterBlockKinds, imagesOff, moveBlock, newBlock, pct, rampPlan, rates, zoneFile } from "./campaignlogic";
 import {
   customAccepts,

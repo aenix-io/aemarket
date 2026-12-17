@@ -3,7 +3,7 @@
 // checklist, the ramp plan and the zone file. Pure.
 
 import type { IconName } from "../ui";
-import type { Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./api";
+import type { Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./campaignsApi";
 
 export const BLOCK_KINDS: readonly { type: BlockType; label: string; icon: IconName; keywords: string[] }[] = [
   { type: "heading", label: "Heading", icon: "text", keywords: ["title", "h1", "h2"] },

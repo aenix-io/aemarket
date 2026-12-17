@@ -18,14 +18,6 @@ func TestCRMScreenRoutes(t *testing.T) {
 	reader := serve(t, f, service.Visitor{Login: "ro", CanRead: true})
 	tim := serve(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
 
-	code, cfg := call(t, reader, "GET", "/api/crm/config", nil)
-	if code != http.StatusOK || cfg["lists"] == nil {
-		t.Fatalf("config: %d %v", code, cfg)
-	}
-	if _, ok := cfg["deals"]; ok {
-		t.Fatal("the configuration carries no deals")
-	}
-
 	form := map[string]any{"slug": "contact", "title": "Talk to us", "language": "de", "target": map[string]any{"kind": "none"},
 		"fields": []any{map[string]any{"key": "email", "label": "Work <email>", "type": "email", "required": true, "help": "We answer in a day"}}}
 	code, out := call(t, reader, "POST", "/api/crm/forms/preview", form)

@@ -20,7 +20,8 @@ import {
   type Hit,
   type IconName,
 } from "../ui";
-import { crmApi, type CRMConfig, type Form, type FormField, type FormFieldType } from "./api";
+import { formsApi, type Form, type FormField, type FormFieldType } from "./formsApi";
+import type { CRMConfig } from "./types";
 import { duplicate, filterPalette, insertAt, mapsToOptions, newField, PALETTE, PALETTE_GROUPS, previewDoc, type FormProblems, type PaletteItem } from "./formlogic";
 import { errorText } from "./useLoad";
 
@@ -80,8 +81,7 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
   // The canvas: the server's rendering of the draft, 150 ms after a change.
   useEffect(() => {
     const t = window.setTimeout(() => {
-      crmApi
-        .previewForm(draft)
+      formsApi.previewForm(draft)
         .then((r) => {
           setHtml(r.html);
           setPreviewErr("");

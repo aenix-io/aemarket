@@ -9,14 +9,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSales } from "../context";
 import { crmHref, type Route } from "../routes";
 import { Badge, Chip, EmptyState, ErrorState, Icon, Kbd, Segmented, Select, Skeleton, useShortcut, useToast } from "../ui";
-import { crmApi, type CRMConfig, type DealOption, type FormView, type Submission } from "./api";
+import { formsApi, type DealOption, type FormView, type Submission } from "./formsApi";
+import type { CRMConfig } from "./types";
 import { answerText, isIdentityField, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
 export default function CfpReview({ form, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
   const { setQuery } = useSales();
   const mode = route.query.mode === "results" ? "results" : "review";
-  const subs = useLoad(() => crmApi.submissions({ form: form.id, limit: 1000 }), [form.id]);
+  const subs = useLoad(() => formsApi.submissions({ form: form.id, limit: 1000 }), [form.id]);
   if (!form.review) {
     return <EmptyState icon="star" text="Reviews are off for this form. Switch on scoring by the program committee in Settings and publish." secondary={{ label: "Open Settings", run: () => setQuery({ tab: "settings" }) }} />;
   }
@@ -90,7 +91,7 @@ function Scoring({ form, subs, route, onSaved }: { form: FormView; subs: Submiss
     }
     setSaving(true);
     try {
-      onSaved(await crmApi.review(id, sc, cm));
+      onSaved(await formsApi.review(id, sc, cm));
     } catch (e) {
       toast.toast({
         tone: "error",
@@ -242,7 +243,7 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
   const stages = (pipeline?.stages ?? []).filter((s) => !s.kind || s.kind === "open");
   const shortlist = stages.find((s) => /short/i.test(s.name)) ?? stages[Math.min(2, stages.length - 1)];
   const [stage, setStage] = useState<string | null>(shortlist?.id ?? null);
-  const deals = useLoad<DealOption[]>(() => (pipeline ? crmApi.deals({ status: "", limit: 2000 }) : Promise.resolve([])), [pipeline?.id]);
+  const deals = useLoad<DealOption[]>(() => (pipeline ? formsApi.deals({ status: "", limit: 2000 }) : Promise.resolve([])), [pipeline?.id]);
   const dealStage = new Map((deals.data ?? []).map((d) => [d.id, d.stage_name ?? ""]));
   const labels = useMemo(() => speakerLabels(subs), [subs]);
   const scoredByMe = subs.filter((s) => s.my_review).length;
@@ -269,7 +270,7 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
     const missing = picked.size - xs.length;
     const before = new Map(xs.map((s) => [s.deal_id as string, (deals.data ?? []).find((d) => d.id === s.deal_id)]));
     const failed: string[] = [];
-    await Promise.all(xs.map((s) => crmApi.moveDeal(s.deal_id as string, stage, pipeline.id).catch((e) => failed.push(errorText(e)))));
+    await Promise.all(xs.map((s) => formsApi.moveDeal(s.deal_id as string, stage, pipeline.id).catch((e) => failed.push(errorText(e)))));
     const name = stages.find((x) => x.id === stage)?.name ?? "the stage";
     if (failed.length) {
       toast.toast({ tone: "error", text: `${failed.length} of ${xs.length} deals were not moved to ${name}: ${failed[0]}` });
@@ -279,7 +280,7 @@ function Results({ form, subs, config, reload }: { form: FormView; subs: Submiss
         await Promise.all(
           [...before.entries()].map(([id, d]) => {
             const back = d?.stage_name ? stageIds.get(d.stage_name) : undefined;
-            return back ? crmApi.moveDeal(id, back, pipeline?.id) : Promise.resolve();
+            return back ? formsApi.moveDeal(id, back, pipeline?.id) : Promise.resolve();
           }),
         );
         await deals.reload();

@@ -309,18 +309,21 @@ func (s *Service) Pass(actor, id string, research, people bool, note string) (mo
 
 // PersonInput is a person's editable fields; nil leaves a field as it is.
 type PersonInput struct {
-	Name      *string `json:"name,omitempty"`
-	Title     *string `json:"title,omitempty"`
-	CompanyID *string `json:"company_id,omitempty" jsonschema:"a tracked company's id"`
-	Employer  *string `json:"employer,omitempty" jsonschema:"an untracked current employer"`
-	Role      *string `json:"role,omitempty" jsonschema:"champion, decision_maker, technical, influencer, user, other"`
-	LinkedIn  *string `json:"linkedin,omitempty"`
-	Email     *string `json:"email,omitempty"`
-	Location  *string `json:"location,omitempty"`
-	Owner     *string `json:"owner,omitempty"`
-	Notes     *string `json:"notes,omitempty"`
-	Seniority *string `json:"seniority,omitempty" jsonschema:"c_suite, vp, head, director, manager, senior, entry; empty infers it from the title"`
-	Segment   *string `json:"segment,omitempty" jsonschema:"the person's own category (dream100, integrator, industry, science, foundation, community, other); empty is their company's"`
+	Name      *string   `json:"name,omitempty"`
+	Title     *string   `json:"title,omitempty"`
+	CompanyID *string   `json:"company_id,omitempty" jsonschema:"a tracked company's id"`
+	Employer  *string   `json:"employer,omitempty" jsonschema:"an untracked current employer"`
+	Role      *string   `json:"role,omitempty" jsonschema:"champion, decision_maker, technical, influencer, user, other"`
+	LinkedIn  *string   `json:"linkedin,omitempty"`
+	Email     *string   `json:"email,omitempty"`
+	Location  *string   `json:"location,omitempty"`
+	Owner     *string   `json:"owner,omitempty"`
+	Notes     *string   `json:"notes,omitempty"`
+	Seniority *string   `json:"seniority,omitempty" jsonschema:"c_suite, vp, head, director, manager, senior, entry; empty infers it from the title"`
+	Segment   *string   `json:"segment,omitempty" jsonschema:"the person's own category (dream100, integrator, industry, science, foundation, community, other); empty is their company's"`
+	Phone     *string   `json:"phone,omitempty"`
+	Tier      *int      `json:"tier,omitempty" jsonschema:"how closely they are watched: 1 daily, 2 weekly, 3 background; 0 clears"`
+	Tags      *[]string `json:"tags,omitempty"`
 }
 
 func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
@@ -349,6 +352,19 @@ func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
 	}
 	if in.Segment != nil {
 		p.Segment = model.Segment(strings.TrimSpace(*in.Segment))
+	}
+	set(&p.Phone, in.Phone)
+	if in.Tier != nil {
+		p.Tier = *in.Tier
+	}
+	if in.Tags != nil {
+		p.Tags = model.ApplyTags(*in.Tags, nil, nil)
+		if len(p.Tags) == 0 {
+			p.Tags = nil
+		}
+	}
+	if p.Tier < 0 || p.Tier > 3 {
+		return invalid("tier is 1 to 3, or 0 for none")
 	}
 	if p.Name == "" {
 		return invalid("a person needs a name")

@@ -474,9 +474,13 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-shake { animation: ui-shake 0.3s linear; }
 @keyframes ui-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 @media (prefers-reduced-motion: reduce) { .ui-shake { animation: none; } }
-.ui-terminal { display: flex; flex-direction: column; gap: var(--s-2); width: 120px; flex: none; position: sticky; right: 0; visibility: hidden; opacity: 0; transition: opacity var(--d-pop) linear; }
+/* Won and Lost: a bar over the bottom of the viewport while a card is
+   dragged (Pipedrive's place), so no column is ever covered at rest. It
+   stays laid out (hidden) so the drag can measure it. */
+.ui-terminal { position: fixed; z-index: 800; left: 50%; bottom: var(--s-4); transform: translateX(-50%); display: flex; gap: var(--s-3); width: min(560px, calc(100vw - 32px)); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--d-pop) linear; }
 .ui-terminal-on { visibility: visible; opacity: 1; }
-.ui-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-1); height: 160px; border: 2px dashed; border-radius: var(--r-3); font: var(--t-h3); }
+.ui-dropzone { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--s-2); height: 64px; border: 2px dashed; border-radius: var(--r-3); font: var(--t-h3); box-shadow: var(--shadow-float); }
+@media (prefers-reduced-motion: reduce) { .ui-terminal { transition: none; } }
 .ui-dropzone-won { color: var(--success); border-color: var(--success); background: var(--success-soft); }
 .ui-dropzone-lost { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 .ui-dropzone-hot { border-style: solid; transform: scale(1.03); transition: transform var(--d-shift) var(--ease-out); }
@@ -506,6 +510,8 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-fields-search { display: flex; justify-content: flex-end; }
 .ui-fsection { display: flex; flex-direction: column; }
 .ui-keyfacts { padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
+.ui-keyfacts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.ui-frow-ro { cursor: not-allowed; }
 .ui-keyfacts > h3 { padding: 0 0 var(--s-1) 20px; }
 .ui-fsection-head { display: flex; align-items: center; gap: 2px; height: 30px; }
 .ui-fsection-toggle { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; background: none; color: var(--fg-faint); cursor: pointer; border-radius: var(--r-1); }
@@ -585,6 +591,15 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-swatch span:first-child { height: 32px; border-radius: var(--r-1); border: 1px solid var(--line); }
 .ui-demo-type > * { margin: 0 0 var(--s-2); }
 
+/* ---------- composer: the File tab; timeline: Show more ---------- */
+.ui-dropzone.ui-composer-drop { height: auto; min-height: 96px; padding: var(--s-3); gap: var(--s-2); font: var(--t-ui); color: var(--fg-muted); border-width: 1px; border-color: var(--line-strong); }
+.ui-dropzone.ui-composer-drop.ui-dropzone-hot { border-color: var(--accent); background: var(--accent-soft); transform: none; }
+.ui-tl-showmore { align-self: center; margin: var(--s-2) auto; display: flex; }
+.ui-btn.ui-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
+.ui-btn.ui-btn-danger:hover { background: var(--danger-emphasis); }
+/* chips in a grid cell stay on one line; the cell clips the rest */
+.ui-gc .ui-chips { flex-wrap: nowrap; overflow: hidden; }
+
 /* ---- copy fields, segmented switches, sandboxed frames (Frames.tsx) ---- */
 .ui-copy-btn { gap: var(--s-1); flex: none; }
 .ui-copy-field { display: inline-flex; align-items: flex-start; gap: var(--s-2); min-width: 0; max-width: 100%; }
@@ -593,6 +608,4 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-seg-inline { display: inline-flex; margin-bottom: 0; }
 .ui-seg-inline button { flex: none; padding: 0 var(--s-3); }
 .ui-sandbox { display: block; border: 0; background: #fff; color-scheme: light; max-width: 100%; }
-.ui-btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
-.ui-btn-danger:hover { background: color-mix(in srgb, var(--danger) 88%, #000); }
 .ui-mono { font-family: var(--font-mono); }

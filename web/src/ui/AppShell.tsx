@@ -268,9 +268,16 @@ function useChordShortcuts(chords: { keys: string; label: string; href: string }
 
 /** Bell: the reminders bell with a count of unseen items; the popover body
  *  is the caller's (reminders, replies, mentions, failed sends). */
-export function Bell({ count, children, label = "Reminders" }: { count: number; children: ReactNode; label?: string }) {
+export function Bell({ count, children, label = "Reminders", onOpenChange }: { count: number; children: ReactNode; label?: string; onOpenChange?: (open: boolean) => void }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  const setOpen = (next: boolean | ((o: boolean) => boolean)) => {
+    const v = typeof next === "function" ? next(open) : next;
+    if (v !== open) {
+      setOpenState(v);
+      onOpenChange?.(v);
+    }
+  };
   return (
     <>
       <Tooltip label={count ? `${label}: ${count} new` : label}>
