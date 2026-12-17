@@ -82,11 +82,11 @@ func (in StageInput) apply(st *model.Stage) error {
 	case st.Name == "":
 		return invalid("a stage needs a name")
 	case st.Probability < 0 || st.Probability > 100:
-		return invalid("a stage's probability is 0 to 100")
+		return invalid("A stage's probability must be between 0 and 100 percent.")
 	case st.RottingDays < 0:
-		return invalid("rotting days are not negative")
+		return invalid("The number of days before a deal is rotting cannot be negative.")
 	case st.Kind != "" && st.Kind != model.StageWon && st.Kind != model.StageLost:
-		return invalid("unknown stage kind %q (open, won, lost)", st.Kind)
+		return invalid("A stage is for open, won or lost deals, not \"%s\".", st.Kind)
 	}
 	return nil
 }
@@ -139,7 +139,7 @@ func (s *Service) applyStages(d model.Dataset, p *model.Pipeline, ins []StageInp
 				return NotFound("stage", in.ID)
 			}
 			if kept[in.ID] {
-				return invalid("stage %q is listed twice", in.ID)
+				return invalid("stage \"%s\" is listed twice", in.ID)
 			}
 			st = old
 		}
@@ -152,7 +152,7 @@ func (s *Service) applyStages(d model.Dataset, p *model.Pipeline, ins []StageInp
 	for _, st := range p.Stages {
 		if !kept[st.ID] {
 			if n := dealsIn(d, p.ID, st.ID); n > 0 {
-				return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %s: move them first", st.Name, countOf(n, "deal", "deals"))
+				return errf(http.StatusConflict, "stageHasDeals", "The stage %s still holds %s. Move them to another stage first.", st.Name, countOf(n, "deal", "deals"))
 			}
 		}
 	}
@@ -230,7 +230,7 @@ func (s *Service) DeletePipeline(actor, id string) error {
 	}
 	p := d.CRM.Config.Pipelines[i]
 	if n := dealsIn(d, id, ""); n > 0 {
-		return errf(http.StatusConflict, "pipelineHasDeals", "pipeline %s holds %s: move them or archive the pipeline", p.Name, countOf(n, "deal", "deals"))
+		return errf(http.StatusConflict, "pipelineHasDeals", "The pipeline %s still holds %s. Move them or archive the pipeline.", p.Name, countOf(n, "deal", "deals"))
 	}
 	ps := slices.Delete(d.CRM.Config.Pipelines, i, i+1)
 	return s.putPipelines(actor, "delete pipeline "+p.Name, ps)
@@ -297,7 +297,7 @@ func (s *Service) DeleteStage(actor, pipelineID, stageID string) error {
 		return NotFound("stage", stageID)
 	}
 	if n := dealsIn(d, pipelineID, stageID); n > 0 {
-		return errf(http.StatusConflict, "stageHasDeals", "stage %s holds %s: move them first", st.Name, countOf(n, "deal", "deals"))
+		return errf(http.StatusConflict, "stageHasDeals", "The stage %s still holds %s. Move them to another stage first.", st.Name, countOf(n, "deal", "deals"))
 	}
 	if len(p.Stages) == 1 {
 		return invalid("a pipeline keeps at least one stage")
@@ -327,7 +327,7 @@ func validEntity(e string) (model.FieldEntity, error) {
 			return x, nil
 		}
 	}
-	return "", invalid("unknown entity %q (company, person, deal)", e)
+	return "", invalid("Fields belong to companies, people or deals, not \"%s\".", e)
 }
 
 func (in FieldInput) apply(f *model.FieldDef) error {
@@ -350,7 +350,7 @@ func (in FieldInput) apply(f *model.FieldDef) error {
 				o.Label = o.Value
 			}
 			if seen[o.Value] {
-				return invalid("option %q is listed twice", o.Value)
+				return invalid("option \"%s\" is listed twice", o.Value)
 			}
 			seen[o.Value] = true
 			f.Options = append(f.Options, o)
@@ -369,11 +369,11 @@ func (in FieldInput) apply(f *model.FieldDef) error {
 	case f.Label == "":
 		return invalid("a field needs a label")
 	case !slices.Contains(model.FieldTypes, f.Type):
-		return invalid("unknown field type %q", f.Type)
+		return invalid("unknown field type \"%s\"", f.Type)
 	case (f.Type == model.FieldSelect || f.Type == model.FieldMultiselect) && len(f.Options) == 0:
 		return invalid("a %s field needs options", f.Type)
 	case f.Type != model.FieldSelect && f.Type != model.FieldMultiselect && len(f.Options) > 0:
-		return invalid("only a select or multiselect field has options")
+		return invalid("Only a list field has options.")
 	}
 	return nil
 }
@@ -465,7 +465,7 @@ func (s *Service) UpdateField(actor, entity, key string, in FieldInput) (model.F
 	}
 	values := fieldValues(d, e, key)
 	if f.Type != old.Type && len(values) > 0 {
-		return f, errf(http.StatusConflict, "fieldHasValues", "%s hold a value of %s: its type cannot change", countOf(len(values), "record", "records"), f.Label)
+		return f, errf(http.StatusConflict, "fieldHasValues", "%s have a value in %s, so its type cannot change.", countOf(len(values), "record", "records"), f.Label)
 	}
 	if in.Options != nil {
 		kept := map[string]bool{}
@@ -481,7 +481,7 @@ func (s *Service) UpdateField(actor, entity, key string, in FieldInput) (model.F
 			}
 		}
 		for opt, n := range used {
-			return f, errf(http.StatusConflict, "optionInUse", "option %q of %s is used by %s", opt, f.Label, countOf(n, "record", "records"))
+			return f, errf(http.StatusConflict, "optionInUse", "The option \"%s\" of %s is used by %s.", opt, f.Label, countOf(n, "record", "records"))
 		}
 	}
 	fs := d.CRM.Config.Fields
@@ -503,7 +503,7 @@ func (s *Service) DeleteField(actor, entity, key string) error {
 	}
 	f := d.CRM.Config.Fields[i]
 	if n := len(fieldValues(d, e, key)); n > 0 {
-		return errf(http.StatusConflict, "fieldHasValues", "%s hold a value of %s: archive the field instead", countOf(n, "record", "records"), f.Label)
+		return errf(http.StatusConflict, "fieldHasValues", "%s have a value in %s, so it cannot be deleted. Archive the field instead.", countOf(n, "record", "records"), f.Label)
 	}
 	fs := slices.Delete(d.CRM.Config.Fields, i, i+1)
 	return s.putFields(actor, "delete "+string(e)+" field "+f.Label, fs)
@@ -533,7 +533,7 @@ var phoneRe = regexp.MustCompile(`^\+?[0-9][0-9 ()\-.]{3,24}$`)
 // fieldValue checks one value against its definition and returns it as
 // stored.
 func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
-	bad := func(want string) error { return invalid("%s is %s", f.Label, want) }
+	bad := func(want string) error { return invalid("%s must be %s.", f.Label, want) }
 	str := func() (string, error) {
 		s, ok := v.(string)
 		if !ok {
@@ -548,7 +548,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 			return nil, err
 		}
 		if f.Type == model.FieldText && strings.ContainsAny(s, "\r\n") {
-			return nil, bad("one line")
+			return nil, bad("on one line")
 		}
 		if len(s) > 20000 {
 			return nil, bad("at most 20000 characters")
@@ -569,13 +569,13 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 			return nil, bad("a number")
 		}
 		if f.Type == model.FieldPercent && (n < 0 || n > 100) {
-			return nil, bad("a percentage, 0 to 100")
+			return nil, bad("a percentage from 0 to 100")
 		}
 		return n, nil
 	case model.FieldDate:
 		s, err := str()
 		if err != nil || !isDay(s) {
-			return nil, bad("a day, YYYY-MM-DD")
+			return nil, bad("a date")
 		}
 		return s, nil
 	case model.FieldSelect:
@@ -588,7 +588,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 				return s, nil
 			}
 		}
-		return nil, invalid("%q is not an option of %s", s, f.Label)
+		return nil, invalid("\"%s\" is not an option of %s", s, f.Label)
 	case model.FieldMultiselect:
 		var list []string
 		switch x := v.(type) {
@@ -612,7 +612,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 				ok = ok || o.Value == s
 			}
 			if !ok {
-				return nil, invalid("%q is not an option of %s", s, f.Label)
+				return nil, invalid("\"%s\" is not an option of %s", s, f.Label)
 			}
 			if !slices.Contains(out, s) {
 				out = append(out, s)
@@ -622,7 +622,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 	case model.FieldCheckbox:
 		b, ok := v.(bool)
 		if !ok {
-			return nil, bad("true or false")
+			return nil, bad("yes or no")
 		}
 		return b, nil
 	case model.FieldURL:
@@ -632,7 +632,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 		}
 		u, perr := url.Parse(s)
 		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, bad("an http or https address")
+			return nil, bad("a web address starting with http:// or https://")
 		}
 		return s, nil
 	case model.FieldEmail:
@@ -672,7 +672,7 @@ func fieldValue(d model.Dataset, f model.FieldDef, v any) (any, error) {
 		}
 		return nil, NotFound("person", s)
 	}
-	return nil, invalid("%s has an unknown type %q", f.Label, f.Type)
+	return nil, invalid("%s has an unknown type \"%s\"", f.Label, f.Type)
 }
 
 // applyFieldValues sets custom field values on a record's map: a nil value
@@ -701,7 +701,7 @@ func applyFieldValues(d model.Dataset, e model.FieldEntity, cur map[string]any, 
 		}
 		switch {
 		case def == nil:
-			return nil, invalid("no %s field %q", e, k)
+			return nil, invalid("no %s field \"%s\"", e, k)
 		case def.Archived:
 			return nil, invalid("field %s is archived", def.Label)
 		case v == nil || v == "":
@@ -816,24 +816,24 @@ func (s *Service) PutLayout(actor string, l model.Layout) (model.Layout, error) 
 	for i := range l.Sections {
 		sec := &l.Sections[i]
 		if sec.Title = strings.TrimSpace(sec.Title); sec.Title == "" {
-			return l, invalid("section %d needs a title", i+1)
+			return l, invalid("Section %d needs a title.", i+1)
 		}
 		if sec.Fields == nil {
 			sec.Fields = []string{}
 		}
 		for _, k := range append(append([]string(nil), sec.Fields...), sec.Hidden...) {
 			if !known[k] {
-				return l, invalid("no %s field %q", l.Entity, k)
+				return l, invalid("no %s field \"%s\"", l.Entity, k)
 			}
 			if placed[k] {
-				return l, invalid("field %q is placed twice", k)
+				return l, invalid("field \"%s\" is placed twice", k)
 			}
 			placed[k] = true
 		}
 	}
 	// What a card draws is the resolved layout; it must keep every section.
 	if r := model.ResolveLayout(l.Entity, &l, d.CRM.Config.Fields); len(r.Sections) != len(l.Sections) {
-		return l, invalid("the layout does not resolve")
+		return l, invalid("The layout refers to fields that do not exist. Reload the page and try again.")
 	}
 	var ls []model.Layout
 	for _, x := range d.CRM.Config.Layouts {
@@ -856,7 +856,7 @@ func cleanList(name string, xs []string) ([]string, error) {
 			return nil, invalid("%s: an empty value", name)
 		}
 		if seen[strings.ToLower(x)] {
-			return nil, invalid("%s: %q is listed twice", name, x)
+			return nil, invalid("%s: \"%s\" is listed twice", name, x)
 		}
 		seen[strings.ToLower(x)] = true
 		out = append(out, x)
@@ -891,13 +891,13 @@ func (s *Service) PutLists(actor string, l model.Lists) (model.Lists, error) {
 		case p.Name == "":
 			return l, invalid("products: a product needs a name")
 		case seen[strings.ToLower(p.Name)]:
-			return l, invalid("products: %q is listed twice", p.Name)
+			return l, invalid("products: \"%s\" is listed twice", p.Name)
 		case p.Price < 0:
 			return l, invalid("products: %s has a negative price", p.Name)
 		case p.Currency != "" && !currencyRe.MatchString(p.Currency):
 			return l, invalid("products: %s has a currency that is not a three-letter code", p.Name)
 		case !validBilling(p.Billing):
-			return l, invalid("products: %s has an unknown billing %q", p.Name, p.Billing)
+			return l, invalid("products: %s has an unknown billing \"%s\"", p.Name, p.Billing)
 		}
 		seen[strings.ToLower(p.Name)] = true
 		products = append(products, p)
@@ -912,7 +912,7 @@ func (s *Service) SetCRMTargets(actor string, targets map[string]model.CRMTarget
 	d := s.store.Data()
 	for seg, t := range targets {
 		if !model.Segment(seg).Valid() {
-			return d.Settings, invalid("unknown category %q", seg)
+			return d.Settings, invalid("unknown category \"%s\"", seg)
 		}
 		p, ok := d.CRM.Config.Pipeline(t.PipelineID)
 		if !ok {

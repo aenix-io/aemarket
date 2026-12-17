@@ -179,13 +179,15 @@ func TestCRMDashboardForecast(t *testing.T) {
 	d := dashBuild(dashPeriod)
 	e := []string{}
 	want := []DashForecast{
-		{Bucket: "overdue", Count: 1, Amount: 1000, Weighted: 100, Pipeline: 1000, DealIDs: []string{"d01"}},
-		{Bucket: "2026-12", Count: 1, Amount: 100, Weighted: 10, BestCase: 100, DealIDs: []string{"d11"}},
-		{Bucket: "2027-01", Count: 1, Amount: 1000, Weighted: 750, Commit: 1000, DealIDs: []string{"d02"}},
-		{Bucket: "2027-02", DealIDs: e}, {Bucket: "2027-03", DealIDs: e}, {Bucket: "2027-04", DealIDs: e},
-		{Bucket: "2027-05", DealIDs: e},
-		{Bucket: "later", Count: 1, DealIDs: []string{"d10"}},
-		{Bucket: "undated", Omitted: 200, DealIDs: []string{"d08"}},
+		{Bucket: "overdue", Count: 1, Amount: 1000, Weighted: 100, Pipeline: 1000, DealIDs: []string{"d01"}, OmittedIDs: e},
+		{Bucket: "2026-12", Count: 1, Amount: 100, Weighted: 10, BestCase: 100, DealIDs: []string{"d11"}, OmittedIDs: e},
+		{Bucket: "2027-01", Count: 1, Amount: 1000, Weighted: 750, Commit: 1000, DealIDs: []string{"d02"}, OmittedIDs: e},
+		{Bucket: "2027-02", DealIDs: e, OmittedIDs: e}, {Bucket: "2027-03", DealIDs: e, OmittedIDs: e},
+		{Bucket: "2027-04", DealIDs: e, OmittedIDs: e}, {Bucket: "2027-05", DealIDs: e, OmittedIDs: e},
+		{Bucket: "later", Count: 1, DealIDs: []string{"d10"}, OmittedIDs: e},
+		// The deal its owner left out is listed apart: the ids match the
+		// count.
+		{Bucket: "undated", Omitted: 200, DealIDs: e, OmittedIDs: []string{"d08"}},
 	}
 	eq(t, "forecast", d.Forecast, want)
 }
@@ -257,7 +259,8 @@ func TestCRMDashboardWinRate(t *testing.T) {
 func TestCRMDashboardConversion(t *testing.T) {
 	d := dashBuild(dashPeriod)
 	want := []DashConversion{
-		{PipelineID: "part", Name: "Partners", Stages: []DashStageConversion{{StageID: "p1", Name: "Intro", DealIDs: []string{}}}},
+		{PipelineID: "part", Name: "Partners", Stages: []DashStageConversion{{StageID: "p1", Name: "Intro", DealIDs: []string{}}},
+			ExcludedIDs: []string{}},
 		{PipelineID: "sales", Name: "Sales", Stages: []DashStageConversion{
 			// d02 and d03 moved on; d05 went to the lost stage, which is no
 			// step forward; d01 and d11 are still there and have no time yet.
@@ -267,7 +270,7 @@ func TestCRMDashboardConversion(t *testing.T) {
 			{StageID: "s2", Name: "Proposal", Entered: 4, Advanced: 3, Rate: dashF(0.75), MedianDays: dashF(31),
 				DealIDs: []string{"d02", "d03", "d04", "d10"}},
 			{StageID: "s3", Name: "Negotiation", Entered: 1, Advanced: 0, Rate: dashF(0), DealIDs: []string{"d02"}},
-		}},
+		}, ExcludedIDs: []string{}},
 	}
 	eq(t, "conversion", d.Conversion, want)
 }

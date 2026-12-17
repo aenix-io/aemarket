@@ -28,6 +28,7 @@ import { companyHref, personHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
+import { datesInText, formatMonth } from "../ui/format";
 
 function CompanyCell({ p }: { p: Person }) {
   const { companies } = useSales();
@@ -97,8 +98,8 @@ export function PeopleScreen() {
       render: (p) => <TouchCount ours={p.our_touches} theirs={p.their_reactions} />,
     },
     { key: "last", help: "people.col.last", label: "Last touch", sort: sv("last"), render: (p) => <LastTouchCell p={p} /> },
-    { key: "quiet", help: "people.col.quiet", label: "Quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
-    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => p.next_step },
+    { key: "quiet", help: "people.col.quiet", label: "Days quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
+    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => datesInText(p.next_step) },
     {
       key: "act", help: "people.col.act",
       label: "",
@@ -217,13 +218,13 @@ export function AlumniScreen() {
       sort: sv("left"),
       render: (p) => {
         const until = lastLeft(p)?.until;
-        return until ? <span title={absoluteDate(until)}>{until.slice(0, 7)}</span> : <span className="sales-muted">—</span>;
+        return until ? <span title={absoluteDate(until)}>{formatMonth(until)}</span> : <span className="sales-muted">—</span>;
       },
     },
     { key: "now", help: "alumni.col.now", label: "Now at", sort: (p) => companyName(p, companies), render: (p) => <CompanyCell p={p} /> },
     { key: "stage", help: "alumni.col.stage", label: "Stage", sort: sv("stage"), render: (p) => <StageChip stage={p.stage} /> },
     { key: "last", help: "alumni.col.last", label: "Last touch", sort: sv("last"), render: (p) => <LastTouchCell p={p} /> },
-    { key: "quiet", help: "alumni.col.quiet", label: "Quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
+    { key: "quiet", help: "alumni.col.quiet", label: "Days quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
     {
       key: "act",
       label: "",

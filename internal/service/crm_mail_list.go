@@ -50,6 +50,9 @@ type MailThreadBrief struct {
 	PersonIDs   []string `json:"person_ids"`
 	People      []string `json:"people"`
 	MailboxID   string   `json:"mailbox_id,omitempty"`
+	// Owner is whose thread it is; Shared whether the team reads it.
+	Owner  string `json:"owner,omitempty"`
+	Shared bool   `json:"shared"`
 }
 
 // MailThreadPage is a page of the thread list and the count of all matches.
@@ -61,12 +64,15 @@ type MailThreadPage struct {
 // excerptLen is how many characters of the latest message a brief carries.
 const excerptLen = 160
 
-// MailThreads lists the threads a filter selects, newest first.
-func (s *Service) MailThreads(login string, q MailThreadFilter) (MailThreadPage, error) {
+// MailThreads lists the threads a filter selects, newest first, of those
+// the visitor may read: their own, the shared ones, every one for an
+// admin. Someone else's private thread is not listed at all.
+func (s *Service) MailThreads(v Visitor, q MailThreadFilter) (MailThreadPage, error) {
+	login := v.Login
 	switch q.Link {
 	case "", "linked", "unlinked":
 	default:
-		return MailThreadPage{}, invalid("link is linked or unlinked")
+		return MailThreadPage{}, invalid("Show either linked or unlinked conversations.")
 	}
 	d := s.store.Data()
 	mine := map[string]bool{}
@@ -87,7 +93,7 @@ func (s *Service) MailThreads(login string, q MailThreadFilter) (MailThreadPage,
 	for _, x := range d.CRM.Deals {
 		deals[x.ID] = x.Title
 	}
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	needle := model.Fold(strings.TrimSpace(q.Query))
 	var hits []model.MailThread
 	for _, t := range d.CRM.Mail {
 		switch {
@@ -106,6 +112,9 @@ func (s *Service) MailThreads(login string, q MailThreadFilter) (MailThreadPage,
 		case q.Link == "linked" && t.DealID == "":
 			continue
 		}
+		if !model.ThreadVisible(t, model.ThreadOwner(t, d.Mailboxes), login, v.CanAdmin) {
+			continue
+		}
 		if needle != "" && !threadMatches(t, needle) {
 			continue
 		}
@@ -121,7 +130,9 @@ func (s *Service) MailThreads(login string, q MailThreadFilter) (MailThreadPage,
 	offset := max(q.Offset, 0)
 	page := MailThreadPage{Total: len(hits), Threads: []MailThreadBrief{}}
 	for i := offset; i < len(hits) && len(page.Threads) < limit; i++ {
-		page.Threads = append(page.Threads, threadBrief(hits[i], people, companies, deals))
+		b := threadBrief(hits[i], people, companies, deals)
+		b.Owner, b.Shared = model.ThreadOwner(hits[i], d.Mailboxes), hits[i].Shared
+		page.Threads = append(page.Threads, b)
 	}
 	return page, nil
 }
@@ -136,16 +147,16 @@ func hasString(xs []string, x string) bool {
 }
 
 func threadMatches(t model.MailThread, needle string) bool {
-	if strings.Contains(strings.ToLower(t.Subject), needle) {
+	if strings.Contains(model.Fold(t.Subject), needle) {
 		return true
 	}
 	for _, p := range t.Participants {
-		if strings.Contains(strings.ToLower(p), needle) {
+		if strings.Contains(model.Fold(p), needle) {
 			return true
 		}
 	}
 	if n := len(t.Messages); n > 0 {
-		return strings.Contains(strings.ToLower(t.Messages[n-1].BodyText), needle)
+		return strings.Contains(model.Fold(t.Messages[n-1].BodyText), needle)
 	}
 	return false
 }
@@ -210,14 +221,15 @@ type MailThreadView struct {
 	People  []string `json:"people"`
 }
 
-// MailThreadWithFiles is one thread and the files synced or imported with
-// it.
-func (s *Service) MailThreadWithFiles(id string) (MailThreadView, error) {
-	t, err := s.MailThread(id)
+// MailThreadWithFiles is one thread the visitor may read and the files
+// synced or imported with it.
+func (s *Service) MailThreadWithFiles(who Visitor, id string) (MailThreadView, error) {
+	t, err := s.ReadableThread(who, id)
 	if err != nil {
 		return MailThreadView{}, err
 	}
 	d := s.store.Data()
+	t.Owner = model.ThreadOwner(t, d.Mailboxes)
 	v := MailThreadView{MailThread: t, Files: []model.File{}, People: []string{}}
 	for _, x := range d.CRM.Deals {
 		if t.DealID != "" && x.ID == t.DealID {

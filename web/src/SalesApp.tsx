@@ -7,11 +7,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Logo } from "./Logo";
-import { BrokenFilesBanner } from "./BrokenFilesBanner";
 import { applyAppearance, readAppearance } from "./theme";
 import { useShellData } from "./shellData";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
+import { OpsBanner } from "./crm/Ops";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
 import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
@@ -195,10 +195,10 @@ function CrmScreen({ route }: { route: Route }) {
   const what: Record<string, string> = {
     deals: "Deals will be listed here as a table and as a pipeline board.",
     accounts: "Customer companies with their deals, people and history will be listed here.",
-    contacts: "Contacts with their mail, calls and tasks will be listed here.",
+    contacts: "People with their mail, calls and tasks will be listed here.",
     tasks: "Tasks and reminders from every deal and contact will be collected here.",
     mail: "The shared inbox of the connected mailboxes will be shown here.",
-    dashboards: "Sales dashboards and reports will be shown here.",
+    dashboards: "Dashboards and reports will be shown here.",
   };
   return (
     <div className="sales-page" data-fb={`crm.${tab.tab}`}>
@@ -382,10 +382,21 @@ function SalesShell() {
   const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
+  // A reviewer sees the CFP review of the forms naming them and nothing else.
+  const reviewer = state?.role === "reviewer";
+  const reviewing = view === "forms" && route.sub === "review" && !route.id;
+  useEffect(() => {
+    if (reviewer && !reviewing) {
+      window.history.replaceState(null, "", sectionHref("forms", "review"));
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    }
+  }, [reviewer, reviewing]);
   const sections: ShellSection[] =
     load.kind === "noaccess"
       ? []
-      : [
+      : reviewer
+        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }]
+        : [
           {
             id: "dream100",
             label: "Dream 100",
@@ -408,7 +419,7 @@ function SalesShell() {
             icon: "sequence",
             href: routeHref({ view: "sequences", query: {} }),
             chord: "o",
-            tabs: OUTREACH_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+            tabs: OUTREACH_TABS.filter((t) => (!t.admin || state?.can_admin) && (!t.write || state?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
             id: "campaigns",
@@ -492,15 +503,15 @@ function SalesShell() {
         navigate={navigate}
         title={view === "ui" ? "UI kit" : undefined}
         bell={
-          load.kind === "ok" ? (
+          load.kind === "ok" && !reviewer ? (
             <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
         account={account}
         mainId={MAIN_ID}
+        banner={load.kind === "ok" && me?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
-          <BrokenFilesBanner admin={!!me?.can_admin} />
           {((load.kind === "loading" && !state) || (load.kind === "ok" && !state && !fullError)) && (
             <p className="sales-center-note sales-muted" role="status">
               Loading…
@@ -508,10 +519,8 @@ function SalesShell() {
           )}
           {load.kind === "noaccess" && (
             <div className="sales-center-note">
-              <p>This account has no access to sales.</p>
-              <p>
-                <a href="/">Back to the board</a>
-              </p>
+              <p>This account has no access to aemarket. Ask an administrator to add it on the Access page.</p>
+              <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign in with another account</button></form>
             </div>
           )}
           {(load.kind === "error" || (load.kind === "ok" && fullError)) && !state && (
@@ -522,7 +531,10 @@ function SalesShell() {
               </button>
             </div>
           )}
-          {ctx && state && load.kind === "ok" && (
+          {ctx && state && load.kind === "ok" && reviewer && (
+            <SalesProvider value={ctx}>{reviewing && <SectionScreen route={route} />}</SalesProvider>
+          )}
+          {ctx && state && load.kind === "ok" && !reviewer && (
             <SalesProvider value={ctx}>
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               {view === "crm" ? (
@@ -542,7 +554,14 @@ function SalesShell() {
                   </div>
                 )
               ) : (
-                <Screen route={route} />
+                <>
+                  {route.missing && (
+                    <p className="sales-center-note sales-muted" role="status">
+                      There is no page at {route.missing}, so today's Actions are shown instead.
+                    </p>
+                  )}
+                  <Screen route={route} />
+                </>
               )}
               {route.query.panel && (
                 <Suspense fallback={null}>

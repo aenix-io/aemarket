@@ -137,6 +137,9 @@ export interface DealView {
   stage_name?: string;
   amount_report: number;
   report_currency: string;
+  fx_missing?: boolean;
+  /** fx: the rate the amount converted at: fixed at the close or the table's, with its day. */
+  fx?: { currency: string; report: string; rate?: number; set_on?: string; fixed?: boolean; missing?: boolean };
   weighted: number;
   effective_probability: number;
   days_in_stage?: number;
@@ -201,7 +204,9 @@ export interface DashForecast {
   best_case: number;
   commit: number;
   omitted: number;
+  /** deal_ids: the deals counted; omitted_ids those their owners left out. */
   deal_ids: string[];
+  omitted_ids: string[];
 }
 
 export interface DashBooking {
@@ -239,6 +244,25 @@ export interface DashConversion {
   pipeline_id: string;
   name: string;
   stages: DashStageConversion[];
+  /** excluded: deals imported from Pipedrive left out, their stage history being rebuilt. */
+  excluded: number;
+  excluded_ids: string[];
+}
+
+/** DashFXMissing: a currency without a rate; its deals count at par. */
+export interface DashFXMissing {
+  currency: string;
+  deals: number;
+  deal_ids: string[];
+}
+
+/** DashRate: a currency converted by the fx table's rate (set on set_on), and the closed deals at their own fixed rates. */
+export interface DashRate {
+  currency: string;
+  rate: number;
+  set_on?: string;
+  table_deals: number;
+  fixed_deals: number;
 }
 
 export interface DashLostReason {
@@ -333,7 +357,11 @@ export interface Dashboard {
   currency: string;
   from: string;
   to: string;
+  time_zone: string;
+  week_start: string;
   unconverted_currencies: string[];
+  fx_missing: DashFXMissing[];
+  rates: DashRate[];
   pipelines: DashPipeline[];
   forecast: DashForecast[];
   bookings: { months: DashBooking[]; total: DashBooking };
@@ -369,4 +397,7 @@ export const crmApi = {
   timeline: (ref: { deal_id?: string; company_id?: string; person_id?: string }) => request<TimelineEntry[]>("GET", `${BASE}/timeline${qs(ref)}`),
   dashboard: (q: DashboardQuery) =>
     request<Dashboard>("GET", `${BASE}/dashboard${qs({ from: q.from, to: q.to, pipeline_id: q.pipeline_id, owner: q.owner, segment: q.segment, source: q.source })}`),
+  /** recordExport: the server records an export (and refuses it without
+   *  edit access) before the browser builds the file. */
+  recordExport: (entity: string, count: number, view?: string) => request<{ id: string }>("POST", `${BASE}/exports`, { entity, count, ...(view ? { view } : {}) }),
 };

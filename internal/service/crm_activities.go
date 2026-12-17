@@ -125,17 +125,17 @@ func (s *Service) applyActivity(d model.Dataset, a *model.Activity, in ActivityI
 	set(&a.Location, in.Location)
 	switch {
 	case !slices.Contains(model.ActivityKinds, a.Kind):
-		return invalid("unknown activity kind %q (task, call, meeting, email, deadline, lunch)", a.Kind)
+		return invalid("A task is a task, call, meeting, email, deadline or lunch; \"%s\" is not one of these.", a.Kind)
 	case a.Subject == "":
-		return invalid("an activity needs a subject")
+		return invalid("A task needs a subject.")
 	case a.Due != "" && !isDay(a.Due):
-		return invalid("due is a day, YYYY-MM-DD")
+		return invalid("The due date is not a date. Pick it again.")
 	case a.DueTime != "" && !clockRe.MatchString(a.DueTime):
-		return invalid("due_time is HH:MM")
+		return invalid("The due time is not a time of day. Pick it again.")
 	case a.DueTime != "" && a.Due == "":
-		return invalid("a time needs a day")
+		return invalid("A time needs a date. Pick the date too.")
 	case a.DurationMin < 0:
-		return invalid("the duration is not negative")
+		return invalid("The duration cannot be negative.")
 	}
 	if err := s.links(d, a.DealID, &a.CompanyID, a.PersonIDs); err != nil {
 		return err
@@ -144,7 +144,7 @@ func (s *Service) applyActivity(d model.Dataset, a *model.Activity, in ActivityI
 	case in.RemindAt != nil && strings.TrimSpace(*in.RemindAt) != "":
 		t, err := time.Parse(time.RFC3339, strings.TrimSpace(*in.RemindAt))
 		if err != nil {
-			return invalid("remind_at is a moment, RFC 3339")
+			return invalid("The reminder time is not a date and time. Pick it again.")
 		}
 		a.RemindAt = t.UTC().Format(time.RFC3339)
 	case in.RemindAt != nil || !explicit:
@@ -249,11 +249,13 @@ func (s *Service) CompleteActivity(actor, id string, done bool, note string) (mo
 // DeleteActivity removes an activity; the touches its completion logged
 // stay, as they happened.
 func (s *Service) DeleteActivity(actor, id string) error {
-	a, err := s.activity(s.store.Data(), id)
+	d := s.store.Data()
+	a, err := s.activity(d, id)
 	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete "+string(a.Kind)+" "+a.Subject, store.Change{CRM: store.CRMChange{DeleteActivities: []string{id}}})
+	return s.applyUndoable(actor, "delete "+string(a.Kind)+" "+a.Subject, undoMeta{model.UndoDelete, "activity", id, a.Subject}, d,
+		store.Change{CRM: store.CRMChange{DeleteActivities: []string{id}}})
 }
 
 // MarkReminded records that the owner saw (or was mailed) an activity's
@@ -386,11 +388,11 @@ func (s *Service) applyNote(d model.Dataset, n *model.Note, in NoteInput) error 
 	}
 	switch {
 	case n.Body == "":
-		return invalid("a note needs a text")
+		return invalid("A note needs some text.")
 	case len(n.Body) > maxNote:
-		return errf(http.StatusRequestEntityTooLarge, "tooLarge", "a note is at most %d bytes", maxNote)
+		return errf(http.StatusRequestEntityTooLarge, "tooLarge", "A note can be at most %d bytes long. Shorten it.", maxNote)
 	case n.DealID == "" && n.CompanyID == "" && len(n.PersonIDs) == 0:
-		return invalid("a note is attached to a deal, a company or a person")
+		return invalid("A note must belong to a deal, a company or a person.")
 	}
 	return s.links(d, n.DealID, &n.CompanyID, n.PersonIDs)
 }
@@ -421,8 +423,11 @@ func (s *Service) UpdateNote(actor, id string, in NoteInput) (model.Note, error)
 
 // DeleteNote removes a note.
 func (s *Service) DeleteNote(actor, id string) error {
-	if _, err := s.note(s.store.Data(), id); err != nil {
+	d := s.store.Data()
+	n, err := s.note(d, id)
+	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete note", store.Change{CRM: store.CRMChange{DeleteNotes: []string{id}}})
+	return s.applyUndoable(actor, "delete note", undoMeta{model.UndoDelete, "note", id, noteTitle(n)}, d,
+		store.Change{CRM: store.CRMChange{DeleteNotes: []string{id}}})
 }

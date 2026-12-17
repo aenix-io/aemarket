@@ -9,8 +9,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ColumnChart, FunnelBars, InlineBar, KpiTile, LineChart, Sparkline, StackedColumnChart, type LineSeries, type Series, type Slot } from "../charts";
 import { useSales } from "../context";
-import { crmHref, type Route } from "../routes";
-import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, type Option } from "../ui";
+import { crmHref, routeHref, type Route } from "../routes";
+import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, useToast, type Option } from "../ui";
 import { crmApi, SEGMENTS, type Dashboard, type DashboardQuery, type DashPipeline, type DealView } from "./api";
 import {
   BOARD_LABEL,
@@ -21,6 +21,7 @@ import {
   compareRange,
   days,
   delta,
+  fxMissingText,
   monthLabels,
   moneyFormat,
   pct,
@@ -29,6 +30,7 @@ import {
   PERIODS,
   plural,
   rangeLabel,
+  ratesText,
   SEGMENT_LABEL,
   sourceLabel,
   weekLabel,
@@ -37,7 +39,11 @@ import {
   type PeriodPreset,
   type Range,
 } from "./dashboard";
+import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
 import "./crm.css";
+import { formatNumber, formatPercent } from "../ui/format";
+import { errorText } from "./useLoad";
+import { ownerOptions, userName } from "../users";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
 
@@ -95,7 +101,7 @@ export default function DashboardsScreen({ route }: { route: Route }) {
   const board = (BOARDS.includes(q.board as Board) ? q.board : "overview") as Board;
   const preset = (PERIODS.includes(q.period as PeriodPreset) ? q.period : "this_quarter") as PeriodPreset;
   const cmp = (q.cmp === "year" || q.cmp === "none" ? q.cmp : "previous") as CompareMode;
-  const range = periodRange(preset, today, { from: q.from, to: q.to });
+  const range = periodRange(preset, today, { from: q.from, to: q.to }, state.settings.week_start === "sunday" ? "sunday" : "monday");
   const prevRange = compareRange(range, cmp, preset);
   const filters: Filters = {
     pipeline: list(q.pipeline),
@@ -288,6 +294,7 @@ export function DashboardView(p: DashboardViewProps) {
     );
   } else {
     const ctx: BlockCtx = {
+      csv: (title, rows) => ({ title, name: csvName(title, dash.from, dash.to), rows }),
       dash,
       prev,
       periodText,
@@ -305,11 +312,7 @@ export function DashboardView(p: DashboardViewProps) {
             </button>
           </p>
         )}
-        {dash.unconverted_currencies.length > 0 && (
-          <p className="crm-w-12 ui-warning-text">
-            Amounts in {dash.unconverted_currencies.join(", ")} are counted at par with {dash.currency}, because no exchange rate is set for them in the settings.
-          </p>
-        )}
+        <FxNotes dash={dash} onDrill={p.onDrill} />
         <BoardBlocks board={p.board} c={ctx} />
       </div>
     );
@@ -342,14 +345,15 @@ function filterOptions(d: Dashboard | null, me: string): Record<FilterKey, Optio
     d.activity.weeks.forEach((w) => w.owner && owners.add(w.owner));
     d.activity.overdue.forEach((o) => o.owner && owners.add(o.owner));
     Object.values(d.hygiene).forEach((l) => l.deals.forEach((x) => x.owner && owners.add(x.owner)));
-    d.sources.by_source.forEach((s) => s.key !== "none" && sources.add(s.key));
-    d.win_rate.by_source.forEach((s) => s.key !== "none" && sources.add(s.key));
+    d.sources.by_source.forEach((s) => sources.add(s.key));
+    d.win_rate.by_source.forEach((s) => sources.add(s.key));
   }
   return {
     pipeline: (d?.pipelines ?? []).map((x) => ({ value: x.id, label: x.name })),
-    owner: [...owners].sort().map((o) => ({ value: o, label: o })),
+    owner: ownerOptions(owners),
     segment: SEGMENTS.map((s) => ({ value: s, label: SEGMENT_LABEL[s] ?? s })),
-    source: [...sources].sort().map((s) => ({ value: s, label: sourceLabel(s) })),
+    // "No source" last, like "No segment".
+    source: [...sources].sort((a, b) => Number(a === "none") - Number(b === "none") || a.localeCompare(b)).map((s) => ({ value: s, label: sourceLabel(s) })),
   };
 }
 
@@ -390,6 +394,8 @@ function FilterButton({ label, options, value, onChange }: { label: string; opti
 // The blocks. Each reads the dashboard and opens its deals through drill.
 
 interface BlockCtx {
+  /** csv: the export of a block, named after its title and the period. */
+  csv: (title: string, rows: () => CsvCell[][]) => CsvExport;
   dash: Dashboard;
   prev: Dashboard | null;
   periodText: string;
@@ -454,6 +460,12 @@ function BoardBlocks({ board, c }: { board: Board; c: BlockCtx }) {
 }
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
+
+/** cur: a money column's head in the report currency. */
+const cur = (label: string, dash: Dashboard) => `${label} (${dash.currency})`;
+
+/** pctCell: a share as a percent with one decimal, as the screen shows it. */
+const pctCell = (v: number | null | undefined): CsvCell => (v === null || v === undefined ? null : Math.round(v * 1000) / 10);
 
 type KpiId = "open" | "weighted" | "won" | "rate" | "cycle" | "arr" | "lost" | "created";
 
@@ -594,7 +606,7 @@ function Kpis({ c, only }: { c: BlockCtx; only?: KpiId[] }) {
       <KpiTile
         key="created"
         label="New deals and leads"
-        value={created.toLocaleString("en")}
+        value={formatNumber(created)}
         sub={`created ${c.periodText}`}
         delta={delta(created, prevCreated, "count")}
         compareLabel={c.cmpLabel ? `compared with the ${c.cmpLabel}` : undefined}
@@ -609,9 +621,25 @@ function Kpis({ c, only }: { c: BlockCtx; only?: KpiId[] }) {
     ),
   };
   const ids: KpiId[] = only ?? ["open", "weighted", "won", "rate", "cycle", "arr", "lost", "created"];
+  const rows: Record<KpiId, CsvCell[]> = {
+    open: ["Open pipeline, now", openAmount, openIds.length],
+    weighted: ["Weighted pipeline, now", weighted, openIds.length],
+    won: ["Won", won.won, won.count],
+    rate: ["Win rate, %", pctCell(wr.rate), wr.won + wr.lost],
+    cycle: ["Median days to win", wr.median_days_to_win, wr.won],
+    arr: ["New ARR", won.new_arr, won.count],
+    lost: ["Lost", lostAmount, lostCount],
+    created: ["New deals and leads", created, created],
+  };
+  const csv = c.csv("Key numbers", () => [["Number", `Value (${dash.currency}, percent or days)`, "Deals"], ...ids.map((id) => rows[id])]);
   return (
-    <div className="crm-w-12 crm-kpis" role="group" aria-label="Key numbers">
-      {ids.map((id) => tiles[id])}
+    <div className="crm-w-12">
+      <div className="crm-kpis" role="group" aria-label="Key numbers">
+        {ids.map((id) => tiles[id])}
+      </div>
+      <div className="crm-widget-foot">
+        <CsvButton csv={csv} />
+      </div>
     </div>
   );
 }
@@ -686,13 +714,17 @@ function PipelineFunnel({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
       />
     </span>
   );
+  const csv = c.csv("Open pipeline by stage", () => [
+    ["Pipeline", "Stage", "Probability, %", "Deals", cur("Value", dash), cur("Weighted", dash)],
+    ...dash.pipelines.flatMap((x) => x.stages.map((st): CsvCell[] => [x.name, st.name, st.probability, st.count, st.amount, st.weighted])),
+  ]);
   return (
-    <Widget span={span}>
+    <Widget span={span} csv={csv}>
       <FunnelBars
         title="Open pipeline by stage"
         subtitle={`${m.compact(pl.amount)} · ${plural(pl.count, "deal")} now`}
         rows={rows}
-        format={measure === "value" ? m.compact : (v) => v.toLocaleString("en")}
+        format={measure === "value" ? m.compact : (v) => formatNumber(v)}
         valueLabel={measure === "value" ? "Value" : "Deals"}
         innerLabel={measure === "value" ? "Weighted" : undefined}
         controls={controls}
@@ -734,7 +766,12 @@ function PipelineTable({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
   const ranked = rankPipelines(dash.pipelines);
   const max = Math.max(0, ...ranked.map((x) => x.amount));
   return (
-    <Widget span={span} title="Open pipeline by pipeline" subtitle="now">
+    <Widget
+      span={span}
+      title="Open pipeline by pipeline"
+      subtitle="now"
+      csv={c.csv("Open pipeline by pipeline", () => [["Pipeline", "Deals", cur("Value", dash), cur("Weighted", dash)], ...ranked.map((x): CsvCell[] => [x.name, x.count, x.amount, x.weighted])])}
+    >
       <div className="sales-table-wrap">
         <table className="sales-table sales-table-compact crm-num-table">
           <thead>
@@ -793,8 +830,13 @@ function ForecastBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
   const omitted = sum(fc.map((b) => b.omitted));
   const total = sum(fc.map((b) => b.amount));
   const undated = fc.find((b) => b.bucket === "undated");
+  const omittedIds = fc.flatMap((b) => b.omitted_ids ?? []);
+  const csv = c.csv("Forecast by expected close month", () => [
+    ["Expected close", "Deals", cur("Value", dash), cur("Weighted", dash), cur("Commit", dash), cur("Best case", dash), cur("Pipeline", dash), "Deals left out", cur("Left out", dash)],
+    ...fc.map((b): CsvCell[] => [bucketLabel(b.bucket, true), b.count, b.amount, b.weighted, b.commit, b.best_case, b.pipeline, (b.omitted_ids ?? []).length, b.omitted]),
+  ]);
   return (
-    <Widget span={span}>
+    <Widget span={span} csv={csv}>
       <StackedColumnChart
         title="Forecast by expected close month"
         subtitle={`${m.compact(total)} open · ${m.compact(sum(fc.map((b) => b.weighted)))} weighted`}
@@ -831,7 +873,24 @@ function ForecastBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
                 {plural(undated.count, "open deal")} {undated.count === 1 ? "has" : "have"} no expected close date
               </button>
             )}
-            {omitted > 0 && <span> · {m.compact(omitted)} left out of the forecast by their owners</span>}
+            {omitted > 0 && (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className="ui-link-btn"
+                  onClick={() =>
+                    c.drill({
+                      title: "Left out of the forecast",
+                      what: "open deals their owners left out",
+                      ids: omittedIds,
+                    })
+                  }
+                >
+                  {m.compact(omitted)} left out of the forecast by their owners
+                </button>
+              </>
+            )}
           </>
         }
       />
@@ -873,9 +932,13 @@ function BookingsBlock({ c }: { c: BlockCtx }) {
     });
   }
   const empty = nothing ? `No deals were won ${c.periodText}.` : undefined;
+  const bookingRows = (): CsvCell[][] => [
+    ["Month", "Deals won", cur("Won", dash), cur("New business", dash), cur("Expansion and renewal", dash), cur("Other", dash), cur("New ARR", dash)],
+    ...[...months, dash.bookings.total].map((x, i): CsvCell[] => [i < months.length ? x.month : "Total", x.count, x.won, x.new_business, x.expansion_renewal, x.other, x.new_arr]),
+  ];
   return (
     <>
-      <Widget span={6}>
+      <Widget span={6} csv={c.csv("Bookings per month by deal type", bookingRows)}>
         <StackedColumnChart
           title="Bookings per month by deal type"
           subtitle={`${m.compact(dash.bookings.total.won)} won · ${plural(dash.bookings.total.count, "deal")}`}
@@ -897,7 +960,7 @@ function BookingsBlock({ c }: { c: BlockCtx }) {
           }
         />
       </Widget>
-      <Widget span={6}>
+      <Widget span={6} csv={c.csv("Won per month", bookingRows)}>
         <ColumnChart
           title="Won per month"
           subtitle={prev ? `compared with ${c.cmpLabel}` : undefined}
@@ -916,7 +979,7 @@ function BookingsBlock({ c }: { c: BlockCtx }) {
           }
         />
       </Widget>
-      <Widget span={12}>
+      <Widget span={12} csv={c.csv("New annual recurring revenue per month", bookingRows)}>
         <ColumnChart
           title="New annual recurring revenue per month"
           subtitle="monthly contracts × 12, annual as they are"
@@ -963,15 +1026,19 @@ function WinRateBlock({ c }: { c: BlockCtx }) {
   }
   const closed = sum(months.map((x) => x.won + x.lost));
   const empty = closed === 0 ? `No deals were closed ${c.periodText}.` : undefined;
+  const monthRows = (): CsvCell[][] => [
+    ["Month", "Won", "Lost", "Win rate, %", cur("Won value", dash), "Median days to win"],
+    ...[...months, dash.win_rate.period].map((x, i): CsvCell[] => [i < months.length ? x.key : "Period", x.won, x.lost, pctCell(x.rate), x.won_amount, x.median_days_to_win]),
+  ];
   return (
     <>
-      <Widget span={6}>
+      <Widget span={6} csv={c.csv("Win rate per month", monthRows)}>
         <LineChart
           title="Win rate per month"
           subtitle="won of won and lost"
           categories={cats}
           series={series}
-          format={(v) => `${Math.round(v * 100)}%`}
+          format={(v) => formatPercent(v)}
           max={1}
           extra={(i) => `${months[i].won} won, ${months[i].lost} lost`}
           empty={empty}
@@ -984,7 +1051,7 @@ function WinRateBlock({ c }: { c: BlockCtx }) {
           }
         />
       </Widget>
-      <Widget span={6}>
+      <Widget span={6} csv={c.csv("Median days to win per month", monthRows)}>
         <ColumnChart
           title="Median days to win per month"
           subtitle="from creation to the win"
@@ -1035,7 +1102,15 @@ function WinTable({
   money: (v: number) => string;
 }) {
   return (
-    <Widget span={span} title={title} subtitle={`deals closed ${c.periodText}`}>
+    <Widget
+      span={span}
+      title={title}
+      subtitle={`deals closed ${c.periodText}`}
+      csv={c.csv(title, () => [
+        [filterKey === "source" ? "Source" : "Segment", "Win rate, %", "Won", "Lost", cur("Won value", c.dash), "Median days to win"],
+        ...rows.map((r): CsvCell[] => [label(r.key), pctCell(r.rate), r.won, r.lost, r.won_amount, r.median_days_to_win]),
+      ])}
+    >
       {rows.length === 0 ? (
         <p className="crm-widget-empty">No deals were closed {c.periodText}.</p>
       ) : (
@@ -1073,14 +1148,11 @@ function WinTable({
                           title: label(r.key),
                           what: `deals closed ${c.periodText}`,
                           ids: r.deal_ids,
-                          filter:
-                            r.key !== "none"
-                              ? {
-                                  key: filterKey,
-                                  value: r.key,
-                                  label: label(r.key),
-                                }
-                              : undefined,
+                          filter: {
+                            key: filterKey,
+                            value: r.key,
+                            label: label(r.key),
+                          },
                         })
                       }
                     >
@@ -1118,8 +1190,13 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
     );
   }
   const entered = sum(cv.stages.map((s) => s.entered));
+  const csv = c.csv("Conversion between stages", () => [
+    ["Pipeline", "Stage", "Entered", "Moved on", "Moved on, %", "Median days in the stage", "Imported deals left out of the pipeline"],
+    ...dash.conversion.flatMap((x) => x.stages.map((st): CsvCell[] => [x.name, st.name, st.entered, st.advanced, pctCell(st.rate), st.median_days, x.excluded ?? 0])),
+  ]);
+  const excluded = cv.excluded ?? 0;
   return (
-    <Widget span={span}>
+    <Widget span={span} csv={csv}>
       <FunnelBars
         title="Conversion between stages"
         subtitle={`deals that entered a stage ${c.periodText}`}
@@ -1131,7 +1208,7 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
           inner: s.advanced,
           note: s.entered === 0 ? "none entered" : `${pct(s.rate)} moved on${s.median_days !== null && s.median_days !== undefined ? ` · median ${days(s.median_days)}` : ""}`,
         }))}
-        format={(v) => v.toLocaleString("en")}
+        format={(v) => formatNumber(v)}
         valueLabel="Entered"
         innerLabel="Moved on"
         controls={
@@ -1149,6 +1226,24 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
           </span>
         }
         empty={entered === 0 ? `No deal entered a stage of ${cv.name} ${c.periodText}.` : undefined}
+        footnote={
+          excluded > 0 ? (
+            <button
+              type="button"
+              className="ui-link-btn"
+              onClick={() =>
+                c.drill({
+                  title: "Left out of the conversion",
+                  what: `${cv.name}, ${c.periodText}`,
+                  ids: cv.excluded_ids,
+                  note: "These deals came from Pipedrive. Pipedrive's export keeps only when a deal was created and when it last changed stage, so their stage history is rebuilt from those two dates and would show every skipped stage as a drop-off.",
+                })
+              }
+            >
+              {plural(excluded, "deal")} imported from Pipedrive {excluded === 1 ? "is" : "are"} left out, because Pipedrive kept only two dates of {excluded === 1 ? "its" : "their"} stage history.
+            </button>
+          ) : undefined
+        }
         onPick={(i) => {
           const s = cv.stages[i];
           c.drill({
@@ -1177,13 +1272,16 @@ function LostReasons({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
       ids: l.deal_ids,
     }));
   return (
-    <Widget span={span}>
+    <Widget
+      span={span}
+      csv={c.csv("Lost reasons", () => [["Reason", "Deals", cur("Value", dash)], ...dash.lost_reasons.map((l): CsvCell[] => [l.reason === "none" ? "No reason given" : l.reason, l.count, l.amount])])}
+    >
       <FunnelBars
         title="Lost reasons"
         subtitle={`deals lost ${c.periodText}`}
         labelHead="Reason"
         rows={rows}
-        format={measure === "count" ? (v) => v.toLocaleString("en") : m.compact}
+        format={measure === "count" ? (v) => formatNumber(v) : m.compact}
         valueLabel={measure === "count" ? "Deals" : "Value"}
         controls={
           <Seg
@@ -1228,14 +1326,14 @@ function SourcesBlock({ c }: { c: BlockCtx }) {
       key: "leads",
       label: "Leads",
       get: (r) => r.leads,
-      fmt: (v) => v.toLocaleString("en"),
+      fmt: (v) => formatNumber(v),
       slot: 1,
     },
     {
       key: "deals",
       label: "Deals",
       get: (r) => r.deals,
-      fmt: (v) => v.toLocaleString("en"),
+      fmt: (v) => formatNumber(v),
       slot: 2,
     },
     {
@@ -1250,6 +1348,16 @@ function SourcesBlock({ c }: { c: BlockCtx }) {
   return (
     <Widget
       span={12}
+      csv={c.csv("Where deals come from", () => [
+        ["Grouped by", "Key", "Name", "Leads", "Deals", cur("Open value", dash), cur("Won", dash)],
+        ...(
+          [
+            ["Source", dash.sources.by_source],
+            ["UTM campaign", dash.sources.by_campaign],
+            ["Form", dash.sources.by_form],
+          ] as const
+        ).flatMap(([g, rs]) => rs.map((r): CsvCell[] => [g, r.key, g === "Source" ? sourceLabel(r.key) : r.name || r.key, r.leads, r.deals, r.pipeline, r.won])),
+      ])}
       title="Where deals come from"
       subtitle={`deals and leads created ${c.periodText}`}
       controls={
@@ -1292,7 +1400,7 @@ function SourcesBlock({ c }: { c: BlockCtx }) {
                           title: name(r),
                           what: `created ${c.periodText}`,
                           ids: r.deal_ids,
-                          filter: by === "source" && r.key !== "none" ? { key: "source", value: r.key, label: name(r) } : undefined,
+                          filter: by === "source" ? { key: "source", value: r.key, label: name(r) } : undefined,
                         })
                       }
                     >
@@ -1336,23 +1444,29 @@ function HygieneTiles({ c }: { c: BlockCtx }) {
     },
     { key: "no_amount", label: "Without an amount", sub: "open deals" },
   ];
+  const csv = c.csv("Deals that need care", () => [["List", "Deals", cur("Value", c.dash)], ...tiles.map((t): CsvCell[] => [t.label, h[t.key].count, h[t.key].amount])]);
   return (
-    <div className="crm-w-12 crm-kpis" role="group" aria-label="Deals that need care">
-      {tiles.map((t) => (
-        <KpiTile
-          key={t.key}
-          label={t.label}
-          value={h[t.key].count.toLocaleString("en")}
-          sub={t.key === "no_amount" ? t.sub : `${t.sub} · ${m.compact(h[t.key].amount)}`}
-          onOpen={() =>
-            c.drill({
-              title: t.label,
-              what: "open deals now",
-              ids: h[t.key].deal_ids,
-            })
-          }
-        />
-      ))}
+    <div className="crm-w-12">
+      <div className="crm-kpis" role="group" aria-label="Deals that need care">
+        {tiles.map((t) => (
+          <KpiTile
+            key={t.key}
+            label={t.label}
+            value={formatNumber(h[t.key].count)}
+            sub={t.key === "no_amount" ? t.sub : `${t.sub} · ${m.compact(h[t.key].amount)}`}
+            onOpen={() =>
+              c.drill({
+                title: t.label,
+                what: "open deals now",
+                ids: h[t.key].deal_ids,
+              })
+            }
+          />
+        ))}
+      </div>
+      <div className="crm-widget-foot">
+        <CsvButton csv={csv} />
+      </div>
     </div>
   );
 }
@@ -1380,7 +1494,16 @@ function HygieneLists({ c }: { c: BlockCtx }) {
       {lists.map((l) => {
         const hl = dash.hygiene[l.key];
         return (
-          <Widget key={l.key} span={6} title={l.label} subtitle={plural(hl.count, "deal")}>
+          <Widget
+            key={l.key}
+            span={6}
+            title={l.label}
+            subtitle={plural(hl.count, "deal")}
+            csv={c.csv(l.label, () => [
+              ["Deal", "Owner", cur("Value", dash), "Expected close", ...(l.days ? [l.days.charAt(0).toUpperCase() + l.days.slice(1)] : [])],
+              ...hl.deals.map((d): CsvCell[] => [d.title, d.owner, d.amount, d.expected_close, ...(l.days ? [d.days ?? 0] : [])]),
+            ])}
+          >
             {hl.deals.length === 0 ? (
               <p className="crm-widget-empty">Every open deal is fine here.</p>
             ) : (
@@ -1447,9 +1570,9 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
     const ids = [...new Set(rs.flatMap((w) => w.deal_ids))];
     c.drill({
       title: `Activity in the week of ${cats[i]}`,
-      what: owner ? `done by ${owner}` : "done by everyone",
+      what: owner ? `done by ${userName(owner)}` : "done by everyone",
       ids,
-      note: `${plural(acts, "activity", "activities")} done, ${ids.length} ${ids.length === 1 ? "deal" : "deals"} among them.`,
+      note: `${plural(acts, "task")} done, ${plural(ids.length, "deal")} among them.`,
       filter: owner ? { key: "owner", value: owner, label: owner } : undefined,
     });
   };
@@ -1485,23 +1608,27 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
       : []),
   ];
   const empty = weeks.length === 0 ? `Nothing was done ${c.periodText}.` : undefined;
+  const weekRows = (): CsvCell[][] => [
+    ["Week", "Week starts on", "Owner", "Tasks", "Calls", "Meetings", "Other"],
+    ...dash.activity.weeks.map((w): CsvCell[] => [w.week, w.week_start, w.owner, w.tasks, w.calls, w.meetings, w.other]),
+  ];
   return (
     <>
-      <Widget span={12}>
+      <Widget span={12} csv={c.csv("Activities done per week", weekRows)}>
         {owners.length > 1 ? (
           <ColumnChart
-            title="Activities done per week by owner"
+            title="Tasks done per week by owner"
             categories={cats}
             series={grouped}
             format={(v) => String(Math.round(v))}
-            exact={(v) => plural(v, "activity", "activities")}
+            exact={(v) => plural(v, "task")}
             counts
             empty={empty}
             onPick={(i) => drillWeek(i)}
           />
         ) : (
           <StackedColumnChart
-            title="Activities done per week"
+            title="Tasks done per week"
             subtitle={owners[0] ? `by ${owners[0]}` : undefined}
             categories={cats}
             keys={KIND_KEYS}
@@ -1515,9 +1642,9 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
         )}
       </Widget>
       {owners.length > 1 && (
-        <Widget span={12}>
+        <Widget span={12} csv={c.csv("Activities done per week by type", weekRows)}>
           <StackedColumnChart
-            title="Activities done per week by type"
+            title="Tasks done per week by type"
             categories={cats}
             keys={KIND_KEYS}
             values={weeks.map((ws) => {
@@ -1528,7 +1655,15 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
           />
         </Widget>
       )}
-      <Widget span={12} title="Overdue tasks" subtitle={`${dash.activity.overdue.length} now`}>
+      <Widget
+        span={12}
+        title="Overdue tasks"
+        subtitle={`${dash.activity.overdue.length} now`}
+        csv={c.csv("Overdue tasks", () => [
+          ["Task", "Kind", "Owner", "Due", "Days overdue"],
+          ...dash.activity.overdue.map((o): CsvCell[] => [o.subject, o.kind, o.owner, o.due, o.days_overdue]),
+        ])}
+      >
         {dash.activity.overdue.length === 0 ? (
           <p className="crm-widget-empty">No task is overdue.</p>
         ) : (
@@ -1547,7 +1682,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
                   {o.subject}
                 </a>
                 <span className="ui-danger-text ui-tnum">{plural(o.days_overdue, "day")} overdue</span>
-                {o.owner && <span className="ui-faint">{o.owner}</span>}
+                {o.owner && <span className="ui-faint">{userName(o.owner)}</span>}
               </li>
             ))}
           </ul>
@@ -1565,7 +1700,18 @@ function FormsBlock({ c }: { c: BlockCtx }) {
   const active = forms.filter((f) => f.submissions > 0 || f.spam > 0);
   const quiet = forms.filter((f) => f.submissions === 0 && f.spam === 0);
   return (
-    <Widget span={12} title="Form submissions per week" subtitle={`${plural(total, "submission")} ${c.periodText}, spam left out`}>
+    <Widget
+      span={12}
+      title="Form submissions per week"
+      subtitle={`${plural(total, "submission")} ${c.periodText}, spam left out`}
+      csv={c.csv("Form submissions per week", () => [
+        ["Form", "Week", "Week starts on", "Submissions", "Became a deal or lead", "Spam"],
+        ...forms.flatMap((f): CsvCell[][] => [
+          ...f.weeks.map((w): CsvCell[] => [f.title, w.week, w.week_start, w.submissions, w.with_deal, null]),
+          [f.title, "Total", null, f.submissions, f.with_deal, f.spam],
+        ]),
+      ])}
+    >
       {forms.length === 0 ? (
         <p className="crm-widget-empty">There are no forms yet.</p>
       ) : (
@@ -1617,9 +1763,18 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
   const maxCo = Math.max(0, ...rows.map((r) => r.companies));
   const maxPipe = Math.max(0, ...rows.map((r) => r.pipeline));
   const maxWon = Math.max(0, ...rows.map((r) => r.won));
+  const outreachRows = (): CsvCell[][] => [
+    ["Segment", "Companies", "With a deal", "Open deals", cur("Open value", dash), "Won deals", cur("Won value", dash)],
+    ...rows.map((r): CsvCell[] => [SEGMENT_LABEL[r.segment] ?? r.segment, r.companies, r.companies_with_deal, r.open_deals, r.pipeline, r.won_deals, r.won]),
+  ];
   return (
     <>
-      <Widget span={12} title="Outreach to revenue by segment" subtitle={`companies tracked, with a deal, the open pipeline now and the value won ${c.periodText}`}>
+      <Widget
+        span={12}
+        title="Outreach to revenue by segment"
+        subtitle={`companies tracked, with a deal, the open pipeline now and the value won ${c.periodText}`}
+        csv={c.csv("Outreach to revenue by segment", outreachRows)}
+      >
         {rows.length === 0 ? (
           <p className="crm-widget-empty">No companies are tracked yet.</p>
         ) : (
@@ -1676,11 +1831,11 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
                         </button>
                       </th>
                       <td className="sales-num">
-                        {r.companies.toLocaleString("en")}
+                        {formatNumber(r.companies)}
                         <InlineBar value={r.companies} max={maxCo} />
                       </td>
                       <td className="sales-num">
-                        {r.companies_with_deal.toLocaleString("en")} <span className="ui-faint">({share}%)</span>
+                        {formatNumber(r.companies_with_deal)} <span className="ui-faint">({share}%)</span>
                       </td>
                       <td className="sales-num">{r.open_deals}</td>
                       <td className="sales-num">
@@ -1700,7 +1855,7 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
           </div>
         )}
       </Widget>
-      <Widget span={12}>
+      <Widget span={12} csv={c.csv("From companies to deals", outreachRows)}>
         <FunnelBars
           title="From companies to deals"
           subtitle="per segment: companies tracked, the share with a deal as the inner bar"
@@ -1712,7 +1867,7 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
             inner: r.companies_with_deal,
             note: `${r.companies_with_deal} with a deal · ${r.open_deals} open`,
           }))}
-          format={(v) => v.toLocaleString("en")}
+          format={(v) => formatNumber(v)}
           valueLabel="Companies"
           innerLabel="With a deal"
           empty={rows.length === 0 ? "No companies are tracked yet." : undefined}
@@ -1734,7 +1889,21 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
 
 // ---------------------------------------------------------------------------
 
-function Widget({ span, title, subtitle, controls, children }: { span: 3 | 4 | 6 | 12; title?: string; subtitle?: ReactNode; controls?: ReactNode; children: ReactNode }) {
+function Widget({
+  span,
+  title,
+  subtitle,
+  controls,
+  csv,
+  children,
+}: {
+  span: 3 | 4 | 6 | 12;
+  title?: string;
+  subtitle?: ReactNode;
+  controls?: ReactNode;
+  csv?: CsvExport;
+  children: ReactNode;
+}) {
   return (
     <section className={`crm-widget crm-w-${span}`} aria-label={title}>
       {title && (
@@ -1745,7 +1914,90 @@ function Widget({ span, title, subtitle, controls, children }: { span: 3 | 4 | 6
         </header>
       )}
       {children}
+      {csv && (
+        <div className="crm-widget-foot">
+          <CsvButton csv={csv} />
+        </div>
+      )}
     </section>
+  );
+}
+
+/** CsvExport: one block's rows for the CSV file, built when asked;
+ *  entity is what the audit log calls it ("dashboard" for a block). */
+interface CsvExport {
+  title: string;
+  name: string;
+  rows: () => CsvCell[][];
+  entity?: ExportEntity;
+}
+
+/** CsvButton: exporting needs edit access and is recorded on the server
+ *  (exportCsv), so a read-only visitor is not offered it. */
+function CsvButton({ csv }: { csv: CsvExport }) {
+  const { canWrite } = useSales();
+  const toast = useToast();
+  if (!canWrite) {
+    return null;
+  }
+  const run = async () => {
+    try {
+      await exportCsv({ entity: csv.entity ?? "dashboard", name: csv.name, rows: csv.rows(), view: csv.title });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `“${csv.title}” was not exported. ${errorText(e)}` });
+    }
+  };
+  return (
+    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download “${csv.title}” as CSV`} onClick={() => void run()}>
+      Download CSV
+    </button>
+  );
+}
+
+/** FxNotes: the currencies without a rate, whose deals count at par, and
+ *  the rates the amounts were converted at with the days they were set. */
+function FxNotes({ dash, onDrill }: { dash: Dashboard; onDrill: (d: Drill) => void }) {
+  const { navigate } = useSales();
+  const settings = routeHref({ view: "settings", query: {} });
+  const rates = ratesText(dash.rates ?? [], dash.currency);
+  const missing = dash.fx_missing ?? [];
+  if (!rates && missing.length === 0) {
+    return null;
+  }
+  return (
+    <div className="crm-w-12 crm-fx-notes" data-fb="crm.dashboards.fx">
+      {missing.map((m) => (
+        <p key={m.currency} className="ui-warning-text">
+          {fxMissingText(m, dash.currency)}{" "}
+          <button
+            type="button"
+            className="ui-link-btn"
+            onClick={() =>
+              onDrill({
+                title: `Deals in ${m.currency} without a rate`,
+                what: `counted at par with ${dash.currency}`,
+                ids: m.deal_ids,
+              })
+            }
+          >
+            Show {m.deals === 1 ? "the deal" : "the deals"}
+          </button>
+          {" · "}
+          <a
+            href={settings}
+            onClick={(e) => {
+              if (e.button === 0 && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                navigate(settings);
+              }
+            }}
+          >
+            Set the rate in Settings
+          </a>
+        </p>
+      ))}
+      {rates && <p className="ui-faint">{rates}</p>}
+    </div>
   );
 }
 
@@ -1893,6 +2145,34 @@ export function DrillPanel({
               label: b === "none" ? "No grouping" : `By ${BREAKOUT_LABEL[b].toLowerCase()}`,
             }))}
           />
+          {deals && deals.length > 0 && (
+            <CsvButton
+              csv={{
+                title: drill.title,
+                entity: "deals",
+                name: csvName(drill.title, range.from, range.to),
+                rows: () => [
+                  ["Deal", "Owner", "Status", "Pipeline", "Stage", "Amount", "Currency", `Value (${currency})`, "Rate", "Rate set on", "Rate fixed at the close", "Expected close", "Lost reason", "Deal id"],
+                  ...deals.map((d): CsvCell[] => [
+                    d.title,
+                    d.owner,
+                    d.status,
+                    d.pipeline_name,
+                    d.stage_name,
+                    d.amount ?? 0,
+                    d.currency || currency,
+                    d.amount_report,
+                    d.fx?.missing ? "no rate" : d.fx?.rate,
+                    d.fx?.set_on,
+                    d.fx?.fixed ? "yes" : "no",
+                    d.expected_close,
+                    d.lost_reason,
+                    d.id,
+                  ]),
+                ],
+              }}
+            />
+          )}
           {drill.filter && !already && (
             <button
               type="button"

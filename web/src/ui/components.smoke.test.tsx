@@ -115,7 +115,7 @@ describe("UI kit components render", () => {
     const out = html(<RecordFields entity="deal" layout={DEAL_LAYOUT} defs={DEAL_DEFS} values={DEAL_VALUES} env={ENV} canEdit canEditLayout keyFacts={KEY_FACTS} onChange={noop} onLayoutChange={noop} onAddField={noop} />);
     expect(out).toContain("Billing");
     expect(out).toContain("Add field");
-    expect(out).toContain("€24\u202f000");
+    expect(out).toContain("€24,000");
     expect(out).toContain("data-drag-id");
   });
 

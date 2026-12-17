@@ -181,3 +181,20 @@
   .fm-work-title { max-width: 100%; }
   .fb-stage { padding: var(--s-3) var(--s-2); }
 }
+
+/* Warnings that do not stop a form: options its CRM fields lack. */
+.fm-warnings { background: var(--warning-soft); color: var(--fg); }
+.fm-warnings .ui-icon, .fm-warnings svg { color: var(--warning); flex: none; margin-top: 2px; }
+
+/* Marking processed submissions spam: what they created. */
+.fs-undo p { margin: 0 0 var(--s-2); }
+.fs-undo-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-1); }
+.fs-undo-list li { display: flex; gap: var(--s-2); align-items: baseline; flex-wrap: wrap; }
+.fs-undo-list .ui-micro { min-width: 64px; }
+
+/* The committee's decisions and their mails. */
+.cfp-table-wrap { overflow-x: auto; }
+.cfp-decision { min-width: 170px; white-space: nowrap; }
+.cfp-mails { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); max-height: 50vh; overflow: auto; }
+.cfp-mail { margin: var(--s-2) 0 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg-subtle); }
+.cfp-mail p { margin: 0 0 var(--s-2); }

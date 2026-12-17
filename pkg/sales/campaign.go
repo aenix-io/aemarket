@@ -262,11 +262,19 @@ const (
 	RecipientComplained   RecipientStatus = "complained"
 	RecipientUnsubscribed RecipientStatus = "unsubscribed"
 	RecipientFailed       RecipientStatus = "failed"
+	// RecipientSending marks a message handed to the relay: it is
+	// recorded before the relay gets it, so a crash in between never
+	// sends it twice.
+	RecipientSending RecipientStatus = "sending"
+	// RecipientUnknown is a message that was being sent when the server
+	// stopped: it may or may not have gone. It is never sent again; a
+	// relay event matched by its Message-ID settles it.
+	RecipientUnknown RecipientStatus = "unknown"
 )
 
 // RecipientStatuses lists every recipient status.
 var RecipientStatuses = []RecipientStatus{RecipientQueued, RecipientSent, RecipientDelivered, RecipientBouncedHard,
-	RecipientBouncedSoft, RecipientComplained, RecipientUnsubscribed, RecipientFailed}
+	RecipientBouncedSoft, RecipientComplained, RecipientUnsubscribed, RecipientFailed, RecipientSending, RecipientUnknown}
 
 // Valid reports a known status.
 func (s RecipientStatus) Valid() bool {
@@ -310,8 +318,12 @@ type CampaignStats struct {
 	Complained   int `yaml:"complained" json:"complained"`
 	Unsubscribed int `yaml:"unsubscribed" json:"unsubscribed"`
 	Failed       int `yaml:"failed" json:"failed"`
-	Clicked      int `yaml:"clicked" json:"clicked"`
-	Replied      int `yaml:"replied" json:"replied"`
+	// Unknown counts the messages that were being sent when the server
+	// stopped (and those being sent right now): not sent again, not
+	// counted as sent.
+	Unknown int `yaml:"unknown,omitempty" json:"unknown"`
+	Clicked int `yaml:"clicked" json:"clicked"`
+	Replied int `yaml:"replied" json:"replied"`
 }
 
 // StatsOf totals the results. Sent counts every message that left
@@ -326,6 +338,8 @@ func StatsOf(results []RecipientResult) CampaignStats {
 			s.Queued++
 		case RecipientFailed:
 			s.Failed++
+		case RecipientSending, RecipientUnknown:
+			s.Unknown++
 		default:
 			s.Sent++
 		}
@@ -355,11 +369,14 @@ func StatsOf(results []RecipientResult) CampaignStats {
 
 // Campaign is one mailing to a list; campaigns/<id>.yaml.
 type Campaign struct {
-	ID          string            `yaml:"-" json:"id"`
-	Name        string            `yaml:"name" json:"name"`
-	SenderID    string            `yaml:"sender_id" json:"sender_id"`
-	Subject     string            `yaml:"subject" json:"subject"`
-	Preheader   string            `yaml:"preheader,omitempty" json:"preheader,omitempty"`
+	ID        string `yaml:"-" json:"id"`
+	Name      string `yaml:"name" json:"name"`
+	SenderID  string `yaml:"sender_id" json:"sender_id"`
+	Subject   string `yaml:"subject" json:"subject"`
+	Preheader string `yaml:"preheader,omitempty" json:"preheader,omitempty"`
+	// Language is what the campaign is written in (en, de or ru): the
+	// footer and the unsubscribe page speak it. Empty reads English.
+	Language    string            `yaml:"language,omitempty" json:"language,omitempty"`
 	Blocks      []Block           `yaml:"blocks" json:"blocks"`
 	Audience    Audience          `yaml:"audience" json:"audience"`
 	ScheduledAt string            `yaml:"scheduled_at,omitempty" json:"scheduled_at,omitempty"`

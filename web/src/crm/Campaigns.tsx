@@ -63,6 +63,8 @@ import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
 import "./campaigns.css";
+import { count, formatDateTime, formatDayLong, formatNumber, fromZoneInput, noun, todayHere, toZoneInput, withZone, zoneName } from "../ui/format";
+import { userName } from "../users";
 
 const SEGMENTS = ["dream100", "integrator", "foundation", "community", "industry", "science", "other"];
 const segLabel = (s: string) => (s === "dream100" ? "Dream 100" : s.charAt(0).toUpperCase() + s.slice(1));
@@ -78,8 +80,7 @@ function when(iso?: string): string {
   if (!iso) {
     return "";
   }
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return formatDateTime(iso, todayHere());
 }
 
 export default function Campaigns({ route }: { route: Route }) {
@@ -119,7 +120,7 @@ function CampaignList() {
   const create = async () => {
     setBusy(true);
     try {
-      const c = await campaignsApi.createCampaign({ name: `Campaign ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })}` });
+      const c = await campaignsApi.createCampaign({ name: `Campaign ${formatDayLong(todayHere())}` });
       navigate(campaignHref(c.id));
     } catch (e) {
       toast.toast({ tone: "error", text: `The campaign was not created: ${errorText(e)}` });
@@ -156,7 +157,7 @@ function CampaignList() {
           </button>
         )}
       </div>
-      {list.error && !list.data && <ErrorState text={`The campaigns could not be loaded: ${list.error.detail}`} code={list.error.code} onRetry={() => void list.reload()} />}
+      {list.error && !list.data && <ErrorState text={`The campaigns could not be loaded. ${list.error.detail}`} code={list.error.code} details={list.error.debug || list.error.raw} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Skeleton shape="row" columns={7} />}
       {list.data && list.data.length === 0 && (
         <EmptyState icon="send" text="There are no campaigns yet. A campaign is one email to a chosen audience, written as blocks and sent through the warm-up." primary={canWrite ? { label: "New campaign", run: () => void create() } : undefined} />
@@ -272,7 +273,11 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
   if (camp.error && !c) {
     return (
       <div className="sales-page">
-        <ErrorState text={camp.error.status === 404 ? "There is no such campaign. It may have been deleted." : `The campaign could not be loaded: ${camp.error.detail}`} code={camp.error.code} onRetry={() => void camp.reload()} />
+        {camp.error.status === 404 ? (
+          <ErrorState text="This campaign was not found. It may have been deleted, or the address is wrong." back={{ label: "Back to campaigns", href: sectionHref("campaigns"), onClick: (e) => { e.preventDefault(); navigate(sectionHref("campaigns")); } }} />
+        ) : (
+          <ErrorState text={`The campaign could not be loaded. ${camp.error.detail}`} code={camp.error.code} details={camp.error.debug || camp.error.raw} onRetry={() => void camp.reload()} />
+        )}
       </div>
     );
   }
@@ -512,6 +517,20 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
             />
           </label>
           <label className="cm-env-row">
+            <span className="fm-label">Language</span>
+            <Select
+              label="Language of the footer and the unsubscribe page"
+              value={c.language || "en"}
+              disabled={!editable}
+              options={[
+                { value: "en", label: "English" },
+                { value: "de", label: "German" },
+                { value: "ru", label: "Russian" },
+              ]}
+              onChange={(v) => v && void onPatch({ language: v === "en" ? "" : v }, "language")}
+            />
+          </label>
+          <label className="cm-env-row">
             <span className="fm-label">Subject</span>
             <span className="fm-col">
               <input className="ui-input" disabled={!editable} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="What the email is about, in at most 60 characters" />
@@ -522,7 +541,7 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
             <span className="fm-label">Preheader</span>
             <span className="fm-col">
               <input className="ui-input" disabled={!editable} value={preheader} onChange={(e) => setPreheader(e.target.value)} placeholder="The line inboxes show after the subject" />
-              <span className={`fm-hint ui-tnum${preheader && (preheader.length < 40 || preheader.length > 100) ? " ui-warning-text" : ""}`}>{preheader.length} of 40 to 100</span>
+              <span className={`fm-hint ui-tnum${preheader && (preheader.length < 40 || preheader.length > 100) ? " ui-warning-text" : ""}`}>{count(preheader.length, "character")}; 40 to 100 work best</span>
             </span>
           </label>
           {!sender && senders.length > 0 && <p className="fm-hint ui-warning-text">Choose the sender before sending.</p>}
@@ -932,7 +951,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
           <input type="checkbox" disabled={!editable} checked={!!a.require_consent} onChange={(e) => set({ require_consent: e.target.checked || undefined })} />
           <span>Only people who agreed to marketing mail through a form</span>
         </label>
-        {(a.person_ids?.length ?? 0) > 0 && <p className="fm-hint">Plus {a.person_ids?.length} people chosen one by one.</p>}
+        {(a.person_ids?.length ?? 0) > 0 && <p className="fm-hint">Plus {count(a.person_ids?.length ?? 0, "person")} chosen one by one.</p>}
         <p className="fm-hint">A person in any chosen segment, with any chosen tag or who sent any chosen form gets the email once.</p>
       </section>
       <section className="fm-card cm-aud-result" aria-live="polite">
@@ -990,7 +1009,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
               </ul>
             )}
             {showSkipped && (p.skipped_by[showSkipped as SkipReason] ?? 0) > 100 && (
-              <p className="fm-hint">The list shows the first 100 of {p.skipped_by[showSkipped as SkipReason]} people left out for this reason.</p>
+              <p className="fm-hint">The list shows the first 100 of {count(p.skipped_by[showSkipped as SkipReason] ?? 0, "person")} left out for this reason.</p>
             )}
             {providers.length > 0 && (
               <p className="fm-hint">
@@ -1047,7 +1066,7 @@ function clean(a: Audience): Audience {
 // ---- check and send ----
 
 function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders: Sender[]; me: string; onCampaign: (c: Campaign) => void; reload: () => void }) {
-  const { setQuery, canWrite, navigate } = useSales();
+  const { setQuery, canWrite, navigate, state } = useSales();
   const toast = useToast();
   const lint = useLoad<CampaignCheck>(() => campaignsApi.lint(c.id), [c.id, c.updated_at]);
   const aud = useLoad(() => campaignsApi.campaignAudience(c.id), [c.id, c.updated_at]);
@@ -1058,8 +1077,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   const [mode, setMode] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => {
     const d = new Date(Date.now() + 3600_000);
-    d.setMinutes(0, 0, 0);
-    return toLocalInput(d);
+    return `${toZoneInput(d).slice(0, 14)}00`;
   });
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1072,7 +1090,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   }, [armed]);
   const tested = c.status === "test" || !!testRes?.some((r) => !r.error);
   const allowanceLeft = dlv.data ? dlv.data.allowance - dlv.data.sent_today : 0;
-  const lines: ChecklistLine[] = lint.data && aud.data ? checklist(lint.data, { recipients: aud.data.total, allowanceLeft, tested }) : [];
+  const lines: ChecklistLine[] = lint.data && aud.data ? checklist(lint.data, { recipients: aud.data.total, allowanceLeft, tested, admin: !!state.can_admin }) : [];
   const stop = blocked(lines);
   const sender = senders.find((s) => s.id === c.sender_id);
 
@@ -1105,7 +1123,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
     setArmed(false);
     setBusy(true);
     try {
-      const v = await campaignsApi.schedule(c.id, mode === "later" ? new Date(at).toISOString() : undefined);
+      const v = await campaignsApi.schedule(c.id, mode === "later" ? fromZoneInput(at) : undefined);
       onCampaign(v);
       toast.toast({ tone: "success", text: mode === "later" ? `${c.name} is scheduled for ${when(v.scheduled_at)}.` : `${c.name} is sending; the warm-up spreads it over the coming days.` });
     } catch (e) {
@@ -1213,7 +1231,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
             {testing ? "Sending…" : "Send the test"}
           </button>
         </div>
-        <p className="fm-hint">The test goes from {sender ? `${sender.from_name} <${sender.from_email}>` : "the sender"} with the subject marked [Test]; it does not count towards the warm-up. Signed in as {me}.</p>
+        <p className="fm-hint">The test goes from {sender ? `${sender.from_name} <${sender.from_email}>` : "the sender"} with the subject marked [Test]; it does not count towards the warm-up. You are signed in as {userName(me)}.</p>
         {testRes && (
           <ul className="cm-test-res">
             {testRes.map((r) => (
@@ -1230,7 +1248,12 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
         </h2>
         <div className="fm-row">
           <Segmented label="When" value={mode} onChange={setMode} items={[{ id: "now", label: "Now" }, { id: "later", label: "At a set time" }]} />
-          {mode === "later" && <input type="datetime-local" className="ui-input cm-when" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Send at" />}
+          {mode === "later" && (
+            <label className="cm-when-field">
+              <input type="datetime-local" className="ui-input cm-when" value={at} onChange={(e) => setAt(e.target.value)} aria-label={`Send at, ${zoneName()}`} />
+              <span className="fm-hint">{zoneName()}</span>
+            </label>
+          )}
         </div>
         <button
           type="button"
@@ -1240,17 +1263,12 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
           onBlur={() => setArmed(false)}
           title={stop ? "Fix the failed checks above first." : undefined}
         >
-          {armed ? `Press again to send to ${aud.data?.total ?? 0} people` : mode === "now" ? `Send to ${aud.data?.total ?? 0} people` : `Schedule for ${when(new Date(at).toISOString())}`}
+          {armed ? `Press again to send to ${count(aud.data?.total ?? 0, "person")}` : mode === "now" ? `Send to ${count(aud.data?.total ?? 0, "person")}` : `Schedule for ${withZone(when(fromZoneInput(at)))}`}
         </button>
         {stop && <p className="fm-hint ui-danger-text">Sending stays locked until every failed check passes.</p>}
       </section>
     </div>
   );
-}
-
-function toLocalInput(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // ---- results ----
@@ -1270,6 +1288,7 @@ function ResultsTab({ c }: { c: Campaign }) {
     ["Bounced", s.bounced_hard + s.bounced_soft, pct(s.bounced_hard + s.bounced_soft, s.sent)],
     ["Complained", s.complained, pct(s.complained, s.sent)],
     ["Unsubscribed", s.unsubscribed, pct(s.unsubscribed, s.delivered)],
+    ...(s.unknown ? [["May have gone", s.unknown, "not sent again"] as [string, number, string]] : []),
   ];
   return (
     <div className="cm-results">
@@ -1303,7 +1322,7 @@ function ResultsTab({ c }: { c: Campaign }) {
         <IconButton icon="chevron-left" label="Previous page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - page))} />
         <IconButton icon="chevron-right" label="Next page" disabled={!rec.data || offset + page >= rec.data.total} onClick={() => setOffset(offset + page)} />
       </div>
-      {rec.error && <ErrorState text={`The recipients could not be loaded: ${rec.error.detail}`} onRetry={() => void rec.reload()} />}
+      {rec.error && <ErrorState text={`The recipients could not be loaded. ${rec.error.detail}`} onRetry={() => void rec.reload()} />}
       {!rec.data && !rec.error && <Skeleton shape="row" />}
       {rec.data && rec.data.recipients.length > 0 && (
         <table className="fm-table">
@@ -1322,7 +1341,7 @@ function ResultsTab({ c }: { c: Campaign }) {
               <tr key={r.email}>
                 <td>{r.email}</td>
                 <td>
-                  <StatusDot status={r.status === "delivered" || r.status === "sent" ? "ok" : r.status === "queued" ? "pending" : "failed"} label={`${RECIPIENT_LABEL[r.status] ?? r.status}${r.error ? `: ${r.error}` : ""}`} />
+                  <StatusDot status={r.status === "delivered" || r.status === "sent" ? "ok" : r.status === "queued" || r.status === "sending" || r.status === "unknown" ? "pending" : "failed"} label={`${RECIPIENT_LABEL[r.status] ?? r.status}${r.error ? `: ${r.error}` : ""}`} />
                 </td>
                 <td className="fm-muted">{when(r.at)}</td>
                 <td>{r.clicked ? <Icon name="check" size={14} /> : ""}</td>
@@ -1384,7 +1403,7 @@ function SendingSetup() {
   };
 
   if (dlv.error && !dlv.data) {
-    return <ErrorState text={`The sending setup could not be loaded: ${dlv.error.detail}`} code={dlv.error.code} onRetry={() => void dlv.reload()} />;
+    return <ErrorState text={`The sending setup could not be loaded. ${dlv.error.detail}`} code={dlv.error.code} details={dlv.error.debug || dlv.error.raw} onRetry={() => void dlv.reload()} />;
   }
   if (!dlv.data) {
     return <Skeleton shape="text" count={8} />;
@@ -1459,7 +1478,7 @@ function SendingSetup() {
             2. DNS records of {d.sending_domain}
           </h2>
           <span className="fm-muted ui-tnum">
-            {okRows} of {rows.length} verified · checked {when(d.checked_at)}
+            {okRows} of {rows.length} verified · checked {withZone(when(d.checked_at))}
           </span>
           <span className="ui-toolbar-gap" />
           <CopyButton text={records.map((r) => `${r.name}\t${r.type}\t${r.value}`).join("\n")} label="Copy all" />
@@ -1549,7 +1568,7 @@ export function RampChart({ d }: { d: Deliverability }) {
   return (
     <div className="cm-ramp">
       <p>
-        Today the warm-up allows {d.allowance} emails; {d.sent_today} are sent. Each clean day grows the allowance {d.ramp.growth}×{d.ramp.max ? ` up to ${d.ramp.max}` : ""}; a bounce rate over {(d.ramp.max_bounce_rate * 100).toFixed(1)}% or complaints over {(d.ramp.max_complaint_rate * 100).toFixed(2)}% hold it.
+        Today the warm-up allows {count(d.allowance, "email")}; {formatNumber(d.sent_today)} {noun(d.sent_today, "is", "are")} sent. Each clean day grows the allowance {d.ramp.growth}×{d.ramp.max ? ` up to ${d.ramp.max}` : ""}; a bounce rate over {(d.ramp.max_bounce_rate * 100).toFixed(1)}% or complaints over {(d.ramp.max_complaint_rate * 100).toFixed(2)}% hold it.
       </p>
       <svg viewBox={`0 -18 ${W} ${H + 42}`} className="cm-ramp-svg" role="img" aria-label={`The allowance for the next 14 days if every day stays clean: ${plan.join(", ")}`}>
         {plan.map((n, i) => {
@@ -1707,7 +1726,7 @@ function Suppressions() {
         </button>
       </div>
       <p className="fm-hint">Suppressed addresses get no campaign, whatever the audience says. Unsubscribes, hard bounces and complaints land here by themselves.</p>
-      {list.error && <ErrorState text={`The list could not be loaded: ${list.error.detail}`} onRetry={() => void list.reload()} />}
+      {list.error && <ErrorState text={`The list could not be loaded. ${list.error.detail}`} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Skeleton shape="row" />}
       {list.data && list.data.length === 0 && <EmptyState icon="mail" text="No address is suppressed." />}
       {rows.length > 0 && (

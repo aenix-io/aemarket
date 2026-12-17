@@ -27,10 +27,11 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
+import { aoeInput, embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
+import { formatDateTime } from "../ui/format";
 
 const FormBuilder = lazy(() => import("./FormBuilder"));
 const Submissions = lazy(() => import("./Submissions"));
@@ -70,7 +71,7 @@ function AllSubmissions({ route }: { route: Route }) {
       <header className="fm-head">
         <h1 className="fm-h1">Submissions</h1>
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && (
         <Suspense fallback={<Skeleton shape="row" />}>
@@ -82,9 +83,11 @@ function AllSubmissions({ route }: { route: Route }) {
 }
 
 function ReviewHome({ route }: { route: Route }) {
-  const { setQuery, navigate } = useSales();
+  const { state, setQuery, navigate } = useSales();
+  // A reviewer reads only the forms naming them, not the CRM's settings.
+  const reviewer = state.role === "reviewer";
   const forms = useLoad(() => formsApi.forms(), []);
-  const config = useLoad(() => formsApi.config().then((v) => v.config), []);
+  const config = useLoad(() => (reviewer ? Promise.resolve(undefined) : formsApi.config().then((v) => v.config)), [reviewer]);
   const review = (forms.data ?? []).filter((f) => f.review);
   const form = review.find((f) => f.id === route.query.form) ?? review[0];
   return (
@@ -96,7 +99,7 @@ function ReviewHome({ route }: { route: Route }) {
         )}
         {review.length === 1 && form && <span className="fm-muted">{form.title}</span>}
         <span className="ui-toolbar-gap" />
-        {form && (
+        {form && !reviewer && (
           <a
             className="ui-btn ui-btn-small"
             href={formHref(form.id, "settings")}
@@ -109,9 +112,10 @@ function ReviewHome({ route }: { route: Route }) {
           </a>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="text" count={6} />}
-      {forms.data && review.length === 0 && (
+      {forms.data && review.length === 0 && reviewer && <EmptyState icon="star" text="No call for papers lists you among its reviewers yet." />}
+      {forms.data && review.length === 0 && !reviewer && (
         <EmptyState icon="star" text="No form is scored by a program committee. Open a call for papers among the forms and switch on scoring in its Settings." primary={{ label: "Open the forms", run: () => navigate(sectionHref("forms")) }} />
       )}
       {form && (
@@ -203,7 +207,7 @@ function FormsList() {
           </button>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && forms.data.length === 0 && (
         <EmptyState icon="form" text="There are no forms yet. A form on a site creates people, companies and deals from what visitors send." primary={admin ? { label: "New form", run: () => setCreating(true) } : undefined} />
@@ -504,7 +508,11 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   if (saved.error && !saved.data) {
     return (
       <div className="sales-page">
-        <ErrorState text={saved.error.status === 404 ? "There is no such form. It may have been deleted." : `The form could not be loaded: ${saved.error.detail}`} code={saved.error.code} onRetry={() => void saved.reload()} />
+        {saved.error.status === 404 ? (
+          <ErrorState text="This form was not found. It may have been deleted, or the address is wrong." back={{ label: "Back to forms", href: sectionHref("forms"), onClick: (e) => { e.preventDefault(); navigate(sectionHref("forms")); } }} />
+        ) : (
+          <ErrorState text={`The form could not be loaded. ${saved.error.detail}`} code={saved.error.code} details={saved.error.debug || saved.error.raw} onRetry={() => void saved.reload()} />
+        )}
       </div>
     );
   }
@@ -538,10 +546,10 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
           <Icon name="chevron-left" size={14} /> Forms
         </a>
         <h1 className="fm-work-title">{draft.title || f.title}</h1>
-        <Chip hue={f.active ? "green" : "gray"}>{f.active ? "Live" : "Off"}</Chip>
+        <Chip hue={f.closed ? "orange" : f.active ? "green" : "gray"}>{f.closed ? "Closed" : f.active ? "Live" : "Off"}</Chip>
         <span className="ui-toolbar-gap" />
         <span className={`fm-saved${dirty ? " fm-saved-dirty" : ""}`} role="status">
-          {dirty ? "Unpublished changes" : "Published"}
+          {dirty ? "Unpublished changes" : f.active ? "Published" : "Saved; switch the form on to publish it"}
         </span>
         {dirty && admin && (
           <button type="button" className="ui-btn ui-btn-ghost" onClick={discard}>
@@ -573,6 +581,14 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
           </span>
         </div>
       )}
+      {f.warnings && f.warnings.length > 0 && (
+        <div className="fm-problems fm-warnings" role="status">
+          <Icon name="info" size={14} />
+          <span>
+            {f.warnings.join(" ")} A submission with such an answer adds the option to the CRM field and says so in its notification.
+          </span>
+        </div>
+      )}
       <div className="fm-work-body">
         <Suspense fallback={<Skeleton shape="text" />}>
           {tab === "build" && <FormBuilder draft={draft} setDraft={setDraft} config={config.data} problems={problems} readOnly={!admin} />}
@@ -587,7 +603,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
 }
 
 function stripView(f: FormView | Form): Form {
-  const { path: _p, submissions: _s, new: _n, spam: _sp, ...rest } = f as FormView;
+  const { path: _p, submissions: _s, new: _n, spam: _sp, held: _h, warnings: _w, closed: _c, review_closed_at: _ra, review_closed_by: _rb, ...rest } = f as FormView;
   return rest;
 }
 
@@ -761,14 +777,85 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
           <input type="checkbox" disabled={readOnly} checked={!!draft.review} onChange={(e) => set({ review: e.target.checked || undefined })} />
           <span>The program committee scores the submissions (a call for papers).</span>
         </label>
+        {draft.review && (
+          <div className="fm-row">
+            <span className="fm-label">Reviewers</span>
+            <span className="fm-col">
+              <MultiSelect label="Reviewers" value={draft.reviewers ?? []} disabled={readOnly} placeholder="Logins of the program committee" options={(draft.reviewers ?? []).map((x) => ({ value: x, label: x }))} onCreate={(x) => set({ reviewers: [...(draft.reviewers ?? []), x.trim()] })} onChange={(v) => set({ reviewers: v })} />
+              <span className="fm-hint">A login given the reviewer role in Access scores this form, and only this form, with the speakers' names, companies and contacts hidden.</span>
+            </span>
+          </div>
+        )}
         <label className="fm-check">
           <input type="checkbox" disabled={readOnly} checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />
           <span>Live: the form accepts submissions once published.</span>
         </label>
       </section>
+
+      <section className="fm-card" aria-labelledby="fm-s-deadline">
+        <h2 id="fm-s-deadline" className="fm-h2">
+          Deadline
+        </h2>
+        <div className="fm-row">
+          <span className="fm-label">Closes</span>
+          <span className="fm-col">
+            <input
+              className="ui-input"
+              type="datetime-local"
+              disabled={readOnly}
+              value={aoeInput(draft.deadline)}
+              onChange={(e) => set({ deadline: e.target.value ? `${e.target.value}:00-12:00` : undefined })}
+              aria-label="Deadline, Anywhere on Earth"
+            />
+            <span className="fm-hint">Anywhere on Earth (UTC−12): the form closes when the date has ended everywhere. Until then, each sender gets a private link to edit their answers.</span>
+          </span>
+        </div>
+        {draft.deadline && (
+          <div className="fm-row">
+            <span className="fm-label">After it</span>
+            <textarea
+              className="ui-input fm-textarea"
+              rows={2}
+              disabled={readOnly}
+              value={draft.closed_message ?? ""}
+              placeholder="This form closed on the deadline and takes no more submissions."
+              onChange={(e) => set({ closed_message: e.target.value || undefined })}
+              aria-label="Message after the deadline"
+            />
+          </div>
+        )}
+      </section>
+
+      {draft.review && (
+        <section className="fm-card" aria-labelledby="fm-s-decisions">
+          <h2 id="fm-s-decisions" className="fm-h2">
+            Decision mails
+          </h2>
+          <p className="fm-hint">Sent from the service mailbox when an admin sends the decisions after the review. {"{name}"}, {"{talk}"} and {"{form}"} are filled in; an empty text uses the standard one.</p>
+          {(["accept", "reject", "waitlist"] as const).map((k) => {
+            const dm = draft.decision_mail ?? { accept: {}, reject: {}, waitlist: {} };
+            const setMail = (patch: { subject?: string; body?: string }) => {
+              const next = { ...dm, [k]: { ...dm[k], ...patch } };
+              const empty = (["accept", "reject", "waitlist"] as const).every((x) => !next[x].subject && !next[x].body);
+              set({ decision_mail: empty ? undefined : next });
+            };
+            const word = k === "accept" ? "Accepted" : k === "reject" ? "Rejected" : "Waiting list";
+            return (
+              <div key={k} className="fm-row">
+                <span className="fm-label">{word}</span>
+                <span className="fm-col">
+                  <input className="ui-input" disabled={readOnly} value={dm[k].subject ?? ""} placeholder="The standard subject" aria-label={`${word}: subject`} onChange={(e) => setMail({ subject: e.target.value || undefined })} />
+                  <textarea className="ui-input fm-textarea" rows={4} disabled={readOnly} value={dm[k].body ?? ""} placeholder="The standard text, which greets {name} and names {talk}" aria-label={`${word}: text`} onChange={(e) => setMail({ body: e.target.value || undefined })} />
+                </span>
+              </div>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 }
+
 
 // ---- share ----
 
@@ -830,7 +917,7 @@ function FormShare({ form }: { form: FormView }) {
                 <span className="ui-status-dot" aria-hidden="true" />
                 {o}
               </span>
-              <span className="fm-muted">last submission {at.slice(0, 16).replace("T", " ")}</span>
+              <span className="fm-muted">last submission {formatDateTime(at)}</span>
             </li>
           ))}
         </ul>

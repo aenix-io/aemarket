@@ -6,6 +6,7 @@
 import { addDays, daysBetween, toDate, toISO } from "./dates";
 import { compareValues, displayText, isEmpty, parseInput, type FieldEnv } from "./fields";
 import type { FieldType, FieldValue, Money, Option } from "./types";
+import { fold } from "./fold";
 
 export interface Column {
   key: string;
@@ -160,8 +161,8 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
   if (empty) {
     return f.op === "not_contains" || f.op === "is_not" || f.op === "none_of" || f.op === "neq";
   }
-  const text = displayText(col, v, env).toLowerCase();
-  const q = (f.values[0] ?? "").toLowerCase();
+  const text = fold(displayText(col, v, env));
+  const q = fold(f.values[0] ?? "");
   switch (f.op) {
     case "contains":
       return text.includes(q);
@@ -234,10 +235,7 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
   return true;
 }
 
-/** fold: text as the search compares it — lower case, without accents. */
-export function fold(s: string): string {
-  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-}
+export { fold };
 
 // The folded text of every row, kept per column set and environment: a
 // search over 25 000 rows then compares strings instead of formatting
@@ -548,6 +546,39 @@ export function gridReducer(s: GridState, a: GridAction): GridState {
 /** toTSV: rows of the given columns as tab-separated text (⌘C). */
 export function toTSV(rows: Row[], columns: Column[], env: FieldEnv): string {
   return rows.map((r) => columns.map((c) => displayText(c, r.values[c.key], env).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
+}
+
+/** csvRows: rows of the given columns as cells for crm/csv.ts, the header
+ *  first. Numbers stay numbers, not formatted text: a money column becomes
+ *  its amount and a column of its currency; dates stay ISO days, which
+ *  every spreadsheet reads as dates. */
+export function csvRows(rows: Row[], columns: Column[], env: FieldEnv): (string | number | null)[][] {
+  const head: string[] = [];
+  for (const c of columns) {
+    head.push(c.label);
+    if (c.type === "money") {
+      head.push(`${c.label}, currency`);
+    }
+  }
+  const out: (string | number | null)[][] = [head];
+  for (const r of rows) {
+    const cells: (string | number | null)[] = [];
+    for (const c of columns) {
+      const v = r.values[c.key];
+      if (c.type === "money") {
+        const m = v && typeof v === "object" && !Array.isArray(v) ? (v as Money) : typeof v === "number" ? { amount: v, currency: env.currency } : null;
+        cells.push(m && typeof m.amount === "number" && Number.isFinite(m.amount) ? m.amount : null, m ? m.currency : null);
+      } else if ((c.type === "number" || c.type === "percent") && typeof v === "number") {
+        cells.push(v);
+      } else if (c.type === "date" && typeof v === "string") {
+        cells.push(v.slice(0, 10));
+      } else {
+        cells.push(displayText(c, v, env));
+      }
+    }
+    out.push(cells);
+  }
+  return out;
 }
 
 /** parseTSV splits pasted text into lines and cells. */

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,6 +32,26 @@ type fakeBackend struct {
 	forms map[string]sales.Form
 	got   []submitted
 	err   error
+	// edits are the submissions by edit token; edited the answers saved.
+	edits  map[string]sales.Submission
+	edited []map[string]any
+}
+
+func (b *fakeBackend) EditableSubmission(_ sales.Form, token string) (sales.Submission, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	x, ok := b.edits[token]
+	return x, ok
+}
+
+func (b *fakeBackend) EditSubmission(_ context.Context, _ sales.Form, token string, answers map[string]any) (sales.Submission, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	x := b.edits[token]
+	x.Answers = answers
+	b.edits[token] = x
+	b.edited = append(b.edited, answers)
+	return x, nil
 }
 
 func (b *fakeBackend) FormBySlug(slug string) (sales.Form, bool) {
@@ -44,7 +66,15 @@ func (b *fakeBackend) Submit(_ context.Context, f sales.Form, answers map[string
 		return sales.Submission{}, b.err
 	}
 	b.got = append(b.got, submitted{f, answers, meta})
-	return sales.Submission{ID: "s1", FormID: f.ID, Answers: answers}, nil
+	sub := sales.Submission{ID: "s1", FormID: f.ID, Answers: answers}
+	if sales.FormEditable(f, meta.At) && !meta.Spam {
+		sub.EditToken = "tok-" + f.Slug
+		if b.edits == nil {
+			b.edits = map[string]sales.Submission{}
+		}
+		b.edits[sub.EditToken] = sub
+	}
+	return sub, nil
 }
 
 func testForm() sales.Form {
@@ -71,6 +101,7 @@ type harness struct {
 	now     time.Time
 	guard   *Guard
 	limiter *RateLimiter
+	renders int
 }
 
 func newHarness(t *testing.T, mutate func(*Config)) *harness {
@@ -96,11 +127,13 @@ func (hs *harness) do(r *http.Request) *httptest.ResponseRecorder {
 	return w
 }
 
-// validJSON is a good submission made with a token from 10 s ago.
+// validJSON is a good submission made with a token of its own, rendered
+// about 10 s ago.
 func (hs *harness) validJSON(slug string) map[string]any {
+	hs.renders++
 	return map[string]any{
 		"name": "Anna Berg", "email": "anna@acme.com", "size": "l", "topics": []any{"vm", "db"},
-		"message": "Hi", "consent": true, TokenField: hs.guard.Token(slug, hs.now.Add(-10*time.Second)),
+		"message": "Hi", "consent": true, TokenField: hs.guard.Token(slug, hs.now.Add(-10*time.Second-time.Duration(hs.renders)*time.Millisecond)),
 		HoneypotField: "", "_page": "https://aenix.io/demo?utm_source=li&utm_campaign=q1", "_referrer": "https://google.com/",
 	}
 }
@@ -307,16 +340,19 @@ func TestSubmitBackendErrors(t *testing.T) {
 }
 
 func TestSubmitSpam(t *testing.T) {
+	fast := func(hs *harness, b map[string]any) { b[TokenField] = hs.guard.Token("demo", hs.now.Add(-time.Second)) }
+	honeypot := func(_ *harness, b map[string]any) { b[HoneypotField] = "http://spam.example" }
 	cases := []struct {
 		name, reason string
+		spam         bool
 		change       func(hs *harness, b map[string]any)
 	}{
-		{"honeypot", "honeypot", func(_ *harness, b map[string]any) { b[HoneypotField] = "http://spam.example" }},
-		{"too fast", "too fast", func(hs *harness, b map[string]any) { b[TokenField] = hs.guard.Token("demo", hs.now.Add(-time.Second)) }},
-		{"too fast with invalid answers", "too fast", func(hs *harness, b map[string]any) {
-			b[TokenField] = hs.guard.Token("demo", hs.now)
-			b["email"] = "x"
-		}},
+		{"honeypot", "honeypot", true, honeypot},
+		{"honeypot and too fast", "honeypot, too fast", true, func(hs *harness, b map[string]any) { honeypot(hs, b); fast(hs, b) }},
+		{"honeypot with invalid answers", "honeypot", true, func(hs *harness, b map[string]any) { honeypot(hs, b); b["email"] = "x" }},
+		// Too fast alone is a browser's autofill as often as a bot: the
+		// service holds it for review.
+		{"too fast", "", false, fast},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -325,14 +361,26 @@ func TestSubmitSpam(t *testing.T) {
 			c.change(hs, body)
 			w := hs.do(jsonPost("demo", body, ""))
 			m := decode(t, w)
-			if w.Code != 200 || m["ok"] != true || m["submission_id"] != nil {
+			if w.Code != 200 || m["ok"] != true || (c.spam && m["submission_id"] != nil) {
 				t.Fatalf("%d %v", w.Code, m)
 			}
-			if len(hs.b.got) != 1 || !hs.b.got[0].meta.Spam || hs.b.got[0].meta.SpamReason != c.reason {
+			if len(hs.b.got) != 1 || hs.b.got[0].meta.Spam != c.spam || hs.b.got[0].meta.SpamReason != c.reason {
 				t.Fatalf("stored %+v", hs.b.got)
+			}
+			if !c.spam && (len(hs.b.got[0].meta.Signals) != 1 || hs.b.got[0].meta.Signals[0] != sales.SignalTooFast) {
+				t.Fatalf("the signal goes to the service: %+v", hs.b.got[0].meta)
 			}
 		})
 	}
+	t.Run("too fast with invalid answers", func(t *testing.T) {
+		hs := newHarness(t, nil)
+		body := hs.validJSON("demo")
+		fast(hs, body)
+		body["email"] = "x"
+		if w := hs.do(jsonPost("demo", body, "")); w.Code != http.StatusUnprocessableEntity || len(hs.b.got) != 0 {
+			t.Fatalf("a person may be fast: the errors are shown: %d %s", w.Code, w.Body)
+		}
+	})
 }
 
 func TestSubmitBadToken(t *testing.T) {
@@ -407,25 +455,110 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// ingress is the trusted proxies' network of the tests; jsonPost's peer
+// 203.0.113.7 is in it.
+var ingress = []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("10.244.0.0/16")}
+
 func TestClientIPBehindProxy(t *testing.T) {
-	hs := newHarness(t, func(c *Config) { c.TrustProxy = true })
-	r := jsonPost("demo", hs.validJSON("demo"), "")
-	r.Header.Set("X-Forwarded-For", "6.6.6.6, 192.0.2.10")
-	hs.do(r)
-	if hs.b.got[0].meta.IP != "192.0.2.10" {
-		t.Fatalf("ip %q", hs.b.got[0].meta.IP)
+	for _, tc := range []struct {
+		name    string
+		proxies []netip.Prefix
+		peer    string
+		xff     []string
+		want    string
+	}{
+		{"no proxy is trusted by default", nil, "203.0.113.7:1", []string{"6.6.6.6"}, "203.0.113.7"},
+		{"a peer outside the proxies sends any header", ingress, "198.51.100.1:1", []string{"6.6.6.6"}, "198.51.100.1"},
+		{"the hop our ingress appended", ingress, "203.0.113.7:1", []string{"6.6.6.6, 192.0.2.10"}, "192.0.2.10"},
+		{"our own hops are skipped", ingress, "203.0.113.7:1", []string{"192.0.2.10, 10.244.1.5"}, "192.0.2.10"},
+		{"several headers read as one list", ingress, "203.0.113.7:1", []string{"6.6.6.6", "192.0.2.10"}, "192.0.2.10"},
+		{"garbage stops at the proxy that appended it", ingress, "203.0.113.7:1", []string{"192.0.2.10, nonsense"}, "203.0.113.7"},
+		{"no header behind a proxy", ingress, "203.0.113.7:1", nil, "203.0.113.7"},
+		{"IPv6", ingress, "203.0.113.7:1", []string{"2001:db8::1"}, "2001:db8::1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hs := newHarness(t, func(c *Config) { c.TrustedProxies = tc.proxies })
+			r := jsonPost("demo", hs.validJSON("demo"), "")
+			r.RemoteAddr = tc.peer
+			for _, v := range tc.xff {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			if w := hs.do(r); w.Code != 200 {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if got := hs.b.got[0].meta.IP; got != tc.want {
+				t.Fatalf("ip %q, want %q", got, tc.want)
+			}
+		})
 	}
-	hs = newHarness(t, nil)
-	r = jsonPost("demo", hs.validJSON("demo"), "")
-	r.Header.Set("X-Forwarded-For", "6.6.6.6")
-	hs.do(r)
-	if hs.b.got[0].meta.IP != "203.0.113.7" {
-		t.Fatalf("untrusted proxy header used: %q", hs.b.got[0].meta.IP)
+}
+
+// TestForgedForwardedForIsLimited: rotating X-Forwarded-For from a peer
+// that is not our proxy changes nothing, so the per-IP limit holds.
+func TestForgedForwardedForIsLimited(t *testing.T) {
+	hs := newHarness(t, nil)
+	codes := []int{}
+	for i := 0; i < 8; i++ {
+		r := jsonPost("demo", hs.validJSON("demo"), "")
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("10.8.0.%d", i+1))
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 200 200 429 429 429]" {
+		t.Fatalf("codes %v", codes)
+	}
+}
+
+// TestTokenUses: one rendered form sends at most MaxUses submissions.
+func TestTokenUses(t *testing.T) {
+	hs := newHarness(t, nil)
+	body := hs.validJSON("demo")
+	codes := []int{}
+	for i := 0; i < 5; i++ {
+		r := jsonPost("demo", body, "")
+		r.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", i+1)
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 422 422]" || len(hs.b.got) != 3 {
+		t.Fatalf("codes %v, stored %d", codes, len(hs.b.got))
+	}
+	// A token is forgotten once it has expired.
+	g := NewGuard([]byte("k"))
+	for i := 0; i < 3; i++ {
+		if err := g.Use("t", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Use("t", t0); !errors.Is(err, ErrUsedUp) {
+		t.Fatalf("fourth use: %v", err)
+	}
+	if err := g.Use("t", t0.Add(DefaultMaxAge+time.Hour)); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+}
+
+// TestFormLimit: a form takes a bounded number of submissions from all
+// addresses together.
+func TestFormLimit(t *testing.T) {
+	hs := newHarness(t, func(c *Config) { c.FormLimiter = NewRateLimiter(Rate{Limit: 4, Per: time.Minute}) })
+	codes := []int{}
+	for i := 0; i < 6; i++ {
+		r := jsonPost("demo", hs.validJSON("demo"), "")
+		r.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", i+1)
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 200 429 429]" {
+		t.Fatalf("codes %v", codes)
+	}
+	// Another form has its own budget.
+	r := jsonPost("redir", hs.validJSON("redir"), "")
+	r.RemoteAddr = "198.51.100.99:1"
+	if w := hs.do(r); w.Code != 200 {
+		t.Fatalf("another form: %d", w.Code)
 	}
 }
 
 func TestCORS(t *testing.T) {
-	hs := newHarness(t, func(c *Config) { c.TrustProxy = true })
+	hs := newHarness(t, func(c *Config) { c.TrustedProxies = ingress })
 	preflight := func(origin string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodOptions, "http://forms.example/f/demo", nil)
 		if origin != "" {
@@ -549,4 +682,136 @@ func TestNewHandlerNeedsGuard(t *testing.T) {
 		}
 	}()
 	NewHandler(Config{Backend: &fakeBackend{}})
+}
+
+// cfpForm is a call for papers with co-speakers and a deadline a day after
+// the harness's clock.
+func cfpForm() sales.Form {
+	f := testForm()
+	f.Slug, f.Title, f.ThankYou = "cfp", "Call for papers", ""
+	f.Fields = append(f.Fields, sales.FormField{Key: "co", Label: "Co-speakers", Type: sales.FieldSpeakers})
+	f.Deadline = t0.Add(24 * time.Hour).Format(time.RFC3339)
+	return f
+}
+
+func TestClosedForm(t *testing.T) {
+	hs := newHarness(t, nil)
+	f := cfpForm()
+	f.Deadline = t0.Add(-time.Hour).Format(time.RFC3339)
+	hs.b.forms["cfp"] = f
+	w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "This form closed on") || strings.Contains(w.Body.String(), "<form") {
+		t.Fatalf("a closed form shows its message, no form: %d %s", w.Code, w.Body)
+	}
+	w = hs.do(jsonPost("cfp", hs.validJSON("cfp"), ""))
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "closed") || len(hs.b.got) != 0 {
+		t.Fatalf("a closed form takes nothing: %d %s", w.Code, w.Body)
+	}
+	w = hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp.js", nil))
+	if !strings.Contains(w.Body.String(), `"closed":true`) {
+		t.Fatalf("the script knows: %s", w.Body)
+	}
+	f.ClosedMessage = "The CFP is over."
+	hs.b.forms["cfp"] = f
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil)); !strings.Contains(w.Body.String(), "The CFP is over.") {
+		t.Fatalf("its own message: %s", w.Body)
+	}
+}
+
+func TestEditLink(t *testing.T) {
+	hs := newHarness(t, nil)
+	hs.b.forms["cfp"] = cfpForm()
+	body := hs.validJSON("cfp")
+	body["co"] = []any{map[string]any{"name": "Bo Li", "email": "BO@Example.org", "bio": "SRE"}}
+	w := hs.do(jsonPost("cfp", body, ""))
+	m := decode(t, w)
+	if w.Code != 200 || m["edit_url"] != "http://forms.example/f/cfp/edit/tok-cfp" || !strings.Contains(m["edit_text"].(string), "AoE") {
+		t.Fatalf("the speaker gets the private link: %d %v", w.Code, m)
+	}
+	if co := hs.b.got[0].answers["co"].([]map[string]any); len(co) != 1 || co[0]["email"] != "bo@example.org" {
+		t.Fatalf("co-speakers are normalized: %+v", hs.b.got[0].answers)
+	}
+
+	// The edit page is the form with the answers, posting back to the link.
+	w = hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/tok-cfp", nil))
+	page := w.Body.String()
+	for _, want := range []string{`action="/f/cfp/edit/tok-cfp"`, `value="Anna Berg"`, `name="co.0.name" value="Bo Li"`, `>Save changes</button>`, "You are changing your answers."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("edit page lacks %q", want)
+		}
+	}
+	if w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Error("the link does not leak through the referrer")
+	}
+	tok := between(page, `name="`+TokenField+`" value="`, `"`)
+	form := url.Values{TokenField: {tok}, "name": {"Anna Berg"}, "email": {"anna@acme.com"}, "consent": {"true"},
+		"message": {"A better abstract"}, "co.0.name": {"Bo Li"}, "co.1.name": {"Cy Tan"}, "co.1.email": {"cy@example.org"}}
+	r := httptest.NewRequest(http.MethodPost, "http://forms.example/f/cfp/edit/tok-cfp", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = hs.do(r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Your changes are saved.") || len(hs.b.edited) != 1 {
+		t.Fatalf("saved: %d %s", w.Code, w.Body)
+	}
+	if e := hs.b.edited[0]; e["message"] != "A better abstract" || len(e["co"].([]map[string]any)) != 2 {
+		t.Fatalf("the edited answers: %+v", e)
+	}
+	// An invalid edit shows the page again.
+	form.Set("email", "nope")
+	r = httptest.NewRequest(http.MethodPost, "http://forms.example/f/cfp/edit/tok-cfp", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if w = hs.do(r); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "valid email") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/wrong", nil)); w.Code != 404 || !strings.Contains(w.Body.String(), "edit link does not work") {
+		t.Fatalf("a wrong token: %d %s", w.Code, w.Body)
+	}
+	// After the deadline the link is closed.
+	hs.now = t0.Add(25 * time.Hour)
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/tok-cfp", nil)); w.Code != http.StatusGone {
+		t.Fatalf("closed: %d", w.Code)
+	}
+}
+
+func TestCoSpeakersOnThePage(t *testing.T) {
+	hs := newHarness(t, nil)
+	hs.b.forms["cfp"] = cfpForm()
+	page := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil)).Body.String()
+	for _, want := range []string{`<legend>Co-speaker 1</legend>`, `name="co.3.bio"`, `name="co.0.email"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	body := hs.validJSON("cfp")
+	body["co"] = []any{map[string]any{"email": "x@example.org"}}
+	if w := hs.do(jsonPost("cfp", body, "")); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "co-speaker a name") {
+		t.Fatalf("a co-speaker needs a name: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestScriptRefusesOtherSites(t *testing.T) {
+	hs := newHarness(t, nil)
+	w := hs.do(httptest.NewRequest(http.MethodGet, "http://forms.example/f/demo.js", nil))
+	js := w.Body.String()
+	for _, want := range []string{`"server":"http://forms.example"`, `"allowed":["https://aenix.io"]`, `This form is not set up for this site.`,
+		`is not set up for `, `console.error`, `allowedHere()`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+}
+
+// The edit link's text names the deadline the way the form's language
+// writes a date.
+func TestEditTextFollowsTheLanguage(t *testing.T) {
+	for lang, want := range map[string]string{
+		"en": "You can change your answers until 1 March 2027, 23:59 AoE at this private link.",
+		"ru": "До 1 марта 2027, 23:59 AoE ответы можно изменить",
+		"de": "Bis zum 1. März 2027, 23:59 AoE können Sie",
+		"fr": "Jusqu'au 1 mars 2027 à 23:59 AoE, vous pouvez",
+	} {
+		got := editText(sales.Form{Deadline: "2027-03-01T23:59:00-12:00", Language: lang})
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%s: %q", lang, got)
+		}
+	}
 }

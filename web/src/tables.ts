@@ -6,6 +6,7 @@
 import { dayDiff } from "./format";
 import { attentionRank, COMPANY_STAGES, PERSON_STAGES, urgencyOf } from "./kinds";
 import type { Attention, Company, Employment, Person, Signal, Touch } from "./types";
+import { fold } from "./ui/fold";
 
 export type Dir = "asc" | "desc";
 export type SortValue = string | number | null | undefined;
@@ -14,7 +15,7 @@ const on = (flag: string | undefined) => flag === "1";
 const day = (iso: string | undefined) => (iso ?? "").slice(0, 10);
 
 function has(text: string | undefined, needle: string): boolean {
-  return (text ?? "").toLowerCase().includes(needle);
+  return fold(text).includes(needle);
 }
 
 /** sortRows: a stable sort by one value; rows without a value stay last either way. */
@@ -61,7 +62,7 @@ export interface CompanyFilters {
 }
 
 export function filterCompanies(companies: readonly Company[], f: CompanyFilters, staleDays: number): Company[] {
-  const q = (f.q ?? "").trim().toLowerCase();
+  const q = fold((f.q ?? "").trim());
   return companies.filter(
     (c) =>
       (!f.segment || c.segment === f.segment) &&
@@ -141,7 +142,7 @@ export function filterPeople(
   companies: ReadonlyMap<string, Company>,
   f: PeopleFilters,
 ): Person[] {
-  const q = (f.q ?? "").trim().toLowerCase();
+  const q = fold((f.q ?? "").trim());
   return people.filter((p) => {
     return (
       (on(f.alumni) || !p.alumni) &&
@@ -347,7 +348,7 @@ export interface SearchResult {
 function rank(fields: (string | undefined)[], q: string): number {
   let best = Infinity;
   fields.forEach((f, fi) => {
-    const s = (f ?? "").toLowerCase();
+    const s = fold(f);
     const i = s.indexOf(q);
     if (i < 0) {
       return;
@@ -365,7 +366,7 @@ export function searchSales(
   text: string,
   limit = 12,
 ): SearchResult[] {
-  const q = text.trim().toLowerCase();
+  const q = fold(text.trim());
   if (!q) {
     return [];
   }

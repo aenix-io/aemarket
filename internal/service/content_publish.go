@@ -110,7 +110,7 @@ func (s *Service) notifyContent(login, subject, body, variantID, accountID strin
 func contentNotFound(kind, id string) error { return NotFound(kind, id) }
 
 // errNoRegistry refuses when no connector is wired.
-var errNoRegistry = &Error{Status: http.StatusPreconditionFailed, Code: "publishingOff", Detail: "publishing is not set up on this server"}
+var errNoRegistry = &Error{Status: http.StatusPreconditionFailed, Code: "publishingOff", Detail: "Publishing is not set up on this server yet. An administrator needs to set it up."}
 
 // account finds an account by id.
 func findAccount(as []pub.Account, id string) (pub.Account, bool) {

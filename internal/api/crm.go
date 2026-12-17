@@ -2,6 +2,8 @@ package api
 
 import (
 	"errors"
+	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -222,9 +224,9 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 			reply(w, http.StatusCreated, x, err)
 		}
 	}))
-	mux.HandleFunc("GET "+Prefix+"/crm/timeline", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+	mux.HandleFunc("GET "+Prefix+"/crm/timeline", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		q := r.URL.Query()
-		tl, err := h.svc.Timeline(q.Get("company_id"), q.Get("person_id"), q.Get("deal_id"))
+		tl, err := h.svc.Timeline(v, q.Get("company_id"), q.Get("person_id"), q.Get("deal_id"))
 		reply(w, http.StatusOK, tl, err)
 	}))
 }
@@ -292,6 +294,15 @@ func (h *Handler) registerActivities(mux *http.ServeMux) {
 // images only, nothing that runs or renders markup.
 var inlineTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
 
+// spoolFailed reports a multipart parse that failed on the server's side:
+// a part larger than the memory limit is written to the temporary
+// directory, and a directory that cannot be written (a read-only root, a
+// full volume) is not the client's fault.
+func spoolFailed(err error) bool {
+	var pe *fs.PathError
+	return errors.As(err, &pe)
+}
+
 func (h *Handler) registerFiles(mux *http.ServeMux) {
 	read, write := h.read, h.write
 
@@ -301,6 +312,11 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				WriteProblem(w, http.StatusRequestEntityTooLarge, "tooLarge", "a file is at most 50 MB")
+				return
+			}
+			if spoolFailed(err) {
+				slog.Error("an upload could not be spooled to the temporary directory (AEMARKET_TMP)", "err", err)
+				WriteProblem(w, http.StatusServiceUnavailable, "uploadNotStored", "the server could not keep the upload while receiving it: nothing was saved; try again, and if it repeats an admin should check the files volume")
 				return
 			}
 			WriteProblem(w, http.StatusBadRequest, "badForm", "the body is not a multipart form with a file: "+err.Error())
@@ -322,8 +338,8 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 		f, err := h.svc.UploadFile(v.Login, hdr.Filename, file, links)
 		reply(w, http.StatusCreated, f, err)
 	}))
-	mux.HandleFunc("GET "+Prefix+"/files/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		f, rd, err := h.svc.OpenFile(r.PathValue("id"))
+	mux.HandleFunc("GET "+Prefix+"/files/{id}", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		f, rd, err := h.svc.OpenFile(v, r.PathValue("id"))
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -350,6 +366,6 @@ func (h *Handler) registerFiles(mux *http.ServeMux) {
 		http.ServeContent(w, r, "", at, rd)
 	}))
 	mux.HandleFunc("DELETE "+Prefix+"/files/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		replyEmpty(w, h.svc.DeleteFile(v.Login, r.PathValue("id")))
+		replyEmpty(w, h.svc.DeleteFile(v, r.PathValue("id")))
 	}))
 }

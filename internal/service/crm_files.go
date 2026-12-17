@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -24,7 +25,8 @@ const MaxFileSize = 50 << 20
 
 // ErrFilesNotConfigured refuses an upload on a server without a blob store.
 var ErrFilesNotConfigured = &Error{Status: http.StatusPreconditionFailed, Code: "filesNotConfigured",
-	Detail: "files are not configured on this server: set AEMARKET_FILES_DIR"}
+	Detail: "Files cannot be stored on this server yet. An administrator needs to set up file storage.",
+	Debug:  "set AEMARKET_FILES_DIR on the server"}
 
 // FileLinks are the records a file is attached to.
 type FileLinks struct {
@@ -74,7 +76,7 @@ func (s *Service) UploadFile(actor, name string, r io.Reader, links FileLinks) (
 	f := model.File{ID: newID(s.Now()), Name: cleanFileName(name), By: actor, At: s.stamp(),
 		DealID: strings.TrimSpace(links.DealID), CompanyID: strings.TrimSpace(links.CompanyID), PersonIDs: cleanStrings(links.PersonIDs)}
 	if f.DealID == "" && f.CompanyID == "" && len(f.PersonIDs) == 0 {
-		return f, invalid("a file is attached to a deal, a company or a person")
+		return f, invalid("A file must belong to a deal, a company or a person.")
 	}
 	if err := s.links(d, f.DealID, &f.CompanyID, f.PersonIDs); err != nil {
 		return f, err
@@ -85,11 +87,11 @@ func (s *Service) UploadFile(actor, name string, r io.Reader, links FileLinks) (
 	sha, size, err := s.Files.Put(br, MaxFileSize)
 	switch {
 	case errors.Is(err, blobstore.ErrTooLarge):
-		return f, errf(http.StatusRequestEntityTooLarge, "tooLarge", "a file is at most %d MB", MaxFileSize>>20)
+		return f, errf(http.StatusRequestEntityTooLarge, "tooLarge", "A file can be at most %d MB.", MaxFileSize>>20)
 	case err != nil:
 		return f, err
 	case size == 0:
-		return f, invalid("the file is empty")
+		return f, invalid("The file is empty.")
 	}
 	f.SHA256, f.Size = sha, size
 	return f, s.store.Apply(actor, "add file "+f.Name, store.Change{CRM: store.CRMChange{Files: []model.File{f}}})
@@ -105,9 +107,44 @@ func (s *Service) File(id string) (model.File, error) {
 	return model.File{}, NotFound("file", id)
 }
 
-// OpenFile is a file's metadata and its bytes; the caller closes them.
-func (s *Service) OpenFile(id string) (model.File, *os.File, error) {
+// fileThread is the thread a file came with: its ThreadID, else the
+// thread whose messages carry it; "" for a file of its own.
+func fileThread(d model.Dataset, f model.File) string {
+	if f.ThreadID != "" {
+		return f.ThreadID
+	}
+	for _, t := range d.CRM.Mail {
+		for _, m := range t.Messages {
+			if slices.Contains(m.FileIDs, f.ID) {
+				return t.ID
+			}
+		}
+	}
+	return ""
+}
+
+// readableFile is a file the visitor may open: an attachment of a private
+// thread is as private as the thread.
+func (s *Service) readableFile(v Visitor, id string) (model.File, error) {
 	f, err := s.File(id)
+	if err != nil {
+		return f, err
+	}
+	if tid := fileThread(s.store.Data(), f); tid != "" {
+		if _, err := s.ReadableThread(v, tid); err != nil {
+			if e, ok := AsError(err); ok && e.Status == http.StatusNotFound {
+				return f, nil // the thread is gone: nothing left to keep private
+			}
+			return model.File{}, err
+		}
+	}
+	return f, nil
+}
+
+// OpenFile is a file's metadata and its bytes, for a visitor who may read
+// it; the caller closes them.
+func (s *Service) OpenFile(v Visitor, id string) (model.File, *os.File, error) {
+	f, err := s.readableFile(v, id)
 	if err != nil {
 		return f, nil, err
 	}
@@ -116,17 +153,18 @@ func (s *Service) OpenFile(id string) (model.File, *os.File, error) {
 	}
 	r, err := s.Files.Open(f.SHA256)
 	if errors.Is(err, blobstore.ErrNotFound) {
-		return f, nil, errf(http.StatusNotFound, "fileBytesMissing", "the bytes of %s are not in the file store", f.Name)
+		return f, nil, errf(http.StatusNotFound, "fileBytesMissing", "The file %s is listed, but its contents are missing on the server. Upload it again.", f.Name)
 	}
 	return f, r, err
 }
 
 // DeleteFile removes a file's record; its bytes stay in the store, which
 // another record may share.
-func (s *Service) DeleteFile(actor, id string) error {
-	f, err := s.File(id)
+func (s *Service) DeleteFile(v Visitor, id string) error {
+	f, err := s.readableFile(v, id)
 	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete file "+f.Name, store.Change{CRM: store.CRMChange{DeleteFiles: []string{id}}})
+	return s.applyUndoable(v.Login, "delete file "+f.Name, undoMeta{model.UndoDelete, "file", id, f.Name}, s.store.Data(),
+		store.Change{CRM: store.CRMChange{DeleteFiles: []string{id}}})
 }

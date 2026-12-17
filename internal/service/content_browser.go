@@ -186,7 +186,7 @@ func (s *Service) BrowserJobScreenshot(id, step string, r io.Reader) (pub.Screen
 		return pub.Screenshot{}, err
 	}
 	if j.Status != pub.JobTaken {
-		return pub.Screenshot{}, errf(http.StatusConflict, "jobNotTaken", "the browser job %s is %s, not taken", id, j.Status)
+		return pub.Screenshot{}, errf(http.StatusConflict, "jobNotTaken", "The browser job %s is %s, not taken by a worker.", id, words(j.Status))
 	}
 	head := make([]byte, len(pngMagic))
 	n, _ := io.ReadFull(r, head)
@@ -227,11 +227,11 @@ func (s *Service) FinishBrowserJob(id string, in BrowserJobResult) (pub.BrowserJ
 	case pub.JobDone, pub.JobHandedOff, pub.JobFailed:
 	default:
 		s.publishSt.mu.Unlock()
-		return pub.BrowserJob{}, invalid("a browser job ends done, handed_off or failed, not %q", in.Status)
+		return pub.BrowserJob{}, invalid("A browser job ends as done, handed off or failed, not \"%s\".", in.Status)
 	}
 	if j.Status != pub.JobTaken {
 		s.publishSt.mu.Unlock()
-		return pub.BrowserJob{}, errf(http.StatusConflict, "jobNotTaken", "the browser job %s is %s, not taken", id, j.Status)
+		return pub.BrowserJob{}, errf(http.StatusConflict, "jobNotTaken", "The browser job %s is %s, not taken by a worker.", id, words(j.Status))
 	}
 	now := s.Now()
 	stamp := now.UTC().Format(time.RFC3339)

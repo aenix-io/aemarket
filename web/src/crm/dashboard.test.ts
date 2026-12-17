@@ -64,7 +64,7 @@ describe("delta", () => {
 describe("labels", () => {
   it("names months with the year only when they cross one", () => {
     expect(monthLabels(["2026-11", "2026-12"])).toEqual(["Nov", "Dec"]);
-    expect(monthLabels(["2026-12", "2027-01"])).toEqual(["Dec 26", "Jan 27"]);
+    expect(monthLabels(["2026-12", "2027-01"])).toEqual(["Dec 2026", "Jan 2027"]);
   });
 
   it("names forecast buckets, weeks and ranges", () => {
@@ -76,9 +76,9 @@ describe("labels", () => {
   });
 
   it("formats money, rates and sources", () => {
-    expect(moneyFormat("EUR").compact(1_250_000)).toBe("€1.3M");
+    expect(moneyFormat("EUR").compact(1_250_000)).toBe("€1.3m");
     expect(moneyFormat("USD").exact(1234.4)).toBe("$1,234");
-    expect(pct(0.4567)).toBe("45.7%");
+    expect(pct(0.4567)).toBe("46%");
     expect(pct(null)).toBe("—");
     expect(sourceLabel("inbound")).toBe("Inbound");
     expect(sourceLabel("web_form")).toBe("Web form");

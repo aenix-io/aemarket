@@ -51,6 +51,18 @@ type Pipeline struct {
 	Archived    bool    `yaml:"archived,omitempty" json:"archived,omitempty"`
 	Stages      []Stage `yaml:"stages" json:"stages"`
 	PipedriveID int     `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// PipedriveSync is what the Pipedrive import last wrote here.
+	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
+}
+
+// PipedriveSync is what the Pipedrive import last wrote to a record: the
+// hash of the record as written and the hash of the Pipedrive object it
+// was made from. A re-run updates the record only while aemarket's copy
+// still hashes to Written, so a change made in aemarket is never
+// overwritten; Source tells whether Pipedrive changed the object since.
+type PipedriveSync struct {
+	Written string `yaml:"written" json:"written"`
+	Source  string `yaml:"source,omitempty" json:"source,omitempty"`
 }
 
 // Stage finds a stage of the pipeline.
@@ -234,6 +246,7 @@ type Deal struct {
 	// The origin of an imported deal or lead.
 	PipedriveID     int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	PipedriveLeadID string         `yaml:"pipedrive_lead_id,omitempty" json:"pipedrive_lead_id,omitempty"`
+	PipedriveSync   *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
 	CreatedAt       string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
 	CreatedBy       string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
 	UpdatedAt       string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
@@ -288,6 +301,10 @@ type Activity struct {
 	PersonIDs   []string     `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
 	Note        string       `yaml:"note,omitempty" json:"note,omitempty"`
 	Location    string       `yaml:"location,omitempty" json:"location,omitempty"`
+	// Outcome is how a done call or meeting went and Priority how urgent
+	// the activity is, as Pipedrive names them.
+	Outcome  string `yaml:"outcome,omitempty" json:"outcome,omitempty"`
+	Priority string `yaml:"priority,omitempty" json:"priority,omitempty"`
 	// RemindAt is when the owner is reminded (RFC 3339); by default the
 	// morning of Due in the server's zone. RemindedAt is when the reminder
 	// was seen or mailed.
@@ -295,12 +312,13 @@ type Activity struct {
 	RemindedAt string `yaml:"reminded_at,omitempty" json:"reminded_at,omitempty"`
 	// TouchIDs are the met touches completing the activity logged, undone
 	// when it is reopened.
-	TouchIDs    []string       `yaml:"touch_ids,omitempty" json:"touch_ids,omitempty"`
-	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
-	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
-	UpdatedAt   string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	TouchIDs      []string       `yaml:"touch_ids,omitempty" json:"touch_ids,omitempty"`
+	PipedriveID   int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
+	CreatedAt     string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy     string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	UpdatedAt     string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	Extra         map[string]any `yaml:",inline" json:"-"`
 }
 
 // Note is a note on a deal, a company or a person; the body is Markdown.
@@ -309,16 +327,19 @@ type Note struct {
 	// Version is the blob hash of the record's file (store.Version), set
 	// on the answers of the CRM routes; an edit names it to detect a
 	// concurrent change. It is not stored.
-	Version     string         `yaml:"-" json:"version,omitempty"`
-	Body        string         `yaml:"body" json:"body"`
-	By          string         `yaml:"by,omitempty" json:"by,omitempty"`
-	At          string         `yaml:"at" json:"at"`
-	Pinned      bool           `yaml:"pinned,omitempty" json:"pinned,omitempty"`
-	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
-	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
-	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	Version   string   `yaml:"-" json:"version,omitempty"`
+	Body      string   `yaml:"body" json:"body"`
+	By        string   `yaml:"by,omitempty" json:"by,omitempty"`
+	At        string   `yaml:"at" json:"at"`
+	Pinned    bool     `yaml:"pinned,omitempty" json:"pinned,omitempty"`
+	DealID    string   `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID string   `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs []string `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	// UpdatedAt is when the note was last edited, when it was.
+	UpdatedAt     string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	PipedriveID   int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
+	Extra         map[string]any `yaml:",inline" json:"-"`
 }
 
 // MailMessage is one message of a thread.
@@ -326,6 +347,7 @@ type MailMessage struct {
 	From        string   `yaml:"from" json:"from"`
 	To          []string `yaml:"to,omitempty" json:"to,omitempty"`
 	Cc          []string `yaml:"cc,omitempty" json:"cc,omitempty"`
+	Bcc         []string `yaml:"bcc,omitempty" json:"bcc,omitempty"`
 	At          string   `yaml:"at" json:"at"`
 	Subject     string   `yaml:"subject,omitempty" json:"subject,omitempty"`
 	BodyHTML    string   `yaml:"body_html,omitempty" json:"body_html,omitempty"`
@@ -350,29 +372,43 @@ type MailThread struct {
 	At           string        `yaml:"at" json:"at"` // the latest message
 	Messages     []MailMessage `yaml:"messages" json:"messages"`
 	PipedriveID  int           `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// PipedriveSync is what the Pipedrive import last wrote here.
+	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
 	// MailboxID and GmailThreadID name the mailbox the thread lives in and
 	// its thread there; a reply goes from that mailbox.
-	MailboxID     string         `yaml:"mailbox_id,omitempty" json:"mailbox_id,omitempty"`
-	GmailThreadID string         `yaml:"gmail_thread_id,omitempty" json:"gmail_thread_id,omitempty"`
-	Extra         map[string]any `yaml:",inline" json:"-"`
+	MailboxID     string `yaml:"mailbox_id,omitempty" json:"mailbox_id,omitempty"`
+	GmailThreadID string `yaml:"gmail_thread_id,omitempty" json:"gmail_thread_id,omitempty"`
+	// Owner is the login whose correspondence it is (the mailbox's owner,
+	// or the Pipedrive user who owned it); empty on a thread of a mailbox
+	// takes the mailbox's owner (ThreadOwner). Shared opens the thread to
+	// the whole team; without it only its owner and admins read it
+	// (ThreadVisible).
+	Owner  string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Shared bool   `yaml:"shared,omitempty" json:"shared"`
+	// Private marks a thread shown to someone who may not read it: only
+	// its owner, its date and the records it is on are left
+	// (RedactThread). Never stored.
+	Private bool           `yaml:"-" json:"private,omitempty"`
+	Extra   map[string]any `yaml:",inline" json:"-"`
 }
 
 // File is one file's metadata; the bytes live in the blob store by SHA256.
 type File struct {
-	ID          string         `yaml:"-" json:"id"`
-	Name        string         `yaml:"name" json:"name"`
-	Size        int64          `yaml:"size" json:"size"`
-	Type        string         `yaml:"type,omitempty" json:"type,omitempty"` // MIME type
-	SHA256      string         `yaml:"sha256" json:"sha256"`
-	Inline      bool           `yaml:"inline,omitempty" json:"inline,omitempty"` // an image inside a mail body
-	By          string         `yaml:"by,omitempty" json:"by,omitempty"`
-	At          string         `yaml:"at" json:"at"`
-	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
-	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
-	ThreadID    string         `yaml:"thread_id,omitempty" json:"thread_id,omitempty"`
-	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	ID            string         `yaml:"-" json:"id"`
+	Name          string         `yaml:"name" json:"name"`
+	Size          int64          `yaml:"size" json:"size"`
+	Type          string         `yaml:"type,omitempty" json:"type,omitempty"` // MIME type
+	SHA256        string         `yaml:"sha256" json:"sha256"`
+	Inline        bool           `yaml:"inline,omitempty" json:"inline,omitempty"` // an image inside a mail body
+	By            string         `yaml:"by,omitempty" json:"by,omitempty"`
+	At            string         `yaml:"at" json:"at"`
+	DealID        string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID     string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs     []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	ThreadID      string         `yaml:"thread_id,omitempty" json:"thread_id,omitempty"`
+	PipedriveID   int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
+	Extra         map[string]any `yaml:",inline" json:"-"`
 }
 
 // FieldEntity is the kind of record a custom field belongs to.
@@ -409,6 +445,9 @@ const (
 	FieldPerson      FieldType = "person"
 	FieldConsent     FieldType = "consent"
 	FieldHidden      FieldType = "hidden"
+	// FieldSpeakers is a form-only field: the co-speakers of a talk, each
+	// with a name, an email and a bio (CoSpeaker).
+	FieldSpeakers FieldType = "speakers"
 )
 
 // FieldTypes lists the types of custom fields (not the form-only ones).
@@ -644,14 +683,44 @@ type Form struct {
 	Active         bool        `yaml:"active" json:"active"`
 	// Review switches on the program committee's scores (a CFP).
 	Review bool `yaml:"review,omitempty" json:"review,omitempty"`
+	// Reviewers are the users (their ids in the access policy) of the
+	// reviewer role who score this form's submissions; a reviewer sees
+	// nothing else of the CRM.
+	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 	// Marketing marks a form whose consent checkbox is consent to
 	// marketing mail (a newsletter sign-up); otherwise only a consent field
 	// keyed marketing_consent is (ConsentFromSubmission).
-	Marketing   bool           `yaml:"marketing,omitempty" json:"marketing,omitempty"`
-	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
-	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	Marketing bool `yaml:"marketing,omitempty" json:"marketing,omitempty"`
+	// Deadline closes the form (RFC 3339, a call for papers states it in
+	// AoE, UTC-12): after it the form shows ClosedMessage and takes no
+	// submissions. Until it, every submission gets a private edit link.
+	Deadline      string `yaml:"deadline,omitempty" json:"deadline,omitempty"`
+	ClosedMessage string `yaml:"closed_message,omitempty" json:"closed_message,omitempty"`
+	// ReviewClosedAt locks the committee's scores and lets the admins see
+	// the speakers; empty while the review is open.
+	ReviewClosedAt string `yaml:"review_closed_at,omitempty" json:"review_closed_at,omitempty"`
+	ReviewClosedBy string `yaml:"review_closed_by,omitempty" json:"review_closed_by,omitempty"`
+	// DecisionMail are the mails a call for papers sends with its
+	// decisions; DefaultDecisionMail fills what is empty.
+	DecisionMail *DecisionMail  `yaml:"decision_mail,omitempty" json:"decision_mail,omitempty"`
+	PipedriveID  string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	CreatedAt    string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy    string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	Extra        map[string]any `yaml:",inline" json:"-"`
+}
+
+// MailText is a mail's subject and plain-text body with placeholders.
+type MailText struct {
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+	Body    string `yaml:"body,omitempty" json:"body,omitempty"`
+}
+
+// DecisionMail are the mails of a call for papers' decisions; {name},
+// {talk} and {form} are filled in.
+type DecisionMail struct {
+	Accept   MailText `yaml:"accept,omitempty" json:"accept"`
+	Reject   MailText `yaml:"reject,omitempty" json:"reject"`
+	Waitlist MailText `yaml:"waitlist,omitempty" json:"waitlist"`
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -667,13 +736,71 @@ const (
 	SubmissionNew       SubmissionStatus = "new"
 	SubmissionProcessed SubmissionStatus = "processed"
 	SubmissionSpam      SubmissionStatus = "spam"
+	// SubmissionHeld is a submission the guard was unsure of (sent very
+	// fast, from a disposable address): kept without creating anything
+	// until someone releases it or marks it spam.
+	SubmissionHeld SubmissionStatus = "held"
 )
+
+// Decision is a call for papers' verdict on a talk.
+type Decision string
+
+// The decisions.
+const (
+	DecisionAccept   Decision = "accepted"
+	DecisionReject   Decision = "rejected"
+	DecisionWaitlist Decision = "waitlisted"
+)
+
+// Valid reports a known decision.
+func (d Decision) Valid() bool {
+	return d == DecisionAccept || d == DecisionReject || d == DecisionWaitlist
+}
+
+// CoSpeaker is one co-speaker of a talk.
+type CoSpeaker struct {
+	Name  string `yaml:"name" json:"name"`
+	Email string `yaml:"email,omitempty" json:"email,omitempty"`
+	Bio   string `yaml:"bio,omitempty" json:"bio,omitempty"`
+}
+
+// Conflict is a reviewer's conflict of interest with a talk: declared by
+// them, or found because their address shares a domain with a speaker's
+// (Auto, derived, never stored).
+type Conflict struct {
+	By     string `yaml:"by" json:"by"`
+	Reason string `yaml:"reason,omitempty" json:"reason,omitempty"`
+	At     string `yaml:"at,omitempty" json:"at,omitempty"`
+	Auto   bool   `yaml:"-" json:"auto,omitempty"`
+}
+
+// SubmissionCreated records what processing a submission created, so
+// marking it spam can offer to undo exactly that: each record with a
+// fingerprint taken when it was written (RecordPrint), which tells whether
+// anyone changed it since.
+type SubmissionCreated struct {
+	Person       bool   `yaml:"person,omitempty" json:"person,omitempty"`
+	PersonPrint  string `yaml:"person_print,omitempty" json:"-"`
+	Company      bool   `yaml:"company,omitempty" json:"company,omitempty"`
+	CompanyPrint string `yaml:"company_print,omitempty" json:"-"`
+	Deal         bool   `yaml:"deal,omitempty" json:"deal,omitempty"`
+	DealPrint    string `yaml:"deal_print,omitempty" json:"-"`
+	TouchID      string `yaml:"touch_id,omitempty" json:"touch_id,omitempty"`
+	NoteID       string `yaml:"note_id,omitempty" json:"note_id,omitempty"`
+	// CoSpeakers are the people created for the co-speakers.
+	CoSpeakers []string `yaml:"co_speakers,omitempty" json:"co_speakers,omitempty"`
+	// Options are the options added to custom fields for answers they
+	// did not offer, as "entity.key: value".
+	Options []string `yaml:"options,omitempty" json:"options,omitempty"`
+}
 
 // Review is one program committee member's score of a submission.
 type Review struct {
 	By      string `yaml:"by" json:"by"`
-	Score   int    `yaml:"score" json:"score"` // 1–5
+	Score   int    `yaml:"score" json:"score"` // 1–5; 0 when abstaining
 	Comment string `yaml:"comment,omitempty" json:"comment,omitempty"`
+	// Abstain is a reviewer who read the talk and gives no score.
+	Abstain bool   `yaml:"abstain,omitempty" json:"abstain,omitempty"`
 	At      string `yaml:"at" json:"at"`
 }
 
@@ -696,22 +823,51 @@ type Submission struct {
 	// Origin is the site that embedded the form; SpamReason why the guard
 	// caught a spam submission; Note a remark for whoever reviews it (a
 	// captcha that could not be checked).
-	Origin     string         `yaml:"origin,omitempty" json:"origin,omitempty"`
-	SpamReason string         `yaml:"spam_reason,omitempty" json:"spam_reason,omitempty"`
-	Note       string         `yaml:"note,omitempty" json:"note,omitempty"`
-	Extra      map[string]any `yaml:",inline" json:"-"`
+	Origin     string `yaml:"origin,omitempty" json:"origin,omitempty"`
+	SpamReason string `yaml:"spam_reason,omitempty" json:"spam_reason,omitempty"`
+	Note       string `yaml:"note,omitempty" json:"note,omitempty"`
+	// AppliedAt is when the submission went through processing (the
+	// person, company, deal, touch and notification); a held or spam one
+	// is processed once, when released.
+	AppliedAt string             `yaml:"applied_at,omitempty" json:"applied_at,omitempty"`
+	Created   *SubmissionCreated `yaml:"created,omitempty" json:"created,omitempty"`
+	// RepeatOf is the earlier submission of the same person to the same
+	// form whose open deal this one was added to.
+	RepeatOf string `yaml:"repeat_of,omitempty" json:"repeat_of,omitempty"`
+	// EditKey is the SHA-256 of the speaker's private edit link token;
+	// EditedAt the last edit through it.
+	EditKey  string `yaml:"edit_key,omitempty" json:"-"`
+	EditedAt string `yaml:"edited_at,omitempty" json:"edited_at,omitempty"`
+	// EditToken is the edit link's token, only on the submission Submit
+	// returns, never stored.
+	EditToken string `yaml:"-" json:"-"`
+	// Conflicts are the reviewers who declared a conflict of interest.
+	Conflicts []Conflict `yaml:"conflicts,omitempty" json:"conflicts,omitempty"`
+	// Decision is the committee's verdict; DecisionSent the verdict whose
+	// mail went out (a waitlisted talk promoted later gets a second mail).
+	Decision          Decision       `yaml:"decision,omitempty" json:"decision,omitempty"`
+	DecisionBy        string         `yaml:"decision_by,omitempty" json:"decision_by,omitempty"`
+	DecisionAt        string         `yaml:"decision_at,omitempty" json:"decision_at,omitempty"`
+	DecisionSent      Decision       `yaml:"decision_sent,omitempty" json:"decision_sent,omitempty"`
+	DecisionSentAt    string         `yaml:"decision_sent_at,omitempty" json:"decision_sent_at,omitempty"`
+	DecisionMailError string         `yaml:"decision_mail_error,omitempty" json:"decision_mail_error,omitempty"`
+	Extra             map[string]any `yaml:",inline" json:"-"`
 }
 
-// AverageScore is the mean review score; ok is false without reviews.
+// AverageScore is the mean review score, abstentions left out; ok is
+// false without a score.
 func (s Submission) AverageScore() (float64, bool) {
-	if len(s.Reviews) == 0 {
+	t, n := 0, 0
+	for _, r := range s.Reviews {
+		if !r.Abstain {
+			t += r.Score
+			n++
+		}
+	}
+	if n == 0 {
 		return 0, false
 	}
-	t := 0
-	for _, r := range s.Reviews {
-		t += r.Score
-	}
-	return float64(t) / float64(len(s.Reviews)), true
+	return float64(t) / float64(n), true
 }
 
 // CRMTarget is the pipeline and stage a company's deal opens in.
@@ -760,4 +916,37 @@ type CRMData struct {
 	MailSync []MailboxSync
 	// Views are the saved views of the record lists (crm/views.yaml).
 	Views []SavedView
+	// Undo are the reversible changes: deletes (the Trash) and bulk edits
+	// (the activity log), undo/<yyyy>/<mm>/<id>.yaml (undo.go).
+	Undo []UndoEntry
+	// Audit is the audit log of sign-ins and exports (audit.go).
+	Audit []AuditEvent
+	// Duplicates are the companies and people that may be the same as
+	// another record, waiting for a person to merge or dismiss them
+	// (crm/duplicates.yaml).
+	Duplicates []Duplicate
+}
+
+// Duplicate is a record that may be the same as another one: an import
+// that was not sure enough to merge them kept both and lists them here
+// for a person to decide.
+type Duplicate struct {
+	// Kind is "company" or "person".
+	Kind string `yaml:"kind" json:"kind"`
+	// ID is the record kept apart, OfID the record it may duplicate.
+	ID     string `yaml:"id" json:"id"`
+	OfID   string `yaml:"of_id" json:"of_id"`
+	Name   string `yaml:"name,omitempty" json:"name,omitempty"`
+	OfName string `yaml:"of_name,omitempty" json:"of_name,omitempty"`
+	// Reason is what they share: "email", "domain", "name" or "linkedin";
+	// Value is the shared address, domain, name or profile.
+	Reason string `yaml:"reason" json:"reason"`
+	Value  string `yaml:"value,omitempty" json:"value,omitempty"`
+	// Source is what found the pair ("pipedrive") and PipedriveID the
+	// Pipedrive record that ID was imported from.
+	Source      string `yaml:"source,omitempty" json:"source,omitempty"`
+	PipedriveID int    `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	At          string `yaml:"at,omitempty" json:"at,omitempty"`
+	// Dismissed is set when a person decided the two are different.
+	Dismissed bool `yaml:"dismissed,omitempty" json:"dismissed,omitempty"`
 }

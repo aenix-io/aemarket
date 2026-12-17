@@ -13,6 +13,7 @@ import { useToast } from "../ui/Toast";
 import { crmApi, type Notification, type Reminder } from "./dealsApi";
 import { crmHref } from "../routes";
 import "./deals.css";
+import { dayOf } from "../ui/format";
 
 const POLL_MS = 60_000;
 
@@ -175,7 +176,7 @@ export function CrmBell({ navigate, today, initial }: { navigate: (href: string)
                           {n.subject}
                         </button>
                         {(n.body || n.mail_error) && <span className={n.mail_error ? "ui-danger-text" : "ui-faint"}>{n.mail_error ?? n.body}</span>}
-                        <span className="ui-faint">{relativeDate(n.at.slice(0, 10), today)}</span>
+                        <span className="ui-faint">{relativeDate(dayOf(n.at), today)}</span>
                       </div>
                     </li>
                   ))}

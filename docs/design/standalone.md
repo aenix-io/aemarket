@@ -78,9 +78,10 @@ admins: [tym83]                 # everything, including this policy
 bindings:
   - {role: editor, users: [anna]}
   - {role: viewer, groups: ["domain:aenix.io"]}   # anyone signed in with a verified @aenix.io email
-roles:                          # built-in viewer and editor; custom ones allowed
+roles:                          # built-in viewer, editor and reviewer; custom ones allowed
   viewer: {verbs: [view]}
   editor: {verbs: [view, edit]}
+  reviewer: {verbs: [review]}
 ```
 
 - **Who may sign in**: a principal mapped to a user, or matched by a group
@@ -89,7 +90,28 @@ roles:                          # built-in viewer and editor; custom ones allowe
   "no access" after the provider round trip, and no session.
 - **Verbs**: `view` (every read: UI, REST GET, MCP read tools), `edit`
   (every write), `admin` (the policy itself, settings, mailboxes, connectors,
-  approving sends). Approving a send also requires `edit`.
+  approving sends). Approving a send also requires `edit`. `review` (the
+  built-in `reviewer` role, which a policy cannot redefine) gives nothing of
+  the CRM: its holder signs in to the Forms section's CFP review only, sees the
+  calls for papers whose `reviewers` list their login, reads their submissions
+  with the speaker's identity hidden (every field whose name says name, email,
+  company, bio, LinkedIn, GitHub, Twitter, phone, previous talks or co-speaker),
+  and scores them. A reviewer has no MCP access. Field-level hiding for the
+  other roles (finance fields, for example) is not part of the model: a viewer
+  reads every field.
+- `GET /api/access` answers anyone signed in with their own `login` and
+  `role`; the policy and the review stay admin-only.
+- Exporting to CSV (a record list, a dashboard block or its drill-down)
+  requires `edit`. The export first records itself (`POST /api/crm/exports`),
+  and the file's text cells that start with `=`, `+`, `-`, `@`, a tab or a
+  carriage return get a leading `'`, so a spreadsheet does not run them as
+  formulas.
+- **Audit log**: each sign-in (refused ones too), sign-out, MCP token grant
+  and export is a record in the data repository, `audit/<yyyy>/<mm>/<id>.yaml`
+  (`kind`, `actor`, `at`; `what` is the provider of a sign-in or the list an
+  export took, `count` the rows exported, `detail` the principal or the view).
+  Admins read it at `GET /api/crm/audit` (`?month=2026-12`, `kind=`,
+  `actor=`), newest first, at most 1000 records.
 - Bootstrap: `AEMARKET_ADMINS` (comma-separated principals) are admins even
   with an empty policy, so the first sign-in can write the policy.
 - An **Access** screen (admins only): users, their identities, roles, a

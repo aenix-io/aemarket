@@ -22,7 +22,7 @@ func fillTender(x *model.Signal, in SignalInput) error {
 	x.NoticeID, x.Value, x.Lots = strings.TrimSpace(in.NoticeID), strings.TrimSpace(in.Value), strings.TrimSpace(in.Lots)
 	if x.Deadline != "" {
 		if _, ok := model.Day(x.Deadline); !ok {
-			return invalid("deadline is a day, YYYY-MM-DD")
+			return invalid("The deadline is not a date. Pick it again.")
 		}
 		x.Deadline = x.Deadline[:10]
 	}
@@ -197,17 +197,17 @@ func checkEvent(e model.Event, d model.Dataset) error {
 	case e.Name == "":
 		return invalid("an event needs a name")
 	case !isDay(e.Date):
-		return invalid("date is a day, YYYY-MM-DD")
+		return invalid("The event date is not a date. Pick it again.")
 	case e.EndDate != "" && !isDay(e.EndDate):
-		return invalid("end_date is a day, YYYY-MM-DD")
+		return invalid("The end date is not a date. Pick it again.")
 	case e.CFPDeadline != "" && !isDay(e.CFPDeadline):
-		return invalid("cfp_deadline is a day, YYYY-MM-DD")
+		return invalid("The deadline of the call for papers is not a date. Pick it again.")
 	case !oneOf(e.EffectiveKind(), model.EventKinds):
-		return invalid("unknown kind %q (%s)", e.Kind, strings.Join(model.EventKinds, ", "))
+		return invalid("unknown kind \"%s\" (%s)", e.Kind, strings.Join(model.EventKinds, ", "))
 	case e.Role != "" && !oneOf(e.Role, model.EventRoles):
-		return invalid("unknown role %q (%s)", e.Role, strings.Join(model.EventRoles, ", "))
+		return invalid("unknown role \"%s\" (%s)", e.Role, strings.Join(model.EventRoles, ", "))
 	case e.Region != "" && !oneOf(e.Region, model.EventRegions):
-		return invalid("unknown region %q (%s)", e.Region, strings.Join(model.EventRegions, ", "))
+		return invalid("unknown region \"%s\" (%s)", e.Region, strings.Join(model.EventRegions, ", "))
 	}
 	return knownIDs(d, e.CompanyIDs, e.PersonIDs)
 }
@@ -252,7 +252,7 @@ type EventFilter struct {
 // Events lists the events, the earliest first.
 func (s *Service) Events(f EventFilter) ([]model.Event, error) {
 	if f.From != "" && !isDay(f.From) {
-		return nil, invalid("from is a day, YYYY-MM-DD")
+		return nil, invalid("The start date is not a date. Pick it again.")
 	}
 	out := []model.Event{}
 	for _, e := range s.store.Data().Events {
@@ -289,7 +289,7 @@ func checkIntegrators(d model.Dataset, c *model.Company) error {
 			}
 			l.Name = ic.Name
 		case l.Name == "":
-			return invalid("an integrator link names the integrator")
+			return invalid("Choose the integrator.")
 		default:
 			if ic, ok := model.FindIntegrator(d.Companies, l.Name); ok && ic.ID != c.ID {
 				l.CompanyID, l.Name = ic.ID, ic.Name

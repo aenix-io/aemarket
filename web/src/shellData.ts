@@ -10,7 +10,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isNoAccess, normalizeState, refetchOnFocus, salesApi, SalesError } from "./api";
 import type { Route } from "./routes";
+import { showTechnical } from "./errors";
 import type { Company, Directory, Me, Person, SalesState } from "./types";
+import { configureFormat } from "./ui/format";
+import { setUserNames } from "./users";
 
 export const POLL_MS = 60_000;
 
@@ -40,6 +43,11 @@ export function lightState(me: Me, dir: Directory | null): SalesState {
     pipedrive: me.pipedrive,
     connectors: me.connectors,
     today: { ...base.today, date: me.today },
+    role: me.role,
+    locale: me.locale,
+    time_zone: me.time_zone,
+    user_names: me.user_names,
+    settings: me.settings ? { ...base.settings, ...me.settings } : base.settings,
     companies: (dir?.companies ?? []).map((c) => ({ ...c, attention: [] }) as unknown as Company),
     people: people.filter((p) => !p.excluded).map(person),
     excluded_people: people.filter((p) => p.excluded).map(person),
@@ -82,6 +90,11 @@ export function useShellData(route: Route): ShellData {
   const loadMe = useCallback(async () => {
     try {
       const m = await salesApi.me();
+      // The formats, the names and the technical details are set before
+      // any screen draws.
+      configureFormat({ locale: m.locale, timeZone: m.time_zone });
+      showTechnical(!!m.can_admin);
+      setUserNames(m.user_names);
       setMe(m);
       setLoad({ kind: "ok" });
     } catch (e) {
@@ -222,8 +235,11 @@ export function useShellData(route: Route): ShellData {
     if (fullTag.current) {
       fullStale.current = true;
     }
+    // A write may change the settings /api/me carries (the locale, the
+    // names of the users), and it is small.
+    void loadMe();
     void refreshDir();
-  }, [refreshDir, refreshFull]);
+  }, [loadMe, refreshDir, refreshFull]);
 
   const light = useMemo(() => (me ? lightState(me, dir) : null), [me, dir]);
   const state = needFull ? full : light;

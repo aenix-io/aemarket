@@ -91,6 +91,9 @@ func TestMeAndDirectory(t *testing.T) {
 	if code != http.StatusOK || me["me"] != "tim" || me["can_admin"] != true || me["can_write"] != true || me["today"] == "" || me["companies"] != nil {
 		t.Fatalf("me: %d %v", code, me)
 	}
+	if set, _ := me["settings"].(map[string]any); me["role"] != "admin" || me["locale"] == "" || set == nil || set["currency"] == nil {
+		t.Fatalf("me carries the role, the locale and the settings: %v", me)
+	}
 	code, h, body := get(t, srv.URL+"/api/directory", nil)
 	var dir struct {
 		Companies []map[string]any `json:"companies"`
@@ -103,8 +106,25 @@ func TestMeAndDirectory(t *testing.T) {
 	if code, _, _ := get(t, srv.URL+"/api/directory", map[string]string{"If-None-Match": h.Get("ETag")}); code != http.StatusNotModified {
 		t.Fatalf("directory unchanged: %d", code)
 	}
+	// A reviewer reaches /me and /state, and sees neither the settings
+	// nor the data.
+	rev := serve(t, f, service.Visitor{Login: "r", Reviewer: true})
+	if code, out := call(t, rev, "GET", "/api/me", nil); code != http.StatusOK || out["role"] != "reviewer" || out["settings"] != nil || out["can_write"] != false {
+		t.Fatalf("me of a reviewer: %d %v", code, out)
+	}
+	if code, out := call(t, rev, "GET", "/api/state", nil); code != http.StatusOK || out["role"] != "reviewer" || len(asList(out["companies"])) != 0 {
+		t.Fatalf("state of a reviewer: %d %v", code, out)
+	}
+	if code, _ := call(t, rev, "GET", "/api/directory", nil); code != http.StatusForbidden {
+		t.Fatalf("directory of a reviewer: %d", code)
+	}
 	stranger := serve(t, f, service.Visitor{Login: "x"})
 	if code, out := call(t, stranger, "GET", "/api/me", nil); code != http.StatusForbidden || out["code"] != "noSalesAccess" {
 		t.Fatalf("me without a seat: %d %v", code, out)
 	}
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }

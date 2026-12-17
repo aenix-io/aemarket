@@ -142,7 +142,7 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 		return invalid("a deal needs a title")
 	}
 	if x.CompanyID == "" && len(x.PersonIDs) == 0 {
-		return invalid("a deal names a company or a person")
+		return invalid("A deal needs a company or a person.")
 	}
 	if x.CompanyID != "" {
 		if _, ok := findCompany(d, x.CompanyID); !ok {
@@ -161,14 +161,14 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 	case x.PrimaryPersonID == "" && len(x.PersonIDs) > 0:
 		x.PrimaryPersonID = x.PersonIDs[0]
 	case x.PrimaryPersonID != "" && !slices.Contains(x.PersonIDs, x.PrimaryPersonID):
-		return invalid("the primary person is one of the deal's people")
+		return invalid("The main contact must be one of the deal's people.")
 	}
 	if !slices.Contains(model.DealStatuses, x.Status) {
-		return invalid("unknown status %q", x.Status)
+		return invalid("A deal is a lead, open, won or lost; \"%s\" is not one of these.", x.Status)
 	}
 	if x.Status == model.DealLead {
 		if x.PipelineID != "" || x.StageID != "" {
-			return invalid("a lead stands outside the pipelines: convert it into a deal to place it")
+			return invalid("A lead is not on a pipeline yet. Convert it into a deal to place it on one.")
 		}
 	} else {
 		p, ok := d.CRM.Config.Pipeline(x.PipelineID)
@@ -190,15 +190,15 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 		case li.Product == "":
 			return invalid("line item %d needs a product", i+1)
 		case len(products) > 0 && !products[li.Product]:
-			return invalid("%q is not in the products list", li.Product)
+			return invalid("\"%s\" is not in the list of products.", li.Product)
 		case li.Quantity <= 0:
-			return invalid("%s: the quantity is above zero", li.Product)
+			return invalid("The quantity of %s must be above zero.", li.Product)
 		case li.UnitPrice < 0:
-			return invalid("%s: the price is not negative", li.Product)
+			return invalid("The price of %s cannot be negative.", li.Product)
 		case li.DiscountPct < 0 || li.DiscountPct > 100:
-			return invalid("%s: the discount is 0 to 100 percent", li.Product)
+			return invalid("The discount on %s must be between 0 and 100 percent.", li.Product)
 		case !validBilling(li.Billing):
-			return invalid("%s: unknown billing %q", li.Product, li.Billing)
+			return invalid("The billing of %s must be one-time, monthly or annual, not \"%s\".", li.Product, li.Billing)
 		}
 	}
 	if t, ok := x.ItemsTotal(); ok {
@@ -206,31 +206,31 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 	}
 	switch {
 	case x.Amount < 0:
-		return invalid("the amount is not negative")
+		return invalid("The amount cannot be negative.")
 	case x.Currency == "" && x.Amount != 0:
 		x.Currency = d.Settings.Normalized().Currency
 	}
 	switch {
 	case x.Currency != "" && !currencyRe.MatchString(x.Currency):
-		return invalid("the currency is a three-letter code, e.g. EUR")
+		return invalid("The currency must be a three-letter code such as EUR.")
 	case !validBilling(x.Billing):
-		return invalid("unknown billing %q (one_time, monthly, annual)", x.Billing)
+		return invalid("The billing must be one-time, monthly or annual, not \"%s\".", x.Billing)
 	case x.ContractMonths < 0:
-		return invalid("the contract term is not negative")
+		return invalid("The contract term cannot be negative.")
 	case x.Probability != nil && (*x.Probability < 0 || *x.Probability > 100):
-		return invalid("the probability is 0 to 100")
+		return invalid("The probability must be between 0 and 100 percent.")
 	case x.Forecast != "" && !slices.Contains([]model.Forecast{model.ForecastPipeline, model.ForecastBestCase, model.ForecastCommit, model.ForecastOmitted}, x.Forecast):
-		return invalid("unknown forecast %q (pipeline, best_case, commit, omitted)", x.Forecast)
+		return invalid("The forecast must be pipeline, best case, commit or omitted, not \"%s\".", x.Forecast)
 	case x.ExpectedClose != "" && !isDay(x.ExpectedClose):
-		return invalid("the expected close is a day, YYYY-MM-DD")
+		return invalid("The expected close date is not a date. Pick it again.")
 	case x.NextStepAt != "" && !isDay(x.NextStepAt):
-		return invalid("the next step's day is YYYY-MM-DD")
+		return invalid("The date of the next step is not a date. Pick it again.")
 	case x.DealType != "" && !slices.Contains(lists.DealTypes, x.DealType):
-		return invalid("%q is not in the deal types list (%s)", x.DealType, strings.Join(lists.DealTypes, ", "))
+		return invalid("\"%s\" is not in the list of deal types (%s).", x.DealType, strings.Join(lists.DealTypes, ", "))
 	case x.Source != "" && !slices.Contains(lists.Sources, x.Source):
-		return invalid("%q is not in the sources list (%s)", x.Source, strings.Join(lists.Sources, ", "))
+		return invalid("\"%s\" is not in the list of sources (%s).", x.Source, strings.Join(lists.Sources, ", "))
 	case x.PartnerCompanyID != "" && x.PartnerCompanyID == x.CompanyID:
-		return invalid("the partner is another company than the customer")
+		return invalid("The partner must be a different company from the customer.")
 	}
 	if x.PartnerCompanyID != "" {
 		if _, ok := findCompany(d, x.PartnerCompanyID); !ok {
@@ -269,7 +269,7 @@ func place(d model.Dataset, pipelineID, stageID string) (model.Pipeline, model.S
 	var ok bool
 	if pipelineID == "" {
 		if p, ok = firstPipeline(d); !ok {
-			return p, model.Stage{}, errf(http.StatusPreconditionFailed, "noPipeline", "there is no pipeline yet: an admin adds one in Settings")
+			return p, model.Stage{}, errf(http.StatusPreconditionFailed, "noPipeline", "There is no pipeline yet. An administrator can add one in Settings.")
 		}
 	} else if p, ok = d.CRM.Config.Pipeline(pipelineID); !ok {
 		return p, model.Stage{}, NotFound("pipeline", pipelineID)
@@ -277,7 +277,7 @@ func place(d model.Dataset, pipelineID, stageID string) (model.Pipeline, model.S
 	if stageID == "" {
 		st, ok := firstOpenStage(p)
 		if !ok {
-			return p, st, invalid("pipeline %s has no working stage", p.Name)
+			return p, st, invalid("The pipeline %s has no stage for deals in progress.", p.Name)
 		}
 		return p, st, nil
 	}
@@ -329,18 +329,18 @@ func (s *Service) CreateDeal(actor string, in DealInput) (model.DealView, error)
 			return model.DealView{}, err
 		}
 		if !st.IsKind(model.StageOpen) {
-			return model.DealView{}, invalid("a new deal opens in a working stage")
+			return model.DealView{}, invalid("A new deal must start in a stage for deals in progress.")
 		}
 		s.enter(&x, p, st, actor)
 	default:
-		return model.DealView{}, invalid("a new deal is a lead or open")
+		return model.DealView{}, invalid("A new deal starts as a lead or as an open deal.")
 	}
 	var err error
 	if x.Fields, err = applyFieldValues(d, model.EntityDeal, nil, in.Fields); err != nil {
 		return model.DealView{}, err
 	}
 	if miss := missingRequired(d, model.EntityDeal, x.Fields); len(miss) > 0 {
-		return model.DealView{}, invalid("required: %s", strings.Join(miss, ", "))
+		return model.DealView{}, invalid("Fill in the required fields: %s.", strings.Join(miss, ", "))
 	}
 	if err := checkDeal(d, &x); err != nil {
 		return model.DealView{}, err
@@ -385,10 +385,10 @@ func (s *Service) versioned(d model.Dataset, x model.Deal) model.DealView {
 func (s *Service) UpdateDeal(actor, id string, in DealInput) (model.DealView, error) {
 	return s.dealEdit(actor, id, in.BaseVersion, func(d model.Dataset, x *model.Deal) (string, error) {
 		if (in.PipelineID != "" && in.PipelineID != x.PipelineID) || (in.StageID != "" && in.StageID != x.StageID) {
-			return "", invalid("a deal changes its stage by a move")
+			return "", invalid("To change a deal's stage, move it to another stage.")
 		}
 		if in.Status != "" && model.DealStatus(in.Status) != x.Status {
-			return "", invalid("a deal's status changes by a win, a loss, a reopening or a conversion")
+			return "", invalid("To change a deal's status, mark it won or lost, reopen it or convert the lead.")
 		}
 		in.apply(x)
 		var err error
@@ -412,7 +412,7 @@ type DealMoveInput struct {
 
 func checkLostReason(d model.Dataset, reason string) error {
 	if !slices.Contains(d.CRM.Config.Lists.LostReasons, reason) {
-		return invalid("the lost reason comes from the list: %s", strings.Join(d.CRM.Config.Lists.LostReasons, ", "))
+		return invalid("Choose the reason for the loss from the list: %s.", strings.Join(d.CRM.Config.Lists.LostReasons, ", "))
 	}
 	return nil
 }
@@ -426,7 +426,7 @@ func (s *Service) MoveDeal(actor, id string, in DealMoveInput) (model.DealView, 
 			pid = x.PipelineID
 		}
 		if in.StageID == "" {
-			return "", invalid("name the stage to move to")
+			return "", invalid("Choose the stage to move the deal to.")
 		}
 		p, st, err := place(d, pid, in.StageID)
 		if err != nil {
@@ -463,7 +463,7 @@ func terminal(p model.Pipeline, k model.StageKind) (model.Stage, bool) {
 func (s *Service) WinDeal(actor, id string) (model.DealView, error) {
 	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
 		if x.Status != model.DealOpen {
-			return "", errf(http.StatusConflict, "dealNotOpen", "only an open deal is won; this one is %s", x.Status)
+			return "", errf(http.StatusConflict, "dealNotOpen", "Only an open deal can be marked won; this one is %s.", dealState(x.Status))
 		}
 		p, _ := d.CRM.Config.Pipeline(x.PipelineID)
 		if st, ok := terminal(p, model.StageWon); ok {
@@ -486,7 +486,7 @@ type LoseInput struct {
 func (s *Service) LoseDeal(actor, id string, in LoseInput) (model.DealView, error) {
 	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
 		if x.Status != model.DealOpen && x.Status != model.DealLead {
-			return "", errf(http.StatusConflict, "dealNotOpen", "only an open deal or a lead is lost; this one is %s", x.Status)
+			return "", errf(http.StatusConflict, "dealNotOpen", "Only an open deal or a lead can be marked lost; this one is %s.", dealState(x.Status))
 		}
 		if err := checkLostReason(d, in.Reason); err != nil {
 			return "", err
@@ -507,7 +507,7 @@ func (s *Service) LoseDeal(actor, id string, in LoseInput) (model.DealView, erro
 func (s *Service) ReopenDeal(actor, id string) (model.DealView, error) {
 	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
 		if x.Status != model.DealWon && x.Status != model.DealLost {
-			return "", errf(http.StatusConflict, "dealNotClosed", "only a won or lost deal is reopened; this one is %s", x.Status)
+			return "", errf(http.StatusConflict, "dealNotClosed", "Only a won or lost deal can be reopened; this one is %s.", dealState(x.Status))
 		}
 		p, ok := d.CRM.Config.Pipeline(x.PipelineID)
 		if !ok {
@@ -532,7 +532,7 @@ func (s *Service) ReopenDeal(actor, id string) (model.DealView, error) {
 		}
 		if !found {
 			if target, found = firstOpenStage(p); !found {
-				return "", invalid("pipeline %s has no working stage", p.Name)
+				return "", invalid("The pipeline %s has no stage for deals in progress.", p.Name)
 			}
 		}
 		s.enter(x, p, target, actor)
@@ -545,14 +545,14 @@ func (s *Service) ReopenDeal(actor, id string) (model.DealView, error) {
 func (s *Service) ConvertLead(actor, id, pipelineID, stageID string) (model.DealView, error) {
 	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
 		if x.Status != model.DealLead {
-			return "", errf(http.StatusConflict, "notALead", "only a lead is converted; this one is %s", x.Status)
+			return "", errf(http.StatusConflict, "notALead", "Only a lead can be converted into a deal; this one is %s.", dealState(x.Status))
 		}
 		p, st, err := place(d, pipelineID, stageID)
 		if err != nil {
 			return "", err
 		}
 		if !st.IsKind(model.StageOpen) {
-			return "", invalid("a lead converts into a working stage")
+			return "", invalid("A lead must be converted into a stage for deals in progress.")
 		}
 		s.enter(x, p, st, actor)
 		return "convert lead " + x.Title, nil
@@ -611,7 +611,7 @@ func (s *Service) DeleteDeal(actor, id string) error {
 			ch.Companies = append(ch.Companies, c)
 		}
 	}
-	return s.store.Apply(actor, "delete deal "+x.Title, ch)
+	return s.applyUndoable(actor, "delete deal "+x.Title, undoMeta{model.UndoDelete, "deal", id, x.Title}, d, ch)
 }
 
 // DealFilter narrows the deal list; empty fields match everything.
@@ -633,9 +633,9 @@ type DealFilter struct {
 // Deals lists the deals with their derived numbers, newest first.
 func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 	if f.Status != "" && !slices.Contains(model.DealStatuses, model.DealStatus(f.Status)) {
-		return nil, invalid("unknown status %q", f.Status)
+		return nil, invalid("A deal is a lead, open, won or lost; \"%s\" is not one of these.", f.Status)
 	}
-	q := strings.ToLower(strings.TrimSpace(f.Query))
+	q := model.Fold(strings.TrimSpace(f.Query))
 	var only map[string]bool
 	if len(f.IDs) > 0 {
 		only = map[string]bool{}
@@ -654,7 +654,7 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 			f.Owner != "" && x.Owner != f.Owner,
 			f.CompanyID != "" && x.CompanyID != f.CompanyID && x.PartnerCompanyID != f.CompanyID,
 			f.PersonID != "" && !slices.Contains(x.PersonIDs, f.PersonID),
-			q != "" && !strings.Contains(strings.ToLower(x.Title), q),
+			q != "" && !strings.Contains(model.Fold(x.Title), q),
 			f.Stale && !(x.Rotting || x.PastExpectedClose),
 			f.Due && !x.NextStepDue:
 			continue

@@ -19,14 +19,14 @@ function draw(report = pipelineReport()) {
 describe("the Pipeline screen", () => {
   it("leads with the open pipeline, compact, the exact value in its title", () => {
     const html = draw();
-    expect(html).toContain('title="€1,234,567">€1.2M</span>');
+    expect(html).toContain('title="€1,234,567">€1.2m</span>');
     expect(html).toContain("18 deals");
   });
 
   it("signs the change against thirty days ago and against the previous thirty days", () => {
     const html = draw();
-    expect(html).toContain("▲ +20% vs 30 d ago");
-    expect(html).toContain("▼ −15% vs previous 30 d");
+    expect(html).toContain("▲ +20% since 30 days ago");
+    expect(html).toContain("▼ −15% on the 30 days before");
   });
 
   it("reads the win rate as a percent and the days to win as a whole number", () => {
@@ -39,12 +39,12 @@ describe("the Pipeline screen", () => {
     const r = pipelineReport();
     const html = draw({ ...r, totals: { ...r.totals, win_rate_90d: null, avg_days_to_win: null } });
     const plain = html.replace(/<span role="button"[^>]*class="help-tip"[^>]*>\?<\/span>/g, "").replace(/<span id="help-[^"]*-d" hidden="">[^<]*<\/span>/g, "");
-    expect(plain).toContain('<span class="sales-tile-label">Win rate, 90 d</span><span class="sales-tile-value">—</span>');
+    expect(plain).toContain('<span class="sales-tile-label">Win rate, last 90 days</span><span class="sales-tile-value">—</span>');
   });
 
   it("names currencies counted at par in one line under the tiles", () => {
-    expect(draw()).toContain("Counted at par, no rate in the FX table: GBP.");
-    expect(draw(pipelineReport({ unknown_currencies: [] }))).not.toContain("Counted at par");
+    expect(draw()).toContain("Amounts in GBP are counted one to one, because the FX table in Settings has no rate for them.");
+    expect(draw(pipelineReport({ unknown_currencies: [] }))).not.toContain("counted one to one");
   });
 
   it("draws a chart per pipeline and the three time charts, each as SVG", () => {
@@ -78,5 +78,15 @@ describe("the Pipeline screen", () => {
     expect(html).toContain("Chose a hyperscaler");
     expect(html).toContain('href="/companies/c1"');
     expect(html).toContain("No open deal is past its close date.");
+  });
+
+  it("links every listed deal to its page in the CRM and the company to its dossier", () => {
+    const r = pipelineReport();
+    const html = draw({
+      ...r,
+      from_sales: [{ id: 1, title: "Acme — Cozystack", org: "Acme Cloud", stage: "Meeting booked", status: "open", value: 1000, at: "2026-12-01 10:00:00", url: "/crm/deals/d9", company_id: "c1" }],
+    });
+    expect(html).toContain('href="/crm/deals/d9"');
+    expect(html).toContain("From the outreach");
   });
 });

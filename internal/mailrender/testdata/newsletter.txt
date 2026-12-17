@@ -38,4 +38,4 @@ You get this because you subscribed on aenix.io.
 Na Poříčí 1
 110 00 Praha, Czech Republic
 
-Unsubscribe: {{unsubscribe_url}}
+Unsubscribe from these emails: {{unsubscribe_url}}

@@ -329,7 +329,7 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
       } else if (kind === "a" && entry?.activity) {
         const a = entry.activity;
         await crmApi.deleteActivity(id);
-        toast.change(`${a.kind === "task" ? "Task" : "Activity"} deleted`, async () => {
+        toast.change(`${a.kind === "call" ? "Call" : a.kind === "meeting" ? "Meeting" : "Task"} deleted`, async () => {
           const back = await crmApi.createActivity({
             kind: a.kind,
             subject: a.subject,

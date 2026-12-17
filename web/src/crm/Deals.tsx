@@ -29,6 +29,7 @@ import { useDialogs } from "./dialogs";
 import { DealPage, DealPeek } from "./DealRecord";
 import { CrmProvider, useCrm } from "./store";
 import "./deals.css";
+import { count } from "../ui/format";
 
 const PIPELINE_KEY = "aemarket.crm.pipeline";
 const BIG_KEY = "aemarket.crm.board.big";
@@ -202,7 +203,7 @@ export function DealsList({ route }: { route: Route }) {
       if (prefix.length === 1) {
         companyId = prefix[0].id;
       } else if (prefix.length > 1) {
-        throw new Error(`${prefix.length} companies start with “${input.company}”: type the whole name.`);
+        throw new Error(`${count(prefix.length, "company")} start with “${input.company}”: type the whole name.`);
       } else {
         const c = (await salesApi.createCompany({ name: input.company })) as {
           id: string;

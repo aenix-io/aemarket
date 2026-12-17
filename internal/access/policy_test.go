@@ -71,3 +71,69 @@ func TestEmptyCollectionsMarshal(t *testing.T) {
 		t.Fatal("empty collections are missing")
 	}
 }
+
+func TestUserDisplayName(t *testing.T) {
+	base := func(name string) Policy {
+		return Policy{Users: map[string]User{"tim": {Name: name, GitHub: "tym83"}, "leo": {Emails: []string{"leo@x.io"}}}, Admins: []string{"tim"}}
+	}
+	for name, ok := range map[string]bool{
+		"":                      true,
+		"Timur Tukaev":          true,
+		"Тимур Тукаев":          true,
+		strings.Repeat("я", 80): true,
+		strings.Repeat("я", 81): false,
+		"Tim\nTukaev":           false,
+		"<b>Tim</b>":            false,
+		"Tim\u0007":             false,
+	} {
+		err := base(name).Validate(nil)
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+		if err != nil {
+			if p, isProblem := err.(Problem); !isProblem || p.Path != "users/tim" || !strings.HasSuffix(p.Detail, ".") {
+				t.Errorf("%q: the problem points at the user in a sentence: %+v", name, err)
+			}
+		}
+	}
+	names := base(" Timur Tukaev ").DisplayNames()
+	if len(names) != 1 || names["tim"] != "Timur Tukaev" {
+		t.Fatalf("display names: %v", names)
+	}
+	out, _ := json.Marshal(base("Timur"))
+	var back Policy
+	if err := json.Unmarshal(out, &back); err != nil || back.Users["tim"].Name != "Timur" {
+		t.Fatalf("the name survives the round trip: %s %v", out, err)
+	}
+}
+
+func TestReviewerRole(t *testing.T) {
+	p := Policy{Users: map[string]User{"rev": {GitHub: "rev"}, "both": {GitHub: "both"}, "root": {GitHub: "root"}}, Admins: []string{"root"},
+		Bindings: []Binding{{Role: "reviewer", Users: []string{"rev", "both"}}, {Role: "viewer", Users: []string{"both"}}}}
+	if err := p.Validate(nil); err != nil {
+		t.Fatal(err)
+	}
+	g := p.Resolve("github:rev", nil, nil, nil)
+	if !g.Admitted || !g.Review || g.View || g.Edit || g.Admin || g.Role() != "reviewer" || g.User != "rev" {
+		t.Fatalf("reviewer: %+v %s", g, g.Role())
+	}
+	if g := p.Resolve("github:both", nil, nil, nil); !g.View || !g.Review || g.Role() != "viewer" {
+		t.Fatalf("a viewer who also reviews: %+v", g)
+	}
+	if g := p.Resolve("github:root", nil, nil, nil); g.Role() != "admin" {
+		t.Fatalf("admin: %+v", g)
+	}
+	if (Grant{}).Role() != "" {
+		t.Fatal("no grant, no role")
+	}
+	bad := p
+	bad.Roles = map[string]Role{"reviewer": {Verbs: []string{"view"}}}
+	if err := bad.Validate(nil); err == nil {
+		t.Fatal("reviewer redefined")
+	}
+	custom := p
+	custom.Roles = map[string]Role{"committee": {Verbs: []string{"review", "view"}}}
+	if err := custom.Validate(nil); err != nil {
+		t.Fatalf("a custom role with review: %v", err)
+	}
+}

@@ -230,3 +230,26 @@ func TestApplyTags(t *testing.T) {
 		}
 	}
 }
+
+func TestListFilterQueryIgnoresAccents(t *testing.T) {
+	d := Dataset{Companies: []Company{{ID: "c1", Name: "Forschungszentrum Jülich"}, {ID: "c2", Name: "TU München"}, {ID: "c3", Name: "АльфаБанк"}},
+		People: []Person{{ID: "p1", Name: "Dieter Kranzlmüller"}, {ID: "p2", Name: "İnan Yazılı"}}}
+	accounts := AccountRows(d)
+	contacts := ContactRows(d, crmNow)
+	for _, c := range []struct{ q, want string }{{"Julich", "c1"}, {"munchen", "c2"}, {"альфа", "c3"}, {"Kranzlmuller", "p1"}, {"yazili", "p2"}, {"Yazılı", "p2"}} {
+		var got []string
+		for _, r := range accounts {
+			if (ListFilter{Query: c.q}).MatchAccount(r) {
+				got = append(got, r.ID)
+			}
+		}
+		for _, r := range contacts {
+			if (ListFilter{Query: c.q}).MatchContact(r) {
+				got = append(got, r.ID)
+			}
+		}
+		if !reflect.DeepEqual(got, []string{c.want}) {
+			t.Errorf("%q finds %v, want %s", c.q, got, c.want)
+		}
+	}
+}

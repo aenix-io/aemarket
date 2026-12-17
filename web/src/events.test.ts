@@ -57,8 +57,8 @@ describe("the events helpers", () => {
     const e1 = s.events.find((e) => e.id === "e1")!;
     expect(cfpLeft(e1, TODAY)).toBe(14);
     expect(cfpLeft(s.events[1], TODAY)).toBeUndefined();
-    expect(eventDates(e1)).toBe("2027-01-10 – 2027-01-12");
-    expect(eventDates(s.events[1])).toBe("2026-12-10");
+    expect(eventDates(e1)).toMatch(/^10\s?–\s?12 Jan 2027$/);
+    expect(eventDates(s.events[1])).toBe("10 Dec 2026");
   });
 
   it("let Signals keep the presences at events only", () => {

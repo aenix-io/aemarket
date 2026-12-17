@@ -9,22 +9,17 @@ import { salesApi } from "../api";
 import { ColumnChart, StackedColumnChart } from "../charts";
 import { Empty, StageChip } from "../components";
 import { Link, useSales } from "../context";
-import { absoluteDate } from "../format";
 import { HelpTip } from "../HelpTip";
 import { PERSON_STAGES, SEGMENTS, segmentLabel, stageLabel } from "../kinds";
 import { personHref } from "../routes";
 import type { Progress, ProgressActivity } from "../types";
+import { count as counted, formatDay, formatNumber, formatPercent } from "../ui/format";
 import { Toggle } from "./Companies";
 
 const WEEKS = 12;
 
-function weekLabel(iso: string): string {
-  const d = absoluteDate(iso).split(", ")[1] ?? iso;
-  return d.split(" ").slice(0, 2).join(" ");
-}
-
 function pct(n: number, of: number): string {
-  return of > 0 ? `${Math.round((n / of) * 100)}%` : "—";
+  return of > 0 ? formatPercent(n / of) : "—";
 }
 
 function Funnel({ now }: { now: Progress["now"] }) {
@@ -35,7 +30,7 @@ function Funnel({ now }: { now: Progress["now"] }) {
     { key: "connected", label: "Connected", value: now.connected },
     { key: "conversation", label: "In conversation", value: now.conversation },
     { key: "commercial", label: "Commercial", value: now.commercial },
-    { key: "pipedrive", label: "In Pipedrive", value: now.pipedrive },
+    { key: "pipedrive", label: "In CRM", value: now.pipedrive },
   ];
   return (
     <section className="sales-funnel" aria-label="Companies now" data-fb="progress.funnel">
@@ -51,14 +46,14 @@ function Funnel({ now }: { now: Progress["now"] }) {
               <span className="sales-funnel-bar" style={{ width: total > 0 ? `${Math.max(r.value > 0 ? 1 : 0, (r.value / total) * 100)}%` : 0 }} />
             </span>
             <span className="sales-funnel-num">
-              <strong>{r.value}</strong> <span className="sales-muted">{pct(r.value, total)}</span>
+              <strong>{formatNumber(r.value)}</strong> <span className="sales-muted">{pct(r.value, total)}</span>
             </span>
           </li>
         ))}
       </ol>
       <p className="sales-muted sales-funnel-foot">
-        On research schedule <strong className="sales-fg">{now.on_schedule}</strong> of {now.companies} · {now.people} people, {now.guests}{" "}
-        {now.guests === 1 ? "guest" : "guests"}
+        On research schedule <strong className="sales-fg">{formatNumber(now.on_schedule)}</strong> of {formatNumber(now.companies)} · {counted(now.people, "person", "people")},{" "}
+        {counted(now.guests, "guest")}
       </p>
     </section>
   );
@@ -75,18 +70,18 @@ const PACE_LABEL: Record<string, string> = {
 function PaceTile({ p }: { p: Progress["pace"][number] }) {
   const scale = Math.max(p.target, p.done, 1);
   const ahead = p.done >= p.expected;
-  const expectedText = Number.isInteger(p.expected) ? String(p.expected) : p.expected.toFixed(1);
+  const expectedText = formatNumber(p.expected, 1);
   return (
     <div className="sales-tile sales-pace">
       <span className="sales-tile-label">{PACE_LABEL[p.metric] ?? p.metric}</span>
       <span className="sales-tile-value">
-        {p.done}
-        <span className="sales-pace-target"> / {p.target}</span>
+        {formatNumber(p.done)}
+        <span className="sales-pace-target"> / {formatNumber(p.target)}</span>
       </span>
       <span
         className="sales-pace-track"
         role="img"
-        aria-label={`${p.done} of ${p.target}, ${expectedText} expected by today`}
+        aria-label={`${formatNumber(p.done)} of ${formatNumber(p.target)}, ${expectedText} expected by today`}
       >
         <span className={`sales-pace-bar ${ahead ? "sales-pace-ahead" : "sales-pace-behind"}`} style={{ width: `${(p.done / scale) * 100}%` }} />
         {p.target > 0 && <span className="sales-pace-goal" style={{ left: `${(p.target / scale) * 100}%` }} />}
@@ -118,13 +113,13 @@ const ACTIVITY: { key: keyof ProgressActivity; label: string }[] = [
   { key: "meetings", label: "Meetings" },
 ];
 
-const count = (v: number) => String(Math.round(v));
+const count = (v: number) => formatNumber(Math.round(v));
 
 export function ProgressView({ progress }: { progress: Progress }) {
-  const { people } = useSales();
+  const { people, state } = useSales();
   const [withCold, setWithCold] = useState(true);
   const weeks = progress.weeks;
-  const categories = weeks.map((w) => weekLabel(w.week_start));
+  const categories = weeks.map((w) => formatDay(w.week_start, state.today.date));
   const stages = PERSON_STAGES.filter((s) => withCold || s !== "cold");
   const movers = progress.movers;
 

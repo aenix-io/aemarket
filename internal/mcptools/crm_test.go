@@ -5,6 +5,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -67,5 +68,34 @@ func TestMCPCRM(t *testing.T) {
 	}
 	if list, isErr := callTool(t, reader, "crm_deals", map[string]any{}); isErr || len(list["deals"].([]any)) != 1 {
 		t.Fatalf("a reader lists the deals: %v", list)
+	}
+}
+
+// TestMCPMailPrivacy: the MCP tools read threads through the same rule as
+// REST: another user's private thread is redacted on the timeline and
+// cannot be drafted from.
+func TestMCPMailPrivacy(t *testing.T) {
+	f := salestest.New(t)
+	co := salestest.Must[model.Company](t)(f.Svc.CreateCompany("tim", service.CompanyInput{Name: salestest.Str("Acme")}))
+	th := model.MailThread{ID: "t1", Subject: "Our price", At: "2026-12-02T10:00:00Z", CompanyID: co.ID, Owner: "tim",
+		Messages: []model.MailMessage{{From: "anna@acme.com", BodyText: "Secret terms"}}}
+	if err := f.Store.Apply("tim", "mail", store.Change{CRM: store.CRMChange{Mail: []model.MailThread{th}}}); err != nil {
+		t.Fatal(err)
+	}
+	other := connectMCP(t, f, service.Visitor{Login: "valera", CanRead: true, CanWrite: true})
+	tl, isErr := callTool(t, other, "crm_timeline", map[string]any{"company_id": co.ID})
+	if isErr || len(tl["timeline"].([]any)) != 1 {
+		t.Fatalf("timeline: %v", tl)
+	}
+	m := tl["timeline"].([]any)[0].(map[string]any)["mail"].(map[string]any)
+	if m["private"] != true || m["owner"] != "tim" || m["subject"] != nil && m["subject"] != "" || len(m["messages"].([]any)) != 0 {
+		t.Fatalf("another user's private thread: %v", m)
+	}
+	if _, isErr := callTool(t, other, "crm_mail_draft", map[string]any{"thread_id": "t1"}); !isErr {
+		t.Fatal("another user drafts from a private thread")
+	}
+	owner := connectMCP(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
+	if d, isErr := callTool(t, owner, "crm_mail_draft", map[string]any{"thread_id": "t1"}); isErr || d["subject"] != "Our price" {
+		t.Fatalf("the owner drafts: %v", d)
 	}
 }

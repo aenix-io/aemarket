@@ -18,7 +18,10 @@ import (
 // switched on — what the shell needs to draw its sections and header
 // before any screen loads its data.
 type MeResponse struct {
-	Me         string                  `json:"me"`
+	Me string `json:"me"`
+	// Role is the visitor's: admin, editor, viewer or reviewer (who sees
+	// only the CFP review).
+	Role       string                  `json:"role"`
 	CanAdmin   bool                    `json:"can_admin"`
 	CanWrite   bool                    `json:"can_write"`
 	AemanURL   string                  `json:"aeman_url,omitempty"`
@@ -26,12 +29,25 @@ type MeResponse struct {
 	Connectors connectors.Capabilities `json:"connectors"`
 	// Today is the server's working day.
 	Today string `json:"today"`
+	// Locale, TimeZone and UserNames are as in StateResponse.
+	Locale    string            `json:"locale"`
+	TimeZone  string            `json:"time_zone,omitempty"`
+	UserNames map[string]string `json:"user_names"`
+	// Settings are the workspace settings the state carries too (the
+	// currency, the rates, the week start), for the screens outside
+	// Dream 100.
+	Settings *model.Settings `json:"settings,omitempty"`
 }
 
 func (h *Handler) me(v Visitor) MeResponse {
+	if v.OnlyReviewer() {
+		return MeResponse{Me: v.Login, Role: v.Role(), Today: h.svc.Today(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone()}
+	}
 	ok, url := h.svc.PipedriveInfo()
-	return MeResponse{Me: v.Login, CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL,
-		Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly}, Connectors: h.svc.Connectors(), Today: h.svc.Today()}
+	set := h.svc.Settings().Normalized()
+	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL,
+		Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly}, Connectors: h.svc.Connectors(), Today: h.svc.Today(),
+		Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames(), Settings: &set}
 }
 
 // encoded keeps the last encoded answers of the large cached routes, by
@@ -165,10 +181,16 @@ func stateView(v model.View) model.View {
 
 func (h *Handler) registerCached(mux *http.ServeMux) {
 	read := h.read
-	mux.HandleFunc("GET "+Prefix+"/me", read(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
+	// A visitor with only the reviewer role reaches /me and /state too, and
+	// gets an empty state with the CFP review (as before the cache).
+	mux.HandleFunc("GET "+Prefix+"/me", h.reviewing(false, func(w http.ResponseWriter, _ *http.Request, v Visitor) {
 		writeJSON(w, http.StatusOK, h.me(v))
 	}))
-	mux.HandleFunc("GET "+Prefix+"/state", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+	mux.HandleFunc("GET "+Prefix+"/state", h.reviewing(false, func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		if v.OnlyReviewer() {
+			writeJSON(w, http.StatusOK, StateResponse{View: h.svc.ReviewerView(), Me: v.Login, Role: v.Role()})
+			return
+		}
 		me := h.me(v)
 		extra, _ := json.Marshal(me)
 		if tag := etagOf("state", h.svc.DataKey(), extra); notModified(r, tag) {
@@ -179,7 +201,8 @@ func (h *Handler) registerCached(mux *http.ServeMux) {
 		}
 		view, key := h.svc.ViewKeyed()
 		h.writeCached(w, r, etagOf("state", key, extra), func() (any, error) {
-			return StateResponse{View: stateView(view), Me: me.Me, CanAdmin: me.CanAdmin, AemanURL: me.AemanURL, CanWrite: me.CanWrite, Pipedrive: me.Pipedrive, Connectors: me.Connectors}, nil
+			return StateResponse{View: stateView(view), Me: me.Me, Role: me.Role, CanAdmin: me.CanAdmin, AemanURL: me.AemanURL, CanWrite: me.CanWrite, Pipedrive: me.Pipedrive,
+				Connectors: me.Connectors, Locale: me.Locale, TimeZone: me.TimeZone, UserNames: me.UserNames}, nil
 		})
 	}))
 	mux.HandleFunc("GET "+Prefix+"/directory", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

@@ -4,6 +4,7 @@
 // commands first, and nested steps. Pure.
 
 import type { IconName } from "./icons";
+import { fold } from "./fold";
 
 export type CommandKind = "command" | "nav" | "setting" | "person" | "company" | "deal" | "view";
 
@@ -58,11 +59,11 @@ export class CommandRegistry {
 /** fuzzyScore: higher is better, null when q is not a subsequence of text.
  *  Bonuses for a prefix match, word starts and consecutive letters. */
 export function fuzzyScore(q: string, text: string): number | null {
-  const query = q.trim().toLowerCase();
+  const query = fold(q.trim());
   if (!query) {
     return 0;
   }
-  const t = text.toLowerCase();
+  const t = fold(text);
   if (t.startsWith(query)) {
     return 1000 - t.length;
   }

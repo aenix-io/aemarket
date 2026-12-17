@@ -17,15 +17,28 @@ func (r Result) Text() string {
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("Pipedrive import plan")
 	p("")
-	p("%-14s %8s %8s %10s %8s", "", "create", "update", "unchanged", "skip")
+	p("%-14s %8s %8s %10s %8s %6s", "", "create", "update", "unchanged", "skip", "kept")
 	for _, k := range Kinds {
 		c := r.Counts[k]
-		p("%-14s %8d %8d %10d %8d", k, c.Created, c.Updated, c.Unchanged, c.Skipped)
+		p("%-14s %8d %8d %10d %8d %6d", k, c.Created, c.Updated, c.Unchanged, c.Skipped, c.Kept)
 	}
+	p("(kept: changed in aemarket since the last import, left as aemarket has it)")
 	p("blobs to copy: %d (%s)", len(r.Blobs), size(r.Blobs))
 	p("")
-	p("Companies matched: %s", tally(r.Report.CompaniesMatched, "pipedrive_id", "domain", "name"))
-	p("People matched: %s", tally(r.Report.PeopleMatched, "pipedrive_id", "email", "linkedin", "name"))
+	p("Companies matched: %s", tally(r.Report.CompaniesMatched, "pipedrive_id", "domain", "kept apart"))
+	p("People matched: %s", tally(r.Report.PeopleMatched, "pipedrive_id", "email", "kept apart"))
+	if len(r.Report.Duplicates) > 0 {
+		p("Possible duplicates, kept as separate records for review (crm/duplicates.yaml):")
+		for _, d := range r.Report.Duplicates {
+			p("  %-7s %q (Pipedrive %d, %s) may be %q (%s): same %s %s", d.Kind, d.Name, d.PipedriveID, d.ID, d.OfName, d.OfID, d.Reason, d.Value)
+		}
+	}
+	if len(r.Report.Conflicts) > 0 {
+		p("Changed in both aemarket and Pipedrive, kept aemarket's:")
+		for _, c := range r.Report.Conflicts {
+			p("  %-14s %s (Pipedrive %s) %q", c.Kind, c.ID, c.PipedriveID, c.Name)
+		}
+	}
 	p("")
 	p("Fields:")
 	for _, f := range r.Report.Fields {
@@ -61,6 +74,9 @@ func (r Result) Text() string {
 		p("Custom activity types imported as tasks: %s", tally(r.Report.CustomActivityTypes))
 	}
 	p("Inline mail images pointed at stored files: %d", r.Report.InlineImages)
+	if r.Report.DraftOnlyThreads > 0 {
+		p("Mail threads skipped as unsent drafts only: %d", r.Report.DraftOnlyThreads)
+	}
 	if r.Report.ThreadsNoMessages > 0 {
 		p("Mail threads whose messages are not in the dump yet: %d", r.Report.ThreadsNoMessages)
 	}

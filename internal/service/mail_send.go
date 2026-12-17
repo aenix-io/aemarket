@@ -77,7 +77,7 @@ func cleanAddresses(name string, xs []string) ([]string, error) {
 		}
 		e := model.MailAddress(x)
 		if e == "" {
-			return nil, invalid("%s address %q is not valid", name, x)
+			return nil, invalid("The %s address \"%s\" is not a valid email address.", name, x)
 		}
 		out = append(out, e)
 	}
@@ -93,10 +93,10 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 		return m, nil, err
 	}
 	if model.MailboxOwner(m) != actor {
-		return m, nil, errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: write from your own mailbox", m.Email, model.MailboxOwner(m))
+		return m, nil, errf(http.StatusForbidden, "notYourMailbox", "The mailbox %s belongs to %s. Write from your own mailbox.", m.Email, model.MailboxOwner(m))
 	}
 	if !model.MailboxCanSend(m) {
-		return m, nil, errf(http.StatusConflict, "mailboxCannotSend", "%s did not grant sending: sign it in again", m.Email)
+		return m, nil, errf(http.StatusConflict, "mailboxCannotSend", "The mailbox %s does not allow sending yet. Connect it again and allow sending.", m.Email)
 	}
 	if in.To, err = cleanAddresses("a recipient", in.To); err != nil {
 		return m, nil, err
@@ -105,19 +105,25 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 		return m, nil, err
 	}
 	if len(in.To) == 0 {
-		return m, nil, invalid("a message needs a recipient")
+		return m, nil, invalid("A message needs a recipient.")
 	}
 	if len(in.To)+len(in.Cc) > 50 {
-		return m, nil, invalid("a message from the CRM goes to at most 50 people; a mailing is a campaign")
+		return m, nil, invalid("A message from the CRM can go to at most 50 people. For a mailing, create a campaign.")
 	}
 	var thread *model.MailThread
 	if in.ThreadID != "" {
+		// A reply goes from the sender's own mailbox, so they read the
+		// thread as its owner does (an admin as well, for an imported
+		// thread without a mailbox).
 		t, err := s.MailThread(in.ThreadID)
 		if err != nil {
 			return m, nil, err
 		}
+		if owner := model.ThreadOwner(t, d.Mailboxes); !model.ThreadVisible(t, owner, actor, false) {
+			return m, nil, errPrivateThread(owner)
+		}
 		if t.MailboxID != "" && t.MailboxID != m.ID {
-			return m, nil, invalid("the thread lives in another mailbox: answer it from there")
+			return m, nil, invalid("This conversation is in another mailbox. Answer it from that mailbox.")
 		}
 		thread = &t
 		if in.Subject == "" {
@@ -129,10 +135,10 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 	}
 	in.Subject = strings.TrimSpace(in.Subject)
 	if in.Subject == "" || strings.ContainsAny(in.Subject, "\r\n") {
-		return m, nil, invalid("a message needs a one-line subject")
+		return m, nil, invalid("A message needs a subject on one line.")
 	}
 	if strings.TrimSpace(in.BodyHTML) == "" && strings.TrimSpace(in.BodyText) == "" {
-		return m, nil, invalid("the message has no text")
+		return m, nil, invalid("The message has no text.")
 	}
 	if in.DealID != "" {
 		if _, err := s.deal(d, in.DealID); err != nil {
@@ -158,11 +164,13 @@ func (s *Service) SendMail(actor string, in MailSendInput) (PendingMail, error) 
 	if st.pending == nil {
 		st.pending = map[string]*pendingMail{}
 	}
-	now := time.Now()
-	for k, x := range st.pending {
-		if !x.done.IsZero() && now.Sub(x.done) > 10*time.Minute {
-			delete(st.pending, k)
-		}
+	s.forget(s.Now())
+	// The message is on disk before the answer says it is held: a restart
+	// sends it after its window instead of losing it.
+	if err := s.journal(p); err != nil {
+		st.mu.Unlock()
+		s.mailLog().Error("mail: the held message could not be written to the journal", "by", actor, "err", err)
+		return PendingMail{}, failed(http.StatusServiceUnavailable, "mailNotHeld", "The server could not keep the message for sending, so nothing was sent. Try again.", err)
 	}
 	st.pending[p.ID] = p
 	p.timer = time.AfterFunc(s.undoDelay(), func() { s.deliverPending(p.ID) })
@@ -180,10 +188,13 @@ func (s *Service) CancelMail(actor, id string) (PendingMail, error) {
 	if !ok || p.By != actor {
 		return PendingMail{}, NotFound("pending message", id)
 	}
-	if p.Status != MailPending || !p.timer.Stop() {
-		return p.PendingMail, errf(http.StatusConflict, "alreadySent", "the message is %s: too late to take it back", p.Status)
+	if p.Status != MailPending || p.timer == nil || !p.timer.Stop() {
+		return p.PendingMail, errf(http.StatusConflict, "alreadySent", "The message is already %s, so it can no longer be taken back.", words(p.Status))
 	}
-	p.Status, p.done = MailCancelled, time.Now()
+	p.Status, p.done = MailCancelled, s.Now()
+	if err := s.journal(p); err != nil {
+		s.mailLog().Warn("mail: a cancelled message could not be written to the journal", "pending_id", id, "err", err)
+	}
 	return p.PendingMail, nil
 }
 
@@ -205,7 +216,7 @@ func (s *Service) FlushMail() {
 	st.mu.Lock()
 	var ids []string
 	for id, p := range st.pending {
-		if p.Status == MailPending && p.timer.Stop() {
+		if p.Status == MailPending && p.timer != nil && p.timer.Stop() {
 			ids = append(ids, id)
 		}
 	}
@@ -219,25 +230,38 @@ func (s *Service) deliverPending(id string) {
 	st := &s.mail
 	st.mu.Lock()
 	p, ok := st.pending[id]
-	if !ok || p.Status != MailPending {
+	if !ok || p.Status != MailPending || st.stopped {
 		st.mu.Unlock()
 		return
 	}
-	p.Status = "sending"
+	p.Status = mailSending
+	// Marked on disk before Gmail gets it: a crash while sending leaves
+	// "sending", which the next start reports instead of sending twice.
+	if err := s.journal(p); err != nil {
+		p.Status, p.Error, p.done = MailFailed, "the server could not record the message before sending it: "+err.Error(), s.Now()
+		st.mu.Unlock()
+		s.mailLog().Error("mail: a held message was not sent: the journal is not writable", "pending_id", id, "err", err)
+		return
+	}
 	in, by := p.Input, p.By
+	st.inflight.Add(1)
 	st.mu.Unlock()
+	defer st.inflight.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	threadID, err := s.deliver(ctx, by, in)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	p.done = time.Now()
+	p.done = s.Now()
 	if err != nil {
 		p.Status, p.Error = MailFailed, err.Error()
 		s.mailLog().Warn("mail: a message from the CRM was not sent", "by", by, "err", err)
-		return
+	} else {
+		p.Status, p.ThreadID = MailSent, threadID
 	}
-	p.Status, p.ThreadID = MailSent, threadID
+	if err := s.journal(p); err != nil {
+		s.mailLog().Warn("mail: the outcome of a message could not be written to the journal", "pending_id", id, "err", err)
+	}
 }
 
 // deliver sends a message through the mailbox and records it: on its
@@ -293,7 +317,8 @@ func (s *Service) deliver(ctx context.Context, actor string, in MailSendInput) (
 	}
 	d := s.store.Data()
 	at := s.stamp()
-	t := model.MailThread{ID: newID(s.Now()), Subject: in.Subject, MailboxID: m.ID, GmailThreadID: sent.ThreadID, At: at, Messages: []model.MailMessage{}}
+	t := model.MailThread{ID: newID(s.Now()), Subject: in.Subject, MailboxID: m.ID, GmailThreadID: sent.ThreadID, At: at, Messages: []model.MailMessage{},
+		Owner: model.MailboxOwner(m), Shared: m.ShareThreads}
 	if thread != nil {
 		t = *thread
 		t.Messages = append([]model.MailMessage(nil), thread.Messages...)
@@ -405,13 +430,14 @@ func shorten(s string, n int) string {
 // MailDraft gathers the context of a message to a person, a company's
 // people, a deal's people or a thread, for the agent to write the draft
 // the user then sends (crm_mail_send with their confirmation).
-func (s *Service) MailDraft(login string, in MailDraftInput) (MailDraftContext, error) {
+func (s *Service) MailDraft(v Visitor, in MailDraftInput) (MailDraftContext, error) {
+	login := v.Login
 	d := s.store.Data()
 	out := MailDraftContext{People: []DraftPerson{}, Touches: []model.Touch{}, Signals: []model.Signal{}, Purpose: strings.TrimSpace(in.Purpose)}
 	personIDs := map[string]bool{}
 	companyID := in.CompanyID
 	if in.ThreadID != "" {
-		t, err := s.MailThread(in.ThreadID)
+		t, err := s.ReadableThread(v, in.ThreadID)
 		if err != nil {
 			return out, err
 		}
@@ -471,7 +497,7 @@ func (s *Service) MailDraft(login string, in MailDraftInput) (MailDraftContext, 
 		}
 	}
 	if len(personIDs) == 0 && companyID == "" {
-		return out, invalid("name a person, a company, a deal or a thread")
+		return out, invalid("Choose a person, a company, a deal or a conversation.")
 	}
 	names := map[string]string{}
 	for _, c := range d.Companies {

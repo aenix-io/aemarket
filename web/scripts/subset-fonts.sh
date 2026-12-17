@@ -1,8 +1,9 @@
 #!/bin/sh
-# Cuts the whole Lato files in web/fonts into the Latin, Latin Extended and
+# Cuts the whole Lato files in public/fonts into the Latin, Latin Extended and
 # Cyrillic subsets that tokens.css serves by unicode-range: a page in
 # English downloads about 30 KB per style instead of 210 KB. The whole
-# files are kept in web/fonts, outside the build, as the source. Needs fontTools
+# files stay: they are the source, and the public forms load them
+# (internal/forms/render.go). Needs fontTools
 # (pip install fonttools brotli). Run from web/.
 set -eu
 LATIN="U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+2074,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+FEFF,U+FFFD"
@@ -12,7 +13,7 @@ for style in Regular Italic Semibold Bold; do
   for part in latin:$LATIN ext:$EXT cyrillic:$CYRILLIC; do
     name=${part%%:*}
     range=${part#*:}
-    python3 -m fontTools.subset "fonts/Lato-$style.woff2" --unicodes="$range" --layout-features='*' \
+    python3 -m fontTools.subset "public/fonts/Lato-$style.woff2" --unicodes="$range" --layout-features='*' \
       --no-hinting --flavor=woff2 --output-file="public/fonts/Lato-$style-$name.woff2"
   done
 done

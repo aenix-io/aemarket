@@ -3,8 +3,8 @@
 aemarket is a standalone workspace for methodical account work: target
 companies, their people, every touch and reaction, and market signals. It has
 its own address, sign-in, access policy and MCP endpoint. Data lives in a
-private Git repository; a company is handed to Pipedrive only after a commercial
-answer. See [standalone design](standalone.md) and [deployment](../deploy.md).
+private Git repository; a company becomes a deal in aemarket's own CRM
+([crm.md](crm.md)) only after a commercial answer. See [standalone design](standalone.md) and [deployment](../deploy.md).
 
 ## The method it encodes
 
@@ -27,10 +27,11 @@ answer. See [standalone design](standalone.md) and [deployment](../deploy.md).
    stage of its own: a relationship strong enough for a conversation about
    their infrastructure. The module suggests the invitation a week after the
    connection when nothing else is due.
-6. **Pipedrive only after a commercial answer.** A company stays here until a
-   person in it books a meeting or answers commercially. Then one button
-   creates the organisation, the chosen people and a deal in Pipedrive, with
-   the history attached as a note. Before that moment the button is disabled
+6. **A deal only after a commercial answer.** A company stays here until a
+   person in it books a meeting or answers commercially. Then "Create deal"
+   opens a deal in the CRM with the chosen people, in the pipeline and stage
+   set for the company's category (CRM Settings → Where deals start), with
+   the history pinned as a note. Before that moment the button is disabled
    and says why.
 7. **People who leave stay with us.** When a person leaves a tracked company,
    they move to *Alumni* with their history, and the work with them goes on.
@@ -100,14 +101,15 @@ lock.
 A file that does not decode is skipped when the clone is loaded, so the rest
 of the data stays usable, but it is not hidden: `/healthz` answers
 `{"status": "degraded", "broken_files": [...]}` (still 200, so the readiness
-probe keeps the server in service), admins see a notice naming the files, and
+probe keeps the server in service), the admins' status banner names the
+problem and Settings, Status lists the files, and
 a write that would replace such a file, or a record with its id, is refused
 with `409 brokenFile` naming it, so the file's content is never overwritten
 with defaults. Once the file is fixed in the repository and fetched, writes
 go through again.
 
 ```
-sales.yaml                          settings: thresholds, batch size, research rules, Pipedrive targets, people per company
+sales.yaml                          settings: thresholds, batch size, research rules, locale, people per company, CRM targets (old Pipedrive ids kept for the import)
 companies/<id>.yaml                 one company
 people/<id>.yaml                    one person (current company, alumni flag, employment history)
 touches/<yyyy>/<mm>/<id>.yaml       one interaction: ours or theirs
@@ -225,14 +227,16 @@ since that event was added.
 
 **Attention** is what wants doing, most urgent first — the rings of the map
 and a filter of the lists. A person: `push` (a commercial answer and the
-company not yet in Pipedrive), `write` (a reason to write), `connect` (ready to
+company has no deal yet; shown as "ready for a deal"), `write` (a reason to write), `connect` (ready to
 connect), `invite_guest` (connected for a week or more, never invited, no
-reason pending), `quiet`. A company: `push` (may be pushed), `news` (news of
+reason pending), `quiet`. A company: `push` (ready for a deal), `news` (news of
 relevance 2 or more within the offer window, newer than the company's latest
 touch), `research` (a pass is due), `quiet` (its latest touch is `stale_days`
-old and it is not in Pipedrive). A parked company and its people want nothing.
+old and it has no deal). A parked company and its people want nothing.
 
-**Company stage**: `parked` if parked; `pipedrive` once pushed; otherwise the
+**Company stage**: `parked` if parked; `pipedrive` (shown as "In CRM") once
+its deal is open — by "Create deal", or by a Pipedrive hand-over made before
+the move; otherwise the
 furthest stage among its current people — `commercial`, then `conversation`
 (pitched or replied), `connected` (invited or connected), `warming` (warming or
 ready, or a company-page touch) — and `research` when nothing has happened yet.
@@ -345,7 +349,7 @@ targets it (or, for a company, any of its people) yet.
 `GET /state` carries `actions`: today's prioritised to-do list, in groups,
 each person or company once, in the most urgent group it qualifies for:
 
-1. **Hand over** — companies that may be pushed;
+1. **Hand over** — companies ready for a deal ("Create deal…");
 2. **Write** — people with reasons (the reasons are the row's text), the most
    reasons first, then the most interested;
 3. **Connect** — ready to connect, the most reactions first;
@@ -409,13 +413,14 @@ screen and status; each opens its screen with the element highlighted
 `sales_feedback_reply`, `sales_feedback_close`, so the comments can be read,
 the interface changed and each closed with a reply naming the change.
 
-### Pipedrive targets per category
+### Where a hand-over lands
 
-`sales.yaml` → `pipedrive.targets: {<segment>: {pipeline_id, stage_id}}`;
-the general `pipeline_id`/`stage_id` is the default for the others. Shipped
-defaults: dream100 → pipeline 17 "Dream 100", stage 99 "Встреча назначена";
-integrator → pipeline 11 "Интеграторы", stage 62 "Демонстрация
-запланирована". A `sales.yaml` without targets gets these.
+The pipeline and stage a company's deal opens in, per category, is the CRM's
+`crm_targets` (CRM Settings → Where deals start; see [crm.md](crm.md)). The old
+`sales.yaml` → `pipedrive.pipeline_id`, `stage_id` and `targets` (Pipedrive's
+numeric ids) stay in the file for the read-only Pipedrive import and are no
+longer shown in Settings or used by the hand-over; `pipedrive.deal_title_suffix`
+still names the deal (`<Company> — <suffix>`).
 
 ### History everywhere
 
@@ -624,7 +629,12 @@ company funnel from engaged to Pipedrive, research passes on schedule) and this
 week's pace against `weekly_targets` in `sales.yaml`: what is done, the target,
 and the share of it expected by today (working days begun, of five).
 
-## Pipedrive
+## Pipedrive (legacy)
+
+Pipedrive stays only as the source of the read-only import into the CRM until
+it is switched off. The interface no longer offers a push to Pipedrive and no
+longer reads it for the pipeline tab; the REST push route below remains in the
+code but nothing in the interface or the MCP tools calls it.
 
 `AEMARKET_PIPEDRIVE_TOKEN` (an API token) and `AEMARKET_PIPEDRIVE_DOMAIN` (the
 company subdomain, for links) switch the integration on. `AEMARKET_PIPEDRIVE_READONLY=1`
@@ -638,8 +648,12 @@ the general ones `sales.yaml` names (Pipedrive's default when it names none), wi
 written back to the company file; the company leaves the rotation as
 `pipedrive`.
 
-**The pipeline tab** reads pipelines, stages and every deal not deleted, cached
-for five minutes, and derives (in `pkg/sales`, pure):
+**The pipeline tab** (`GET /api/pipeline`, MCP `sales_pipeline`) reads the
+CRM's own deals, not Pipedrive (`internal/service/crm_pipeline.go`): the CRM's
+pipelines (an archived one only while open deals stand on it) and their working
+stages, every deal except leads, each valued in the report currency (a closed
+deal at the rate fixed at its close). These are mapped onto the report's inputs
+and `pkg/sales` derives, pure:
 
 - open pipeline value and count, weighted value (deal probability, else the
   stage's), and the open value thirty days ago — deals created before then that
@@ -654,7 +668,9 @@ for five minutes, and derives (in `pkg/sales`, pure):
   the next six months, later, undated);
 - the stage of every pipeline: count, value, weighted value;
 - movement: deals whose stage changed in the last seven days;
-- the deals that came from this module and where they stand now.
+- the deals that came from the outreach ("Create deal", or a Pipedrive hand-over
+  imported since) and where they stand now; every listed deal links its CRM
+  page (`/crm/deals/<id>`).
 
 Values in other currencies are converted with the `fx` table of `sales.yaml`
 (units of the report currency per unit of the other); a currency missing from
@@ -730,27 +746,29 @@ All bodies are JSON. Errors are `application/problem+json` like the board's.
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/access` | what the visitor may do: `{"read": true, "write": false}` |
+| `GET /api/access` | anyone signed in, a visitor without a seat included: what they may do and who they are, `{"read": true, "write": false, "login": "alice", "role": "viewer"}` (`role` is `admin`, `editor`, `viewer`, `reviewer` or empty); the policy itself stays admin-only (`/api/access/policy`) |
 | `GET /api/state` | everything the UI draws: settings, companies, people, touches, signals, events, the derived fields and today's lists |
 | `POST /api/companies`, `PATCH /api/companies/{id}`, `DELETE …` | create, edit, delete a company (delete also removes its touches and signals; its people become untracked) |
 | `POST /api/companies/{id}/pass` | mark a pass made today: `{"research": true, "note": "…"}` or `{"people": true}` |
-| `POST /api/companies/{id}/push` | hand over to Pipedrive: `{"person_ids": […]}` |
+| `POST /api/companies/{id}/deal` | "Create deal": the hand-over into the CRM, `{"person_ids": […], "title": "…"}` |
+| `POST /api/companies/{id}/push` | legacy hand-over to Pipedrive; the interface no longer calls it |
 | `POST /api/people`, `PATCH /api/people/{id}`, `DELETE …` | create, edit, delete a person |
 | `POST /api/people/{id}/move` | the person left: `{"company_id": …}` or `{"employer": "…", "title": "…"}`; without a tracked company they become alumni |
 | `POST /api/touches`, `DELETE /api/touches/{id}` | log or undo a touch |
 | `POST /api/signals`, `PATCH`, `DELETE /api/signals/{id}` | record, edit, delete a signal |
 | `POST /api/events`, `PATCH`, `DELETE /api/events/{id}` | our events |
-| `PATCH /api/settings` | thresholds, research rules, Pipedrive targets |
+| `PATCH /api/settings` | thresholds, research rules, locale, report currency and FX, deal title suffix |
 | `POST /api/import` | `{"csv": "…", "segment": "dream100", "tier": 1, "dry_run": true}` — Apollo company or people export; the dry run returns what would be created, updated or skipped. Optional columns `Segment`, `Tier`, `Tags` (`;`-separated), `Role`, `Notes` and `Source` override the request's segment and tier per row and fill the record's empty fields (tags are added, never removed). A person of the industry, science, foundation or community segment is linked to their employer only when it is already tracked; otherwise the employer is kept as text and no company is created |
 | `GET /api/progress` | the progress report: `?segment=dream100&weeks=12` (no segment: all) |
-| `GET /api/pipeline` | the Pipedrive report (`?refresh=1` skips the cache) |
+| `GET /api/pipeline` | the pipeline report of the CRM's deals (`?refresh=1` is accepted and changes nothing: nothing is cached) |
 | `GET /api/history` | `?company_id=…` or `?person_id=…` (`&weeks=26`): warmth and interest at the end of each week, with that week's touches and signals |
 | `GET`, `POST /api/content`, `PATCH`, `DELETE /api/content/{id}` | content pieces made for targets (`?target=<id>` lists those made for one) |
 | `GET /api/feedback`, `POST …`, `POST /api/feedback/{id}/replies`, `PATCH /api/feedback/{id}` | comments on the interface: list (`?status=`), create, reply, set the status (`{"status": "done", "reply": "…"}`) |
 | `GET /api/connectors` | what is switched on |
 | `POST /api/enrich/companies/{id}`, `POST …/enrich/find`, `POST …/enrich/people` | enrichment: `{"source": "apollo", "dry_run": true}`; find `{"company_id", "titles", "seniorities", "limit"}`; people `{"person_ids": […]}` |
-| `POST /api/mailboxes/connect`, `GET …/mailboxes/callback` | a mailbox's sign-in: `{"email": "…"}` answers the consent URL; Google returns to the callback |
-| `PATCH`, `DELETE /api/mailboxes/{id}`, `POST …/mailboxes/refresh` | pause, resume, own cap (`{"paused": true, "daily_cap": 20}`), remove; read the warm-up scores and health now |
+| `POST /api/mailboxes/connect`, `GET …/mailboxes/callback` | edit: a mailbox's sign-in: `{"email": "…"}` answers the consent URL; Google returns to the callback. An editor connects a mailbox of their own (its owner is them); a mailbox already owned by someone else is refused (`403 notYourMailbox`) unless an admin connects it |
+| `PATCH`, `DELETE /api/mailboxes/{id}` | edit: pause, resume, own cap, whether its synced threads are shared with the team by default (`{"paused": true, "daily_cap": 20, "share_threads": true}`), remove. An editor manages their own mailbox, an admin every one (`403 notYourMailbox` otherwise) |
+| `POST /api/mailboxes/refresh` | admin: read the warm-up scores and health now |
 | `GET`, `PUT`, `DELETE /api/playbooks/{id}`, `POST …/playbooks/check` | a playbook as YAML (`{"yaml": "…"}`); check validates without storing and answers `problem` (the first, as `line N: …`) and `problems` (each with its `line`) |
 | `PUT`, `DELETE /api/templates/{id}`, `POST …/templates/{id}/approve` | a template (`{"subject", "body"}`) and its approval |
 | `POST /api/sequences/{company}/start`, `/pause`, `/resume`, `/switch`, `/task-done` | `{"playbook"}`, `{"reason"}`, `{"person_id", "reason"}`, `{"person_id"}` (the person whose task is done in a graph sequence) |
@@ -776,8 +794,11 @@ its own OAuth server. Each tool checks the caller's current application verbs:
 - `sales_log_touch` — log a touch a person describes ("I commented on X's post");
 - `sales_update_person` — edit a person, or record that they left;
 - `sales_progress` — how the outreach moves, week by week, and this week's pace;
-- `sales_pipeline` — the Pipedrive report;
-- `sales_push_to_pipedrive` — the hand-over, under the same rule as the button;
+- `sales_pipeline` — the pipeline report of the CRM's deals;
+- `crm_create_deal_from_company` — "Create deal", the hand-over into the CRM
+  under the same rule as the button (`company_id`, `person_ids`);
+  `sales_push_to_pipedrive` stays as a deprecated alias that does the same and
+  creates nothing in Pipedrive;
 - `sales_actions` — today's prioritised to-do list (optionally one category);
 - `sales_add_content`, `sales_content` — content pieces made for targets;
 - `sales_feedback_list`, `sales_feedback_reply`, `sales_feedback_close` — the
