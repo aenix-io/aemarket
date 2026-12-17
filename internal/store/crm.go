@@ -67,6 +67,8 @@ type layoutsFile struct {
 // load and the next write.
 type crmExtra struct {
 	pipelines, fields, layouts map[string]any
+	// shards are the campaigns' recipients read before their campaigns.
+	shards map[string][]model.RecipientResult
 }
 
 // activityDate is the day an activity is filed under: its creation, else
@@ -82,6 +84,9 @@ func activityDate(a model.Activity) string {
 // CRM's layout.
 func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, top, id string, raw []byte) (bool, error) {
 	c := &d.CRM
+	if ok, err := loadCampaigns(d, extra, name, top, raw); ok {
+		return true, err
+	}
 	switch {
 	case name == pipelinesPath:
 		var f pipelinesFile
@@ -202,6 +207,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Files = append([]model.File(nil), c.Files...)
 	c.Forms = append([]model.Form(nil), c.Forms...)
 	c.Submissions = append([]model.Submission(nil), c.Submissions...)
+	copyCampaigns(&c)
 	return c
 }
 
@@ -228,13 +234,21 @@ type CRMChange struct {
 	DeleteFiles       []string
 	DeleteForms       []string
 	DeleteSubmissions []string
+
+	// The newsletter service and the mail sync (campaign.go).
+	Campaigns       []model.Campaign
+	CampaignResults []CampaignResults
+	DeleteCampaigns []string
+	Senders         *[]model.SenderIdentity
+	Suppressions    *[]model.Suppression
+	MailSync        *[]model.MailboxSync
 }
 
 func (c CRMChange) empty() bool {
 	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil &&
 		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
-			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0
+			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0 && c.emptyCampaigns()
 }
 
 // writesCRM are the file writes of a change's CRM records; newPaths gets
@@ -316,6 +330,9 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 			return nil, err
 		}
 	}
+	if err := s.writesCampaignsTo(c, &writes); err != nil {
+		return nil, err
+	}
 	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
 	for _, id := range c.DeleteDeals {
 		del(dealPath(id))
@@ -344,6 +361,7 @@ func orNone[T any](xs []T) []T {
 
 // applyCRM mirrors a committed CRM change in the cache.
 func (s *Store) applyCRM(c CRMChange) {
+	s.applyCampaigns(c)
 	d := &s.data.CRM
 	if c.Pipelines != nil {
 		d.Config.Pipelines = append([]model.Pipeline(nil), *c.Pipelines...)
