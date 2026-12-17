@@ -177,9 +177,13 @@ type Today struct {
 	BatchSize int      `json:"batch_size"`
 	Batch     []string `json:"batch"`
 	DueTotal  int      `json:"due_total"`
-	Ready     []string `json:"ready"`
-	Offers    []Offer  `json:"offers"`
-	Quiet     []string `json:"quiet"`
+	// People are the day's people without a company (industry, science,
+	// foundation, community), at most PeopleBatchSize: the cold ones,
+	// tier 1 first, the segments taking turns within a tier.
+	People []string `json:"people"`
+	Ready  []string `json:"ready"`
+	Offers []Offer  `json:"offers"`
+	Quiet  []string `json:"quiet"`
 }
 
 // View is the dataset with every derived field — what the UI draws.
@@ -630,7 +634,10 @@ func deriveCompany(c Company, people []PersonView, touches []Touch, signals []Si
 			cv.LastSignal = &SignalRef{ID: s.ID, At: k, Title: s.Title}
 		}
 	}
-	cv.Due = !c.Parked && (passDue(c.ResearchedAt, st, now) || passDue(c.PeopleCheckedAt, st, now))
+	// A company is due when its latest pass, research or a check of its
+	// people, is missing or older than the cycle: either pass takes it out
+	// of the batch for a cycle, so the batch moves on to the next.
+	cv.Due = !c.Parked && passDue(latestPass(c), st, now)
 	cv.CanPush, cv.PushBlocker = canPush(c, best)
 	cv.Covered = cv.EngagedCount
 	cv.Warmth = CompanyWarmth(current, page, c.Pipedrive != nil)
@@ -693,7 +700,7 @@ func BatchSize(st Settings, active int) int {
 // deriveToday builds the day's batch and lists.
 func deriveToday(companies []CompanyView, people []PersonView, st Settings, now time.Time) Today {
 	today := now.Format("2006-01-02")
-	t := Today{Date: today, Batch: []string{}, Ready: []string{}, Offers: []Offer{}, Quiet: []string{}}
+	t := Today{Date: today, Batch: []string{}, People: []string{}, Ready: []string{}, Offers: []Offer{}, Quiet: []string{}}
 	active := 0
 	var doneToday, due []CompanyView
 	for _, c := range companies {
@@ -713,7 +720,7 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 	t.DueTotal = len(due)
 	sort.SliceStable(doneToday, func(i, j int) bool { return lessName(doneToday[i].Name, doneToday[j].Name) })
 	sort.SliceStable(due, func(i, j int) bool {
-		a, b := oldestPass(due[i].Company), oldestPass(due[j].Company)
+		a, b := latestPass(due[i].Company), latestPass(due[j].Company)
 		if a != b {
 			return a < b
 		}
@@ -734,6 +741,8 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 		}
 		t.Batch = append(t.Batch, c.ID)
 	}
+
+	t.People = peopleBatch(companies, people, st.PeopleBatchSize)
 
 	ready := []PersonView{}
 	quiet := []PersonView{}
@@ -769,13 +778,87 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 	return t
 }
 
-// oldestPass is the earlier of a company's two passes; "" (never) sorts first.
-func oldestPass(c Company) string {
+// latestPass is the later of a company's two passes, research and a check
+// of its people; "" (never) sorts first.
+func latestPass(c Company) string {
 	a, b := dayKey(c.ResearchedAt), dayKey(c.PeopleCheckedAt)
-	if a < b {
+	if a > b {
 		return a
 	}
 	return b
+}
+
+// peopleBatch picks the day's people without a company: cold, untouched,
+// not snoozed or alumni, of a person-centred segment, and not working at an
+// active company of the batch segments (their employer named as one), at
+// most size of them. Tier 1 comes first; within a tier the segments take
+// turns in display order, each segment's people by seniority, then name.
+// Pure.
+func peopleBatch(companies []CompanyView, people []PersonView, size int) []string {
+	out := []string{}
+	if size <= 0 {
+		return out
+	}
+	active := map[string]bool{}
+	for _, c := range companies {
+		if !c.Parked && !c.Segment.PersonCentred() {
+			if k := NameKey(c.Name); k != "" {
+				active[k] = true
+			}
+		}
+	}
+	type pick struct {
+		p    PersonView
+		turn int
+		seg  int
+	}
+	segOrder := map[Segment]int{}
+	for i, s := range Segments {
+		segOrder[s] = i
+	}
+	byTierSeg := map[[2]int][]PersonView{}
+	for _, p := range people {
+		if p.CompanyID != "" || p.Alumni || p.SnoozedNow || p.Stage != StageCold || p.LastTouch != nil || !p.Category.PersonCentred() {
+			continue
+		}
+		if k := NameKey(p.Employer); k != "" && active[k] {
+			continue
+		}
+		key := [2]int{tierRank(p.Tier), segOrder[p.Category]}
+		byTierSeg[key] = append(byTierSeg[key], p)
+	}
+	picks := []pick{}
+	for key, ps := range byTierSeg {
+		sort.SliceStable(ps, func(i, j int) bool {
+			if r, s := levelRank(ps[i].Level), levelRank(ps[j].Level); r != s {
+				return r < s
+			}
+			return lessName(ps[i].Name, ps[j].Name)
+		})
+		for i, p := range ps {
+			picks = append(picks, pick{p: p, turn: i, seg: key[1]})
+		}
+	}
+	sort.SliceStable(picks, func(i, j int) bool {
+		a, b := picks[i], picks[j]
+		if r, s := tierRank(a.p.Tier), tierRank(b.p.Tier); r != s {
+			return r < s
+		}
+		if a.turn != b.turn {
+			return a.turn < b.turn
+		}
+		if a.seg != b.seg {
+			return a.seg < b.seg
+		}
+		return lessName(a.p.Name, b.p.Name)
+	})
+	for _, pk := range picks {
+		if len(out) >= size {
+			break
+		}
+		out = append(out, pk.p.ID)
+	}
+	return out
 }
 
 func lessName(a, b string) bool { return strings.ToLower(a) < strings.ToLower(b) }

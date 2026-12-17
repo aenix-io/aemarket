@@ -321,18 +321,18 @@ func TestBatch(t *testing.T) {
 		mk("week-old", "2026-11-24", "2026-11-24"),   // exactly seven days: due
 		mk("six-days", "2026-11-25", "2026-11-25"),   // not due
 		mk("never", "", ""),                          // due, first
-		mk("half", "2026-11-30", ""),                 // people never checked: due
+		mk("half", "2026-11-30", ""),                 // researched yesterday, people never checked: not due
 		mk("done-today", "2026-12-01", "2026-11-01"), // passed today: in the batch first
 		func() Company { c := mk("parked", "", ""); c.Parked = true; return c }(),
 	}}, day)
-	want := []string{"done-today", "half", "never"}
+	want := []string{"done-today", "never", "week-old"}
 	if !reflect.DeepEqual(v.Today.Batch, want) {
 		t.Fatalf("batch = %v, want %v", v.Today.Batch, want)
 	}
-	if v.Today.DueTotal != 3 {
-		t.Fatalf("due total = %d (week-old, never, half)", v.Today.DueTotal)
+	if v.Today.DueTotal != 2 {
+		t.Fatalf("due total = %d (week-old, never)", v.Today.DueTotal)
 	}
-	if findCompany(t, v, "parked").Due || findCompany(t, v, "six-days").Due || !findCompany(t, v, "week-old").Due {
+	if findCompany(t, v, "parked").Due || findCompany(t, v, "six-days").Due || findCompany(t, v, "half").Due || !findCompany(t, v, "week-old").Due {
 		t.Fatal("due flags wrong")
 	}
 
@@ -377,5 +377,70 @@ func TestSegments(t *testing.T) {
 	}
 	if Segment("vip").Valid() {
 		t.Error("an unknown segment is refused")
+	}
+}
+
+func TestPeopleBatch(t *testing.T) {
+	solo := func(id string, seg Segment, tier int) Person {
+		return Person{ID: id, Name: id, Segment: seg, Tier: tier}
+	}
+	st := DefaultSettings()
+	st.BatchSize = 1
+	st.PeopleBatchSize = 5
+	snoozed := solo("snoozed", SegmentIndustry, 1)
+	snoozed.Snoozed = &Snooze{Until: "2026-12-10", Reason: SnoozeOther}
+	atActive := solo("at-active", SegmentIndustry, 1)
+	atActive.Employer = "Acme Bank"
+	atParked := solo("at-parked", SegmentScience, 2)
+	atParked.Employer = "Old Corp"
+	touched := solo("touched", SegmentIndustry, 1)
+	excluded := solo("excluded", SegmentIndustry, 1)
+	excluded.Excluded = &Exclusion{Reason: ExcludedOther}
+	acme := company("acme")
+	acme.Name = "Acme Bank"
+	old := company("old")
+	old.Name, old.Parked = "Old Corp", true
+	v := Derive(Dataset{Settings: st, Companies: []Company{acme, old},
+		People: []Person{
+			person("acme-cto", "acme"),
+			solo("ind-a", SegmentIndustry, 1), solo("ind-b", SegmentIndustry, 1), solo("ind-c", SegmentIndustry, 1),
+			solo("sci-a", SegmentScience, 1), solo("com-a", SegmentCommunity, 1),
+			solo("fnd-t2", SegmentFoundation, 2), solo("ind-t3", SegmentIndustry, 3),
+			snoozed, atActive, atParked, touched, excluded,
+		},
+		Touches: []Touch{{At: "2026-11-30", Kind: TouchCommentPost, PersonID: "touched"}},
+	}, day)
+	// Tier 1 first, the segments taking turns (industry, science, then
+	// community in display order), then tier 2; the snoozed, the touched,
+	// the excluded and the person at an active company are left out, the
+	// person at a parked company is not.
+	want := []string{"ind-a", "sci-a", "com-a", "ind-b", "ind-c"}
+	if !reflect.DeepEqual(v.Today.People, want) {
+		t.Fatalf("people = %v, want %v", v.Today.People, want)
+	}
+	st.PeopleBatchSize = 9
+	v = Derive(Dataset{Settings: st, Companies: []Company{acme, old}, People: []Person{
+		solo("ind-a", SegmentIndustry, 1), atParked, solo("fnd-t2", SegmentFoundation, 2), solo("ind-t3", SegmentIndustry, 3), atActive,
+	}}, day)
+	if want := []string{"ind-a", "at-parked", "fnd-t2", "ind-t3"}; !reflect.DeepEqual(v.Today.People, want) {
+		t.Fatalf("people = %v, want %v", v.Today.People, want)
+	}
+	// Start warming takes the batch company's people, then these.
+	var start []string
+	for _, g := range v.Actions {
+		if g.Kind == ActionStart {
+			for _, it := range g.Items {
+				start = append(start, it.PersonID)
+			}
+		}
+	}
+	if want := []string{"ind-a", "at-parked", "fnd-t2", "ind-t3"}; !reflect.DeepEqual(start, want) {
+		t.Fatalf("start = %v, want %v", start, want)
+	}
+}
+
+func TestPeopleBatchSizeDefault(t *testing.T) {
+	if got := (Settings{}).Normalized().PeopleBatchSize; got != DefaultPeopleBatchSize {
+		t.Fatalf("normalized people batch = %d", got)
 	}
 }
