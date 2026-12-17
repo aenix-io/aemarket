@@ -3,6 +3,7 @@ package service
 import (
 	"sort"
 	"strings"
+	"unicode"
 
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -176,7 +177,15 @@ func threadBrief(t model.MailThread, people, companies, deals map[string]string)
 }
 
 // excerpt is the text's first n characters on one line, cut at a word.
+// The invisible characters newsletters pad their preview text with (zero
+// widths, joiners, soft hyphens) are dropped first.
 func excerpt(text string, n int) string {
+	text = strings.Map(func(r rune) rune {
+		if r == '\u034f' || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, text)
 	s := strings.Join(strings.Fields(text), " ")
 	r := []rune(s)
 	if len(r) <= n {
@@ -187,4 +196,57 @@ func excerpt(text string, n int) string {
 		cut = cut[:i]
 	}
 	return cut + "…"
+}
+
+// MailThreadView is a thread with the metadata of its attachments, so the
+// reading pane can name them.
+type MailThreadView struct {
+	model.MailThread
+	Files []model.File `json:"files"`
+	// Deal, Company and People name the records the thread is linked to,
+	// so the reading pane shows names, not ids.
+	Deal    string   `json:"deal,omitempty"`
+	Company string   `json:"company,omitempty"`
+	People  []string `json:"people"`
+}
+
+// MailThreadWithFiles is one thread and the files synced or imported with
+// it.
+func (s *Service) MailThreadWithFiles(id string) (MailThreadView, error) {
+	t, err := s.MailThread(id)
+	if err != nil {
+		return MailThreadView{}, err
+	}
+	d := s.store.Data()
+	v := MailThreadView{MailThread: t, Files: []model.File{}, People: []string{}}
+	for _, x := range d.CRM.Deals {
+		if t.DealID != "" && x.ID == t.DealID {
+			v.Deal = x.Title
+		}
+	}
+	for _, c := range d.Companies {
+		if t.CompanyID != "" && c.ID == t.CompanyID {
+			v.Company = c.Name
+		}
+	}
+	names := map[string]string{}
+	for _, p := range d.People {
+		names[p.ID] = p.Name
+	}
+	// People keeps the order of PersonIDs; an unknown id gets an empty name.
+	for _, id := range t.PersonIDs {
+		v.People = append(v.People, names[id])
+	}
+	ids := map[string]bool{}
+	for _, m := range t.Messages {
+		for _, fid := range m.FileIDs {
+			ids[fid] = true
+		}
+	}
+	for _, f := range d.CRM.Files {
+		if f.ThreadID == id || ids[f.ID] {
+			v.Files = append(v.Files, f)
+		}
+	}
+	return v, nil
 }

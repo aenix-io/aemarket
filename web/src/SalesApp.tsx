@@ -12,7 +12,7 @@ import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
-import { BOTTOM_ITEMS, companyHref, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CRM_TABS, crmHref, DREAM100_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
 import { ImportScreen } from "./screens/Import";
@@ -46,7 +46,8 @@ import { AppProviders, AppShell, Bell, type ShellSection } from "./ui/AppShell";
 import { useCommands } from "./ui/CommandPalette";
 import type { IconName } from "./ui/icons";
 import type { Command } from "./ui/palette";
-import { EmptyState } from "./ui/primitives";
+import { EmptyState, Skeleton } from "./ui/primitives";
+import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import "./ui/ui.css";
 
 const POLL_MS = 60_000;
@@ -171,20 +172,36 @@ function RecordCommands({ state, navigate, openPanel }: { state: SalesState; nav
  *  change, and until then the tab says what it will hold. */
 function CrmScreen({ route }: { route: Route }) {
   const tab = CRM_TABS.find((t) => t.tab === route.crm) ?? CRM_TABS[0];
+  const Built = CRM_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<div className="sales-page"><Skeleton shape="row" /></div>}>
+        <Built route={route} />
+      </Suspense>
+    );
+  }
   const what: Record<string, string> = {
     deals: "Deals will be listed here as a table and as a pipeline board.",
     accounts: "Customer companies with their deals, people and history will be listed here.",
     contacts: "Contacts with their mail, calls and tasks will be listed here.",
     tasks: "Tasks and reminders from every deal and contact will be collected here.",
     mail: "The shared inbox of the connected mailboxes will be shown here.",
-    campaigns: "Email campaigns and their results will be managed here.",
-    forms: "Web forms that create leads will be managed here.",
     dashboards: "Sales dashboards and reports will be shown here.",
   };
   return (
     <div className="sales-page" data-fb={`crm.${tab.tab}`}>
       <EmptyState icon="deal" text={`${what[tab.tab]} The ${tab.label} screen is not built yet.`} />
     </div>
+  );
+}
+
+/** SectionScreen: the Email campaigns and Forms sections. */
+function SectionScreen({ route }: { route: Route }) {
+  const Built = SECTION_SCREENS[route.view as "campaigns" | "forms"];
+  return (
+    <Suspense fallback={<div className="sales-page"><Skeleton shape="row" /></div>}>
+      <Built route={route} />
+    </Suspense>
   );
 }
 
@@ -263,6 +280,10 @@ function SalesShell() {
   useEffect(() => {
     document.title = "aemarket";
     const onPop = () => setRoute(parseRoute(window.location.pathname, window.location.search));
+    // Forms and campaigns moved out of CRM: an old address shows the new one.
+    if (isLegacyPath(window.location.pathname)) {
+      window.history.replaceState(null, "", routeHref(parseRoute(window.location.pathname, window.location.search)));
+    }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -334,7 +355,8 @@ function SalesShell() {
   }, [refresh]);
 
   const navigate = useCallback((href: string) => {
-    const url = new URL(href, window.location.origin);
+    const raw = new URL(href, window.location.origin);
+    const url = isLegacyPath(raw.pathname) ? new URL(routeHref(parseRoute(raw.pathname, raw.search)), window.location.origin) : raw;
     if (url.pathname + url.search !== window.location.pathname + window.location.search) {
       window.history.pushState(null, "", url.pathname + url.search);
     }
@@ -384,7 +406,7 @@ function SalesShell() {
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
   const view = route.view;
-  const active = view === "crm" || view === "ui" ? null : tabOf(view);
+  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
   const sections: ShellSection[] =
@@ -407,6 +429,22 @@ function SalesShell() {
             chord: "r",
             tabs: CRM_TABS.map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab) })),
           },
+          {
+            id: "campaigns",
+            label: "Email campaigns",
+            icon: "send",
+            href: sectionHref("campaigns"),
+            chord: "n",
+            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab) })),
+          },
+          {
+            id: "forms",
+            label: "Forms",
+            icon: "form",
+            href: sectionHref("forms"),
+            chord: "f",
+            tabs: FORMS_TABS.map((t) => ({ id: t.tab, label: t.label, href: sectionHref("forms", t.tab) })),
+          },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
             label: TABS.find((x) => x.tab === t)?.label ?? t,
@@ -417,7 +455,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
 
   const account = (
@@ -501,6 +539,8 @@ function SalesShell() {
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               {view === "crm" ? (
                 <CrmScreen route={route} />
+              ) : view === "campaigns" || view === "forms" ? (
+                <SectionScreen route={route} />
               ) : view === "ui" ? (
                 state.can_admin ? (
                   <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>

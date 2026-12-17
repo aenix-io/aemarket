@@ -341,9 +341,7 @@ func (s *Service) PreviewAudience(campaignID string, a *model.Audience) (Audienc
 	if len(p.Recipients) > previewLimit {
 		p.Recipients = p.Recipients[:previewLimit]
 	}
-	if len(p.Skipped) > previewLimit {
-		p.Skipped = p.Skipped[:previewLimit]
-	}
+	p.Skipped = limitPerReason(p.Skipped, previewLimit)
 	st := campaignSettings(d)
 	left := s.allowanceLeft(d)
 	if left < 0 {
@@ -354,6 +352,20 @@ func (s *Service) PreviewAudience(campaignID string, a *model.Audience) (Audienc
 		p.Days = []int{}
 	}
 	return p, nil
+}
+
+// limitPerReason keeps at most n skips of each reason, so every reason the
+// preview counts also has people to show.
+func limitPerReason(skips []model.AudienceSkip, n int) []model.AudienceSkip {
+	out := make([]model.AudienceSkip, 0, len(skips))
+	seen := map[model.SkipReason]int{}
+	for _, s := range skips {
+		if seen[s.Reason] < n {
+			seen[s.Reason]++
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // render renders a campaign with its sender's footer.

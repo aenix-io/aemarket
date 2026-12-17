@@ -47,7 +47,7 @@ func TestCRMScreenRoutes(t *testing.T) {
 		{ID: "t1", Subject: "PoC scope", At: "2026-12-02T10:00:00Z", Participants: []string{"anna@acme.com"}, CompanyID: co["id"].(string),
 			PersonIDs: []string{anna["id"].(string)}, DealID: "d1", MailboxID: "m1",
 			Messages: []model.MailMessage{{From: "tim@aenix.io", At: "2026-12-01T10:00:00Z", BodyText: "Hi", Sent: true},
-				{From: "anna@acme.com", At: "2026-12-02T10:00:00Z", BodyText: "Thanks,   we can\nstart on Monday", FileIDs: []string{"f1", "f2"}}}},
+				{From: "anna@acme.com", At: "2026-12-02T10:00:00Z", BodyText: "Thanks,   we can\nstart on Monday \u034f\u200c\ufeff \u00ad", FileIDs: []string{"f1", "f2"}}}},
 		{ID: "t2", Subject: "Invoice", At: "2026-12-03T10:00:00Z", Participants: []string{"bob@other.org"}, MailboxID: "m2",
 			Messages: []model.MailMessage{{From: "bob@other.org", At: "2026-12-03T10:00:00Z", BodyText: "Please pay"}}},
 	}
@@ -90,6 +90,17 @@ func TestCRMScreenRoutes(t *testing.T) {
 		if got := ids(list(q)); got != want {
 			t.Errorf("%s: %s, want %s", q, got, want)
 		}
+	}
+	pdf := model.File{ID: "f1", Name: "requirements.pdf", Size: 240, SHA256: "x", At: "2026-12-02", ThreadID: "t1"}
+	if err := f.Store.Apply("tim", "file", store.Change{CRM: store.CRMChange{Files: []model.File{pdf}}}); err != nil {
+		t.Fatal(err)
+	}
+	code, th := call(t, tim, "GET", "/api/crm/mail/threads/t1", nil)
+	if code != http.StatusOK || len(th["messages"].([]any)) != 2 || len(th["files"].([]any)) != 1 || th["files"].([]any)[0].(map[string]any)["name"] != "requirements.pdf" {
+		t.Fatalf("thread with files: %d %v", code, th)
+	}
+	if th["deal"] != "Acme PoC" || th["company"] != "Acme" || th["people"].([]any)[0] != "Anna" {
+		t.Fatalf("thread names: %v", th)
 	}
 	if code, _ := call(t, tim, "GET", "/api/crm/mail/threads?link=maybe", nil); code != http.StatusBadRequest {
 		t.Fatalf("an unknown link filter: %d", code)

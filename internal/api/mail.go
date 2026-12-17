@@ -37,7 +37,7 @@ func (h *Handler) registerMail(mux *http.ServeMux) {
 		reply(w, http.StatusOK, page, err)
 	}))
 	mux.HandleFunc("GET "+base+"/threads/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		t, err := h.svc.MailThread(r.PathValue("id"))
+		t, err := h.svc.MailThreadWithFiles(r.PathValue("id"))
 		reply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("PATCH "+base+"/threads/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

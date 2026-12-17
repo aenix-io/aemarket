@@ -15,6 +15,7 @@ export * from "./palette";
 export * from "./CommandPalette";
 export * from "./AppShell";
 export * from "./primitives";
+export * from "./Frames";
 export * from "./dates";
 export * from "./money";
 export * from "./fields";
