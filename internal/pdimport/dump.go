@@ -27,29 +27,30 @@ import (
 // mail thread in mail/<thread-id>.json, the bytes of each file in
 // blobs/<file-id>.
 const (
-	FileUsers         = "users.json"
-	FilePipelines     = "pipelines.json"
-	FileStages        = "stages.json"
-	FileDealFields    = "dealFields.json"
-	FilePersonFields  = "personFields.json"
-	FileOrgFields     = "organizationFields.json"
-	FileActivityTypes = "activityTypes.json"
-	FileCurrencies    = "currencies.json"
-	FileLeadLabels    = "leadLabels.json"
-	FileLeadSources   = "leadSources.json"
-	FileFilters       = "filters.json"
-	FileDeals         = "deals.json"
-	FileDealsWon      = "deals_won.json"
-	FileDealsLost     = "deals_lost.json"
-	FilePersons       = "persons.json"
-	FileOrgs          = "organizations.json"
-	FileActivities    = "activities.json"
-	FileNotes         = "notes.json"
-	FileLeads         = "leads.json"
-	FileFiles         = "files.json"
-	FileMailThreads   = "mailThreads.json"
-	DirMail           = "mail"
-	DirBlobs          = "blobs"
+	FileUsers          = "users.json"
+	FilePipelines      = "pipelines.json"
+	FileStages         = "stages.json"
+	FileDealFields     = "dealFields.json"
+	FilePersonFields   = "personFields.json"
+	FileOrgFields      = "organizationFields.json"
+	FileActivityFields = "activityFields.json"
+	FileActivityTypes  = "activityTypes.json"
+	FileCurrencies     = "currencies.json"
+	FileLeadLabels     = "leadLabels.json"
+	FileLeadSources    = "leadSources.json"
+	FileFilters        = "filters.json"
+	FileDeals          = "deals.json"
+	FileDealsWon       = "deals_won.json"
+	FileDealsLost      = "deals_lost.json"
+	FilePersons        = "persons.json"
+	FileOrgs           = "organizations.json"
+	FileActivities     = "activities.json"
+	FileNotes          = "notes.json"
+	FileLeads          = "leads.json"
+	FileFiles          = "files.json"
+	FileMailThreads    = "mailThreads.json"
+	DirMail            = "mail"
+	DirBlobs           = "blobs"
 )
 
 // Int is a Pipedrive number that may come as a number, a numeric string,
@@ -278,8 +279,12 @@ type PDActivity struct {
 	Location         json.RawMessage `json:"location"`
 	Participants     []PDParticipant `json:"participants"`
 	Note             Str             `json:"note"`
-	AddTime          string          `json:"add_time"`
-	IsDeleted        bool            `json:"is_deleted"`
+	// Outcome and Priority are option ids of the activity fields.
+	Outcome    Str    `json:"outcome"`
+	Priority   Str    `json:"priority"`
+	AddTime    string `json:"add_time"`
+	UpdateTime string `json:"update_time"`
+	IsDeleted  bool   `json:"is_deleted"`
 }
 
 // Place is the activity's location as text: v2 gives an object, older
@@ -315,6 +320,7 @@ type PDNote struct {
 	OrgID          Int    `json:"org_id"`
 	LeadID         Str    `json:"lead_id"`
 	AddTime        string `json:"add_time"`
+	UpdateTime     string `json:"update_time"`
 	ActiveFlag     *bool  `json:"active_flag"`
 	PinnedToDeal   bool   `json:"pinned_to_deal_flag"`
 	PinnedToPerson bool   `json:"pinned_to_person_flag"`
@@ -454,18 +460,21 @@ type Blob struct {
 
 // Dump is everything a Pipedrive dump holds that the import uses.
 type Dump struct {
-	Dir           string
-	Users         []User
-	Pipelines     []PDPipeline
-	Stages        []PDStage
-	DealFields    []PDField
-	PersonFields  []PDField
-	OrgFields     []PDField
-	ActivityTypes []ActivityType
-	Currencies    []Currency
-	LeadLabels    []LeadLabel
-	LeadSources   []LeadSource
-	Filters       []json.RawMessage
+	Dir          string
+	Users        []User
+	Pipelines    []PDPipeline
+	Stages       []PDStage
+	DealFields   []PDField
+	PersonFields []PDField
+	OrgFields    []PDField
+	// ActivityFields name the options of an activity's outcome and
+	// priority; a dump made before they were fetched has none.
+	ActivityFields []PDField
+	ActivityTypes  []ActivityType
+	Currencies     []Currency
+	LeadLabels     []LeadLabel
+	LeadSources    []LeadSource
+	Filters        []json.RawMessage
 	// Deals are deals.json, deals_won.json and deals_lost.json merged by
 	// id, in id order.
 	Deals       []PDDeal
@@ -520,6 +529,7 @@ func Load(dir string) (Dump, error) {
 	}{
 		{FileUsers, &d.Users}, {FilePipelines, &d.Pipelines}, {FileStages, &d.Stages},
 		{FileDealFields, &d.DealFields}, {FilePersonFields, &d.PersonFields}, {FileOrgFields, &d.OrgFields},
+		{FileActivityFields, &d.ActivityFields},
 		{FileActivityTypes, &d.ActivityTypes}, {FileCurrencies, &d.Currencies}, {FileLeadLabels, &d.LeadLabels},
 		{FileLeadSources, &d.LeadSources}, {FileFilters, &d.Filters},
 		{FileDeals, &d.Deals}, {FileDealsWon, &won}, {FileDealsLost, &lost},

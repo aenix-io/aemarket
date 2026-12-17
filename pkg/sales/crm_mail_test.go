@@ -22,7 +22,7 @@ func TestMatchMail(t *testing.T) {
 	d := Dataset{
 		Companies: []Company{{ID: "acme", Domain: "acme.com"}, {ID: "eu", Domain: "eu.acme.com"}, {ID: "solo", Domain: "solo.io"}, {ID: "g", Domain: "gmail.com"}},
 		People: []Person{{ID: "anna", Email: "Anna@acme.com", CompanyID: "acme"}, {ID: "free", Email: "free@gmail.com"},
-			{ID: "colleague", Email: "tim@aenix.io"}},
+			{ID: "colleague", Email: "tim@aenix.io"}, {ID: "second", Email: "main@other.org", Emails: []string{"Alt@Other.org"}}},
 	}
 	d.CRM.Deals = []Deal{{ID: "d1", CompanyID: "acme", Status: DealOpen}, {ID: "d2", CompanyID: "solo", Status: DealOpen},
 		{ID: "d3", CompanyID: "solo", Status: DealOpen}, {ID: "d4", CompanyID: "eu", Status: DealWon}}
@@ -39,6 +39,7 @@ func TestMatchMail(t *testing.T) {
 		{"a free mail domain never matches a company", []string{"who@gmail.com"}, MailLinks{}},
 		{"a person on free mail matches by address", []string{"free@gmail.com"}, MailLinks{PersonIDs: []string{"free"}}},
 		{"our own side is never matched", []string{"tim@aenix.io", "me@aenix.io"}, MailLinks{}},
+		{"a person matches by their other address too", []string{"alt@other.org"}, MailLinks{PersonIDs: []string{"second"}}},
 		{"a person wins over a domain", []string{"x@solo.io", "anna@acme.com"}, MailLinks{PersonIDs: []string{"anna"}, CompanyID: "acme", DealID: "d1"}},
 	}
 	for _, c := range cases {

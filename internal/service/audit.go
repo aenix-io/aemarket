@@ -37,8 +37,9 @@ type ExportInput struct {
 	View   string `json:"view,omitempty"`
 }
 
-// exportEntities are the lists the CRM exports.
-var exportEntities = []string{"people", "companies", "deals", "submissions", "recipients", "accounts", "tasks"}
+// exportEntities are what the CRM exports: its lists, and the dashboards'
+// blocks ("dashboard"; their drill-downs are "deals").
+var exportEntities = []string{"people", "companies", "deals", "submissions", "recipients", "accounts", "tasks", "dashboard"}
 
 // RecordExport records an export before the browser builds the file:
 // exports need edit access, so the browser asks the server first and

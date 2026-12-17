@@ -122,7 +122,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it. One conversion serves the deal card, the lists, the dashboards and MCP: a closed deal at its fixed rate, the rest at the table's; a currency without a positive rate counts at par and sets `fx_missing`, never 0. The view's `fx` says which rate was used and since when (`set_on`: the day the table's rate was set, kept in `fx_dates` of `sales.yaml`, or the close day for a fixed rate). A table saved over the API replaces the one on record, so a currency left out is removed, and every rate must be above 0.
 
 ### Activity
 
@@ -230,6 +230,17 @@ segment and source, every number linking to the deals behind it:
 - outreach to revenue: for Dream 100 and integrators, the companies with a
   deal, the pipeline and won value per segment, next to the outreach funnel.
 
+Days, months and weeks are read in the workspace's time zone (the server's
+`AEMARKET_TZ`), and weeks start on `week_start` of `sales.yaml` (`monday` by
+default, or `sunday`). The screen names the rates it converted at with their
+days and the currencies without a rate. The source and segment filters take
+`none` for the deals without one. Conversion and days in stage count only
+deals whose stage history was recorded in the application: a deal imported
+from Pipedrive has a history rebuilt from two dates, so it is left out and
+the block says how many were. A drill-down lists exactly the deals its number
+counts (a forecast bucket lists the deals left out of the forecast apart),
+and every block and drill-down list exports to CSV.
+
 ## aemarket integration
 
 - The Pipedrive hand-over becomes "Create deal": the same rule and button, a
@@ -255,9 +266,26 @@ segment and source, every number linking to the deals behind it:
 
 `aemarket crm import-pipedrive --dump <dir>` reads a dump made by
 `aemarket crm dump-pipedrive` (the API token from the environment) and writes
-one commit per object kind. It is idempotent by `pipedrive_id`: run again, it
-updates what changed and adds what is new, so the switch can be rehearsed and
-then repeated on the day.
+one commit per object kind, each naming the run
+(`import from Pipedrive (run 20261217T101500Z): 398 deals and leads`). It is
+idempotent by `pipedrive_id`: run again, it updates what changed in Pipedrive
+and adds what is new, so the switch can be rehearsed and then repeated on the
+day.
+
+A re-run never overwrites a change made in aemarket. Every record the import
+writes (pipelines, deals, leads, activities, notes, mail threads, files)
+carries `pipedrive_sync`: the hash of the record as written and the hash of
+the Pipedrive object it came from. A re-run updates the record only while it
+still hashes to what the import wrote; otherwise aemarket's version stays,
+counted as "kept", and when Pipedrive changed the object as well the report
+lists it as "changed in both aemarket and Pipedrive, kept aemarket's". For
+records an earlier import wrote without the hash, the hash of the file at the
+last import commit stands in.
+
+`--undo` puts back every file the latest run changed (or `--run <run>`), as it
+was before the run, in one commit, and deletes the copied file bytes no record
+points at any more. It refuses when a later commit changed a file of the run
+and lists those files; `--partial` undoes the rest and lists what it kept.
 
 - Pipelines and stages are kept as they are, with Pipedrive ids remembered.
 - Where "Create deal" opens a category's deal (`crm_targets`) is written for
@@ -265,15 +293,36 @@ then repeated on the day.
   99 "Meeting scheduled" of pipeline 17 "Dream 100", integrators' at stage 62
   "Demo scheduled" of pipeline 11 "Integrators" (their imported ids `pd-17`,
   `pd-99`, `pd-11`, `pd-62`); a target an admin set stays.
-- Organizations match existing companies by domain, then by normalized name;
-  unmatched ones are created with segment `other`. People match by email, then
-  LinkedIn, then name within the company.
-- Custom fields with at least one value, and every field a live web form fills,
-  become field definitions with their labels and options; empty leftovers
-  ("unused select — safe to delete") are skipped.
-- Leads become deals with status `lead`.
-- Activities, notes (HTML to Markdown), mail threads and real attachments come
-  over with their links; inline mail images are stored for the mail bodies.
+- Organizations merge into an existing company only by an exact domain with
+  the same normalized name; people only by an email address with the same name
+  (case and diacritics aside), never a test record ("TEST", "delete me") into a
+  real one. Every other likeness (the domain under another name, the name
+  alone, the address under another name, the LinkedIn profile, the name within
+  the company) gives a separate record, listed in `crm/duplicates.yaml` and in
+  the report for a person to merge or dismiss. Unmatched companies are created
+  with segment `other`.
+- A person's first address is `email` and the others `emails`; the first phone
+  is `phone` and the others `phones`. A matched person gets the addresses and
+  numbers they lack.
+- Every custom field becomes a field definition with its label and options,
+  also one without a value yet (a form or an automation may fill it); only a
+  field its own label calls a leftover ("unused select — safe to delete") is
+  skipped when it has no value.
+- Leads become deals with status `lead`. A won or lost deal gets `closed_fx`
+  from the settings' rate table at the import.
+- Activities, notes (HTML to Markdown, with the edit time), mail threads (with
+  Bcc) and real attachments come over with their links; inline mail images are
+  stored for the mail bodies. Pipedrive's due dates and times are UTC and
+  become the day and wall-clock time in `AEMARKET_TZ` (`--tz`). An activity's
+  outcome and priority keep their Pipedrive labels. A thread whose messages
+  are all unsent drafts is skipped.
+- A mail thread's company is the company of the deal Pipedrive links it to,
+  else the other side's organisation, else the company of a person or tracked
+  domain among the other side's addresses; its people are the ones the other
+  side is linked to and the ones on record under any of those addresses. Our
+  own side (the Pipedrive users, the mailboxes, the access policy's users, the
+  campaign domains, `--own-domain`) and companies named like test records
+  decide nothing.
 - The single Pipedrive user maps to `tym83`.
 
 The switch: import, compare counts and sums with Pipedrive on a report, move
@@ -439,7 +488,7 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/mail/threads` | read | the threads the caller may read (see "Private threads") |
 | `GET /api/crm/mail/threads/{id}` | read | a thread with its messages; someone else's private thread is `403 privateThread` |
 | `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add; `shared` (true or false) only by the thread's owner or an admin |
-| `POST /api/crm/exports` | write | record an export before the browser writes the CSV: `{"entity": "people", "count": 120, "view": "…"}`; the entity is people, companies, deals, submissions, recipients, accounts or tasks |
+| `POST /api/crm/exports` | write | record an export before the browser writes the CSV: `{"entity": "people", "count": 120, "view": "…"}`; the entity is people, companies, deals, submissions, recipients, accounts, tasks or dashboard (a dashboard block; its drill-down list is deals). Every export goes through it: the record lists and the dashboards, built by `web/src/crm/csv.ts`, which neutralizes formulas, starts the file with a UTF-8 byte order mark and takes a comma, semicolon or tab as the separator |
 | `GET /api/crm/audit` | admin | the audit log, newest first, at most 1000: `?month=2026-12`, `kind=` (`sign_in`, `sign_out`, `export`), `actor=` |
 | `POST /api/crm/mail/draft` | read | the context to write a message: `person_id`, `company_id`, `deal_id` or `thread_id`, `purpose` |
 | `POST /api/crm/mail/send` | write | `mailbox_id` (the caller's own), `to`, `cc`, `subject`, `body_html` or `body_text`, `thread_id`, `in_reply_to`, `deal_id`; `202` with a `pending_id`, sent ten seconds later |

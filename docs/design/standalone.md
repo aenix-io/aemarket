@@ -101,10 +101,11 @@ roles:                          # built-in viewer, editor and reviewer; custom o
   reads every field.
 - `GET /api/access` answers anyone signed in with their own `login` and
   `role`; the policy and the review stay admin-only.
-- Exporting a list to CSV requires `edit`. The export first records itself
-  (`POST /api/crm/exports`), and the file's cells that start with `=`, `+`,
-  `-`, `@`, a tab or a carriage return get a leading `'`, so a spreadsheet
-  does not run them as formulas.
+- Exporting to CSV (a record list, a dashboard block or its drill-down)
+  requires `edit`. The export first records itself (`POST /api/crm/exports`),
+  and the file's text cells that start with `=`, `+`, `-`, `@`, a tab or a
+  carriage return get a leading `'`, so a spreadsheet does not run them as
+  formulas.
 - **Audit log**: each sign-in (refused ones too), sign-out, MCP token grant
   and export is a record in the data repository, `audit/<yyyy>/<mm>/<id>.yaml`
   (`kind`, `actor`, `at`; `what` is the provider of a sign-in or the list an

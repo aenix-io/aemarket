@@ -95,6 +95,16 @@ export interface Deal {
   updated_at?: string;
 }
 
+/** FxUse: the rate a deal's money converted at: fixed at the close (set_on the close day) or the fx table's (set_on the day it was set). */
+export interface FxUse {
+  currency: string;
+  report: string;
+  rate?: number;
+  set_on?: string;
+  fixed?: boolean;
+  missing?: boolean;
+}
+
 export interface DealView extends Deal {
   pipeline_name?: string;
   stage_name?: string;
@@ -102,6 +112,7 @@ export interface DealView extends Deal {
   amount_report: number;
   report_currency: string;
   fx_missing?: boolean;
+  fx?: FxUse;
   effective_probability: number;
   weighted: number;
   effective_forecast?: Forecast;

@@ -17,8 +17,7 @@ import { useToast } from "../ui/Toast";
 import type { FieldEnv } from "../ui/fields";
 import type { FieldValue, Option, RecordRef } from "../ui/types";
 import { crmApi, type BulkInput } from "./accountsApi";
-import { crmApi as crmCore } from "./api";
-import { csvOf } from "./csv";
+import { exportCsv } from "./csv";
 import { CompanyRecordView } from "./CompanyRecord";
 import { errorText, useCompanies, useCrmConfig, usePeople, useViews } from "./hooks";
 import { PersonRecordView } from "./PersonRecord";
@@ -413,23 +412,13 @@ export function RecordList({ entity }: { entity: Entity }) {
     const keys = view?.columns.map((c) => c.key) ?? ["name"];
     const cols = keys.map((k) => columns.find((c) => c.key === k)).filter((c): c is (typeof columns)[number] => !!c);
     const chosen = rows.filter((r) => sel.includes(r.id));
+    const tsv = toTSV(chosen, cols, env);
+    const body = tsv ? tsv.split("\n").map((line) => line.split("\t")) : [];
     try {
-      await crmCore.recordExport(noun[1], chosen.length, view?.name);
+      await exportCsv({ entity: noun[1] === "companies" ? "companies" : "people", name: `${noun[1]}-${today}.csv`, rows: [cols.map((c) => c.label), ...body], view: view?.name });
     } catch (e) {
       toast.toast({ tone: "error", text: `The ${noun[1]} were not exported: ${errorText(e)}` });
-      return;
     }
-    const tsv = toTSV(chosen, cols, env);
-    const csv = csvOf(
-      cols.map((c) => c.label),
-      tsv ? tsv.split("\n").map((line) => line.split("\t")) : [],
-    );
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${noun[1]}-${today}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
   };
 
   const bulkActions: BulkAction[] = canWrite

@@ -85,7 +85,8 @@ func (h *Handler) registerPublish(mux *http.ServeMux) {
 		}
 		if decode(w, r, &in) {
 			id, err := h.svc.WriteVariants(v.Login, in.ArticleID, in.VariantIDs)
-			reply(w, http.StatusCreated, map[string]any{"task_id": id}, err)
+			// hook tells the screens the task reached the Claude queue.
+			reply(w, http.StatusCreated, map[string]any{"task_id": id, "hook": true}, err)
 		}
 	}))
 	mux.HandleFunc("PATCH "+p+"/variants/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

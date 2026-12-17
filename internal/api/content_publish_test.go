@@ -99,3 +99,39 @@ func TestHTTPPublishing(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 }
+
+// TestHTTPWriteThePosts: with the article hooks wired, "Write the posts"
+// queues a variants task on the article.
+func TestHTTPWriteThePosts(t *testing.T) {
+	f := salestest.New(t)
+	files, err := blobstore.New(filepath.Join(t.TempDir(), "files"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Svc.Files = files
+	f.Svc.Publish = service.PublishDeps{Registry: content.NewRegistry(), Secrets: &content.FileSecrets{Path: filepath.Join(t.TempDir(), "s.json")},
+		Media: content.BlobMedia{Files: files}}
+	ed := serve(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
+	code, a := call(t, ed, "POST", "/api/content/articles", map[string]any{"title": "Cloud on Pi", "lang": "en"})
+	if code != http.StatusCreated {
+		t.Fatalf("article %d %v", code, a)
+	}
+	aid := a["id"].(string)
+	code, v := call(t, ed, "POST", "/api/content/variants", map[string]any{"destination": "hn", "article_id": aid, "lang": "en"})
+	if code != http.StatusCreated {
+		t.Fatalf("variant %d %v", code, v)
+	}
+	body := map[string]any{"article_id": aid, "variant_ids": []string{v["id"].(string)}}
+	if code, out := call(t, ed, "POST", "/api/content/variants/write", body); code != http.StatusPreconditionFailed || out["code"] != "tasksOff" {
+		t.Fatalf("without the hooks %d %v", code, out)
+	}
+	f.Svc.Publish.Articles = f.Svc.ArticleHooks()
+	code, out := call(t, ed, "POST", "/api/content/variants/write", body)
+	if code != http.StatusCreated || out["hook"] != true || out["task_id"] == "" {
+		t.Fatalf("write %d %v", code, out)
+	}
+	code, task := call(t, ed, "GET", "/api/content/tasks/"+out["task_id"].(string), nil)
+	if code != 200 || task["kind"] != "variants" || task["status"] != "queued" || !strings.Contains(task["body"].(string), "Hacker News") {
+		t.Fatalf("task %d %v", code, task)
+	}
+}

@@ -59,3 +59,23 @@ func TestTooLargeAndUnknownBlobsAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestRemove(t *testing.T) {
+	s, err := blobstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, _, err := s.Put(strings.NewReader("bytes"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(sha); err != nil || s.Has(sha) {
+		t.Fatalf("removed: %v, still there %v", err, s.Has(sha))
+	}
+	if err := s.Remove(sha); err != nil {
+		t.Fatalf("removing again is no error: %v", err)
+	}
+	if err := s.Remove("../x"); !errors.Is(err, blobstore.ErrNotFound) {
+		t.Fatalf("a bad name: %v", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 // The CRM records (docs/design/crm.md, "Storage"):
 //
 //	crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml, crm/lists.yaml, crm/views.yaml
+//	crm/duplicates.yaml
 //	deals/<id>.yaml
 //	activities/<yyyy>/<mm>/<id>.yaml
 //	notes/<yyyy>/<mm>/<id>.yaml
@@ -35,6 +36,7 @@ const (
 	layoutsPath      = crmDir + "/layouts.yaml"
 	listsPath        = crmDir + "/lists.yaml"
 	viewsPath        = crmDir + "/views.yaml"
+	duplicatesPath   = crmDir + "/duplicates.yaml"
 	dealsDir         = "deals"
 	activitiesDir    = "activities"
 	notesDir         = "notes"
@@ -87,10 +89,15 @@ type viewsFile struct {
 	Extra map[string]any    `yaml:",inline"`
 }
 
+type duplicatesFile struct {
+	Duplicates []model.Duplicate `yaml:"duplicates"`
+	Extra      map[string]any    `yaml:",inline"`
+}
+
 // crmExtra keeps the unknown keys of the configuration files between a
 // load and the next write.
 type crmExtra struct {
-	pipelines, fields, layouts, views map[string]any
+	pipelines, fields, layouts, views, duplicates map[string]any
 	// shards are the campaigns' recipients read before their campaigns.
 	shards map[string][]model.RecipientResult
 }
@@ -131,6 +138,11 @@ func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, t
 		var f viewsFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Views, extra.views = f.Views, f.Extra
+		return true, err
+	case name == duplicatesPath:
+		var f duplicatesFile
+		err := yaml.Unmarshal(raw, &f)
+		c.Duplicates, extra.duplicates = f.Duplicates, f.Extra
 		return true, err
 	case name == listsPath:
 		l := model.DefaultLists()
@@ -250,6 +262,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Config.Fields = append([]model.FieldDef(nil), c.Config.Fields...)
 	c.Config.Layouts = append([]model.Layout(nil), c.Config.Layouts...)
 	c.Views = append([]model.SavedView(nil), c.Views...)
+	c.Duplicates = append([]model.Duplicate(nil), c.Duplicates...)
 	c.Deals = append([]model.Deal(nil), c.Deals...)
 	c.Activities = append([]model.Activity(nil), c.Activities...)
 	c.Notes = append([]model.Note(nil), c.Notes...)
@@ -271,6 +284,8 @@ type CRMChange struct {
 	Layouts   *[]model.Layout
 	Lists     *model.Lists
 	Views     *[]model.SavedView
+	// Duplicates replaces the list of possible duplicates.
+	Duplicates *[]model.Duplicate
 
 	Deals       []model.Deal
 	Activities  []model.Activity
@@ -302,7 +317,7 @@ type CRMChange struct {
 }
 
 func (c CRMChange) empty() bool {
-	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil && c.Views == nil &&
+	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil && c.Views == nil && c.Duplicates == nil &&
 		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+len(c.Audit)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
 			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0 && c.emptyCampaigns()
@@ -342,6 +357,11 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 	}
 	if c.Views != nil {
 		if err := put(viewsPath, viewsFile{Views: orNone(*c.Views), Extra: s.crmExtra.views}); err != nil {
+			return nil, err
+		}
+	}
+	if c.Duplicates != nil {
+		if err := put(duplicatesPath, duplicatesFile{Duplicates: orNone(*c.Duplicates), Extra: s.crmExtra.duplicates}); err != nil {
 			return nil, err
 		}
 	}
@@ -458,6 +478,9 @@ func (s *Store) applyCRM(c CRMChange) {
 	}
 	if c.Views != nil {
 		d.Views = append([]model.SavedView(nil), *c.Views...)
+	}
+	if c.Duplicates != nil {
+		d.Duplicates = append([]model.Duplicate(nil), *c.Duplicates...)
 	}
 	d.Deals = upsert(d.Deals, c.Deals, func(x model.Deal) string { return x.ID }, c.DeleteDeals)
 	d.Activities = upsert(d.Activities, c.Activities, func(x model.Activity) string { return x.ID }, c.DeleteActivities)

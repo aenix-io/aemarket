@@ -29,7 +29,7 @@ func existing() sales.Dataset {
 			{ID: "C-GLOBEX", Name: "Globex", Segment: sales.SegmentIntegrator},
 		},
 		People: []sales.Person{
-			{ID: "P-ALICE", Name: "Alice K.", Email: "alice@acme.io", Title: "Chief Technology Officer", CompanyID: "C-ACME"},
+			{ID: "P-ALICE", Name: "ALICE Knówn", Email: "alice@acme.io", Title: "Chief Technology Officer", CompanyID: "C-ACME"},
 			{ID: "P-BOB", Name: "Bob", LinkedIn: "https://www.linkedin.com/in/bob/", CompanyID: "C-GLOBEX"},
 			{ID: "P-CAROL", Name: "Carol Named", CompanyID: "C-GLOBEX"},
 		},
@@ -152,8 +152,9 @@ func TestPlanFields(t *testing.T) {
 		"deal/account_manager": sales.FieldText, "deal/strana_workshop_online": sales.FieldText,
 		"deal/dolzhnost_workshop_online": sales.FieldText, "deal/workshop_city": sales.FieldText, "deal/workshop_city_2": sales.FieldText,
 		"deal/form_only_question": sales.FieldText, "deal/q_a_topic": sales.FieldText, "deal/gdpr_consent": sales.FieldSelect,
-		"deal/strange":     sales.FieldText,
-		"person/summaries": sales.FieldTextarea, "person/github_x": sales.FieldText, "person/phone": sales.FieldPhone,
+		"deal/strange":        sales.FieldText,
+		"deal/empty_question": sales.FieldText,
+		"person/summaries":    sales.FieldTextarea, "person/github_x": sales.FieldText,
 		"company/map_link": sales.FieldText, "company/chat_link_telegram_slack": sales.FieldText,
 		"company/client_status": sales.FieldSelect, "company/summaries": sales.FieldTextarea, "company/meetings_summary": sales.FieldTextarea,
 	}
@@ -183,7 +184,7 @@ func TestPlanFields(t *testing.T) {
 	for _, s := range r.Report.SkippedFields {
 		skipped[s.Label] = s.Reason
 	}
-	if skipped["Tour region (unused select — safe to delete)"] != "unused leftover" || skipped["Empty question"] != "no value" || len(skipped) != 2 {
+	if skipped["Tour region (unused select — safe to delete)"] != "unused leftover without a value" || len(skipped) != 1 {
 		t.Errorf("skipped: %v", skipped)
 	}
 	if r.Report.UnknownTypes["weird_type"] != 1 {
@@ -208,8 +209,8 @@ func TestPlanCompaniesAndPeople(t *testing.T) {
 	if acme.Fields["map_link"] != "https://map.example/acme" || acme.Fields["client_status"] != "1. Client" || acme.Fields["summaries"] != "Long summary" {
 		t.Errorf("Acme custom fields: %v", acme.Fields)
 	}
-	if cos[2].ID != "C-GLOBEX" || cos[2].Fields["chat_link_telegram_slack"] != "https://t.me/globex" {
-		t.Errorf("Globex matched by name: %+v", cos[2])
+	if cos[2].ID == "C-GLOBEX" || cos[2].ID == "" || cos[2].Fields["chat_link_telegram_slack"] != "https://t.me/globex" {
+		t.Errorf("Globex GmbH, the same name without a domain, is kept apart: %+v", cos[2])
 	}
 	ini := cos[3]
 	if ini.ID == "" || ini.Segment != sales.SegmentOther || ini.Source != "pipedrive" || ini.Domain != "initech.example" ||
@@ -222,10 +223,10 @@ func TestPlanCompaniesAndPeople(t *testing.T) {
 	if _, ok := cos[4]; ok {
 		t.Error("a deleted organization is imported")
 	}
-	if r.Report.CompaniesMatched["domain"] != 1 || r.Report.CompaniesMatched["name"] != 1 {
+	if r.Report.CompaniesMatched["domain"] != 1 || r.Report.CompaniesMatched["kept apart"] != 1 || r.Report.CompaniesMatched["name"] != 0 {
 		t.Errorf("company matches: %v", r.Report.CompaniesMatched)
 	}
-	if c := r.Counts[KindCompanies]; c.Created != 2 || c.Updated != 2 || c.Skipped != 1 {
+	if c := r.Counts[KindCompanies]; c.Created != 3 || c.Updated != 1 || c.Skipped != 1 {
 		t.Errorf("company counts: %+v", c)
 	}
 
@@ -238,23 +239,43 @@ func TestPlanCompaniesAndPeople(t *testing.T) {
 		alice.Fields["summaries"] != "Alice summary" {
 		t.Errorf("Alice matched by email, title kept: %+v", alice)
 	}
-	if ps[2].ID != "P-BOB" {
-		t.Errorf("Bob matched by LinkedIn: %+v", ps[2])
+	if alice.Name != "ALICE Knówn" || len(alice.Emails) != 0 {
+		t.Errorf("Alice, the same name but for case and accents, keeps hers: %+v", alice)
 	}
-	if ps[3].ID != "P-CAROL" || ps[3].Email != "carol@globex.example" {
-		t.Errorf("Carol matched by name within the company, email filled: %+v", ps[3])
+	if ps[2].ID == "P-BOB" || ps[2].ID == "" {
+		t.Errorf("Bob, the same LinkedIn under another name, is kept apart: %+v", ps[2])
+	}
+	if ps[3].ID == "P-CAROL" || ps[3].Email != "carol@globex.example" || ps[3].CompanyID != cos[2].ID {
+		t.Errorf("Carol of Globex GmbH is a person of her own: %+v", ps[3])
 	}
 	dan := ps[4]
-	if dan.Email != "dan@initech.example" || dan.Title != "Engineer" || dan.Location != "Germany" || dan.CompanyID != ini.ID ||
-		dan.Fields["github_x"] != "github.com/dan" || dan.Fields["phone"] != "+49 30 1234" || dan.Segment != "" || dan.Source != "pipedrive" {
+	if dan.Email != "dan@initech.example" || !reflect.DeepEqual(dan.Emails, []string{"dan@home.example"}) || dan.Title != "Engineer" ||
+		dan.Location != "Germany" || dan.CompanyID != ini.ID || dan.Fields["github_x"] != "github.com/dan" || dan.Phone != "+49 30 1234" ||
+		dan.Fields["phone"] != nil || dan.Segment != "" || dan.Source != "pipedrive" {
 		t.Errorf("Dan created: %+v", dan)
 	}
 	eve := ps[5]
 	if eve.Name != "Eve Solo" || eve.CompanyID != "" || eve.Segment != sales.SegmentOther {
 		t.Errorf("Eve, without a company: %+v", eve)
 	}
-	if m := r.Report.PeopleMatched; m["email"] != 1 || m["linkedin"] != 1 || m["name"] != 1 {
+	if m := r.Report.PeopleMatched; m["email"] != 1 || m["kept apart"] != 1 || m["linkedin"] != 0 || m["name"] != 0 {
 		t.Errorf("people matches: %v", m)
+	}
+	dups := map[string]sales.Duplicate{}
+	for _, d := range r.Report.Duplicates {
+		dups[d.Kind+"/"+d.OfID] = d
+	}
+	if d := dups["company/C-GLOBEX"]; d.ID != cos[2].ID || d.Reason != "name" || d.PipedriveID != 2 || d.Source != "pipedrive" {
+		t.Errorf("Globex duplicate: %+v", d)
+	}
+	if d := dups["person/P-BOB"]; d.ID != ps[2].ID || d.Reason != "linkedin" || d.Name != "Bob Linked" || d.OfName != "Bob" {
+		t.Errorf("Bob duplicate: %+v", d)
+	}
+	if len(dups) != 2 || r.Duplicates == nil || len(*r.Duplicates) != 2 {
+		t.Errorf("duplicates: %+v", r.Report.Duplicates)
+	}
+	if !strings.Contains(r.Text(), "Possible duplicates") || !strings.Contains(r.Text(), `"Bob Linked"`) {
+		t.Error(r.Text())
 	}
 }
 
@@ -295,7 +316,7 @@ func TestPlanDeals(t *testing.T) {
 		len(d2.StageHistory) != 1 || d2.StageHistory[0].StageID != "pd-10" {
 		t.Errorf("deal 2: %+v", d2)
 	}
-	if d3 := dealBy(t, r, 3); d3.Source != "integrator" || d3.Owner != "anna" || d3.CompanyID != "C-GLOBEX" {
+	if d3 := dealBy(t, r, 3); d3.Source != "integrator" || d3.Owner != "anna" || d3.CompanyID != cos[2] {
 		t.Errorf("deal 3: %+v", d3)
 	}
 	if d4 := dealBy(t, r, 4); d4.Status != sales.DealWon || d4.WonAt != "2026-04-20T12:00:00Z" || d4.Source != "training" ||
