@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,5 +256,18 @@ func TestFormsKey(t *testing.T) {
 	}
 	if string(server.FormsKey("", "")) == string(server.FormsKey("", "")) {
 		t.Fatal("without either, a random key")
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := server.ParseTrustedProxies(" 10.244.0.0/16, 192.0.2.7 ,2001:db8::/32,")
+	if err != nil || fmt.Sprint(got) != "[10.244.0.0/16 192.0.2.7/32 2001:db8::/32]" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := server.ParseTrustedProxies(""); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	if _, err := server.ParseTrustedProxies("10.0.0.0/99"); err == nil {
+		t.Fatal("a bad CIDR passed")
 	}
 }

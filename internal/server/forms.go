@@ -4,7 +4,10 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"fmt"
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"github.com/aenix-io/aemarket/internal/forms"
 )
@@ -32,15 +35,41 @@ func FormsKey(formsKey, sessionKey string) []byte {
 	return k
 }
 
+// ParseTrustedProxies reads AEMARKET_TRUSTED_PROXIES: comma-separated
+// CIDRs (a bare address is one host). Empty trusts no proxy.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if !strings.Contains(part, "/") {
+			a, err := netip.ParseAddr(part)
+			if err != nil {
+				return nil, fmt.Errorf("AEMARKET_TRUSTED_PROXIES: %q is not a CIDR or an address", part)
+			}
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("AEMARKET_TRUSTED_PROXIES: %q is not a CIDR or an address", part)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
 // registerForms mounts the public form endpoints at /f/: no sign-in, CORS
 // limited to each form's origins, the spam guard in front.
 func (s *Server) registerForms(mux *http.ServeMux) {
 	c := forms.Config{
-		Backend:    s.svc,
-		Guard:      forms.NewGuard(FormsKey(s.cfg.FormsKey, s.cfg.SessionKey)),
-		TrustProxy: true,
-		Now:        s.cfg.Now,
-		Logger:     s.cfg.Logger,
+		Backend:        s.svc,
+		Guard:          forms.NewGuard(FormsKey(s.cfg.FormsKey, s.cfg.SessionKey)),
+		TrustedProxies: s.cfg.TrustedProxies,
+		Now:            s.cfg.Now,
+		Logger:         s.cfg.Logger,
 	}
 	if s.cfg.TurnstileSiteKey != "" && s.cfg.TurnstileSecret != "" {
 		c.Turnstile = &forms.Turnstile{SiteKey: s.cfg.TurnstileSiteKey, Secret: s.cfg.TurnstileSecret}

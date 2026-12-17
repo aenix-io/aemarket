@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"net/netip"
 
 	"encoding/json"
 	"errors"
@@ -52,6 +53,9 @@ type Config struct {
 	// switch on Cloudflare Turnstile in every form.
 	FormsKey                          string
 	TurnstileSiteKey, TurnstileSecret string
+	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
+	// only behind them do the forms read X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 // Server serves aemarket.
