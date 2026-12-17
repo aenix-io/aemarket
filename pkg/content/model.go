@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/aenix-io/aemarket/pkg/content/k8sblog"
 )
 
 // Stage is where an article is in its work.
@@ -108,7 +110,9 @@ type Article struct {
 	Comments     []Comment         `yaml:"comments,omitempty" json:"comments"`
 	Tasks        []string          `yaml:"tasks,omitempty" json:"tasks,omitempty"`
 	Publications []Publication     `yaml:"publications,omitempty" json:"publications"`
-	HoldUntilK8s string            `yaml:"hold_until_k8s,omitempty" json:"hold_until_k8s,omitempty"`
+	// HoldUntilK8s is set while a Kubernetes blog submission is pending:
+	// the article's other variants that carry its text wait for it.
+	HoldUntilK8s *k8sblog.Hold `yaml:"hold_until_k8s,omitempty" json:"hold_until_k8s,omitempty"`
 	// Note is the roadmap line the article came from.
 	Note      string            `yaml:"note,omitempty" json:"note,omitempty"`
 	Canonical string            `yaml:"canonical,omitempty" json:"canonical,omitempty"`
@@ -133,6 +137,10 @@ func (a Article) Clone() Article {
 	b.For = For{People: slices.Clone(a.For.People), Companies: slices.Clone(a.For.Companies)}
 	b.Images = cloneMap(a.Images)
 	b.Local = cloneMap(a.Local)
+	if a.HoldUntilK8s != nil {
+		h := *a.HoldUntilK8s
+		b.HoldUntilK8s = &h
+	}
 	b.Hash = cloneMap(a.Hash)
 	b.Texts = cloneMap(a.Texts)
 	return b

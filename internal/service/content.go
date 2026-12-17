@@ -16,6 +16,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/store"
 	"github.com/aenix-io/aemarket/pkg/content"
+	blog "github.com/aenix-io/aemarket/pkg/content/k8sblog"
 	"gopkg.in/yaml.v3"
 )
 
@@ -64,7 +65,7 @@ type ArticleSummary struct {
 	Comments     int                   `json:"comments"`
 	OpenComments int                   `json:"open_comments"`
 	Task         *TaskBrief            `json:"task,omitempty"`
-	HoldUntilK8s string                `json:"hold_until_k8s,omitempty"`
+	HoldUntilK8s *blog.Hold            `json:"hold_until_k8s,omitempty"`
 	UpdatedAt    string                `json:"updated_at,omitempty"`
 	CreatedAt    string                `json:"created_at,omitempty"`
 }
@@ -202,7 +203,7 @@ func (s *Service) articleView(a content.Article, tasks []content.Task, withText 
 		v.Images = map[string]content.Image{}
 	}
 	for _, l := range a.Langs {
-		tv := TextView{Hash: a.Hash[l], Findings: content.Check(l, a.Texts[l], a.Images)}
+		tv := TextView{Hash: a.Hash[l], Findings: content.Readiness(l, a.Texts[l], a.Images)}
 		if tv.Findings == nil {
 			tv.Findings = []content.Finding{}
 		}
@@ -304,14 +305,13 @@ func (s *Service) CreateArticle(actor string, in ArticleInput) (ArticleView, err
 
 // ArticlePatch edits an article's fields; nil leaves one as it is.
 type ArticlePatch struct {
-	Title        *string      `json:"title,omitempty"`
-	Slug         *string      `json:"slug,omitempty"`
-	Project      *string      `json:"project,omitempty"`
-	Stage        *string      `json:"stage,omitempty"`
-	Note         *string      `json:"note,omitempty"`
-	Canonical    *string      `json:"canonical,omitempty"`
-	HoldUntilK8s *string      `json:"hold_until_k8s,omitempty"`
-	For          *content.For `json:"for,omitempty"`
+	Title     *string      `json:"title,omitempty"`
+	Slug      *string      `json:"slug,omitempty"`
+	Project   *string      `json:"project,omitempty"`
+	Stage     *string      `json:"stage,omitempty"`
+	Note      *string      `json:"note,omitempty"`
+	Canonical *string      `json:"canonical,omitempty"`
+	For       *content.For `json:"for,omitempty"`
 	// Local sets the mirrored file of a language; "" removes it.
 	Local map[string]string `json:"local,omitempty"`
 }
@@ -333,7 +333,6 @@ func (s *Service) UpdateArticle(actor, id string, p ArticlePatch) (ArticleView, 
 	set(&a.Project, p.Project, 200)
 	set(&a.Note, p.Note, 4000)
 	set(&a.Canonical, p.Canonical, 200)
-	set(&a.HoldUntilK8s, p.HoldUntilK8s, 200)
 	if p.Slug != nil {
 		a.Slug = content.SlugOf(*p.Slug)
 	}
@@ -450,7 +449,7 @@ func (s *Service) PutArticleText(actor, id, lang, text, base string) (TextResult
 }
 
 func (s *Service) textResult(a content.Article, tasks []content.Task, lang string, changed bool) TextResult {
-	f := content.Check(lang, a.Texts[lang], a.Images)
+	f := content.Readiness(lang, a.Texts[lang], a.Images)
 	if f == nil {
 		f = []content.Finding{}
 	}

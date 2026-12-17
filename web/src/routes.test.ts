@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_TABS, BOTTOM_ITEMS, CRM_TABS, crmHref, dealUrl, DREAM100_TABS, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, sectionOf, TABS, tabOf, withQuery } from "./routes";
+import { ADMIN_TABS, BOTTOM_ITEMS, OUTREACH_TABS, CAMPAIGNS_TABS, CRM_TABS, crmHref, dealUrl, DREAM100_TABS, FORMS_TABS, isLegacyPath, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery } from "./routes";
 
 // The module's address is its state: every screen and every filter lives in
 // /... and its query string, so a view can be linked and the back
@@ -151,14 +151,47 @@ describe("sections and the CRM", () => {
     expect(sectionOf(r)).toBeNull();
   });
 
-  it("puts every outreach screen into Dream 100 and setup at the bottom", () => {
+  it("puts every screen into Dream 100, Outreach or the bottom", () => {
     expect(sectionOf(parseRoute("/map", ""))).toBe("dream100");
     expect(sectionOf(parseRoute("/company/x", ""))).toBe("dream100");
-    expect(sectionOf(parseRoute("/crm/forms", ""))).toBe("crm");
+    expect(sectionOf(parseRoute("/crm/mail", ""))).toBe("crm");
+    expect(sectionOf(parseRoute("/forms", ""))).toBe("forms");
+    expect(sectionOf(parseRoute("/campaigns/deliverability", ""))).toBe("campaigns");
     expect(sectionOf(parseRoute("/settings", ""))).toBe("settings");
-    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
+    expect(sectionOf(parseRoute("/sequences", ""))).toBe("outreach");
+    expect(sectionOf(parseRoute("/mailboxes", ""))).toBe("outreach");
+    expect(DREAM100_TABS.some((t) => t.tab === "sequences")).toBe(false);
+    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...OUTREACH_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
     for (const t of TABS) {
       expect(all.has(t.tab)).toBe(true);
     }
+  });
+
+  it("gives Email campaigns and Forms their own sections with tabs and records", () => {
+    expect(parseRoute("/campaigns", "")).toEqual({ view: "campaigns", sub: "campaigns", query: {} });
+    expect(parseRoute("/campaigns/deliverability", "")).toEqual({ view: "campaigns", sub: "deliverability", query: {} });
+    expect(parseRoute("/campaigns/c1", "?tab=audience")).toEqual({ view: "campaigns", sub: "campaigns", id: "c1", query: { tab: "audience" } });
+    expect(parseRoute("/forms/review", "?form=f1")).toEqual({ view: "forms", sub: "review", query: { form: "f1" } });
+    expect(parseRoute("/forms/f%201", "")).toMatchObject({ view: "forms", sub: "forms", id: "f 1" });
+    expect(sectionHref("campaigns")).toBe("/campaigns");
+    expect(sectionHref("campaigns", "campaigns", "c1", { tab: "send" })).toBe("/campaigns/c1?tab=send");
+    expect(sectionHref("forms", "submissions", undefined, { form: "f1" })).toBe("/forms/submissions?form=f1");
+    expect(sectionHref("forms", undefined, "f 1")).toBe("/forms/f%201");
+    for (const t of [...CAMPAIGNS_TABS.map((x) => ["campaigns", x.tab]), ...FORMS_TABS.map((x) => ["forms", x.tab])] as ["campaigns" | "forms", string][]) {
+      const r = parseRoute(sectionHref(t[0], t[1]), "");
+      expect(r).toMatchObject({ view: t[0], sub: t[1] });
+      expect(routeHref(r)).toBe(sectionHref(t[0], t[1]));
+    }
+    expect(CRM_TABS.some((t) => (t.tab as string) === "forms" || (t.tab as string) === "campaigns")).toBe(false);
+  });
+
+  it("reads the old CRM addresses of forms and campaigns as the new sections", () => {
+    expect(isLegacyPath("/crm/forms")).toBe(true);
+    expect(isLegacyPath("/crm/campaigns/c1")).toBe(true);
+    expect(isLegacyPath("/crm/formsx")).toBe(false);
+    expect(isLegacyPath("/crm/mail")).toBe(false);
+    expect(routeHref(parseRoute("/crm/forms/f1", "?tab=build"))).toBe("/forms/f1?tab=build");
+    expect(routeHref(parseRoute("/crm/campaigns", ""))).toBe("/campaigns");
+    expect(routeHref(parseRoute("/crm/campaigns/c1", ""))).toBe("/campaigns/c1");
   });
 });

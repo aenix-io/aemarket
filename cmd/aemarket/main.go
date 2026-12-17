@@ -69,7 +69,7 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 	case "crm":
 		return runCRM(args[1:], env, stderr)
 	case "content":
-		return runContent(args[1:], env, stderr)
+		return runContentCmd(args[1:], env, stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stderr, version)
 		return nil
@@ -117,6 +117,8 @@ type serveConfig struct {
 	DevFakeConnectors bool
 	// Campaigns: the newsletter's relay, unsubscribe secret and SNS topics.
 	Campaigns campaignConfig
+	// Content: the publisher's OAuth clients and the browser worker.
+	Content contentConfig
 }
 
 // parseServe reads the flags, falling back to the environment; the
@@ -158,7 +160,7 @@ Environment (secrets are read from the environment only):
                             (default: derived from AEMARKET_SECRET_KEY)
   AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
                             switches POST /hooks/ses on
-
+` + contentUsage + `
 Flags:
 `
 
@@ -263,6 +265,7 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	if c.Campaigns, err = parseCampaigns(env, c.SecretKey); err != nil {
 		return c, err
 	}
+	c.Content = parseContent(env, c.DataDir)
 	c.Location = time.Local
 	if tz := strings.TrimSpace(env("AEMARKET_TZ")); tz != "" {
 		if c.Location, err = time.LoadLocation(tz); err != nil {
@@ -332,6 +335,7 @@ func serve(c serveConfig) error {
 		return err
 	}
 	wireCampaigns(c, svc, log)
+	wireContent(c, svc, log)
 
 	ui, err := web.DistFS()
 	if err != nil {
@@ -354,6 +358,7 @@ func serve(c serveConfig) error {
 		svc.V3.Exec.Run(ctx, c.SequenceInterval)
 	}()
 	campaignsDone := runCampaigns(ctx, c, svc)
+	contentDone := runContent(ctx, svc)
 
 	remindDone := make(chan struct{})
 	go func() {
@@ -387,6 +392,7 @@ func serve(c serveConfig) error {
 	<-seqDone
 	<-remindDone
 	<-campaignsDone
+	<-contentDone
 	// Push what was written before going.
 	if err := st.Sync(shutCtx); err != nil {
 		log.Warn("the last push failed; the commits stay in the clone", "err", err)

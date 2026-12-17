@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -585,5 +586,57 @@ func TestPlanUnknownOwnerIsDefault(t *testing.T) {
 	}
 	if !strings.Contains(r.Text(), "Checks against the dump") || !strings.Contains(r.Text(), "deals by status") {
 		t.Error(r.Text())
+	}
+}
+
+// The import fills the categories' deal targets the settings lack: by
+// default Dream 100 at stage 99 of pipeline 17 and integrators at stage 62
+// of pipeline 11; a target already set stays, and a missing stage is
+// reported, not guessed.
+func TestPlanTargets(t *testing.T) {
+	d := Dump{
+		Pipelines: []PDPipeline{{ID: 17, Name: "Dream 100", Active: true}, {ID: 11, Name: "Integrators", Active: true}},
+		Stages: []PDStage{
+			{ID: 98, Name: "Contact", PipelineID: 17, ActiveFlag: true}, {ID: 99, Name: "Meeting scheduled", PipelineID: 17, OrderNr: 1, ActiveFlag: true},
+			{ID: 61, Name: "Lead", PipelineID: 11, ActiveFlag: true}, {ID: 62, Name: "Demo scheduled", PipelineID: 11, OrderNr: 1, ActiveFlag: true},
+		},
+	}
+	r, err := Plan(d, sales.Dataset{}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]sales.CRMTarget{
+		"dream100":   {PipelineID: "pd-17", StageID: "pd-99"},
+		"integrator": {PipelineID: "pd-11", StageID: "pd-62"},
+	}
+	if !reflect.DeepEqual(r.Targets, want) {
+		t.Fatalf("targets %+v", r.Targets)
+	}
+	if r.Writes() < len(want) {
+		t.Fatalf("the targets are writes: %d", r.Writes())
+	}
+
+	set := sales.Dataset{Settings: sales.Settings{CRMTargets: map[string]sales.CRMTarget{"dream100": {PipelineID: "own"}}}}
+	r, err = Plan(d, set, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Targets) != 1 || r.Targets["integrator"].StageID != "pd-62" {
+		t.Fatalf("a set target stays: %+v", r.Targets)
+	}
+
+	// The fixture's own ids, and the defaults it lacks.
+	r, err = Plan(loadFixture(t), sales.Dataset{}, Options{Targets: map[string]PDTarget{"dream100": {Pipeline: 2, Stage: 21}, "integrator": {Pipeline: 6, Stage: 99}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Targets) != 1 || r.Targets["dream100"] != (sales.CRMTarget{PipelineID: "pd-2", StageID: "pd-21"}) {
+		t.Fatalf("fixture targets %+v", r.Targets)
+	}
+	if !slices.ContainsFunc(r.Report.Notes, func(n string) bool { return strings.Contains(n, "no target for integrator deals") }) {
+		t.Fatalf("notes %v", r.Report.Notes)
+	}
+	if r, _ = Plan(loadFixture(t), sales.Dataset{}, Options{}); len(r.Targets) != 0 {
+		t.Fatalf("the defaults' pipelines are not in the fixture: %+v", r.Targets)
 	}
 }

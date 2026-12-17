@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/aenix-io/aemarket/internal/service"
 )
@@ -27,8 +28,16 @@ func (h *Handler) registerMail(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, h.svc.CRMMailboxes(v.Login))
 	}))
+	mux.HandleFunc("GET "+base+"/threads", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		page, err := h.svc.MailThreads(v.Login, service.MailThreadFilter{Query: q.Get("q"), DealID: q.Get("deal_id"), CompanyID: q.Get("company_id"),
+			PersonID: q.Get("person_id"), MailboxID: q.Get("mailbox_id"), Mine: q.Get("mine") == "1", Link: q.Get("link"), Offset: offset, Limit: limit})
+		reply(w, http.StatusOK, page, err)
+	}))
 	mux.HandleFunc("GET "+base+"/threads/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		t, err := h.svc.MailThread(r.PathValue("id"))
+		t, err := h.svc.MailThreadWithFiles(r.PathValue("id"))
 		reply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("PATCH "+base+"/threads/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

@@ -73,6 +73,7 @@ export function toKit(v: StoredView): SavedView {
     sorts: v.sorts,
     aggregates: (v.aggregates ?? {}) as SavedView["aggregates"],
     isDefault: v.isDefault,
+    layout: v.layout === "board" ? "board" : "table",
   };
 }
 
@@ -90,14 +91,16 @@ export function toStored(v: SavedView): StoredView {
     sorts: v.sorts,
     aggregates: Object.fromEntries(Object.entries(v.aggregates ?? {}).filter(([, a]) => a && a !== "none")) as Record<string, string>,
     isDefault: v.isDefault || undefined,
+    layout: v.layout === "board" ? "board" : undefined,
   };
 }
 
 /** useViews: a list's saved views from the server, the shipped ones until
- *  someone saves; a change is shown at once and saved for writers. */
-export function useViews(entity: "company" | "person", canWrite: boolean) {
+ *  someone saves; a change is shown at once and saved for writers. The
+ *  deals pass their own shipped views (the board among them). */
+export function useViews(entity: "company" | "person" | "deal", canWrite: boolean, shipped?: () => SavedView[]) {
   const toast = useToast();
-  const [views, setViews] = useState<SavedView[]>(() => shippedViews(entity));
+  const [views, setViews] = useState<SavedView[]>(() => (shipped ? shipped() : entity === "deal" ? [] : shippedViews(entity)));
   const [ready, setReady] = useState(false);
   const current = useRef(views);
   current.current = views;

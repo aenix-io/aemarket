@@ -49,6 +49,7 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	addCampaigns(s, t)
 	addMail(s, t)
 	addContentSection(s, t)
+	addPublish(s, t)
 }
 
 type tools struct {

@@ -18,9 +18,9 @@ import { useToast } from "../ui/Toast";
 import type { FieldEnv } from "../ui/fields";
 import type { SavedView } from "../ui/table";
 import type { RecordRef } from "../ui/types";
-import { contentApi } from "./api";
+import { articleApi } from "./articleApi";
 import { articleColumns, articleRow, langLabel, shippedArticleViews } from "./model";
-import type { ArticleSummary } from "./types";
+import type { ArticleSummary } from "./articleTypes";
 
 function useFillHeight(min = 320): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
@@ -86,7 +86,7 @@ function NewArticleDialog({ projects, onCreated, onClose }: { projects: string[]
     }
     setBusy(true);
     try {
-      const a = await contentApi.create({ title: title.trim(), project: project ?? undefined, lang: lang ?? "ru" });
+      const a = await articleApi.create({ title: title.trim(), project: project ?? undefined, lang: lang ?? "ru" });
       onCreated(a.id);
     } catch (e) {
       setError(errorText(e));
@@ -166,7 +166,7 @@ export default function Articles() {
   const load = useCallback(async () => {
     try {
       setError(null);
-      setRows(await contentApi.articles());
+      setRows(await articleApi.articles());
     } catch (e) {
       setError(errorText(e));
     }
@@ -176,7 +176,7 @@ export default function Articles() {
     // the list follows Claude's work: who has which article changes while it is open
     const t = window.setInterval(() => {
       if (!document.hidden) {
-        contentApi
+        articleApi
           .articles()
           .then(setRows)
           .catch(() => undefined);
@@ -225,7 +225,7 @@ export default function Articles() {
       if (!title) {
         throw new Error("an article needs a title");
       }
-      await contentApi.update(id, { title });
+      await articleApi.update(id, { title });
       setRows((rs) => rs?.map((r) => (r.id === id ? { ...r, title } : r)) ?? rs);
     },
     [],

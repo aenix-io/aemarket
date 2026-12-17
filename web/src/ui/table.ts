@@ -356,6 +356,8 @@ export interface SavedView {
   sorts: Sort[];
   aggregates?: Record<string, Aggregate>;
   isDefault?: boolean;
+  /** layout: a board view draws the filtered rows as a board (5.5). */
+  layout?: "table" | "board";
 }
 
 /** viewState: the parts of a view that its working copy can change. */

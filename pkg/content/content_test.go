@@ -254,7 +254,7 @@ func TestBuildTask(t *testing.T) {
 	}
 }
 
-func codes(fs []Finding) []string {
+func findingCodes(fs []Finding) []string {
 	var out []string
 	for _, f := range fs {
 		out = append(out, f.Code)
@@ -273,38 +273,38 @@ func find(fs []Finding, code, text string) *Finding {
 
 func TestCheckImages(t *testing.T) {
 	text := "Title\n\n![](img/01.jpg)\n![ok](img/02.png)\n![remote](https://x/a.png)\n"
-	fs := Check("ru", text, map[string]Image{"img/02.png": {}})
+	fs := Readiness("ru", text, map[string]Image{"img/02.png": {}})
 	if f := find(fs, "imageNoAlt", "img/01.jpg"); f == nil || f.Line != 3 {
 		t.Errorf("imageNoAlt: %+v", fs)
 	}
 	if find(fs, "imageMissing", "img/01.jpg") == nil || find(fs, "imageMissing", "img/02.png") != nil || find(fs, "imageMissing", "https://x/a.png") != nil {
-		t.Errorf("imageMissing: %v", codes(fs))
+		t.Errorf("imageMissing: %v", findingCodes(fs))
 	}
 	if f := find(fs, "imageType", "img/01.jpg"); f == nil || f.Destinations[0] != "habr" {
 		t.Errorf("Habr takes PNG and GIF: %+v", fs)
 	}
-	on := Check(LangOpenNet, "Title\nИсточник: x\n\n![a](img/02.png)\n", map[string]Image{"img/02.png": {}})
+	on := Readiness(LangOpenNet, "Title\nИсточник: x\n\n![a](img/02.png)\n", map[string]Image{"img/02.png": {}})
 	if find(on, "imageNotTaken", "") == nil {
-		t.Errorf("OpenNet takes no pictures: %v", codes(on))
+		t.Errorf("OpenNet takes no pictures: %v", findingCodes(on))
 	}
 }
 
 func TestCheckTitleAndHeadings(t *testing.T) {
 	long := "# " + strings.Repeat("д", 121) + "\n\n# A\n## B\n### C\n"
-	fs := Check("ru", long, nil)
+	fs := Readiness("ru", long, nil)
 	if f := find(fs, "titleTooLong", ""); f == nil || f.Line != 1 || !strings.Contains(f.Message, "121") {
 		t.Errorf("titleTooLong: %+v", fs)
 	}
 	if f := find(fs, "headingLevels", ""); f == nil || f.Line != 5 {
 		t.Errorf("Habr takes two levels: %+v", fs)
 	}
-	en := Check("en", "# Title\n\n# Section\n\n#### Deep [link](x)\n\n## Further reading\n\n{{< note >}}\n\nok 🚀\n", nil)
+	en := Readiness("en", "# Title\n\n# Section\n\n#### Deep [link](x)\n\n## Further reading\n\n{{< note >}}\n\nok 🚀\n", nil)
 	h1 := find(en, "headingH1", "")
 	if h1 == nil || h1.Line != 3 || len(h1.Destinations) != 3 {
 		t.Errorf("an H1 in the body is one finding for the three blogs: %+v", h1)
 	}
 	if find(en, "headingTooDeep", "") == nil || find(en, "headingLink", "") == nil || find(en, "furtherReading", "") == nil || find(en, "callout", "") == nil {
-		t.Errorf("k8s checks: %v", codes(en))
+		t.Errorf("k8s checks: %v", findingCodes(en))
 	}
 	if f := find(en, "emoji", ""); f == nil || f.Destinations[0] != "cozystack_blog" {
 		t.Errorf("emoji: %+v", en)
@@ -312,9 +312,9 @@ func TestCheckTitleAndHeadings(t *testing.T) {
 	if find(en, "word", "") != nil || find(en, "shortSentence", "") != nil {
 		t.Error("the Russian word checks run on Russian texts only")
 	}
-	on := Check(LangOpenNet, strings.Repeat("x", 151)+"\n\n## Sub\n", nil)
+	on := Readiness(LangOpenNet, strings.Repeat("x", 151)+"\n\n## Sub\n", nil)
 	if find(on, "titleTooLong", "") == nil || find(on, "headingMarkup", "") == nil {
-		t.Errorf("OpenNet: %v", codes(on))
+		t.Errorf("OpenNet: %v", findingCodes(on))
 	}
 }
 
@@ -327,7 +327,7 @@ func TestCheckWords(t *testing.T) {
 		"Наш планировщик и плоскость управления живут на трёх узлах этого кластера.\n" +
 		"Короткая фраза тут.\n" +
 		"```\nмолча в коде\n```\n"
-	fs := Check("ru", text, nil)
+	fs := Readiness("ru", text, nil)
 	for _, w := range []string{"молча", "против", "серверу API", "планировщик", "плоскость управления"} {
 		if find(fs, "word", w) == nil {
 			t.Errorf("%q not flagged: %+v", w, fs)
@@ -431,7 +431,7 @@ func TestHints(t *testing.T) {
 }
 
 func TestDestinations(t *testing.T) {
-	ids := func(ds []Destination) []string {
+	ids := func(ds []ArticleDestination) []string {
 		var out []string
 		for _, d := range ds {
 			out = append(out, d.ID)

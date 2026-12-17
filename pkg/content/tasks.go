@@ -22,6 +22,10 @@ type TaskInput struct {
 	CommentIDs []string `json:"comment_ids,omitempty"`
 	// Destinations are the destinations a variants task writes posts for.
 	Destinations []string `json:"destinations,omitempty"`
+	// Posts are the publisher's own lines of a variants task: one per post
+	// already made in the composer, with its id and the destination's
+	// rules. They replace Destinations.
+	Posts []string `json:"posts,omitempty"`
 	// VideoID names the video of a video_meta task.
 	VideoID string `json:"video_id,omitempty"`
 }
@@ -259,7 +263,7 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 		lines = append(lines, "Анонсы только подготовь и покажи в записке к content_done, сам не публикуй.")
 		return append(lines, footer(taskID)...), nil, nil
 	case TaskVariants:
-		if len(in.Destinations) == 0 {
+		if len(in.Destinations) == 0 && len(in.Posts) == 0 {
 			return nil, nil, ErrNoDestination
 		}
 		if a.Texts["ru"] == "" && a.Texts["en"] == "" {
@@ -270,6 +274,9 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 			"Публикует владелец после своего одобрения, сам ничего не публикуй.", "")
 		for n, d := range in.Destinations {
 			lines = append(lines, fmt.Sprintf("%d. %s", n+1, DestinationLabel(d)))
+		}
+		for n, p := range in.Posts {
+			lines = append(lines, fmt.Sprintf("%d. %s", len(in.Destinations)+n+1, p))
 		}
 		if w := strings.TrimSpace(in.Wishes); w != "" {
 			lines = append(lines, "", "Пожелания владельца: "+w)

@@ -14,6 +14,9 @@ import (
 // ViewEntities are the lists a view can belong to.
 var ViewEntities = []string{"company", "person", "deal", "task", "submission", "article"}
 
+// ViewLayouts are how a view draws its list.
+var ViewLayouts = []string{"table", "board"}
+
 // ViewColumn is one visible column and its width in pixels.
 type ViewColumn struct {
 	Key   string `yaml:"key" json:"key"`
@@ -45,6 +48,9 @@ type SavedView struct {
 	Filters    []ViewFilter      `yaml:"filters,omitempty" json:"filters"`
 	Sorts      []ViewSort        `yaml:"sorts,omitempty" json:"sorts"`
 	Aggregates map[string]string `yaml:"aggregates,omitempty" json:"aggregates,omitempty"`
+	// Layout is how the list draws the view: a table (empty) or a board
+	// (the deals' pipeline board).
+	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
 	// Default marks the view a list opens with (for the owner when
 	// personal, for everyone when shared).
 	Default bool `yaml:"default,omitempty" json:"isDefault,omitempty"`
@@ -93,6 +99,9 @@ func ValidateViews(entity string, views []SavedView) []string {
 				break
 			}
 		}
+		if v.Layout != "" && !slices.Contains(ViewLayouts, v.Layout) {
+			out = append(out, fmt.Sprintf("%s: unknown layout %q (%s)", at, v.Layout, strings.Join(ViewLayouts, ", ")))
+		}
 		if v.Default {
 			defaults++
 		}
@@ -135,4 +144,20 @@ func ReplaceViews(all []SavedView, entity, login string, views []SavedView) []Sa
 		out = append(out, v)
 	}
 	return out
+}
+
+// RemoveView takes one view off a list as a login sees it: a shared view or
+// their own personal one. It reports false when the login sees no such
+// view (another person's personal views are not theirs to remove).
+func RemoveView(all []SavedView, entity, login, id string) ([]SavedView, bool) {
+	out := []SavedView{}
+	found := false
+	for _, v := range all {
+		if v.Entity == entity && v.ID == id && (v.Shared || v.Owner == login) {
+			found = true
+			continue
+		}
+		out = append(out, v)
+	}
+	return out, found
 }

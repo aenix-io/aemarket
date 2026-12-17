@@ -32,6 +32,26 @@ type Options struct {
 	// FormFields are the deal fields a live web form fills, by Pipedrive
 	// key or label: they are kept even without a value yet.
 	FormFields []string
+	// Targets name, by company category, the Pipedrive pipeline and stage
+	// where "Create deal" opens a deal (settings crm_targets); nil is
+	// DefaultTargets. The import writes a category's target only while
+	// the settings have none for it.
+	Targets map[string]PDTarget
+}
+
+// PDTarget is a Pipedrive pipeline and one of its stages.
+type PDTarget struct {
+	Pipeline int
+	Stage    int
+}
+
+// DefaultTargets are where a category's new deal starts in the Pipedrive
+// account the CRM is imported from: Dream 100 at "Meeting scheduled" of
+// the Dream 100 pipeline, integrators at "Demo scheduled" of the
+// Integrators pipeline.
+var DefaultTargets = map[string]PDTarget{
+	string(sales.SegmentDream100):   {Pipeline: 17, Stage: 99},
+	string(sales.SegmentIntegrator): {Pipeline: 11, Stage: 62},
 }
 
 // DefaultOwner is the login the single Pipedrive user maps to.
@@ -138,10 +158,12 @@ type Result struct {
 	Notes      []sales.Note       `json:"notes"`
 	Mail       []sales.MailThread `json:"mail"`
 	Files      []sales.File       `json:"files"`
-	Blobs      []BlobCopy         `json:"blobs"`
-	Counts     map[string]Counts  `json:"counts"`
-	Checks     []Check            `json:"checks"`
-	Report     Report             `json:"report"`
+	// Targets are the crm_targets the settings lack, by category.
+	Targets map[string]sales.CRMTarget `json:"targets,omitempty"`
+	Blobs   []BlobCopy                 `json:"blobs"`
+	Counts  map[string]Counts          `json:"counts"`
+	Checks  []Check                    `json:"checks"`
+	Report  Report                     `json:"report"`
 }
 
 // OK reports whether every check passed.
@@ -157,7 +179,7 @@ func (r Result) OK() bool {
 // Writes is the number of records the plan writes.
 func (r Result) Writes() int {
 	return len(r.Pipelines) + len(r.Fields) + len(r.Companies) + len(r.People) + len(r.Deals) + len(r.Activities) +
-		len(r.Notes) + len(r.Mail) + len(r.Files)
+		len(r.Notes) + len(r.Mail) + len(r.Files) + len(r.Targets)
 }
 
 // fieldInfo is one imported field: its definition and how to read its
@@ -251,6 +273,7 @@ func Plan(d Dump, existing sales.Dataset, o Options) (Result, error) {
 	}
 	pl.rep = &pl.res.Report
 	pl.pipelines()
+	pl.targets()
 	pl.fieldDefs()
 	pl.orgs()
 	pl.persons()
@@ -400,6 +423,45 @@ func (pl *planner) pipelines() {
 			pl.res.Pipelines = append(pl.res.Pipelines, np)
 		}
 	}
+}
+
+// targets fills the categories' crm_targets the settings lack with the
+// imported pipeline and stage of Options.Targets.
+func (pl *planner) targets() {
+	want := pl.o.Targets
+	if want == nil {
+		want = DefaultTargets
+	}
+	cats := make([]string, 0, len(want))
+	for c := range want {
+		cats = append(cats, c)
+	}
+	sort.Strings(cats)
+	for _, c := range cats {
+		if _, set := pl.ex.Settings.CRMTargets[c]; set {
+			continue
+		}
+		t := want[c]
+		at, ok := pl.stageOf[t.Stage]
+		if !ok || at[0] != pl.pipelineID(t.Pipeline) {
+			pl.note("no target for %s deals: stage %d of pipeline %d is not in the dump", c, t.Stage, t.Pipeline)
+			continue
+		}
+		if pl.res.Targets == nil {
+			pl.res.Targets = map[string]sales.CRMTarget{}
+		}
+		pl.res.Targets[c] = sales.CRMTarget{PipelineID: at[0], StageID: at[1]}
+	}
+}
+
+// pipelineID is the id the import gives a Pipedrive pipeline.
+func (pl *planner) pipelineID(pd int) string {
+	for _, p := range pl.ex.CRM.Config.Pipelines {
+		if p.PipedriveID == pd {
+			return p.ID
+		}
+	}
+	return "pd-" + strconv.Itoa(pd)
 }
 
 // --- fields ----------------------------------------------------------

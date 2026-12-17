@@ -91,6 +91,11 @@ type Service struct {
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState
 
+	// Publish is what the Content section publishes with
+	// (content_publish.go).
+	Publish   PublishDeps
+	publishSt publishState
+
 	reportMu  sync.Mutex
 	report    *model.Report
 	reportAt  time.Time

@@ -6,7 +6,7 @@
 
 import type { Column, Row, SavedView } from "../ui/table";
 import type { Option } from "../ui/types";
-import type { ArticleSummary, Comment, Stage, TaskBrief, TaskKind } from "./types";
+import type { ArticleSummary, Comment, Stage, TaskBrief, TaskKind } from "./articleTypes";
 
 export const STAGES: readonly { value: Stage; label: string; color: string }[] = [
   { value: "idea", label: "Idea", color: "gray" },

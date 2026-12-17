@@ -15,8 +15,8 @@ import (
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
-// png is the smallest PNG header http.DetectContentType knows.
-var png = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0}, 64)...)
+// pngBytes is the smallest PNG header http.DetectContentType knows.
+var pngBytes = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0}, 64)...)
 
 func contentFixture(t *testing.T) *salestest.Fixture {
 	t.Helper()
@@ -225,17 +225,17 @@ func TestArticleImagesPublicationsAndTheList(t *testing.T) {
 	f := contentFixture(t)
 	svc := f.Svc
 	a, _ := svc.CreateArticle("tim", service.ArticleInput{Title: "Pics", Project: "x"})
-	name, im, err := svc.AddArticleImage("tim", a.ID, "", "a diagram", bytes.NewReader(png))
+	name, im, err := svc.AddArticleImage("tim", a.ID, "", "a diagram", bytes.NewReader(pngBytes))
 	if err != nil || name != "img/01.png" || im.Type != "image/png" || im.Alt != "a diagram" {
 		t.Fatalf("image: %s %+v %v", name, im, err)
 	}
-	if n2, _, _ := svc.AddArticleImage("tim", a.ID, "", "", bytes.NewReader(append(png, 1))); n2 != "img/02.png" {
+	if n2, _, _ := svc.AddArticleImage("tim", a.ID, "", "", bytes.NewReader(append(pngBytes, 1))); n2 != "img/02.png" {
 		t.Fatalf("next name: %s", n2)
 	}
-	if n3, _, err := svc.AddArticleImage("tim", a.ID, "img-en/01.png", "", bytes.NewReader(png)); err != nil || n3 != "img-en/01.png" {
+	if n3, _, err := svc.AddArticleImage("tim", a.ID, "img-en/01.png", "", bytes.NewReader(pngBytes)); err != nil || n3 != "img-en/01.png" {
 		t.Fatalf("named: %s %v", n3, err)
 	}
-	if _, _, err := svc.AddArticleImage("tim", a.ID, "../../../x.png", "", bytes.NewReader(png)); errCode(err) != "invalid" {
+	if _, _, err := svc.AddArticleImage("tim", a.ID, "../../../x.png", "", bytes.NewReader(pngBytes)); errCode(err) != "invalid" {
 		t.Fatalf("escaping name: %v", err)
 	}
 	if _, _, err := svc.AddArticleImage("tim", a.ID, "", "", strings.NewReader("hello, not a picture")); errCode(err) != "notAnImage" {
@@ -250,7 +250,7 @@ func TestArticleImagesPublicationsAndTheList(t *testing.T) {
 	}
 	raw, _ := io.ReadAll(file)
 	_ = file.Close()
-	if !bytes.Equal(raw, png) || got.Alt != "a diagram" {
+	if !bytes.Equal(raw, pngBytes) || got.Alt != "a diagram" {
 		t.Fatal("image bytes")
 	}
 	if _, _, err := svc.OpenArticleImage(a.ID, "img/09.png"); errCode(err) != "pictureNotFound" {

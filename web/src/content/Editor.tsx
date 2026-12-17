@@ -19,7 +19,7 @@ import { Modal } from "../ui/Overlay";
 import { Chip, EmptyState, ErrorState, Skeleton } from "../ui/primitives";
 import { MultiSelect, Select } from "../ui/Select";
 import { useToast } from "../ui/Toast";
-import { contentApi, imageUrl, type ContentTaskView } from "./api";
+import { articleApi, imageUrl, type ContentTaskView } from "./articleApi";
 import {
   actorLabel,
   ARTICLE_DESTINATIONS,
@@ -40,7 +40,8 @@ import {
   taskWhat,
   whoHas,
 } from "./model";
-import type { ArticleSummary, ArticleView, Comment, Finding, TaskInput, TextVersion } from "./types";
+import type { ArticleSummary, ArticleView, Comment, Finding, TaskInput, TextVersion } from "./articleTypes";
+import { PublishPanel } from "./PublishPanel";
 
 const SAVE_DELAY = 1200;
 const POLL_MS = 4000;
@@ -187,7 +188,7 @@ function HistoryDialog({ article, lang, current, canWrite, onRestore, onClose }:
   const [text, setText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    contentApi
+    articleApi
       .history(article.id, lang)
       .then(setList)
       .catch((e) => setError(errorText(e)));
@@ -197,7 +198,7 @@ function HistoryDialog({ article, lang, current, canWrite, onRestore, onClose }:
       return;
     }
     setText(null);
-    contentApi
+    articleApi
       .version(article.id, lang, open.commit)
       .then((v) => setText(v.text))
       .catch((e) => setError(errorText(e)));
@@ -265,7 +266,7 @@ function ArticlePicker() {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   useEffect(() => {
-    contentApi
+    articleApi
       .articles()
       .then(setList)
       .catch((e) => setError(errorText(e)));
@@ -361,7 +362,7 @@ function ArticleEditor({ id }: { id: string }) {
   const [picture, setPicture] = useState<{ file: File; range: Range | null } | null>(null);
   const [history, setHistory] = useState(false);
   const [parallel, setParallel] = useState(route.query.side ?? "");
-  const [panel, setPanel] = useState<"" | "announce" | "about">("");
+  const [panel, setPanel] = useState<"" | "announce" | "publish" | "about">("");
   const [wishes, setWishes] = useState("");
   const [retake, setRetake] = useState(false);
   const [sending, setSending] = useState(false);
@@ -394,7 +395,7 @@ function ArticleEditor({ id }: { id: string }) {
 
   const load = useCallback(async () => {
     try {
-      const a = await contentApi.article(id);
+      const a = await articleApi.article(id);
       dirty.current = false;
       setConflict(null);
       adopt(a);
@@ -428,10 +429,10 @@ function ArticleEditor({ id }: { id: string }) {
       try {
         let from = base.current[l] ?? "";
         if (force) {
-          const now = await contentApi.article(a.id, false);
+          const now = await articleApi.article(a.id, false);
           from = now.hash[l] ?? "";
         }
-        const r = await contentApi.putText(a.id, l, text, from);
+        const r = await articleApi.putText(a.id, l, text, from);
         base.current[l] = r.hash;
         dirty.current = false;
         setConflict(null);
@@ -446,7 +447,7 @@ function ArticleEditor({ id }: { id: string }) {
       } catch (e) {
         if (e instanceof SalesError && e.code === "textChanged") {
           try {
-            const now = await contentApi.article(a.id);
+            const now = await articleApi.article(a.id);
             setConflict({ mine: text, theirs: now.texts[l]?.text ?? "", theirsHash: now.hash[l] ?? "" });
           } catch {
             setConflict({ mine: text, theirs: "", theirsHash: "" });
@@ -503,7 +504,7 @@ function ArticleEditor({ id }: { id: string }) {
       }
       let now: ArticleView;
       try {
-        now = await contentApi.article(a.id, false);
+        now = await articleApi.article(a.id, false);
       } catch {
         return;
       }
@@ -581,12 +582,12 @@ function ArticleEditor({ id }: { id: string }) {
     setQuery({ lang: l === "ru" ? undefined : l });
   };
 
-  const patch = async (p: Parameters<typeof contentApi.update>[1], label: string) => {
+  const patch = async (p: Parameters<typeof articleApi.update>[1], label: string) => {
     if (!doc) {
       return;
     }
     try {
-      const a = await contentApi.update(doc.id, p);
+      const a = await articleApi.update(doc.id, p);
       setDoc((d) => (d ? { ...d, ...a, texts: d.texts } : d));
       toast.toast({ text: label, ms: 2500 });
     } catch (e) {
@@ -601,11 +602,11 @@ function ArticleEditor({ id }: { id: string }) {
     setSending(true);
     try {
       await flush();
-      const task: ContentTaskView = await contentApi.task(doc.id, t);
+      const task: ContentTaskView = await articleApi.task(doc.id, t);
       toast.toast({ text: `${label}. Claude takes it from the queue and the article is With Claude until it is done.`, ms: 5000 });
       setPanel("");
       setWishes("");
-      const now = await contentApi.article(doc.id, false);
+      const now = await articleApi.article(doc.id, false);
       setDoc((d) => (d ? { ...d, stage: now.stage, task: now.task, tasks: now.tasks, comments: now.comments } : d));
       void task;
     } catch (e) {
@@ -620,8 +621,8 @@ function ArticleEditor({ id }: { id: string }) {
       return;
     }
     try {
-      await contentApi.moveTask(doc.task.id, move, { note: move === "cancel" ? "Cancelled in the editor" : "" });
-      const now = await contentApi.article(doc.id, false);
+      await articleApi.moveTask(doc.task.id, move, { note: move === "cancel" ? "Cancelled in the editor" : "" });
+      const now = await articleApi.article(doc.id, false);
       setDoc((d) => (d ? { ...d, stage: now.stage, task: now.task, tasks: now.tasks, comments: now.comments } : d));
       toast.toast({ text: move === "cancel" ? "The task was cancelled." : "The task is back in the queue.", ms: 3000 });
     } catch (e) {
@@ -636,12 +637,12 @@ function ArticleEditor({ id }: { id: string }) {
     }
     await flush();
     try {
-      await contentApi.comment(doc.id, { lang, quote: c.quote, before: c.before, text: commentText.trim() });
+      await articleApi.comment(doc.id, { lang, quote: c.quote, before: c.before, text: commentText.trim() });
       setCommenting(null);
       setPending(null);
       setCommentText("");
       document.getSelection()?.removeAllRanges();
-      const now = await contentApi.article(doc.id, false);
+      const now = await articleApi.article(doc.id, false);
       setDoc((d) => (d ? { ...d, comments: now.comments, stage: now.stage } : d));
       redraw();
     } catch (e) {
@@ -655,13 +656,13 @@ function ArticleEditor({ id }: { id: string }) {
     }
     const before = doc.comments.find((c) => c.id === cid);
     try {
-      await contentApi.deleteComment(doc.id, cid);
+      await articleApi.deleteComment(doc.id, cid);
       setDoc((d) => (d ? { ...d, comments: d.comments.filter((c) => c.id !== cid) } : d));
       redraw();
       if (before) {
         toast.change("Comment deleted", async () => {
-          await contentApi.comment(doc.id, { lang: before.lang, quote: before.quote, before: before.before, text: before.text });
-          const now = await contentApi.article(doc.id, false);
+          await articleApi.comment(doc.id, { lang: before.lang, quote: before.quote, before: before.before, text: before.text });
+          const now = await articleApi.article(doc.id, false);
           setDoc((d) => (d ? { ...d, comments: now.comments } : d));
           redraw();
         });
@@ -709,7 +710,7 @@ function ArticleEditor({ id }: { id: string }) {
       return;
     }
     try {
-      const r = await contentApi.upload(doc.id, p.file, alt);
+      const r = await articleApi.upload(doc.id, p.file, alt);
       setDoc((d) => (d ? { ...d, images: { ...d.images, [r.name]: r.image } } : d));
       const root = editor.current;
       if (root) {
@@ -739,14 +740,14 @@ function ArticleEditor({ id }: { id: string }) {
     }
     await flush();
     try {
-      const now = await contentApi.article(doc.id, false);
+      const now = await articleApi.article(doc.id, false);
       const before = shown[lang] ?? "";
       const beforeHash = now.hash[lang] ?? "";
-      const r = await contentApi.putText(doc.id, lang, text, beforeHash);
+      const r = await articleApi.putText(doc.id, lang, text, beforeHash);
       setHistory(false);
       await load();
       toast.change("The version was restored", async () => {
-        await contentApi.putText(doc.id, lang, before, r.hash);
+        await articleApi.putText(doc.id, lang, before, r.hash);
         await load();
       });
     } catch (e) {
@@ -1007,11 +1008,34 @@ function ArticleEditor({ id }: { id: string }) {
               Announce
             </button>
           )}
+          {canWrite && exists && (
+            <button
+              type="button"
+              className={`ui-btn${panel === "publish" ? " ce-on" : ""}`}
+              aria-expanded={panel === "publish"}
+              onClick={() => (panel === "publish" ? setPanel("") : void flush().then(() => setPanel("publish")))}
+            >
+              Publish
+            </button>
+          )}
           <button type="button" className={`ui-btn${panel === "about" ? " ce-on" : ""}`} aria-expanded={panel === "about"} onClick={() => setPanel(panel === "about" ? "" : "about")}>
             About the article
           </button>
         </div>
       </div>
+
+      {panel === "publish" && canWrite && exists && (
+        <div className="ce-panel">
+          <PublishPanel
+            articleId={doc.id}
+            lang={lang}
+            original={text}
+            sourceHash={base.current[lang] ?? ""}
+            onClose={() => setPanel("")}
+            onCreated={(vs) => toast.toast({ text: vs.length === 1 ? "One post was drafted from this version." : `${vs.length} posts were drafted from this version.`, ms: 3000 })}
+          />
+        </div>
+      )}
 
       {panel === "announce" && canWrite && (
         <div className="ce-panel">
@@ -1096,7 +1120,7 @@ function ArticleEditor({ id }: { id: string }) {
                         return;
                       }
                       try {
-                        const a = await contentApi.publication(doc.id, d, v);
+                        const a = await articleApi.publication(doc.id, d, v);
                         setDoc((x) => (x ? { ...x, publications: a.publications, stage: a.stage } : x));
                         toast.toast({ text: v ? `Published on ${destinationLabel(d)}` : `The ${destinationLabel(d)} publication was removed`, ms: 2500 });
                       } catch (err) {

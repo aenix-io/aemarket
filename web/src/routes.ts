@@ -22,23 +22,45 @@ export type View =
   | "access"
   | "help"
   | "crm"
+  | "campaigns"
+  | "forms"
   | "content"
   | "ui";
 
-export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "content" | "ui">;
+export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "campaigns" | "forms" | "content" | "ui">;
 
 export interface Route {
   view: View;
   id?: string;
   /** crm: the CRM screen of /crm/<crm>[/<id>]. */
   crm?: CrmTab;
+  /** sub: the tab of a section with its own address, /campaigns/<sub> or
+   *  /forms/<sub>; the first tab is left out of the address. */
+  sub?: string;
   /** content: the Content screen of /content/<content>[/<id>]. */
   content?: ContentTab;
   query: Record<string, string>;
 }
 
-/** The Content section's screens (docs/design/content.md), as horizontal
- *  tabs under /content/<tab>; the editor's address names the article. */
+/** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
+export type CrmTab = "deals" | "accounts" | "contacts" | "tasks" | "mail" | "dashboards" | "settings";
+
+export const CRM_TABS: readonly { tab: CrmTab; label: string }[] = [
+  { tab: "deals", label: "Deals" },
+  { tab: "accounts", label: "Companies" },
+  { tab: "contacts", label: "People" },
+  { tab: "tasks", label: "Tasks" },
+  { tab: "mail", label: "Mail" },
+  { tab: "dashboards", label: "Dashboards" },
+  { tab: "settings", label: "Settings" },
+];
+
+/** CRM_ADMIN_TABS: the CRM tabs only admins see. */
+export const CRM_ADMIN_TABS: ReadonlySet<CrmTab> = new Set<CrmTab>(["settings"]);
+
+const CRM_SET = new Set<string>(CRM_TABS.map((t) => t.tab));
+
+/** The Content section's screens (docs/design/content.md, "The section"). */
 export type ContentTab = "articles" | "editor" | "posts" | "videos" | "channels";
 
 export const CONTENT_TABS: readonly { tab: ContentTab; label: string }[] = [
@@ -49,34 +71,43 @@ export const CONTENT_TABS: readonly { tab: ContentTab; label: string }[] = [
   { tab: "channels", label: "Channels" },
 ];
 
+/** CONTENT_ADMIN_TABS: the Content tabs only admins see. */
+export const CONTENT_ADMIN_TABS: ReadonlySet<ContentTab> = new Set<ContentTab>(["channels"]);
+
 const CONTENT_SET = new Set<string>(CONTENT_TABS.map((t) => t.tab));
-
-export function contentHref(tab: ContentTab, id?: string, query: Record<string, string> = {}): string {
-  return routeHref({ view: "content", content: tab, id, query });
-}
-
-/** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
-export type CrmTab = "deals" | "accounts" | "contacts" | "tasks" | "mail" | "campaigns" | "forms" | "dashboards" | "settings";
-
-export const CRM_TABS: readonly { tab: CrmTab; label: string }[] = [
-  { tab: "deals", label: "Deals" },
-  { tab: "accounts", label: "Companies" },
-  { tab: "contacts", label: "People" },
-  { tab: "tasks", label: "Tasks" },
-  { tab: "mail", label: "Mail" },
-  { tab: "campaigns", label: "Campaigns" },
-  { tab: "forms", label: "Forms" },
-  { tab: "dashboards", label: "Dashboards" },
-  { tab: "settings", label: "Settings" },
-];
-
-/** CRM_ADMIN_TABS: the CRM tabs only admins see. */
-export const CRM_ADMIN_TABS: ReadonlySet<CrmTab> = new Set<CrmTab>(["settings"]);
-
-const CRM_SET = new Set<string>(CRM_TABS.map((t) => t.tab));
 
 /** CRM_ALIASES: other names of CRM tabs in a typed address. */
 const CRM_ALIASES: Record<string, CrmTab> = { companies: "accounts", people: "contacts" };
+
+/** The Email campaigns section (/campaigns/<tab>[/<id>]); a campaign opens
+ *  at /campaigns/<id>. */
+export type CampaignsTab = "campaigns" | "deliverability" | "suppressions";
+
+export const CAMPAIGNS_TABS: readonly { tab: CampaignsTab; label: string; admin?: boolean }[] = [
+  { tab: "campaigns", label: "Campaigns" },
+  { tab: "deliverability", label: "Deliverability" },
+  { tab: "suppressions", label: "Suppressions", admin: true },
+];
+
+/** The Forms section (/forms/<tab>); a form opens at /forms/<id>. */
+export type FormsTab = "forms" | "submissions" | "review";
+
+export const FORMS_TABS: readonly { tab: FormsTab; label: string; admin?: boolean }[] = [
+  { tab: "forms", label: "Forms" },
+  { tab: "submissions", label: "Submissions" },
+  { tab: "review", label: "CFP review" },
+];
+
+/** SECTION_TABS: the tabs of the sections with their own address. */
+export const SECTION_TABS: Record<"campaigns" | "forms", readonly { tab: string; label: string; admin?: boolean }[]> = {
+  campaigns: CAMPAIGNS_TABS,
+  forms: FORMS_TABS,
+};
+
+/** sectionHref: a tab of Email campaigns or Forms, or a record in it. */
+export function sectionHref(view: "campaigns" | "forms", sub?: string, id?: string, query: Record<string, string> = {}): string {
+  return routeHref({ view, sub, id, query });
+}
 
 export const TABS: readonly { tab: Tab; label: string }[] = [
   { tab: "actions", label: "Actions" },
@@ -103,19 +134,27 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "outreach" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
+
+/** The Outreach section: the sequences and the mailboxes they send from
+ *  (admins only); their addresses stay /sequences and /mailboxes. */
+const OUTREACH = new Set<Tab>(["sequences", "mailboxes"]);
+export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean }[] = [
+  { tab: "sequences", label: "Sequences" },
+  { tab: "mailboxes", label: "Mailboxes", admin: true },
+];
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
-export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help");
+export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help" && !OUTREACH.has(t.tab));
 
 /** BOTTOM_ITEMS: the single screens at the bottom of the sidebar. */
-export const BOTTOM_ITEMS: readonly Tab[] = ["mailboxes", "import", "settings", "access", "help"];
+export const BOTTOM_ITEMS: readonly Tab[] = ["import", "settings", "access", "help"];
 
 /** sectionOf: the sidebar section a route belongs to; the UI kit page /ui
  *  belongs to none. */
 export function sectionOf(route: Route): SectionId | null {
-  if (route.view === "crm") {
-    return "crm";
+  if (route.view === "crm" || route.view === "campaigns" || route.view === "forms") {
+    return route.view;
   }
   if (route.view === "content") {
     return "content";
@@ -124,6 +163,9 @@ export function sectionOf(route: Route): SectionId | null {
     return null;
   }
   const tab = tabOf(route.view);
+  if (OUTREACH.has(tab)) {
+    return "outreach";
+  }
   if ((BOTTOM_ITEMS as readonly string[]).includes(tab)) {
     return tab as SectionId;
   }
@@ -132,6 +174,10 @@ export function sectionOf(route: Route): SectionId | null {
 
 export function crmHref(tab: CrmTab, id?: string): string {
   return routeHref({ view: "crm", crm: tab, id, query: {} });
+}
+
+export function contentHref(tab: ContentTab, id?: string, query: Record<string, string> = {}): string {
+  return routeHref({ view: "content", content: tab, id, query });
 }
 
 /** today: the old landing, now a section of Actions; its address still works. */
@@ -157,6 +203,13 @@ export function parseRoute(pathname: string, search: string): Route {
   }
   if (parts[0] === "ui" && parts.length === 1) {
     return { view: "ui", query };
+  }
+  if ((parts[0] === "campaigns" || parts[0] === "forms") && parts.length <= 3) {
+    return sectionRoute(parts[0], parts.slice(1), query);
+  }
+  // Forms and campaigns were CRM tabs; their old addresses still work.
+  if (parts[0] === "crm" && (parts[1] === "forms" || parts[1] === "campaigns") && parts.length <= 3) {
+    return sectionRoute(parts[1], parts.slice(2), query);
   }
   if (parts[0] === "crm" && parts.length <= 3) {
     if (parts[1] && CRM_ALIASES[parts[1]]) {
@@ -199,6 +252,32 @@ export function parseRoute(pathname: string, search: string): Route {
   return { view: "actions", query: parts.length === 0 ? query : {} };
 }
 
+/** isLegacyPath: an address from when forms and campaigns were CRM tabs. */
+export function isLegacyPath(pathname: string): boolean {
+  return /^\/crm\/(forms|campaigns)(\/|$)/.test(pathname.slice(SALES_BASE.length));
+}
+
+function sectionRoute(view: "campaigns" | "forms", rest: string[], query: Record<string, string>): Route {
+  const tabs = SECTION_TABS[view];
+  const dec = (x: string) => {
+    try {
+      return decodeURIComponent(x);
+    } catch {
+      return x;
+    }
+  };
+  if (rest.length === 0) {
+    return { view, sub: tabs[0].tab, query };
+  }
+  if (tabs.some((t) => t.tab === rest[0])) {
+    return rest.length === 2 ? { view, sub: rest[0], id: dec(rest[1]), query } : { view, sub: rest[0], query };
+  }
+  if (rest.length === 1) {
+    return { view, sub: tabs[0].tab, id: dec(rest[0]), query };
+  }
+  return { view, sub: tabs[0].tab, query: {} };
+}
+
 export function routeHref(route: Route): string {
   let path = SALES_BASE;
   switch (route.view) {
@@ -214,6 +293,13 @@ export function routeHref(route: Route): string {
     case "crm":
       path += `/crm/${route.crm ?? "deals"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
+    case "campaigns":
+    case "forms": {
+      const first = SECTION_TABS[route.view][0].tab;
+      const sub = route.sub && route.sub !== first ? `/${route.sub}` : "";
+      path += `/${route.view}${sub}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
+      break;
+    }
     case "content":
       path += `/content/${route.content ?? "articles"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
@@ -243,9 +329,9 @@ export function withQuery(route: Route, patch: Record<string, string | undefined
   return { ...route, query };
 }
 
-export function tabOf(view: Exclude<View, "crm" | "content" | "ui">): Tab;
-export function tabOf(view: View): Tab | "crm" | "content" | "ui";
-export function tabOf(view: View): Tab | "crm" | "content" | "ui" {
+export function tabOf(view: Exclude<View, "crm" | "campaigns" | "forms" | "content" | "ui">): Tab;
+export function tabOf(view: View): Tab | "crm" | "campaigns" | "forms" | "content" | "ui";
+export function tabOf(view: View): Tab | "crm" | "campaigns" | "forms" | "content" | "ui" {
   if (view === "company") {
     return "companies";
   }

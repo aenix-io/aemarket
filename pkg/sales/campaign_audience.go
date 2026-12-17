@@ -27,6 +27,7 @@ type AudienceMember struct {
 // AudienceSkip is a selected person left out, and why.
 type AudienceSkip struct {
 	PersonID string     `json:"person_id"`
+	Name     string     `json:"name,omitempty"`
 	Email    string     `json:"email,omitempty"`
 	Reason   SkipReason `json:"reason"`
 	// Detail is the suppression reason for SkipSuppressed.
@@ -130,7 +131,7 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 			continue
 		}
 		skip := func(r SkipReason, email, detail string) {
-			res.Skipped = append(res.Skipped, AudienceSkip{PersonID: p.ID, Email: email, Reason: r, Detail: detail})
+			res.Skipped = append(res.Skipped, AudienceSkip{PersonID: p.ID, Name: p.Name, Email: email, Reason: r, Detail: detail})
 		}
 		switch {
 		case p.Excluded != nil:

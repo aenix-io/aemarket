@@ -1,0 +1,41 @@
+# aemarket keeps the connected accounts' tokens in the Secret
+# aemarket-content and writes it through the Kubernetes API with its own
+# service account. Run the aemarket pod as this service account
+# (serviceAccountName: aemarket).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aemarket
+  namespace: aemarket-demo
+  labels:
+    app.kubernetes.io/name: aemarket
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aemarket-content-secret
+  namespace: aemarket-demo
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["aemarket-content"]
+    verbs: ["get", "update", "patch"]
+  # A create cannot be limited to a name: the Secret is created on the
+  # first connected account.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aemarket-content-secret
+  namespace: aemarket-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aemarket-content-secret
+subjects:
+  - kind: ServiceAccount
+    name: aemarket
+    namespace: aemarket-demo

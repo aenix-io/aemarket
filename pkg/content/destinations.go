@@ -1,9 +1,9 @@
 package content
 
-// Destination is what the readiness checks know of a place an article goes
+// ArticleDestination is what the readiness checks know of a place an article goes
 // to: the language it takes, its title limit and its headings. The posts'
 // own rules (counters, threads, media) live with the variants.
-type Destination struct {
+type ArticleDestination struct {
 	ID    string
 	Label string
 	// Lang is the language version it takes; "" takes any.
@@ -34,7 +34,7 @@ type Destination struct {
 // ArticleDestinations are the destinations an article text goes to whole;
 // sources: docs/research/crossposting.md, docs/research/k8s-blog.md and the
 // owner's rules for Habr and the cozystack.io blog.
-var ArticleDestinations = []Destination{
+var ArticleDestinations = []ArticleDestination{
 	{ID: "habr", Label: "Habr", Lang: "ru", TitleMax: 120, Levels: 2, ImageTypes: []string{"png", "gif"}},
 	{ID: "opennet", Label: "OpenNet", Lang: LangOpenNet, TitleMax: 150, NoImages: true, NoMarkdownHeadings: true},
 	{ID: "aenix_blog", Label: "aenix.io blog", Lang: "en", NoH1: true, MaxLevel: 3},
@@ -80,8 +80,8 @@ func DashboardSite(code string) string {
 }
 
 // DestinationsFor are the article destinations that take a language.
-func DestinationsFor(lang string) []Destination {
-	var out []Destination
+func DestinationsFor(lang string) []ArticleDestination {
+	var out []ArticleDestination
 	for _, d := range ArticleDestinations {
 		if d.Lang == lang || (d.Lang == "" && lang != LangOpenNet) {
 			out = append(out, d)

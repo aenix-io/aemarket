@@ -27,6 +27,13 @@ export interface BoardCard {
   owner?: string;
   daysInStage: number;
   priority?: number;
+  /** amountReport: the amount already in the report currency (the server's
+   *  conversion); when set it is summed instead of amount × rate. */
+  amountReport?: number;
+  /** weighted: the card's own weighted amount in the report currency (a
+   *  deal may carry its own probability); the stage's probability
+   *  weighs the cards without one. */
+  weighted?: number;
 }
 
 export interface Totals {
@@ -40,16 +47,22 @@ export interface Totals {
 export function columnTotals(cards: BoardCard[], stage: Stage, rate: (currency: string) => number = () => 1): Totals {
   let sum = 0;
   let count = 0;
+  let weighted = 0;
   for (const c of cards) {
     if (c.stage !== stage.id) {
       continue;
     }
     count++;
-    if (c.amount && c.amount.amount !== null) {
-      sum += c.amount.amount * rate(c.amount.currency);
+    let v = 0;
+    if (c.amountReport !== undefined) {
+      v = c.amountReport;
+    } else if (c.amount && c.amount.amount !== null) {
+      v = c.amount.amount * rate(c.amount.currency);
     }
+    sum += v;
+    weighted += c.weighted ?? (v * stage.probability) / 100;
   }
-  return { count, sum, weighted: (sum * stage.probability) / 100 };
+  return { count, sum, weighted };
 }
 
 export type Rot = "none" | "late" | "forgotten";

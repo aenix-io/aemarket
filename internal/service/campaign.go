@@ -341,9 +341,7 @@ func (s *Service) PreviewAudience(campaignID string, a *model.Audience) (Audienc
 	if len(p.Recipients) > previewLimit {
 		p.Recipients = p.Recipients[:previewLimit]
 	}
-	if len(p.Skipped) > previewLimit {
-		p.Skipped = p.Skipped[:previewLimit]
-	}
+	p.Skipped = limitPerReason(p.Skipped, previewLimit)
 	st := campaignSettings(d)
 	left := s.allowanceLeft(d)
 	if left < 0 {
@@ -354,6 +352,20 @@ func (s *Service) PreviewAudience(campaignID string, a *model.Audience) (Audienc
 		p.Days = []int{}
 	}
 	return p, nil
+}
+
+// limitPerReason keeps at most n skips of each reason, so every reason the
+// preview counts also has people to show.
+func limitPerReason(skips []model.AudienceSkip, n int) []model.AudienceSkip {
+	out := make([]model.AudienceSkip, 0, len(skips))
+	seen := map[model.SkipReason]int{}
+	for _, s := range skips {
+		if seen[s.Reason] < n {
+			seen[s.Reason]++
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // render renders a campaign with its sender's footer.
@@ -740,6 +752,10 @@ type DeliverabilityReport struct {
 	Suppressed    int                    `json:"suppressed"`
 	Relay         bool                   `json:"relay"`
 	BounceHook    bool                   `json:"bounce_hook"`
+	// Ramp is how the allowance grows, for the ramp plan of the setup
+	// screen: the start, the growth per clean day, the cap and the
+	// thresholds that stop it.
+	Ramp model.RampSettings `json:"ramp"`
 }
 
 // Deliverability checks the sending setup (from the cache of 10 minutes
@@ -755,7 +771,7 @@ func (s *Service) Deliverability(ctx context.Context, refresh bool) Deliverabili
 	return DeliverabilityReport{SendingDomain: st.SendingDomain, MainDomain: st.MainDomain, CheckedAt: at.UTC().Format(time.RFC3339),
 		Blocking: deliverability.Blocking(checks), Checks: checks, Allowance: s.allowance(d),
 		SentToday: model.SentOn(d.CRM.Campaigns, s.Now().UTC().Format("2006-01-02")), History: hist, Suppressed: len(d.CRM.Suppressions),
-		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil}
+		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil, Ramp: st.Normalized().Ramp}
 }
 
 // ---- the design system for an agent composing a campaign ----

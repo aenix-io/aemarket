@@ -4,15 +4,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { SalesProvider } from "../context";
-import { salesCtx, salesState } from "../fixture";
 import { contentHref, parseRoute, routeHref, sectionOf } from "../routes";
-import { AppProviders } from "../ui";
 import { displayText } from "../ui/fields";
 import { FieldView } from "../ui/FieldEditor";
 import { matchFilter } from "../ui/table";
-import { imageUrl } from "./api";
-import { ContentScreen } from "./ContentScreen";
+import { imageUrl } from "./articleApi";
 import { Blocks } from "./Editor";
 import {
   actorLabel,
@@ -32,7 +28,7 @@ import {
   taskWhat,
   whoHas,
 } from "./model";
-import type { ArticleSummary, Comment } from "./types";
+import type { ArticleSummary, Comment } from "./articleTypes";
 
 const ARTICLE: ArticleSummary = {
   id: "a1",
@@ -63,18 +59,6 @@ describe("the Content routes", () => {
     expect(sectionOf({ view: "content", content: "posts", query: {} })).toBe("content");
   });
 
-  it("shows the tabs that are not built yet as placeholders", () => {
-    const ctx = salesCtx(salesState(), { view: "content", content: "posts", query: {} });
-    const html = renderToStaticMarkup(
-      <AppProviders>
-        <SalesProvider value={ctx}>
-          <ContentScreen route={ctx.route} />
-        </SalesProvider>
-      </AppProviders>,
-    );
-    expect(html).toContain("Posts for LinkedIn");
-    expect(html).toContain("not built yet");
-  });
 });
 
 describe("the article list", () => {
