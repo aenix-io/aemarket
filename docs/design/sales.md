@@ -89,7 +89,8 @@ dates of the weekly pass — `researched_at` (the agent's research, with
 `name`, `title`, `company_id` (a tracked company) or `employer` (free text when
 the current employer is not tracked), `role` in the buying centre (`champion`,
 `decision_maker`, `technical`, `influencer`, `user`, `other`), `linkedin`,
-`email`, `location`, `apollo_id`, `owner`, `notes`, `alumni`, `seniority`
+`email`, `location`, `timezone` (IANA, optional: a graph sequence's schedule
+guesses it from `location` when it is empty), `apollo_id`, `owner`, `notes`, `alumni`, `seniority`
 (`c_suite`, `vp`, `head`, `director`, `manager`, `senior`, `entry`), their own
 `segment` (empty: their company's), and `history` — the companies they left
 (`company_id`, `company_name`, `title`, `until`).
@@ -122,6 +123,9 @@ One interaction with a person (or a company page): `at` (a day), `kind`,
 | `podcast_recorded` / `media_published` — the episode or piece is done | both | reaction | guest |
 | `content_shared` — we shared a piece made for them, or tagged them in it (`content_id`) | ours | public touch | warming |
 | `content_engaged` — they reacted to, commented on or reshared it (`content_id`) | theirs | reaction | warming |
+| `profile_view` — we opened their profile (a sequence's `view_profile` step) | ours | — | — |
+| `inmail` — an InMail (a sequence's `inmail` step) | ours | — (answers a reason, like a message) | — |
+| `profile_viewed` — they opened our profile | theirs | reaction | warming |
 
 ### Signal
 
@@ -502,6 +506,16 @@ The edges, each in a table test:
   finishes the sequence;
 - past the last step the sequence is finished.
 
+**Graph playbooks.** A playbook with `version: 2`, `people`, `schedule`,
+`on_account` or a step with `linkedin`, `email`, `branch`, `goto`, `next`,
+`after` or `thread` is a graph playbook: several people of the company at
+once, each with their own position in a graph of steps, LinkedIn and email
+mixed. Its rules, its checker and its views are in docs/design/crm.md,
+"Outreach: branching multi-person sequences"; every playbook above keeps
+working as written, and the checker accepts both kinds. The code is
+`pkg/sales/sequence_graph.go` (the rules) and `sequence_check.go` (the
+checker, which reports each problem with its line).
+
 **Nothing is sent without approval.** A draft waits in Actions → "Approve and
 send": the email as it will go, with a slot for the personal paragraph (Claude
 may propose one with `sales_draft_propose`), "Approve and send", "Edit the
@@ -682,9 +696,9 @@ All bodies are JSON. Errors are `application/problem+json` like the board's.
 | `POST /api/enrich/companies/{id}`, `POST …/enrich/find`, `POST …/enrich/people` | enrichment: `{"source": "apollo", "dry_run": true}`; find `{"company_id", "titles", "seniorities", "limit"}`; people `{"person_ids": […]}` |
 | `POST /api/mailboxes/connect`, `GET …/mailboxes/callback` | a mailbox's sign-in: `{"email": "…"}` answers the consent URL; Google returns to the callback |
 | `PATCH`, `DELETE /api/mailboxes/{id}`, `POST …/mailboxes/refresh` | pause, resume, own cap (`{"paused": true, "daily_cap": 20}`), remove; read the warm-up scores and health now |
-| `GET`, `PUT`, `DELETE /api/playbooks/{id}`, `POST …/playbooks/check` | a playbook as YAML (`{"yaml": "…"}`); check validates without storing |
+| `GET`, `PUT`, `DELETE /api/playbooks/{id}`, `POST …/playbooks/check` | a playbook as YAML (`{"yaml": "…"}`); check validates without storing and answers `problem` (the first, as `line N: …`) and `problems` (each with its `line`) |
 | `PUT`, `DELETE /api/templates/{id}`, `POST …/templates/{id}/approve` | a template (`{"subject", "body"}`) and its approval |
-| `POST /api/sequences/{company}/start`, `/pause`, `/resume`, `/switch`, `/task-done` | `{"playbook"}`, `{"reason"}`, `{"person_id", "reason"}` |
+| `POST /api/sequences/{company}/start`, `/pause`, `/resume`, `/switch`, `/task-done` | `{"playbook"}`, `{"reason"}`, `{"person_id", "reason"}`, `{"person_id"}` (the person whose task is done in a graph sequence) |
 | `GET /api/sequences/plan`, `POST …/sequences/tick` | the week ahead (`?days=7`); run the sequences now |
 | `GET /api/drafts`, `PATCH …/drafts/{id}`, `POST …/drafts/{id}/approve`, `POST …/drafts/{id}/skip` | the drafts (`?status=`), edit (`{"subject", "body", "personal"}`), approve and send, skip |
 | `POST /hooks/pipedrive` | Pipedrive's deal webhooks, basic auth, with separate Basic authentication |

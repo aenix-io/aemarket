@@ -58,7 +58,7 @@ const (
 func milestone(k TouchKind) PersonStage {
 	switch k {
 	case TouchCommentPost, TouchSameThread, TouchCommentCompanyPost, TouchLike, TouchEmail, TouchMet,
-		TouchReacted, TouchEngaged:
+		TouchReacted, TouchEngaged, TouchProfileViewed:
 		return StageWarming
 	case TouchConnectSent:
 		return StageInvited
@@ -210,6 +210,8 @@ type View struct {
 	Drafts    []Draft        `json:"drafts"`
 	Mailboxes []MailboxView  `json:"mailboxes"`
 	Credits   CreditsView    `json:"credits"`
+	// Variants are the A/B results of the graph playbooks' email steps.
+	Variants []VariantStat `json:"variants"`
 	// Segments are the categories in display order and how each is drawn.
 	Segments []SegmentInfo `json:"segments"`
 	// CRM is the deals, activities and the CRM's configuration.

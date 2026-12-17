@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -426,34 +425,25 @@ func (s *Service) RemoveMailbox(ctx context.Context, actor, id string) error {
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// PlaybookCheck is a playbook read from YAML, or what is wrong with it.
+// PlaybookCheck is a playbook read from YAML, or what is wrong with it:
+// Problem is the first problem in words, Problems all of them with their
+// lines.
 type PlaybookCheck struct {
-	Playbook *model.Playbook `json:"playbook,omitempty"`
-	Problem  string          `json:"problem,omitempty"`
-	YAML     string          `json:"yaml"`
+	Playbook *model.Playbook         `json:"playbook,omitempty"`
+	Problem  string                  `json:"problem,omitempty"`
+	Problems []model.PlaybookProblem `json:"problems,omitempty"`
+	YAML     string                  `json:"yaml"`
 }
 
-// CheckPlaybook reads and validates a playbook's YAML without storing it.
+// CheckPlaybook reads and validates a playbook's YAML without storing it:
+// a linear playbook (v3) or a graph one (version 2).
 func (s *Service) CheckPlaybook(id, text string) PlaybookCheck {
-	var pb model.Playbook
-	dec := yaml.NewDecoder(strings.NewReader(text))
-	dec.KnownFields(true)
-	if err := dec.Decode(&pb); err != nil {
-		return PlaybookCheck{Problem: "the YAML does not read: " + err.Error(), YAML: text}
+	pb, problems := model.CheckPlaybookText(id, text, templateMap(s.store.Data().Templates))
+	chk := PlaybookCheck{Playbook: pb, Problems: problems, YAML: text}
+	if len(problems) > 0 {
+		chk.Problem = problems[0].String()
 	}
-	pb.ID = id
-	if len(pb.Extra) > 0 {
-		var keys []string
-		for k := range pb.Extra {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		return PlaybookCheck{Problem: "the YAML does not read: unknown keys " + strings.Join(keys, ", "), YAML: text}
-	}
-	if msg := model.ValidatePlaybook(pb, templateMap(s.store.Data().Templates)); msg != "" {
-		return PlaybookCheck{Playbook: &pb, Problem: msg, YAML: text}
-	}
-	return PlaybookCheck{Playbook: &pb, YAML: text}
+	return chk
 }
 
 func templateMap(ts []model.Template) map[string]model.Template {
@@ -609,6 +599,17 @@ func (s *Service) StartSequence(actor, companyID, playbookID string) (model.Sequ
 	if has {
 		q.Tried, q.Declined, q.Bounced = old.Tried, old.Declined, old.Bounced
 	}
+	if pb.IsGraph() {
+		q.CompanyID, q.Tried, q.Declined, q.Bounced = companyID, nil, old.Declined, old.Bounced
+		started, ok := model.StartGraph(model.SeqInput{Today: s.Today(), Playbook: *pb, State: q, Company: c, People: s.View().People})
+		if !ok {
+			return q, errf(http.StatusConflict, "nobody", "%s has nobody to work through", c.Name)
+		}
+		if err := s.store.Apply(actor, "start a sequence at "+c.Name, store.Change{Sequences: []model.Sequence{started}}); err != nil {
+			return started, err
+		}
+		return started, s.advance(companyID)
+	}
 	r := model.Advance(model.SeqInput{Today: s.Today(), Playbook: *pb, State: model.Sequence{}, Company: c, People: s.View().People})
 	if r.State.PersonID == "" {
 		return q, errf(http.StatusConflict, "nobody", "%s has nobody to work through", c.Name)
@@ -670,6 +671,28 @@ func (s *Service) SwitchSequence(actor, companyID, personID, reason string) (mod
 		return q, NotFound("playbook", q.Playbook)
 	}
 	people := s.View().People
+	if pb.IsGraph() {
+		c, err := s.company(d, companyID)
+		if err != nil {
+			return q, err
+		}
+		next, gone, msg := model.GraphSwitch(model.SeqInput{Today: s.Today(), Playbook: pb, State: q, Company: c, People: people},
+			personID, strings.TrimSpace(reason), actor)
+		if msg != "" {
+			return q, errf(http.StatusConflict, "nobody", "%s", msg)
+		}
+		ch := store.Change{Sequences: []model.Sequence{next}}
+		for _, dr := range d.Drafts {
+			if dr.CompanyID == companyID && dr.PersonID == gone && dr.Open() {
+				dr.Status, dr.DecidedBy, dr.DecidedAt = model.DraftSkipped, actor, s.stamp()
+				ch.Drafts = append(ch.Drafts, dr)
+			}
+		}
+		if err := s.store.Apply(actor, "switch the sequence of "+companyID, ch); err != nil {
+			return next, err
+		}
+		return next, s.advance(companyID)
+	}
 	order := model.SwitchOrder(pb.Roles, people, companyID, q.Tried, q.Declined, q.Bounced, []string{q.PersonID})
 	var next *model.PersonView
 	for i := range order {
@@ -725,12 +748,16 @@ func has(xs []string, x string) bool {
 	return false
 }
 
-// TaskDone records a sequence's LinkedIn task as done (its touch) and
-// moves the sequence on.
-func (s *Service) TaskDone(actor, companyID string) (model.Touch, error) {
+// TaskDone records a sequence's manual step as done (its touch, when the
+// step logs one) and moves the sequence on. A graph sequence names the
+// person whose task it is; "" is the first one with a task open.
+func (s *Service) TaskDone(actor, companyID, personID string) (model.Touch, error) {
 	for _, q := range s.View().Sequences {
 		if q.CompanyID != companyID {
 			continue
+		}
+		if q.Graph {
+			return s.graphTaskDone(actor, q, personID)
 		}
 		if q.Task == "" {
 			return model.Touch{}, errf(http.StatusConflict, "noTask", "this sequence has no LinkedIn task open")
@@ -742,6 +769,41 @@ func (s *Service) TaskDone(actor, companyID string) (model.Touch, error) {
 		return t, s.advance(companyID)
 	}
 	return model.Touch{}, NotFound("sequence", companyID)
+}
+
+func (s *Service) graphTaskDone(actor string, q model.SequenceView, personID string) (model.Touch, error) {
+	var task *model.SeqTask
+	for i := range q.Tasks {
+		if personID == "" || q.Tasks[i].PersonID == personID {
+			task = &q.Tasks[i]
+			break
+		}
+	}
+	if task == nil {
+		return model.Touch{}, errf(http.StatusConflict, "noTask", "this sequence has no task open for that person")
+	}
+	var t model.Touch
+	if task.Touch != "" {
+		var err error
+		t, err = s.LogTouch(actor, TouchInput{Kind: string(task.Touch), PersonID: task.PersonID, Note: "Sequence task: " + task.Label})
+		if err != nil {
+			return t, err
+		}
+	}
+	st, ok := s.sequence(s.store.Data(), q.CompanyID)
+	if !ok {
+		return t, NotFound("sequence", q.CompanyID)
+	}
+	marked, ok := model.MarkTaskDone(st, task.PersonID)
+	if !ok {
+		return t, errf(http.StatusConflict, "noTask", "the person is no longer in the work")
+	}
+	marked.History = append(marked.History, model.SeqEvent{At: s.Today(), Kind: "task", Step: task.Step, PersonID: task.PersonID,
+		Reason: task.Label + ": done by hand", By: actor})
+	if err := s.store.Apply(actor, "sequence task done at "+q.CompanyID, store.Change{Sequences: []model.Sequence{marked}}); err != nil {
+		return t, err
+	}
+	return t, s.advance(q.CompanyID)
 }
 
 // Plan is what the sequences will do in the coming days.

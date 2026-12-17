@@ -215,7 +215,7 @@ func (h *Handler) registerSequences(mux *http.ServeMux) {
 			q, err := h.svc.SwitchSequence(v.Login, company, in.PersonID, in.Reason)
 			reply(w, http.StatusOK, q, err)
 		case "task-done":
-			t, err := h.svc.TaskDone(v.Login, company)
+			t, err := h.svc.TaskDone(v.Login, company, in.PersonID)
 			reply(w, http.StatusOK, t, err)
 		default:
 			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such route: "+r.Method+" "+r.URL.Path)

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Account sequences: a playbook works through a company's people one at a
@@ -121,6 +122,17 @@ func validCondition(c *Condition) string {
 			return "no_reply_after is a number of days, like 10d"
 		}
 	}
+	if c.NoChangeAfter != "" {
+		if _, ok := ParseDays(c.NoChangeAfter); !ok {
+			return "no_change_after is a number of days, like 5d"
+		}
+	}
+	if c.Signal < 0 || c.Signal > 3 {
+		return "signal is a relevance from 1 to 3"
+	}
+	if m := validCondition(c.Not); m != "" {
+		return m
+	}
 	for i := range c.Any {
 		if m := validCondition(&c.Any[i]); m != "" {
 			return m
@@ -228,6 +240,10 @@ type SeqInput struct {
 	// Vars fill the templates' placeholders that are not the person's:
 	// sender_name.
 	Vars map[string]string
+	// Now is the moment of a graph playbook's schedule (zero: the day of
+	// Today alone); Location the zone of people without one of their own.
+	Now      time.Time
+	Location *time.Location
 }
 
 // SeqResult is Advance's answer: the new state, a draft to make (its id,
@@ -238,6 +254,22 @@ type SeqResult struct {
 	Draft   *Draft
 	Waiting string
 	Changed bool
+	// Graph playbooks: the drafts to make for several people, the manual
+	// steps waiting with their text, the intents for outside the sequence
+	// and what each person waits for.
+	Drafts        []Draft
+	Tasks         []SeqTask
+	Intents       []Intent
+	PersonWaiting map[string]string
+}
+
+// AllDrafts are the drafts a result makes, linear or graph.
+func (r SeqResult) AllDrafts() []Draft {
+	out := append([]Draft(nil), r.Drafts...)
+	if r.Draft != nil {
+		out = append([]Draft{*r.Draft}, out...)
+	}
+	return out
 }
 
 // The replies a mailbox reads.
@@ -273,6 +305,9 @@ const (
 //     first step, in a new round; nobody left is done;
 //   - past the last step the sequence is done.
 func Advance(in SeqInput) SeqResult {
+	if in.Playbook.IsGraph() {
+		return advanceGraph(in)
+	}
 	a := &advancer{in: in, pb: in.Playbook, today: in.Today, st: in.State}
 	a.st.Tried = append([]string(nil), a.st.Tried...)
 	a.st.History = append([]SeqEvent(nil), a.st.History...)
@@ -427,7 +462,7 @@ func (a *advancer) step() bool {
 	}
 	cur, found := personView(a.in.People, a.st.PersonID)
 	left := !found || cur.Alumni || cur.CompanyID != a.in.Company.ID
-	ctx := condCtx{st: a.st, cur: cur, left: left, touches: a.in.Touches, today: a.today}
+	ctx := condCtx{st: a.st, cur: cur, left: left, touches: a.in.Touches, today: a.today, signals: a.in.Signals, companyID: a.in.Company.ID}
 	// Nothing more can reach a person who left or whose address bounced:
 	// go straight to the next switch.
 	if gone := left || contains(a.st.Bounced, a.st.PersonID); gone && step.Kind() != StepSwitch {
@@ -569,12 +604,33 @@ func roleWords(r Role) string {
 	return strings.ReplaceAll(string(r), "_", " ")
 }
 
+// condCtx is what a condition reads. st carries the person's baseline:
+// RoundSince (since when a reply counts), LastSentAt and StepSince.
 type condCtx struct {
-	st      Sequence
-	cur     PersonView
-	left    bool
-	touches []Touch
-	today   string
+	st        Sequence
+	cur       PersonView
+	left      bool
+	touches   []Touch
+	today     string
+	signals   []Signal
+	companyID string
+}
+
+// kindSince reports a touch of a kind with the person on or after a day.
+func (c condCtx) kindSince(k TouchKind, day string) bool {
+	for _, t := range c.touches {
+		if t.PersonID == c.cur.ID && t.Kind == k && dayKey(t.At) >= day {
+			return true
+		}
+	}
+	return false
+}
+
+// daysPassed reports a duration passed since a day.
+func (c condCtx) daysPassed(since, dur string) bool {
+	days, _ := ParseDays(dur)
+	d, ok := Day(since)
+	return ok && c.today >= d.AddDate(0, 0, days).Format("2006-01-02")
 }
 
 func (c condCtx) repliedSince(day string) bool {
@@ -615,6 +671,24 @@ func (c condCtx) holds(x Condition) bool {
 	if x.PersonLeft != nil && c.left != *x.PersonLeft {
 		return false
 	}
+	if x.Connected != nil && (c.cur.ConnectedAt != "" || c.kindSince(TouchConnectAccepted, "")) != *x.Connected {
+		return false
+	}
+	if x.Accepted != nil && c.kindSince(TouchConnectAccepted, c.st.RoundSince) != *x.Accepted {
+		return false
+	}
+	if x.OpenedProfile != nil && c.kindSince(TouchProfileViewed, c.st.RoundSince) != *x.OpenedProfile {
+		return false
+	}
+	if x.NoChangeAfter != "" && !c.daysPassed(c.st.StepSince, x.NoChangeAfter) {
+		return false
+	}
+	if x.Signal > 0 && !c.signalSince(x.Signal, c.st.RoundSince) {
+		return false
+	}
+	if x.Not != nil && c.holds(*x.Not) {
+		return false
+	}
 	for _, a := range x.All {
 		if !c.holds(a) {
 			return false
@@ -629,6 +703,17 @@ func (c condCtx) holds(x Condition) bool {
 		return false
 	}
 	return true
+}
+
+// signalSince reports a signal of the company at least that relevant
+// dated on or after a day.
+func (c condCtx) signalSince(relevance int, day string) bool {
+	for _, x := range c.signals {
+		if x.CompanyID == c.companyID && x.Relevance >= relevance && dayKey(x.At) >= day {
+			return true
+		}
+	}
+	return false
 }
 
 // why names the part of a switch's condition that holds.
@@ -661,6 +746,30 @@ func describe(x Condition) string {
 	}
 	if x.PersonLeft != nil && *x.PersonLeft {
 		parts = append(parts, "the person left")
+	}
+	if x.Bounced != nil && !*x.Bounced {
+		parts = append(parts, "the address did not bounce")
+	}
+	if x.PersonLeft != nil && !*x.PersonLeft {
+		parts = append(parts, "the person is still there")
+	}
+	if x.Connected != nil {
+		parts = append(parts, map[bool]string{true: "we are connected", false: "we are not connected"}[*x.Connected])
+	}
+	if x.Accepted != nil {
+		parts = append(parts, map[bool]string{true: "they accepted the request", false: "they have not accepted the request"}[*x.Accepted])
+	}
+	if x.OpenedProfile != nil {
+		parts = append(parts, map[bool]string{true: "they opened our profile", false: "they have not opened our profile"}[*x.OpenedProfile])
+	}
+	if x.NoChangeAfter != "" {
+		parts = append(parts, "nothing changed for "+x.NoChangeAfter)
+	}
+	if x.Signal > 0 {
+		parts = append(parts, fmt.Sprintf("news of relevance %d or more", x.Signal))
+	}
+	if x.Not != nil {
+		parts = append(parts, "not ("+describe(*x.Not)+")")
 	}
 	for _, a := range x.All {
 		parts = append(parts, describe(a))
@@ -855,6 +964,19 @@ func MailboxReady(m Mailbox, ms MailSettings) (bool, string) {
 // tomorrow rather than switch mailboxes; else the ready mailbox least used
 // today, by address on a tie. "" with the reason when none may send.
 func PickMailbox(mailboxes []Mailbox, drafts []Draft, companyID, today string, ms MailSettings) (string, string) {
+	return PickMailboxCapped(mailboxes, drafts, companyID, today, ms, 0)
+}
+
+// PickMailboxCapped is PickMailbox with each mailbox's cap lowered to
+// limit (a graph playbook's schedule.mailbox_cap; 0 lowers nothing).
+func PickMailboxCapped(mailboxes []Mailbox, drafts []Draft, companyID, today string, ms MailSettings, limit int) (string, string) {
+	capOf := func(m Mailbox) int {
+		c := DailyCap(m, ms, today)
+		if limit > 0 && limit < c {
+			return limit
+		}
+		return c
+	}
 	byID := map[string]Mailbox{}
 	for _, m := range mailboxes {
 		byID[m.ID] = m
@@ -870,7 +992,7 @@ func PickMailbox(mailboxes []Mailbox, drafts []Draft, companyID, today string, m
 	if prev.MailboxID != "" {
 		m := byID[prev.MailboxID]
 		if ok, _ := MailboxReady(m, ms); ok {
-			if SentToday(drafts, m.ID, today) >= DailyCap(m, ms, today) {
+			if SentToday(drafts, m.ID, today) >= capOf(m) {
 				return "", m.Email + " wrote to this company before and has reached its cap today; the email goes tomorrow"
 			}
 			return m.ID, ""
@@ -885,7 +1007,7 @@ func PickMailbox(mailboxes []Mailbox, drafts []Draft, companyID, today string, m
 			continue
 		}
 		used := SentToday(drafts, m.ID, today)
-		if used >= DailyCap(m, ms, today) {
+		if used >= capOf(m) {
 			why = m.Email + " has reached its cap today"
 			continue
 		}

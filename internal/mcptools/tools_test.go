@@ -108,11 +108,11 @@ func TestMCPFeedbackContentAndActions(t *testing.T) {
 		t.Fatalf("content: %v", out)
 	}
 	acts, _ := callTool(t, cs, "sales_actions", map[string]any{})
-	share := acts["groups"].([]any)[10].(map[string]any)
+	share := groupOf(acts, "share")
 	if share["kind"] != "share" || len(share["items"].([]any)) != 1 || share["items"].([]any)[0].(map[string]any)["person"] != "Anna" {
 		t.Fatalf("actions: %v", share)
 	}
-	if acts, _ := callTool(t, cs, "sales_actions", map[string]any{"segment": "science"}); len(acts["groups"].([]any)[10].(map[string]any)["items"].([]any)) != 0 {
+	if acts, _ := callTool(t, cs, "sales_actions", map[string]any{"segment": "science"}); len(groupOf(acts, "share")["items"].([]any)) != 0 {
 		t.Fatal("the segment filter")
 	}
 	dos, _ := callTool(t, cs, "sales_dossier", map[string]any{"person_id": p.ID})
@@ -124,11 +124,21 @@ func TestMCPFeedbackContentAndActions(t *testing.T) {
 	// Anna, already in the share group, is not listed twice.
 	salestest.Must[model.Person](t)(f.Svc.CreatePerson("tim", service.PersonInput{Name: salestest.Str("Bob"), CompanyID: &co.ID}))
 	acts, _ = callTool(t, cs, "sales_actions", map[string]any{})
-	start := acts["groups"].([]any)[13].(map[string]any)
+	start := groupOf(acts, "start")
 	if start["kind"] != "start" || start["title"] != "Start warming" || len(start["items"].([]any)) != 1 {
 		t.Fatalf("start: %v", start)
 	}
 	if row := start["items"].([]any)[0].(map[string]any); row["person"] != "Bob" || row["company"] != "Acme" || row["touch"] != "comment_post" {
 		t.Fatalf("start row: %v", row)
 	}
+}
+
+// groupOf is the action group of a kind in a sales_actions answer.
+func groupOf(acts map[string]any, kind string) map[string]any {
+	for _, g := range acts["groups"].([]any) {
+		if m := g.(map[string]any); m["kind"] == kind {
+			return m
+		}
+	}
+	return map[string]any{"items": []any{}}
 }

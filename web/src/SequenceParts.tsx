@@ -8,8 +8,39 @@ import { useState } from "react";
 import { salesApi } from "./api";
 import { AsyncButton, Dialog, Field } from "./components";
 import { useSales } from "./context";
-import { eventLabel, sequenceStatusLabel } from "./sequence";
+import { HelpTip } from "./HelpTip";
+import { eventLabel, personStatusLabel, sequenceStatusLabel } from "./sequence";
 import type { Company, SequenceView } from "./types";
+
+/** SequencePositions: where each person of a graph sequence stands, what they wait for, and their task's text. */
+export function SequencePositions({ seq }: { seq: SequenceView }) {
+  const { openPanel } = useSales();
+  const pos = seq.positions ?? [];
+  if (pos.length === 0) {
+    return null;
+  }
+  return (
+    <div className="sales-seq-positions-wrap">
+    <HelpTip id="sequences.positions" />
+    <ol className="sales-seq-positions" data-fb="sequences.positions">
+      {pos.map((p) => (
+        <li key={p.person_id} data-status={p.status}>
+          <button type="button" className="sales-linklike sales-strong" onClick={() => openPanel("person", p.person_id)}>
+            {p.name}
+          </button>
+          {p.role && <span className="sales-muted"> · {p.role.replace("_", " ")}</span>}
+          <span className="sales-seq-pstatus" data-status={p.status}>
+            {personStatusLabel(p.status)}
+          </span>
+          {p.status === "active" && p.step_label && <span className="sales-seq-pstep">{p.step_label}</span>}
+          {(p.waiting || p.reason) && <div className="sales-seq-reason">{p.waiting || p.reason}</div>}
+          {p.task?.text && <blockquote className="sales-seq-task-text">{p.task.text}</blockquote>}
+        </li>
+      ))}
+    </ol>
+    </div>
+  );
+}
 
 export function SequenceHistory({ seq, limit }: { seq: SequenceView; limit?: number }) {
   const { people } = useSales();
@@ -35,7 +66,8 @@ export function SwitchDialog({ seq, onClose }: { seq: SequenceView; onClose: () 
   const { state, run, toast } = useSales();
   const [personId, setPersonId] = useState("");
   const [reason, setReason] = useState("");
-  const people = state.people.filter((p) => p.company_id === seq.company_id && !p.alumni && p.id !== seq.person_id);
+  const live = new Set((seq.positions ?? []).filter((p) => p.status === "active" || p.status === "scheduled").map((p) => p.person_id));
+  const people = state.people.filter((p) => p.company_id === seq.company_id && !p.alumni && (seq.graph || p.id !== seq.person_id));
   const save = async () => {
     const r = await run(() => salesApi.sequence(seq.company_id, "switch", { person_id: personId || undefined, reason }));
     if (r.ok) {
@@ -56,9 +88,10 @@ export function SwitchDialog({ seq, onClose }: { seq: SequenceView; onClose: () 
       <div className="sales-form">
         <Field label="Person" wide>
           <select value={personId} onChange={(e) => setPersonId(e.target.value)} data-autofocus>
-            <option value="">The next by the playbook's roles and seniority</option>
+            <option value="">{seq.graph ? "The first person in the work, replaced by the next" : "The next by the playbook's roles and seniority"}</option>
             {people.map((p) => (
               <option key={p.id} value={p.id}>
+                {seq.graph ? (live.has(p.id) ? "Take out: " : "Bring in: ") : ""}
                 {p.name}
                 {p.role ? ` · ${p.role.replace("_", " ")}` : ""}
               </option>
@@ -156,11 +189,13 @@ export function CompanySequence({ company }: { company: Company }) {
         </span>
         <span className="sales-strong">{seq.playbook_name}</span>
       </div>
-      <p>
-        {seq.step_label}
-        {seq.person_name && <span className="sales-muted"> · with {seq.person_name}</span>}
-      </p>
-      {seq.waiting && <p className="sales-muted">{seq.waiting}</p>}
+      {!seq.graph && (
+        <p>
+          {seq.step_label}
+          {seq.person_name && <span className="sales-muted"> · with {seq.person_name}</span>}
+        </p>
+      )}
+      {seq.graph ? <SequencePositions seq={seq} /> : seq.waiting && <p className="sales-muted">{seq.waiting}</p>}
       <div className="sales-drawer-row">
         <SequenceButtons seq={seq} />
       </div>
