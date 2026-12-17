@@ -30,7 +30,9 @@ func TestCDPPage(t *testing.T) {
 		t.Skip("short")
 	}
 	var chrome string
-	for _, c := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
+	// Google Chrome first: CI runners carry a maintained Chrome next to a
+	// Chromium snapshot.
+	for _, c := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
 		if p, err := exec.LookPath(c); err == nil {
 			chrome = p
 			break
@@ -39,6 +41,7 @@ func TestCDPPage(t *testing.T) {
 	if chrome == "" {
 		t.Skip("no Chromium here")
 	}
+	t.Logf("browser: %s", chrome)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, smokePage) }))
 	defer srv.Close()
 	b := &cdpBrowsers{profiles: t.TempDir(), chrome: chrome, headless: true, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
