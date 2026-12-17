@@ -35,6 +35,14 @@ export interface RecordFieldsProps {
   onAddField: (def: FieldDef, layout: Layout) => void | Promise<void>;
   onCreateOption?: (key: string, label: string) => Option;
   keyFacts?: string[];
+  /** keyFactsAction: a control in the Key facts header (choose them). */
+  keyFactsAction?: ReactNode;
+  /** readOnly: fields shown but not edited here, each with the hint that
+   *  says where its value comes from or where it changes. */
+  readOnly?: Record<string, string>;
+  /** noSearch: no field search (a second RecordFields on the same record,
+   *  such as the key facts above the sections). */
+  noSearch?: boolean;
 }
 
 export function RecordFields(p: RecordFieldsProps) {
@@ -56,7 +64,7 @@ export function RecordFields(p: RecordFieldsProps) {
   const addRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const [overrides, setOverrides] = useState<Record<string, FieldValue>>({});
   const values = { ...p.values, ...overrides };
-  useShortcut("mod+shift+f", () => setSearching(true), { label: "Search the record's fields", group: "Record", allowInInput: true });
+  useShortcut("mod+shift+f", () => setSearching(true), { label: "Search the record's fields", group: "Record", allowInInput: true, enabled: !p.noSearch });
 
   const changeLayout = (next: Layout, label: string) => {
     const before = p.layout;
@@ -146,6 +154,10 @@ export function RecordFields(p: RecordFieldsProps) {
     if (!d || !p.canEdit) {
       return;
     }
+    if (p.readOnly?.[key]) {
+      toastApi.toast({ text: p.readOnly[key], ms: 4000 });
+      return;
+    }
     if (d.type === "checkbox") {
       void save(key, !values[key]);
       return;
@@ -160,6 +172,7 @@ export function RecordFields(p: RecordFieldsProps) {
     }
     const v = values[key];
     const isEditing = editing === key;
+    const ro = p.readOnly?.[key];
     const anchor = { current: rowRefs.current.get(key) ?? null };
     return (
       <div
@@ -173,7 +186,8 @@ export function RecordFields(p: RecordFieldsProps) {
         tabIndex={0}
         aria-label={`${d.label}: ${displayText(d, v, p.env) || "empty"}`}
         aria-keyshortcuts={p.canEditLayout ? "Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown" : undefined}
-        className={`ui-frow${fieldDrag.state?.item === key ? " ui-dragging-src" : ""}${failed[key] ? " ui-frow-error" : ""}${p.canEdit ? " ui-frow-editable" : ""}`}
+        className={`ui-frow${fieldDrag.state?.item === key ? " ui-dragging-src" : ""}${failed[key] ? " ui-frow-error" : ""}${p.canEdit && !ro ? " ui-frow-editable" : ""}${ro ? " ui-frow-ro" : ""}`}
+        title={ro}
         onKeyDown={(e) => onRowKey(e, key)}
         onClick={() => !isEditing && startEdit(key)}
       >
@@ -221,7 +235,7 @@ export function RecordFields(p: RecordFieldsProps) {
               </span>
             </>
           ) : isEmpty(v) && d.type !== "checkbox" ? (
-            <span className="ui-faint">{p.canEdit ? "+ Add" : "—"}</span>
+            <span className="ui-faint">{p.canEdit && !ro ? "+ Add" : "—"}</span>
           ) : (
             <FieldView def={d} value={v} env={p.env} relative={false} />
           )}
@@ -273,7 +287,7 @@ export function RecordFields(p: RecordFieldsProps) {
   const fieldItems = (key: string): MenuItem[] => {
     const d = defs.get(key);
     return [
-      { id: "edit", label: "Edit value", icon: "edit", disabled: !p.canEdit, run: () => startEdit(key) },
+      { id: "edit", label: "Edit value", icon: "edit", disabled: !p.canEdit || !!p.readOnly?.[key], hint: p.readOnly?.[key], run: () => startEdit(key) },
       { id: "copy", label: "Copy value", icon: "copy", run: () => void navigator.clipboard?.writeText(displayText(d ?? { type: "text" }, values[key], p.env)) },
       {
         id: "move",
@@ -287,37 +301,42 @@ export function RecordFields(p: RecordFieldsProps) {
 
   return (
     <div ref={rootRef} className="ui-fields" aria-label="Fields">
-      <div className="ui-fields-search">
-        {searching ? (
-          <label className="ui-search-inline">
-            <Icon name="search" size={14} />
-            <input
-              className="ui-input ui-input-bare"
-              autoFocus
-              aria-label="Search fields"
-              placeholder="Search fields and values"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  setQuery("");
-                  setSearching(false);
-                }
-              }}
-            />
-          </label>
-        ) : (
-          <Tooltip label="Search fields" shortcut="mod+shift+f">
-            <button type="button" className="ui-icon-btn" aria-label="Search fields" onClick={() => setSearching(true)}>
+      {!p.noSearch && (
+        <div className="ui-fields-search">
+          {searching ? (
+            <label className="ui-search-inline">
               <Icon name="search" size={14} />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+              <input
+                className="ui-input ui-input-bare"
+                autoFocus
+                aria-label="Search fields"
+                placeholder="Search fields and values"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setQuery("");
+                    setSearching(false);
+                  }
+                }}
+              />
+            </label>
+          ) : (
+            <Tooltip label="Search fields" shortcut="mod+shift+f">
+              <button type="button" className="ui-icon-btn" aria-label="Search fields" onClick={() => setSearching(true)}>
+                <Icon name="search" size={14} />
+              </button>
+            </Tooltip>
+          )}
+        </div>
+      )}
       {keyFacts.length > 0 && !q && (
         <section className="ui-fsection ui-keyfacts" aria-label="Key facts">
-          <h3 className="ui-micro">Key facts</h3>
+          <div className="ui-keyfacts-head">
+            <h3 className="ui-micro">Key facts</h3>
+            {p.keyFactsAction}
+          </div>
           {keyFacts.map((k) => fieldRow(k, { draggable: false }))}
         </section>
       )}

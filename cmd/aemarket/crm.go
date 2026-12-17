@@ -369,5 +369,30 @@ func (w importWriter) ApplyImport(actor string, r pdimport.Result) error {
 			return fmt.Errorf("%s: %w", s.what, err)
 		}
 	}
+	return w.applyTargets(actor, r.Targets)
+}
+
+// applyTargets writes the categories' crm_targets the settings still lack
+// when the import runs; one an admin set in the meantime stays.
+func (w importWriter) applyTargets(actor string, targets map[string]sales.CRMTarget) error {
+	st := w.st.Data().Settings
+	next := map[string]sales.CRMTarget{}
+	for k, t := range st.CRMTargets {
+		next[k] = t
+	}
+	added := 0
+	for k, t := range targets {
+		if _, set := next[k]; !set {
+			next[k] = t
+			added++
+		}
+	}
+	if added == 0 {
+		return nil
+	}
+	st.CRMTargets = next
+	if err := w.st.Apply(actor, fmt.Sprintf("import from Pipedrive: %d deal targets", added), store.Change{Settings: &st}); err != nil {
+		return fmt.Errorf("deal targets: %w", err)
+	}
 	return nil
 }

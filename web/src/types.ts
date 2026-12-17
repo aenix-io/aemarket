@@ -76,6 +76,8 @@ export interface PipedriveLink {
   stage_id?: number;
   status?: string;
   stage_changed_at?: string;
+  /** crm_deal_id: the deal "Create deal" opened in aemarket's own CRM. */
+  crm_deal_id?: string;
 }
 
 /** Where an enriched field came from. */

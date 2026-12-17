@@ -361,6 +361,8 @@ export interface StoredView {
   sorts: { field: string; dir: "asc" | "desc" }[];
   aggregates?: Record<string, string>;
   isDefault?: boolean;
+  /** layout: "board" draws the deals' pipeline board; a table otherwise. */
+  layout?: "table" | "board";
 }
 
 /** GET /api/crm/mail/mailboxes */

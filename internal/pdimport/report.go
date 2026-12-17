@@ -2,6 +2,8 @@ package pdimport
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -67,6 +69,9 @@ func (r Result) Text() string {
 	}
 	if r.Report.FilesNoBytes > 0 {
 		p("Files whose bytes are not in the dump yet: %d", r.Report.FilesNoBytes)
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Targets)) {
+		p("New %s deals start at pipeline %s, stage %s.", k, r.Targets[k].PipelineID, r.Targets[k].StageID)
 	}
 	for _, n := range r.Report.Notes {
 		p("%s", n)

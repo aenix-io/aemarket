@@ -12,6 +12,7 @@ import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
+import { CrmBell } from "./crm/Bell";
 import { CRM_SCREENS } from "./crm/screens";
 import { BOTTOM_ITEMS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
@@ -43,7 +44,7 @@ import "./feedback.css";
 import "./signals.css";
 import "./v3.css";
 import "./help.css";
-import { AppProviders, AppShell, Bell, type ShellSection } from "./ui/AppShell";
+import { AppProviders, AppShell, type ShellSection } from "./ui/AppShell";
 import { useCommands } from "./ui/CommandPalette";
 import type { IconName } from "./ui/icons";
 import type { Command } from "./ui/palette";
@@ -475,9 +476,7 @@ function SalesShell() {
         title={view === "ui" ? "UI kit" : undefined}
         bell={
           load.kind === "ok" ? (
-            <Bell count={0}>
-              <EmptyState icon="bell" text="Reminders of due tasks, replies and failed sends will appear here." />
-            </Bell>
+            <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
         account={account}

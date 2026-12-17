@@ -226,3 +226,33 @@ func (zeroes) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
 }
+
+func TestViewsOverHTTP(t *testing.T) {
+	f := salestest.New(t)
+	tim := serve(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
+	kv := serve(t, f, service.Visitor{Login: "kvaps", CanRead: true, CanWrite: true})
+	reader := serve(t, f, service.Visitor{Login: "ro", CanRead: true})
+	cols := []any{map[string]any{"key": "title", "width": 280}}
+	views := map[string]any{"views": []any{
+		map[string]any{"id": "deals.board", "name": "Board", "shared": true, "layout": "board", "columns": cols},
+		map[string]any{"id": "rotting", "name": "Rotting", "shared": false, "columns": cols},
+	}}
+	if code, out := call(t, tim, "PUT", "/api/crm/views/deal", views); code != http.StatusOK {
+		t.Fatalf("put: %d %v", code, out)
+	}
+	if code, list := callList(t, tim, "/api/crm/views/deal"); code != http.StatusOK || len(list) != 2 || list[0].(map[string]any)["layout"] != "board" {
+		t.Fatalf("own views: %d %v", code, list)
+	}
+	if code, out := call(t, reader, "DELETE", "/api/crm/views/deal/rotting", nil); code != http.StatusForbidden {
+		t.Fatalf("a reader deletes no view: %d %v", code, out)
+	}
+	if code, out := call(t, kv, "DELETE", "/api/crm/views/deal/rotting", nil); code != http.StatusNotFound {
+		t.Fatalf("another user's view is not found: %d %v", code, out)
+	}
+	if code, _ := call(t, tim, "DELETE", "/api/crm/views/deal/rotting", nil); code != http.StatusNoContent {
+		t.Fatalf("delete: %d", code)
+	}
+	if code, list := callList(t, kv, "/api/crm/views/deal"); code != http.StatusOK || len(list) != 1 {
+		t.Fatalf("the shared board stays: %d %v", code, list)
+	}
+}
