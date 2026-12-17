@@ -11,11 +11,13 @@ import { ALL, CategoryBar, useCategory } from "../category";
 import { AsyncButton, Empty, ExternalLink, Segmented } from "../components";
 import { Link, useSales } from "../context";
 import { absoluteDate } from "../format";
-import { ExcludeForm, PushForm, SnoozeForm, ToPersonForm } from "../forms";
+import { ExcludeForm, SnoozeForm, ToPersonForm } from "../forms";
+import { CompanyDealForm } from "../crm/CompanyDeal";
+import { crmApi } from "../crm/dealsApi";
 import { HelpTip } from "../HelpTip";
 import { eventDates } from "../events";
 import { categoryLabel, kindLabel, segmentLabel } from "../kinds";
-import { eventHref } from "../routes";
+import { crmHref, eventHref } from "../routes";
 import { EventPresence, UrgencyMark } from "../SignalParts";
 import { commentRow, linkedInPost, prepTarget, preparedCounts, preparedFor, preparedLine } from "../prep";
 import { PostEditor, ReadyToggle } from "../PrepParts";
@@ -226,7 +228,7 @@ function Row({
         )}
         {canWrite && group.kind === "push" && company && (
           <button type="button" className="btn btn-primary sales-btn-sm" onClick={() => onPush(company)}>
-            Hand over…
+            Create deal…
           </button>
         )}
         {canWrite && group.kind === "update" && item.people && company && (
@@ -372,7 +374,7 @@ const VIEWS = [
 ] as const;
 
 export function ActionsScreen() {
-  const { state, route, setQuery, companies, canWrite, run, toast } = useSales();
+  const { state, route, setQuery, companies, canWrite, run, toast, navigate } = useSales();
   const [cat, setCat] = useCategory(true);
   const owner = route.query.owner ?? "";
   const prepared = route.query.view === "prepared";
@@ -498,7 +500,21 @@ export function ActionsScreen() {
             ))
           ))}
       </section>
-      {pushing && <PushForm company={pushing} onClose={() => setPushing(null)} />}
+      {pushing && (
+        <CompanyDealForm
+          companyName={pushing.name}
+          people={state.people
+            .filter((p) => p.company_id === pushing.id && !p.alumni)
+            .map((p) => ({ id: p.id, name: p.name, title: p.title, commercial: p.stage === "commercial" }))}
+          onClose={() => setPushing(null)}
+          onCreate={async (body) => {
+            const d = await crmApi.companyDeal(pushing.id, body);
+            setPushing(null);
+            await run(() => Promise.resolve(null));
+            navigate(crmHref("deals", d.id));
+          }}
+        />
+      )}
     </div>
   );
 }

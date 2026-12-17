@@ -551,12 +551,9 @@ func nextStep(pv PersonView, co *Company, st Settings) string {
 		return "Turn the conversation into a meeting"
 	case StageCommercial:
 		if co != nil && co.Pipedrive != nil {
-			if co.Pipedrive.CRMDealID != "" {
-				return "Deal open"
-			}
-			return "In Pipedrive"
+			return "Deal open"
 		}
-		return "Push the company to Pipedrive"
+		return "Create a deal for the company"
 	}
 	return ""
 }
@@ -667,7 +664,7 @@ func canPush(c Company, best PersonStage) (bool, string) {
 	case c.Pipedrive != nil && c.Pipedrive.CRMDealID != "":
 		return false, "A deal is already open"
 	case c.Pipedrive != nil:
-		return false, "Already in Pipedrive"
+		return false, "A deal is already open"
 	case !c.Segment.Deals():
 		return false, "Foundations and communities are relationships, not deals"
 	case best != StageCommercial:
@@ -910,7 +907,7 @@ func orEmpty[T any](xs []T) []T {
 // The attention codes: what wants doing, for a ring on the map and a filter
 // in the lists. A person's and a company's are listed most urgent first.
 const (
-	AttentionPush        = "push"         // a commercial answer: hand the company to Pipedrive
+	AttentionPush        = "push"         // a commercial answer: create the company's deal in the CRM
 	AttentionWrite       = "write"        // a reason to write an offer
 	AttentionConnect     = "connect"      // ready for the connection request
 	AttentionInviteGuest = "invite_guest" // connected a week, never asked on the podcast or into our media

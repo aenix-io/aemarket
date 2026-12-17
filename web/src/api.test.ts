@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { REFOCUS_MIN_MS, SalesError, isNoAccess, isPipedriveOff, normalizeProgress, normalizeState, problemOf, refetchOnFocus, request } from "./api";
+import { REFOCUS_MIN_MS, SalesError, isNoAccess, normalizeProgress, normalizeState, problemOf, refetchOnFocus, request } from "./api";
 import { salesState } from "./fixture";
 import type { Progress, SalesState } from "./types";
 
@@ -108,13 +108,6 @@ describe("the answers that change a screen", () => {
     expect(isNoAccess(new SalesError(403, "", "", ""))).toBe(true);
     expect(isNoAccess(new SalesError(404, "", "", ""))).toBe(true);
     expect(isNoAccess(new SalesError(500, "", "", ""))).toBe(false);
-  });
-
-  it("409/412 with pipedriveNotConfigured mean Pipedrive is not connected; the code is required", () => {
-    expect(isPipedriveOff(new SalesError(412, "", "", "pipedriveNotConfigured"))).toBe(true);
-    expect(isPipedriveOff(new SalesError(409, "", "", "pipedriveNotConfigured"))).toBe(true);
-    expect(isPipedriveOff(new SalesError(409, "", "", "conflict"))).toBe(false);
-    expect(isPipedriveOff(new SalesError(500, "", "", "pipedriveNotConfigured"))).toBe(false);
   });
 });
 

@@ -6,7 +6,6 @@ import { useState } from "react";
 import { salesApi } from "../api";
 import { AsyncButton, Chip, Empty, ExternalLink, Quiet, RelDate, linkedinUrl } from "../components";
 import { Link, useSales } from "../context";
-import { absoluteDate } from "../format";
 import { ExcludeForm, MoveForm, PersonForm, SnoozeForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { EventsSection } from "../DossierV4";
@@ -18,6 +17,7 @@ import { PostEditor } from "../PrepParts";
 import { companyHref, crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { PersonStage } from "../types";
+import { dayOf, formatDay, formatDayLong, formatPartialDay } from "../ui/format";
 
 export function StageStepper({ stage }: { stage: PersonStage }) {
   const at = PERSON_STAGES.indexOf(stage);
@@ -97,14 +97,14 @@ export function PersonDossier({ id }: { id: string }) {
               <HelpTip id="person.history" />
             </span>
             {person.history.map((h, i) => (
-              <span key={i} title={h.until ? `Until ${absoluteDate(h.until)}` : undefined}>
+              <span key={i} title={h.until ? `Until ${formatDayLong(h.until)}` : undefined}>
                 {h.company_id && companies.has(h.company_id) ? (
                   <Link href={companyHref(h.company_id)}>{h.company_name}</Link>
                 ) : (
                   h.company_name
                 )}
                 {h.title && <span className="sales-muted"> · {h.title}</span>}
-                {h.until && <span className="sales-muted"> · until {h.until.slice(0, 7)}</span>}
+                {h.until && <span className="sales-muted"> · until {formatPartialDay(h.until.length > 7 ? h.until.slice(0, 7) : h.until)}</span>}
               </span>
             ))}
           </div>
@@ -116,7 +116,7 @@ export function PersonDossier({ id }: { id: string }) {
               {person.excluded.note && ` · ${person.excluded.note}`}
             </span>
             <span className="sales-muted">
-              {[person.excluded.by && `by ${person.excluded.by}`, person.excluded.at && `on ${absoluteDate(person.excluded.at.slice(0, 10))}`].filter(Boolean).join(" ")}
+              {[person.excluded.by && `by ${person.excluded.by}`, person.excluded.at && `on ${formatDay(dayOf(person.excluded.at), state.today.date)}`].filter(Boolean).join(" ")}
             </span>
             {canWrite && (
               <AsyncButton

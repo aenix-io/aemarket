@@ -191,8 +191,9 @@ describe("Create deal on a company", () => {
         </SalesProvider>
       </AppProviders>,
     );
-    expect(html).toContain("Open deal");
+    expect(html).toContain(">In CRM<");
     expect(html).toContain('href="/crm/deals/d1"');
+    expect(html).not.toContain("Pipedrive");
   });
 
   it("asks the title and the people", () => {

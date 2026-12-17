@@ -114,7 +114,7 @@ describe("the help marks on the screens", () => {
 
   it("explain every setting", () => {
     const m = marks(draw(<SettingsScreen />, { view: "settings", query: {} }));
-    for (const k of ["nav.settings", "settings.rhythm", "settings.stale_days", "settings.batch_size", "settings.fx", "settings.targets_by_category", "settings.mail.warmup_floor", "settings.research_rules"]) {
+    for (const k of ["nav.settings", "settings.rhythm", "settings.stale_days", "settings.batch_size", "settings.fx", "settings.deal_title_suffix", "settings.mail.warmup_floor", "settings.research_rules"]) {
       expect(m).toContain(k);
     }
   });
