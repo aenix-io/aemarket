@@ -60,3 +60,28 @@ func TestViewsForAndReplace(t *testing.T) {
 		t.Fatalf("kvaps keeps his own: %v", got)
 	}
 }
+
+func TestViewLayoutAndRemove(t *testing.T) {
+	cols := []ViewColumn{{Key: "title", Width: 200}}
+	if p := ValidateViews("deal", []SavedView{{ID: "b", Name: "Board", Columns: cols, Layout: "board"}}); len(p) != 0 {
+		t.Fatalf("a board view: %v", p)
+	}
+	if p := ValidateViews("deal", []SavedView{{ID: "b", Name: "Board", Columns: cols, Layout: "gallery"}}); len(p) != 1 {
+		t.Fatalf("an unknown layout: %v", p)
+	}
+	all := []SavedView{
+		{ID: "s", Entity: "deal", Shared: true},
+		{ID: "m", Entity: "deal", Owner: "tim"},
+		{ID: "m", Entity: "company", Owner: "tim"},
+	}
+	if _, ok := RemoveView(all, "deal", "kvaps", "m"); ok {
+		t.Fatal("another person's personal view")
+	}
+	left, ok := RemoveView(all, "deal", "tim", "m")
+	if !ok || len(left) != 2 || left[1].Entity != "company" {
+		t.Fatalf("left %+v", left)
+	}
+	if left, ok = RemoveView(all, "deal", "kvaps", "s"); !ok || len(left) != 2 {
+		t.Fatalf("a shared view: %+v", left)
+	}
+}

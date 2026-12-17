@@ -13,6 +13,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/pdimport"
 	"github.com/aenix-io/aemarket/internal/salestest"
+	sales "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 func captureStdout(t *testing.T) *bytes.Buffer {
@@ -126,5 +127,25 @@ func TestDumpCommand(t *testing.T) {
 	}
 	if err := run([]string{"crm", "nope"}, envOf(nil), io.Discard); err == nil {
 		t.Error("an unknown command: no error")
+	}
+}
+
+// The import writes the deal targets the settings lack and keeps the ones
+// an admin set.
+func TestImportWritesTargets(t *testing.T) {
+	st := salestest.OpenAt(t, salestest.BareRemote(t))
+	w := importWriter{st: st}
+	if err := w.applyTargets("tym83", map[string]sales.CRMTarget{"dream100": {PipelineID: "pd-17", StageID: "pd-99"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Data().Settings.CRMTargets["dream100"]; got.StageID != "pd-99" {
+		t.Fatalf("targets %+v", st.Data().Settings.CRMTargets)
+	}
+	if err := w.applyTargets("tym83", map[string]sales.CRMTarget{"dream100": {PipelineID: "pd-1"}, "integrator": {PipelineID: "pd-11", StageID: "pd-62"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := st.Data().Settings.CRMTargets
+	if got["dream100"].PipelineID != "pd-17" || got["integrator"].StageID != "pd-62" {
+		t.Fatalf("targets %+v", got)
 	}
 }

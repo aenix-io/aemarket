@@ -17,6 +17,7 @@ export interface CrmScreenProps {
 export type CrmScreenComponent = LazyExoticComponent<ComponentType<CrmScreenProps>>;
 
 export const CRM_SCREENS: Partial<Record<CrmTab, CrmScreenComponent>> = {
+  deals: lazy(() => import("./Deals").then((m) => ({ default: m.DealsScreen }))),
   tasks: lazy(() => import("./Tasks")),
   dashboards: lazy(() => import("./Dashboards")),
   accounts: lazy(() => import("./AccountsScreen").then((m) => ({ default: m.CompaniesScreen }))),
