@@ -260,6 +260,8 @@ func TestSMTPAuthLogin(t *testing.T) {
 	if _, err := senderFor(srv, pool).Send(context.Background(), testMessage()); err != nil {
 		t.Fatal(err)
 	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
 	if srv.authed[0] != "LOGIN" {
 		t.Fatal(srv.authed)
 	}
@@ -335,6 +337,8 @@ func TestSMTPImplicitTLS(t *testing.T) {
 	if _, err := s.Send(context.Background(), testMessage()); err != nil {
 		t.Fatal(err)
 	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
 	if len(srv.mails) != 1 {
 		t.Fatal(srv.mails)
 	}
