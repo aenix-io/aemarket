@@ -327,3 +327,35 @@ func TestImportIsIdempotentAndKeepsWhatWasEdited(t *testing.T) {
 		t.Fatalf("bad id: %v", err)
 	}
 }
+
+func TestImportFillsAnArticleWhoseFileMoved(t *testing.T) {
+	f := contentFixture(t)
+	svc := f.Svc
+	// The first import found no file: only the path is kept.
+	stale := content.Article{ID: "d0c5a2", Title: "Moved", Local: map[string]string{"en": "/p/old/article.md", "ru": "/p/old/article.ru.md"}}
+	if _, err := svc.ImportArticles("tim", []content.Article{stale}, false); err != nil {
+		t.Fatal(err)
+	}
+	// Run again after the folder moved: the text is read from the new place.
+	moved := content.Article{ID: "d0c5a2", Local: map[string]string{"en": "/p/group/old/article.md", "ru": "/p/old/article.ru.md"}}
+	moved.SetText("en", "# Moved\n\nBody.\n")
+	if rep, err := svc.ImportArticles("tim", []content.Article{moved}, false); err != nil || len(rep.Updated) != 1 {
+		t.Fatalf("update: %+v %v", rep, err)
+	}
+	v, _ := svc.ContentArticle("d0c5a2", true)
+	if v.Texts["en"].Text != "# Moved\n\nBody.\n" {
+		t.Fatalf("text: %+v", v.Texts)
+	}
+	if v.Local["en"] != "/p/group/old/article.md" || v.Local["ru"] != "/p/old/article.ru.md" {
+		t.Fatalf("local: %+v", v.Local)
+	}
+	// A version aemarket has keeps its path even when the import names another.
+	other := moved.Clone()
+	other.Local = map[string]string{"en": "/elsewhere/article.md"}
+	if _, err := svc.ImportArticles("tim", []content.Article{other}, false); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = svc.ContentArticle("d0c5a2", true); v.Local["en"] != "/p/group/old/article.md" {
+		t.Fatalf("kept: %+v", v.Local)
+	}
+}

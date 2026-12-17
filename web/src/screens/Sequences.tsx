@@ -12,7 +12,8 @@ import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { segmentLabel } from "../kinds";
 import { CompanySequence, SequenceButtons, SequenceHistory, SequencePositions } from "../SequenceParts";
-import { conditionWords, isGraph, templateOptOutMissing, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
+import { Select } from "../ui";
+import { conditionWords, isGraph, startChoices, templateOptOutMissing, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
 import type { PlanItem, Playbook, PlaybookCheck, SequenceView, Step, Template, VariantStat } from "../types";
 
 type Part = "sequences" | "playbooks" | "templates" | "plan";
@@ -88,6 +89,7 @@ function SequencesPart() {
   const shown = state.sequences.filter((q) => status === "all" || q.status === "active" || q.status === "paused");
   const [starting, setStarting] = useState("");
   const free = state.companies.filter((c) => !c.parked && !c.pipedrive && !state.sequences.some((q) => q.company_id === c.id && (q.status === "active" || q.status === "paused")));
+  const choices = useMemo(() => startChoices(free), [state.companies, state.sequences]);
   return (
     <section className="sales-section" data-fb="sequences.list">
       <div className="sales-filters">
@@ -117,14 +119,7 @@ function SequencesPart() {
         )}
         {canWrite && <HelpTip id="sequences.run_now" />}
         {canWrite && state.playbooks.length > 0 && (
-          <select aria-label="Start a sequence at" value={starting} onChange={(e) => setStarting(e.target.value)}>
-            <option value="">Start a sequence at…</option>
-            {free.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <Select label="Start a sequence at" placeholder="Start a sequence at…" options={choices} value={starting || null} onChange={(v) => setStarting(v ?? "")} clearable />
         )}
         {canWrite && state.playbooks.length > 0 && <HelpTip id="sequences.start" />}
       </div>

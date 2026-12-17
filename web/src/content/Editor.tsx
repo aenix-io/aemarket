@@ -39,6 +39,7 @@ import {
   stageLabel,
   taskWhat,
   whoHas,
+  versionTitle,
 } from "./model";
 import type { ArticleSummary, ArticleView, Comment, Finding, TaskInput, TextVersion } from "./articleTypes";
 import { PublishPanel } from "./PublishPanel";
@@ -365,6 +366,7 @@ function ArticleEditor({ id }: { id: string }) {
   const [panel, setPanel] = useState<"" | "announce" | "publish" | "about">("");
   const [wishes, setWishes] = useState("");
   const [retake, setRetake] = useState(false);
+  const [pasted, setPasted] = useState("");
   const [sending, setSending] = useState(false);
   const editor = useRef<HTMLDivElement>(null);
   const dirty = useRef(false);
@@ -734,6 +736,22 @@ function ArticleEditor({ id }: { id: string }) {
     }
   };
 
+  /** savePasted stores a version pasted by hand when its text is only in
+   *  the owner's files. */
+  const savePasted = async () => {
+    if (!doc || !pasted.trim()) {
+      return;
+    }
+    try {
+      await articleApi.putText(doc.id, lang, pasted, "");
+      setPasted("");
+      await load();
+      toast.toast({ text: `The ${langLabel(lang)} text is saved.`, ms: 2500 });
+    } catch (e) {
+      toast.toast({ text: `The text was not saved: ${errorText(e)}`, tone: "error" });
+    }
+  };
+
   const restore = async (text: string) => {
     if (!doc) {
       return;
@@ -784,6 +802,9 @@ function ArticleEditor({ id }: { id: string }) {
   const side = parallel && parallel !== lang && doc.langs.includes(parallel) ? parallel : "";
   const lastDone = [...doc.tasks].filter((t) => t.status === "done" || t.status === "cancelled").sort((a, b) => (b.done_at ?? "").localeCompare(a.done_at ?? ""))[0];
   const mainText = doc.langs.includes("ru") ? "ru" : doc.langs[0];
+  // The article's title belongs to its main version; another language's
+  // tab shows that version's own title line.
+  const ownTitle = !mainText || lang === mainText || lang === "opennet";
   const editable = canWrite && exists && !conflict;
   const peopleOptions = (people.rows ?? []).map((p) => ({ value: p.id, label: p.name }));
   const companyOptions = (companies.rows ?? []).map((c) => ({ value: c.id, label: c.name }));
@@ -855,6 +876,40 @@ function ArticleEditor({ id }: { id: string }) {
         <Blocks articleId={doc.id} text={text} comments={comments} />
       </div>
     );
+  } else if (lang !== "opennet" && doc.local?.[lang]) {
+    const files = Object.entries(doc.local).filter(([l, f]) => f && l !== "opennet" && !has(l));
+    body = (
+      <div className="ce-doc ce-empty ce-local">
+        <p>The {langLabel(lang)} text is not in aemarket yet: it is kept in the project folder.</p>
+        <ul className="ce-local-files" aria-label="Where the text is">
+          {files.map(([l, f]) => (
+            <li key={l}>
+              {langLabel(l)}: <code>{f}</code>
+            </li>
+          ))}
+        </ul>
+        <p className="sales-muted">The folder sync copies the text here once it finds the file. Sync from the folder asks Claude on the computer with the project folders to copy it now, finding the file if its folder moved.</p>
+        {canWrite && (
+          <>
+            <div className="ce-row">
+              <button type="button" className="ui-btn ui-btn-primary" disabled={busy || sending} onClick={() => void sendTask({ kind: "sync_local" }, "Copying the text from the folder was ordered")}>
+                Sync from the folder
+              </button>
+            </div>
+            <label className="ce-label" htmlFor="ce-paste">
+              Or paste the {langLabel(lang)} text
+            </label>
+            <textarea id="ce-paste" className="ui-input ce-textarea" rows={6} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="The article in Markdown, starting with its title" />
+            <div className="ce-row">
+              <button type="button" className="ui-btn" disabled={!pasted.trim()} onClick={() => void savePasted()}>
+                Save the pasted text
+              </button>
+            </div>
+          </>
+        )}
+        {doc.note && <p className="sales-muted">Roadmap note: {doc.note}</p>}
+      </div>
+    );
   } else if (lang === "opennet") {
     body = (
       <div className="ce-doc ce-empty">
@@ -924,6 +979,7 @@ function ArticleEditor({ id }: { id: string }) {
           <Icon name="chevron-left" size={14} /> All articles
         </a>
         <div className="ce-title">
+          {ownTitle ? (
           <input
             className="ce-title-input"
             aria-label="Title"
@@ -944,6 +1000,16 @@ function ArticleEditor({ id }: { id: string }) {
               }
             }}
           />
+          ) : (
+            <input
+              className="ce-title-input"
+              aria-label={`Title of the ${langLabel(lang)} version`}
+              value={versionTitle(text)}
+              placeholder={exists ? `The ${langLabel(lang)} text has no title line yet` : `No ${langLabel(lang)} version yet`}
+              readOnly
+              title={`The ${langLabel(lang)} title is the first line of the ${langLabel(lang)} text; change it there.`}
+            />
+          )}
           <span className="sales-muted ce-sub">
             {doc.project || "No project"}
             {doc.local?.[lang] ? ` · ${doc.local[lang]}` : ""}
@@ -1004,18 +1070,25 @@ function ArticleEditor({ id }: { id: string }) {
             </button>
           )}
           {canWrite && (
-            <button type="button" className={`ui-btn${panel === "announce" ? " ce-on" : ""}`} aria-expanded={panel === "announce"} onClick={() => setPanel(panel === "announce" ? "" : "announce")}>
-              Announce
+            <button
+              type="button"
+              className={`ui-btn${panel === "announce" ? " ce-on" : ""}`}
+              aria-expanded={panel === "announce"}
+              title="Describe the posts you want, and Claude drafts them; nothing is published"
+              onClick={() => setPanel(panel === "announce" ? "" : "announce")}
+            >
+              Ask Claude for posts
             </button>
           )}
           {canWrite && exists && (
             <button
               type="button"
-              className={`ui-btn${panel === "publish" ? " ce-on" : ""}`}
+              className={`ui-btn ui-btn-primary${panel === "publish" ? " ce-on" : ""}`}
               aria-expanded={panel === "publish"}
+              title="Choose the networks and see each post in its own format before it goes out"
               onClick={() => (panel === "publish" ? setPanel("") : void flush().then(() => setPanel("publish")))}
             >
-              Publish
+              Publish…
             </button>
           )}
           <button type="button" className={`ui-btn${panel === "about" ? " ce-on" : ""}`} aria-expanded={panel === "about"} onClick={() => setPanel(panel === "about" ? "" : "about")}>
@@ -1039,13 +1112,16 @@ function ArticleEditor({ id }: { id: string }) {
 
       {panel === "announce" && canWrite && (
         <div className="ce-panel">
+          <p className="sales-muted ce-ann-what">
+            Claude drafts a Telegram post, an English LinkedIn post and a short X post about this article from what you write here, and leaves them in its note when the task is done. Nothing is published. To choose the networks and see each post in its own format, use Publish…
+          </p>
           <label className="ce-label" htmlFor="ce-ann">
-            Wishes for the announcement
+            What the posts should say
           </label>
           <textarea id="ce-ann" className="ui-input ce-textarea" rows={3} value={wishes} onChange={(e) => setWishes(e.target.value)} placeholder="Tone, accents, for whom, what must be mentioned" />
           <div className="ce-row">
-            <button type="button" className="ui-btn ui-btn-primary" disabled={busy || sending || !mainText} onClick={() => void sendTask({ kind: "announce", wishes }, "The announcement was ordered")}>
-              Make the announcement
+            <button type="button" className="ui-btn ui-btn-primary" disabled={busy || sending || !mainText} onClick={() => void sendTask({ kind: "announce", wishes }, "The posts were asked of Claude")}>
+              Ask Claude for posts
             </button>
             <button type="button" className="ui-btn ui-btn-ghost" onClick={() => setPanel("")}>
               Close

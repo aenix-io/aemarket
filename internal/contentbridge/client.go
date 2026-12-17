@@ -141,6 +141,11 @@ func (c *Client) PutText(ctx context.Context, id, lang, text, base string) (stri
 	return out.Hash, err
 }
 
+// SetLocal changes the file a version is mirrored to.
+func (c *Client) SetLocal(ctx context.Context, id, lang, file string) error {
+	return c.json(ctx, http.MethodPatch, "/api/content/articles/"+esc(id), map[string]any{"local": map[string]string{lang: file}}, nil)
+}
+
 // Comment leaves a comment on a fragment.
 func (c *Client) Comment(ctx context.Context, id, lang, quote, text string) error {
 	return c.json(ctx, http.MethodPost, "/api/content/articles/"+esc(id)+"/comments", map[string]string{"lang": lang, "quote": quote, "text": text}, nil)

@@ -1,14 +1,18 @@
-// Import: an Apollo people or company export, previewed as a dry run, then
-// applied.
+// Import: people or companies from any CSV (booth scans, a spreadsheet)
+// or an Apollo export. The columns are mapped to fields, the import is
+// previewed as a dry run, then applied, and can be undone from the
+// activity log for 7 days.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { salesApi } from "../api";
-import { AsyncButton, Chip, Empty, Field } from "../components";
+import { AsyncButton, Chip, Empty, Field, Segmented } from "../components";
+import { opsApi, revertText } from "../crm/opsApi";
+import { applyMapping, autoMapping, IMPORT_FIELDS, mappingProblem, parseRows, sniffDelimiter } from "../importcsv";
 import { Link, useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { SEGMENTS, segmentLabel } from "../kinds";
-import { routeHref } from "../routes";
+import { crmHref, routeHref } from "../routes";
 import type { ImportInput, ImportResult, Segment } from "../types";
 
 type Basis = NonNullable<ImportInput["legal_basis"]>;
@@ -64,7 +68,7 @@ function ResultTable({ result }: { result: ImportResult }) {
 function Counts({ result }: { result: ImportResult }) {
   return (
     <div className="sales-import-counts">
-      <Chip>{result.format === "people" ? "People export" : "Company export"}</Chip>
+      <Chip>{result.format === "people" ? "A list of people" : "A list of companies"}</Chip>
       <span>
         New: <strong>{result.created.companies}</strong> companies, <strong>{result.created.people}</strong> people
       </span>
@@ -78,8 +82,60 @@ function Counts({ result }: { result: ImportResult }) {
   );
 }
 
+/** MATCHING: how the import treats records already on file
+ *  (pkg/sales/importer.go PlanImport). */
+export const MATCHING =
+  "People already on file are found by their Apollo id, LinkedIn address, email, or the same name at the same company; companies by their Apollo id, website domain, LinkedIn page, or name. " +
+  "A match only fills the fields that are empty and never overwrites a value, so corrections made by hand stay. " +
+  "A person on file at another company is not moved: the preview says so. Someone excluded earlier stays out.";
+
+/** UNDO_TEXT: how an import is taken back. */
+export const UNDO_TEXT =
+  "An import can be undone for 7 days, right after it or from the activity log in CRM Settings: undo removes the records it created and empties the fields it filled, except where someone has changed them since.";
+
+type Source = "csv" | "apollo";
+
+/** ColumnMap: each column of the file, an example value and the field it
+ *  is read as. */
+function ColumnMap({ headers, sample, mapping, onChange }: { headers: string[]; sample: string[][]; mapping: string[]; onChange: (m: string[]) => void }) {
+  return (
+    <div className="sales-table-wrap">
+      <table className="sales-table sales-table-compact" aria-label="Columns">
+        <thead>
+          <tr>
+            <th scope="col">Column in the file</th>
+            <th scope="col">Example</th>
+            <th scope="col">Imported as</th>
+          </tr>
+        </thead>
+        <tbody>
+          {headers.map((h, i) => (
+            <tr key={i}>
+              <td className="sales-strong">{h || `Column ${i + 1}`}</td>
+              <td className="sales-muted">{sample.map((r) => r[i] ?? "").find((v) => v.trim()) ?? ""}</td>
+              <td>
+                <select aria-label={`Import the column ${h || i + 1} as`} value={mapping[i] ?? ""} onChange={(e) => onChange(mapping.map((m, j) => (j === i ? e.target.value : m)))}>
+                  <option value="">Leave out</option>
+                  {IMPORT_FIELDS.map((f) => (
+                    <option key={f.key} value={f.key}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function ImportScreen() {
-  const { canWrite, run } = useSales();
+  const { canWrite, run, route, state } = useSales();
+  const [source, setSource] = useState<Source>(route.query.source === "apollo" ? "apollo" : "csv");
+  const [mapping, setMapping] = useState<string[]>([]);
+  const [undone, setUndone] = useState("");
   const [segment, setSegment] = useState<Segment>("dream100");
   const [tier, setTier] = useState(2);
   const [basis, setBasis] = useState<Basis | "">("");
@@ -88,6 +144,10 @@ export function ImportScreen() {
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [done, setDone] = useState<ImportResult | null>(null);
+  const parsed = useMemo(() => {
+    const { rows } = parseRows(csv, sniffDelimiter(csv), 6);
+    return { headers: rows[0] ?? [], sample: rows.slice(1) };
+  }, [csv]);
 
   if (!canWrite) {
     return (
@@ -100,9 +160,17 @@ export function ImportScreen() {
   const reset = () => {
     setPreview(null);
     setDone(null);
+    setUndone("");
   };
+  const take = (text: string) => {
+    setCsv(text);
+    const { rows } = parseRows(text, sniffDelimiter(text), 1);
+    setMapping(autoMapping(rows[0] ?? []));
+    reset();
+  };
+  const problem = csv.trim() && parsed.headers.length ? mappingProblem(mapping) : "";
   const go = async (dryRun: boolean) => {
-    const res = await run(() => salesApi.importCsv({ csv, segment, tier, dry_run: dryRun, legal_basis: basis || undefined, legal_note: note.trim() || undefined }));
+    const res = await run(() => salesApi.importCsv({ csv: applyMapping(csv, mapping), segment, tier, dry_run: dryRun, legal_basis: basis || undefined, legal_note: note.trim() || undefined }));
     if (res.ok) {
       if (dryRun) {
         setPreview(res.value);
@@ -117,9 +185,28 @@ export function ImportScreen() {
   return (
     <div className="sales-page sales-narrow">
       <div className="sales-filters" data-fb="import.head">
-        <h1 className="sales-h2">Import from Apollo</h1>
+        <h1 className="sales-h2">Import people and companies</h1>
         <HelpTip id="nav.import" className="help-screen" />
       </div>
+      <Segmented
+        label="Where the list comes from"
+        value={source}
+        options={[
+          { value: "csv", label: "A CSV file" },
+          { value: "apollo", label: "An Apollo export" },
+        ]}
+        onChange={setSource}
+      />
+      <p className="sales-muted sales-import-lead">
+        {source === "csv"
+          ? "Any CSV with a row of column titles: booth scans, a spreadsheet, a list from an event. After you choose the file, say what each column is."
+          : "A people or company export from Apollo, saved as CSV. Apollo's columns are recognised by themselves; check them below."}
+      </p>
+      <section className="sales-import-rules" aria-label="How existing records are handled">
+        <h2 className="sales-h3">How existing people and companies are handled</h2>
+        <p>{MATCHING}</p>
+        <p>{UNDO_TEXT}</p>
+      </section>
       <div className="sales-form sales-import-form">
         <Field label="Segment" help="import.segment">
           <select
@@ -172,20 +259,17 @@ export function ImportScreen() {
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="KubeCon 2026 booth scans; Apollo search for platform teams" />
           </Field>
         )}
-        <Field label="Apollo CSV export" help="import.file" wide>
+        <Field label={source === "csv" ? "CSV file" : "Apollo CSV export"} help="import.file" wide>
           <input
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.tsv,text/tab-separated-values"
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (!f) {
                 return;
               }
               setFileName(f.name);
-              void f.text().then((t) => {
-                setCsv(t);
-                reset();
-              });
+              void f.text().then(take);
             }}
           />
         </Field>
@@ -195,17 +279,31 @@ export function ImportScreen() {
             className="sales-mono"
             value={csv}
             onChange={(e) => {
-              setCsv(e.target.value);
+              take(e.target.value);
               setFileName("");
-              reset();
             }}
           />
         </Field>
+        {parsed.headers.length > 0 && (
+          <div className="sales-field-wide" data-fb="import.columns">
+            <h2 className="sales-h3">Columns</h2>
+            <ColumnMap
+              headers={parsed.headers}
+              sample={parsed.sample}
+              mapping={mapping}
+              onChange={(m) => {
+                setMapping(m);
+                reset();
+              }}
+            />
+            {problem && <p className="sales-warn-text">{problem}</p>}
+          </div>
+        )}
         <div className="sales-form-actions sales-field-wide">
-          <AsyncButton className="btn" disabled={!csv.trim() || !importReady(basis, note)} onClick={() => go(true)} pendingText="Checking…">
+          <AsyncButton className="btn" disabled={!csv.trim() || !importReady(basis, note) || !!problem} onClick={() => go(true)} pendingText="Checking…">
             Preview
           </AsyncButton>
-          <AsyncButton className="btn btn-primary" disabled={!preview || !importReady(basis, note)} onClick={() => go(false)} pendingText="Importing…">
+          <AsyncButton className="btn btn-primary" disabled={!preview || !importReady(basis, note) || !!problem} onClick={() => go(false)} pendingText="Importing…">
             Import
           </AsyncButton>
           <HelpTip id="import.preview" />
@@ -229,9 +327,25 @@ export function ImportScreen() {
         <section className="sales-section" aria-label="Imported" data-fb="import.result">
           <h2 className="sales-h2">Imported</h2>
           <Counts result={done} />
-          <p>
+          <p className="sales-import-after">
             <Link href={routeHref({ view: "companies", query: {} })}>Open Companies</Link>
+            {done.undo_id && !undone && (
+              <AsyncButton
+                className="btn"
+                pendingText="Undoing…"
+                onClick={async () => {
+                  const r = await run(() => opsApi.revert(done.undo_id!));
+                  if (r.ok) {
+                    setUndone(revertText(r.value, "Undone"));
+                  }
+                }}
+              >
+                Undo this import
+              </AsyncButton>
+            )}
+            {done.undo_id && !undone && state.can_admin && <Link href={`${crmHref("settings")}?section=activity`}>Activity log</Link>}
           </p>
+          {undone && <p role="status">{undone}</p>}
           <ResultTable result={done} />
         </section>
       )}

@@ -135,6 +135,9 @@ The kinds are those of the dashboard, kept as they are:
 - `announce`.
 - `variants`: write the posts for chosen destinations.
 - `video_meta`: title, description and chapters from a transcript.
+- `sync_local`: copy the versions kept only in the owner's files into
+  aemarket ("Sync from the folder" in the editor), finding a file whose
+  project folder moved into a group folder.
 
 A task is delivered in two ways, and the first one to take it wins:
 

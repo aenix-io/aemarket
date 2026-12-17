@@ -201,6 +201,11 @@ export function CompaniesScreen() {
             </button>
           )}
           <HelpTip id="companies.add" />
+          {canWrite && (
+            <Link href={routeHref({ view: "import", query: {} })} className="btn">
+              Import CSV
+            </Link>
+          )}
         </span>
       </div>
       {state.companies.length === 0 ? (

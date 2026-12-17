@@ -29,6 +29,7 @@ import { Composer, Timeline, type ComposerKind, type ComposerSubmit } from "../u
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
+import { useRecordDo } from "./hooks";
 import { useDealSave, useDealVersion } from "./conflict";
 import { crmApi, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
 import {
@@ -122,7 +123,7 @@ function useMailboxes() {
 export function DealPage({ id }: { id: string }) {
   const crm = useCrm();
   const dialogs = useDialogs();
-  const { navigate } = useSales();
+  const { navigate, setQuery } = useSales();
   const deal = crm.data.deals.find((d) => d.id === id);
   usePageTitle(deal?.title);
   useDealVersion(id);
@@ -154,6 +155,16 @@ export function DealPage({ id }: { id: string }) {
   return (
     <div className="sales-page dl-record" data-fb="crm.deal">
       {crm.canWrite && <SkipLink target="record-composer">Skip to the composer</SkipLink>}
+      <a
+        href="#record-files"
+        className="ui-skip-inline"
+        onClick={(e) => {
+          e.preventDefault();
+          setQuery({ do: "file" });
+        }}
+      >
+        Skip to the files
+      </a>
       <DealHeader deal={deal} dialogs={dialogs} full />
       <div className="dl-record-cols">
         <aside className="dl-record-left" aria-label="Fields">
@@ -452,19 +463,20 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
             {rot !== "none" && ` (rotting: the stage allows ${count(stage.rotting_days ?? 0, "day")})`}
           </span>
           <span className="ui-faint"> · </span>
-          {next ? (
+          {next && (
             <span>
-              Next task: {next.subject}
+              Next open task: {next.subject}
               {next.due && <span className={next.due < crm.today ? "ui-danger-text" : "ui-faint"}> {relativeDate(next.due, crm.today)}</span>}
             </span>
-          ) : deal.next_step ? (
+          )}
+          {next && deal.next_step && <span className="ui-faint"> · </span>}
+          {deal.next_step && (
             <span>
               Next step: {deal.next_step}
               {deal.next_step_at && <span className={deal.next_step_overdue ? "ui-danger-text" : "ui-faint"}> {relativeDate(deal.next_step_at, crm.today)}</span>}
             </span>
-          ) : (
-            <span className="ui-warning-text">No next step</span>
           )}
+          {!next && !deal.next_step && <span className="ui-warning-text">No next step and no open task</span>}
         </p>
       )}
     </header>
@@ -516,6 +528,7 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
         .map((x) => ({ id: `deal:${deal.id}:stage:${x.id}`, label: x.name, kind: "command" as const, icon: x.kind === "won" ? ("trophy" as const) : x.kind === "lost" ? ("x" as const) : ("arrow-right" as const), run: () => go(x) })),
   });
   useCommands(() => (crm.canWrite && deal.status !== "lead" ? [stageCmd()] : []));
+  useRecordDo({ stage: () => palette?.open(stageCmd()) }, crm.canWrite && deal.status !== "lead" && !compact);
   useShortcut("s", () => palette?.open(stageCmd()), {
     label: "Change the stage",
     group: "Record",
@@ -1274,6 +1287,7 @@ function NextStepBlock({ deal }: { deal: DealView }) {
   const [text, setText] = useState(deal.next_step ?? "");
   useEffect(() => setText(deal.next_step ?? ""), [deal.next_step]);
   const ro = !crm.canWrite;
+  const task = crm.tasks.get(deal.id);
   const patch = async (body: { next_step?: string; next_step_at?: string }) => {
     try {
       // On a conflict the typed text stays: the toast reloads or keeps it.
@@ -1309,6 +1323,11 @@ function NextStepBlock({ deal }: { deal: DealView }) {
           onChange={(v) => void patch({ next_step_at: v ?? "" })}
         />
       </div>
+      {!deal.next_step && task && (
+        <p className="ui-faint dl-next-task">
+          Not set. The next open task is “{task.subject}”{task.due ? `, due ${relativeDate(task.due, crm.today)}` : ""}.
+        </p>
+      )}
     </Block>
   );
 }
@@ -1403,6 +1422,19 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
     setTab("activity");
     setComposerKind((c) => ({ kind, n: (c?.n ?? 0) + 1 }));
   };
+  // Attach file opens the Files tab with its upload button focused, so
+  // Enter or a click picks the files.
+  const [attachAsk, setAttachAsk] = useState(0);
+  const attach = () => {
+    setTab("files");
+    setAttachAsk((n) => n + 1);
+  };
+  useShortcut("f", attach, {
+    label: "Attach a file",
+    group: "Record",
+    enabled: !ro,
+  });
+  useRecordDo(ro ? { file: () => setTab("files") } : { call: () => compose("call"), note: () => compose("note"), task: () => compose("task"), file: attach });
   useShortcut("n", () => compose("note"), {
     label: "New note",
     group: "Record",
@@ -1431,6 +1463,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
           { id: `deal:${deal.id}:note`, label: "Log note", icon: "note", kind: "command", context: true, create: true, shortcut: "n", run: () => compose("note") },
           { id: `deal:${deal.id}:task`, label: "New task on this deal", icon: "check", kind: "command", context: true, create: true, shortcut: "t", run: () => compose("task") },
           { id: `deal:${deal.id}:mail`, label: "New email on this deal", icon: "mail", kind: "command", context: true, create: true, shortcut: "m", run: () => compose("mail") },
+          { id: `deal:${deal.id}:file`, label: "Attach file", icon: "attach", kind: "command", context: true, keywords: ["upload", "files", "document"], shortcut: "f", run: attach },
         ],
   );
   const tabItems = compact
@@ -1672,7 +1705,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         {tl.entries &&
           tab === "mail" &&
           (thread ? <ThreadView thread={thread} onBack={() => setThread(null)} /> : <MailList entries={tl.entries} onOpen={setThread} onWrite={ro ? undefined : () => compose("mail")} />)}
-        {tl.entries && tab === "files" && <FilesTab deal={deal} entries={tl.entries} onChange={after} onDelete={ro ? undefined : (id) => remove(`f:${id}`)} hidden={hidden} />}
+        {tl.entries && tab === "files" && <FilesTab deal={deal} entries={tl.entries} onChange={after} onDelete={ro ? undefined : (id) => remove(`f:${id}`)} hidden={hidden} focusUpload={attachAsk} />}
       </div>
     </section>
   );
@@ -1762,10 +1795,17 @@ function ThreadView({ thread, onBack }: { thread: MailThread; onBack: () => void
   );
 }
 
-function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealView; entries: TimelineEntry[]; onChange: () => Promise<void>; onDelete?: (id: string) => void; hidden: Set<string> }) {
+function FilesTab({ deal, entries, onChange, onDelete, hidden, focusUpload = 0 }: { deal: DealView; entries: TimelineEntry[]; onChange: () => Promise<void>; onDelete?: (id: string) => void; hidden: Set<string>; focusUpload?: number }) {
   const crm = useCrm();
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
+  const uploadBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusUpload > 0) {
+      uploadBtn.current?.scrollIntoView?.({ block: "nearest" });
+      uploadBtn.current?.focus();
+    }
+  }, [focusUpload]);
   const [busy, setBusy] = useState(0);
   const [over, setOver] = useState(false);
   const files = entries.filter((e) => e.file && !hidden.has(`f:${e.file.id}`)).map((e) => e.file!);
@@ -1810,7 +1850,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
       {crm.canWrite && (
         <div className="dl-files-drop">
           <input ref={input} type="file" multiple hidden onChange={(e) => e.target.files && void upload(e.target.files).then(() => input.current && (input.current.value = ""))} />
-          <button type="button" className="ui-btn ui-btn-small" disabled={busy > 0} onClick={() => input.current?.click()}>
+          <button ref={uploadBtn} type="button" className="ui-btn ui-btn-small" disabled={busy > 0} onClick={() => input.current?.click()}>
             <Icon name={busy ? "spinner" : "attach"} size={14} />
             {busy ? `Uploading ${busy}…` : "Upload files"}
           </button>

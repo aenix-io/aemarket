@@ -25,7 +25,7 @@ import { UNDO_MS } from "../QuickLog";
 import type { ActionGroup, ActionItem, ActionKind, Company, Person } from "../types";
 import { BatchCompany } from "./Today";
 import { DraftRow } from "../DraftRow";
-import { userName } from "../users";
+import { userName, withSeats } from "../users";
 
 /** What the do-button of a group says it records. */
 const DO_LABEL: Partial<Record<ActionKind, string>> = {
@@ -385,8 +385,9 @@ export function ActionsScreen() {
   const [done, setDone] = useState<Record<string, Done[]>>({});
   const [pushing, setPushing] = useState<Company | null>(null);
   const groups = filterActions(source, cat, owner);
-  const owners = [...new Set(state.actions.flatMap((g) => g.items.map((i) => i.owner)).filter((o): o is string => !!o))].sort();
-  const prepOwners = [...new Set([state.me, "tym83", ...owners])].filter(Boolean).sort();
+  // Everyone with a seat is listed, with or without rows today.
+  const owners = withSeats([...(state.users ?? []), ...state.actions.flatMap((g) => g.items.map((i) => i.owner))]).filter((o) => o !== state.me);
+  const prepOwners = withSeats([state.me, ...owners]);
   const counts: Record<string, number> = { [ALL]: 0 };
   for (const g of filterActions(source, ALL, owner)) {
     for (const i of g.items) {
@@ -418,6 +419,7 @@ export function ActionsScreen() {
         <HelpTip id="nav.actions" className="help-screen" />
         <select aria-label="Owner" value={owner} onChange={(e) => setQuery({ owner: e.target.value })}>
           <option value="">Everyone</option>
+          {state.me && <option value={state.me}>Mine</option>}
           {owners.map((o) => (
             <option key={o} value={o}>
               {userName(o)}

@@ -518,6 +518,8 @@ export interface SalesState {
   time_zone?: string;
   /** user_names: the display name of each login that has one (Access screen). */
   user_names?: Record<string, string>;
+  /** users: the logins who can work on the data (editors and admins). */
+  users?: string[];
   /** role: admin, editor, viewer, or reviewer (sees only the CFP review of the forms naming them; the state is empty). */
   role?: string;
   can_write: boolean;
@@ -549,6 +551,8 @@ export interface Me {
   locale?: string;
   time_zone?: string;
   user_names?: Record<string, string>;
+  /** users: the logins who can work on the data (editors and admins). */
+  users?: string[];
   /** settings: the workspace settings, as the state carries them. */
   settings?: SalesState["settings"];
 }
@@ -937,6 +941,8 @@ export interface ImportResult {
   created: { companies: number; people: number };
   updated: { companies: number; people: number };
   skipped: number;
+  /** undo_id: the activity-log entry that undoes an applied import. */
+  undo_id?: string;
 }
 export interface PushInput {
   person_ids: string[];

@@ -20,18 +20,8 @@ import { errorText, reloadConfig, useCrmConfig } from "./hooks";
 import { ActivitySection, StatusSection, TrashSection } from "./Ops";
 import type { Billing, CRMConfigView, CRMMailbox, CRMTarget, Entity, Lists, Pipeline, Product, StageKind } from "./types";
 
-export type Section = "pipelines" | "fields" | "lists" | "targets" | "mail" | "status" | "trash" | "activity";
-
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: "pipelines", label: "Pipelines" },
-  { id: "fields", label: "Fields" },
-  { id: "lists", label: "Lists" },
-  { id: "targets", label: "Where deals start" },
-  { id: "mail", label: "Mail" },
-  { id: "status", label: "Status" },
-  { id: "trash", label: "Trash" },
-  { id: "activity", label: "Activity log" },
-];
+import { SECTIONS, type Section } from "./settingsSections";
+export type { Section };
 
 const KIND_LABEL: Record<StageKind, string> = {
   open: "Working",

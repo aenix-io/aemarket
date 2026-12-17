@@ -20,6 +20,10 @@ type UndoKind string
 const (
 	UndoDelete UndoKind = "delete"
 	UndoBulk   UndoKind = "bulk"
+	// UndoImport is a CSV import: reverting it puts back the records it
+	// filled in and removes the ones it created, each only while nobody
+	// changed it or linked anything to it since.
+	UndoImport UndoKind = "import"
 )
 
 // How long a change stays reversible.
@@ -106,6 +110,10 @@ func (e UndoEntry) Expired(now time.Time) bool {
 type RevertPlan struct {
 	Put     RecordSet
 	Skipped []string
+	// RemoveCompanies and RemovePeople are the records an import created
+	// that reverting it deletes.
+	RemoveCompanies []string
+	RemovePeople    []string
 }
 
 // same compares two records by their YAML, as they are stored.
@@ -158,8 +166,100 @@ func PlanRevert(e UndoEntry, cur RecordSet) RevertPlan {
 	revertKind(e.Before.Notes, e.After.Notes, cur.Notes, func(x Note) string { return x.ID }, func(x Note) string { return "note " + x.ID }, &p.Put.Notes, sk)
 	revertKind(e.Before.Mail, e.After.Mail, cur.Mail, func(x MailThread) string { return x.ID }, func(x MailThread) string { return "email thread " + x.Subject }, &p.Put.Mail, sk)
 	revertKind(e.Before.Files, e.After.Files, cur.Files, func(x File) string { return x.ID }, func(x File) string { return "file " + x.Name }, &p.Put.Files, sk)
+	if e.Kind == UndoImport {
+		planImportRemovals(e, cur, &p)
+	}
 	sort.Strings(p.Skipped)
 	return p
+}
+
+// planImportRemovals plans removing what an import created: the records
+// in After but not in Before. One is removed only while it is as the
+// import left it and nothing links to it (a touch, a signal, a deal, a
+// task, a note, an email, a file, or a person not created by the import).
+func planImportRemovals(e UndoEntry, cur RecordSet, p *RevertPlan) {
+	before := map[string]bool{}
+	for _, x := range e.Before.Companies {
+		before[x.ID] = true
+	}
+	for _, x := range e.Before.People {
+		before[x.ID] = true
+	}
+	linked := map[string]bool{}
+	link := func(ids ...string) {
+		for _, id := range ids {
+			if id != "" {
+				linked[id] = true
+			}
+		}
+	}
+	for _, x := range cur.Touches {
+		link(x.PersonID, x.CompanyID)
+	}
+	for _, x := range cur.Signals {
+		link(x.PersonID, x.CompanyID)
+	}
+	for _, x := range cur.Deals {
+		link(append([]string{x.CompanyID, x.PrimaryPersonID, x.PartnerCompanyID}, x.PersonIDs...)...)
+	}
+	for _, x := range cur.Activities {
+		link(append([]string{x.CompanyID}, x.PersonIDs...)...)
+	}
+	for _, x := range cur.Notes {
+		link(append([]string{x.CompanyID}, x.PersonIDs...)...)
+	}
+	for _, x := range cur.Mail {
+		link(append([]string{x.CompanyID}, x.PersonIDs...)...)
+	}
+	for _, x := range cur.Files {
+		link(append([]string{x.CompanyID}, x.PersonIDs...)...)
+	}
+	people := map[string]Person{}
+	for _, x := range cur.People {
+		people[x.ID] = x
+	}
+	companies := map[string]Company{}
+	for _, x := range cur.Companies {
+		companies[x.ID] = x
+	}
+	removed := map[string]bool{}
+	for _, a := range e.After.People {
+		now, ok := people[a.ID]
+		switch {
+		case before[a.ID] || !ok:
+			continue
+		case !same(now, a):
+			p.Skipped = append(p.Skipped, "person "+a.Name+" was edited since")
+		case linked[a.ID]:
+			p.Skipped = append(p.Skipped, "person "+a.Name+" has activity since")
+		default:
+			p.RemovePeople = append(p.RemovePeople, a.ID)
+			removed[a.ID] = true
+		}
+	}
+	for _, x := range cur.People {
+		if !removed[x.ID] {
+			link(x.CompanyID)
+		}
+	}
+	for _, a := range e.After.Companies {
+		now, ok := companies[a.ID]
+		switch {
+		case before[a.ID] || !ok:
+			continue
+		case !same(now, a):
+			p.Skipped = append(p.Skipped, "company "+a.Name+" was edited since")
+		case linked[a.ID]:
+			p.Skipped = append(p.Skipped, "company "+a.Name+" has people or activity since")
+		default:
+			p.RemoveCompanies = append(p.RemoveCompanies, a.ID)
+		}
+	}
+}
+
+// Changes is how many records the plan writes or removes.
+func (p RevertPlan) Changes() int {
+	return p.Put.Len() + len(p.RemoveCompanies) + len(p.RemovePeople)
 }
 
 // The records keep their ids out of their YAML (the file name is the id),

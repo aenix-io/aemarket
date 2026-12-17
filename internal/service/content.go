@@ -999,7 +999,9 @@ func mergeImport(cur, x content.Article) (content.Article, []string) {
 		}
 	}
 	for k, v := range x.Local {
-		if _, ok := a.Local[k]; !ok {
+		// A path already set stays, unless the import read the version's
+		// text from another file and aemarket has none: the file moved.
+		if old, ok := a.Local[k]; !ok || (old != v && x.Texts[k] != "" && !cur.HasLang(k)) {
 			if a.Local == nil {
 				a.Local = map[string]string{}
 			}

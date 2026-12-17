@@ -66,7 +66,7 @@ import {
   type Item,
 } from "./tasks";
 import "./crm.css";
-import { ownerOptions, userName } from "../users";
+import { ownerOptions, userName, withSeats } from "../users";
 import { kindLabel } from "../kinds";
 import { formatClock, formatMoney, withZone, zoneName } from "../ui/format";
 
@@ -619,7 +619,7 @@ export function TasksInbox(p: TasksInboxProps) {
   useShortcutDocs("Tasks", [{ keys: "mod+z", label: "Undo the last done or snooze" }]);
 
   const counts = { open: list ? list.tasks.length + list.next_steps.length : 0, done: done?.total ?? 0 };
-  const owners = [...new Set([p.me, ...(list?.owners ?? [])])].sort();
+  const owners = withSeats([p.me, ...(list?.owners ?? [])]);
 
   const toolbar = (
     <div className="crm-toolbar" role="toolbar" aria-label="Task filters">

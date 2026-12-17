@@ -71,9 +71,10 @@ const TASK_NAMES: Record<TaskKind, string> = {
   translate: "translating",
   draft: "writing the draft",
   opennet: "writing the OpenNet news item",
-  announce: "writing the announcement",
+  announce: "drafting the posts",
   variants: "writing the posts",
   video_meta: "describing the video",
+  sync_local: "copying the text from the folder",
 };
 
 /** taskWhat: what a task asks, for the line that says who has the article. */
@@ -160,7 +161,9 @@ function col(key: string, width: number) {
 
 /** shippedArticleViews: the views until someone saves their own. */
 export function shippedArticleViews(): SavedView[] {
-  const columns = [col("title", 360), col("stage", 120), col("langs", 130), col("project", 170), col("publications", 180), col("for_people", 180), col("for_companies", 180), col("with", 170), col("updated", 120)];
+  // Five columns by default, so the list scans easily; the rest (where it
+  // is published, for whom, who has it) are in the column picker.
+  const columns = [col("title", 420), col("stage", 120), col("langs", 130), col("project", 170), col("updated", 120)];
   return [
     { id: "article-all", name: "All", shared: true, columns, filters: [], sorts: [{ field: "updated", dir: "desc" }], isDefault: true },
     {
@@ -385,4 +388,27 @@ export function actorLabel(actor: string): string {
     return `Claude (${actor.slice(7)})`;
   }
   return actor || "unknown";
+}
+
+/** versionTitle: a version's own title, read the way the server's TitleOf
+ *  does: the front matter's title, else the first line that is not markup,
+ *  without the heading marks. "" when there is none. */
+export function versionTitle(text: string): string {
+  let body = text;
+  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(body);
+  if (fm) {
+    const t = /^title:\s*["']?(.*?)["']?\s*$/m.exec(fm[1]);
+    if (t) {
+      return [...t[1]].slice(0, 200).join("");
+    }
+    body = body.slice(fm[0].length);
+  }
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("---") || line.startsWith("<!--") || line.startsWith("![") || line.startsWith(">") || line.startsWith("|")) {
+      continue;
+    }
+    return [...line.replace(/^#+\s*/, "").replace(/^[*_ ]+|[*_ ]+$/g, "")].slice(0, 200).join("");
+  }
+  return "";
 }

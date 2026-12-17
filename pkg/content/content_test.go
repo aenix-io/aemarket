@@ -222,6 +222,9 @@ func TestBuildTask(t *testing.T) {
 		{"variants without destinations", TaskInput{Kind: TaskVariants}, a, ErrNoDestination, nil, nil},
 		{"video meta", TaskInput{Kind: TaskVideoMeta, VideoID: "v1"}, a, nil, []string{"видео v1", "content_video_put"}, nil},
 		{"video meta without video", TaskInput{Kind: TaskVideoMeta}, a, ErrNoVideo, nil, nil},
+		{"sync local", TaskInput{Kind: TaskSyncLocal}, Article{ID: "x", Local: map[string]string{"en": "/p/a.en.md", "ru": "/p/a.ru.md"}}, nil,
+			[]string{"есть только в файлах", `1. Русская версия: прочитай файл /p/a.ru.md`, `lang "en"`, "~/projects", "content_done (task_id T1)"}, nil},
+		{"sync local without files", TaskInput{Kind: TaskSyncLocal}, a, ErrNoLocal, nil, nil},
 		{"unknown", TaskInput{Kind: "publish"}, a, ErrUnknownKind, nil, nil},
 	}
 	for _, c := range cases {

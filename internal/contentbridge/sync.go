@@ -83,6 +83,10 @@ type Action struct {
 // their Local paths name.
 type Syncer struct {
 	Client *Client
+	// ProjectsDir holds the project folders: a mirror file that is gone is
+	// looked for one folder deeper there (Relocate), and the article's
+	// path is moved to where it was found. "" looks nowhere.
+	ProjectsDir string
 	// Now names the conflict copies; tests pin it.
 	Now func() time.Time
 }
@@ -135,6 +139,14 @@ func (s Syncer) Run(ctx context.Context, st *SyncState) ([]Action, error) {
 
 func (s Syncer) version(ctx context.Context, st *SyncState, a Summary, lang string, load func() (*ArticleDoc, error)) ([]Action, error) {
 	file := a.Local[lang]
+	if !isFile(file) {
+		if moved := Relocate(s.ProjectsDir, file); moved != "" && moved != file {
+			if err := s.Client.SetLocal(ctx, a.ID, lang, moved); err != nil {
+				return nil, err
+			}
+			file = moved
+		}
+	}
 	key := a.ID + "/" + lang
 	hs := a.Hash[lang]
 	var local string

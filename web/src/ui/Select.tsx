@@ -118,7 +118,14 @@ export function OptionList({ options, selected, multi, onPick, onCreate, onClose
               onClick={() => pick(i)}
             >
               {multi && <span className={`ui-check${on ? " ui-check-on" : ""}`} aria-hidden="true">{on && <Icon name="check" size={12} />}</span>}
-              <Chip hue={o.color ?? "gray"}>{o.label}</Chip>
+              {o.hint ? (
+                <span className="ui-opt-text">
+                  <Chip hue={o.color ?? "gray"}>{o.label}</Chip>
+                  <span className="ui-opt-hint">{o.hint}</span>
+                </span>
+              ) : (
+                <Chip hue={o.color ?? "gray"}>{o.label}</Chip>
+              )}
               {!multi && on && <Icon name="check" size={14} className="ui-opt-tick" />}
             </div>
           );
@@ -184,7 +191,7 @@ export function Select({ options, value, onChange, label, placeholder = "Chooseâ
           <Icon name="x" size={12} />
         </button>
       )}
-      <Popover open={open} onClose={() => setOpen(false)} anchor={ref} role="dialog" label={label} className="ui-select-pop" width={240}>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={ref} role="dialog" label={label} className="ui-select-pop" width={options.some((o) => o.hint) ? 360 : 240}>
         <OptionList options={options} selected={value ? [value] : []} onPick={(v) => onChange(v)} onCreate={onCreate} onClose={() => setOpen(false)} label={label} />
       </Popover>
     </span>

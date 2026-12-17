@@ -12,18 +12,57 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useSales } from "../context";
-import { crmHref, type Route } from "../routes";
+import { crmHref, sectionHref, type Route } from "../routes";
 import { Badge, Chip, EmptyState, ErrorState, Icon, Kbd, Modal, Segmented, Select, Skeleton, useShortcut, useToast } from "../ui";
 import { formsApi, type DealOption, type Decision, type DecisionMailView, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { answerText, isIdentityField, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
+import { answerText, BLIND_TEXT, CONFLICT_TEXT, isIdentityField, REVIEWER_ROLE_TEXT, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
-import { count } from "../ui/format";
+import { count, formatDateTime } from "../ui/format";
 
 const DECISION_LABEL: Record<Decision, string> = { accepted: "Accepted", rejected: "Rejected", waitlisted: "Waiting list" };
 
+/** ReviewSetup: who reviews, how it is blind, how conflicts are handled
+ *  and when the form closes, with the way to change it in Settings. */
+export function ReviewSetup({ form }: { form: FormView }) {
+  const { navigate } = useSales();
+  const reviewers = form.reviewers ?? [];
+  const settings = sectionHref("forms", undefined, form.id, { tab: "settings" });
+  return (
+    <section className="cfp-setup" aria-labelledby="cfp-setup-h">
+      <div className="cfp-setup-head">
+        <h2 id="cfp-setup-h" className="fm-h2">
+          Review setup
+        </h2>
+        <a
+          className="ui-btn ui-btn-small"
+          href={settings}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(settings);
+          }}
+        >
+          Change in Settings
+        </a>
+      </div>
+      <dl className="cfp-setup-list">
+        <dt>Reviewers</dt>
+        <dd>{reviewers.length ? reviewers.join(", ") : "Nobody yet. Name the program committee in Settings."}</dd>
+        <dt>Blind review</dt>
+        <dd>{BLIND_TEXT}</dd>
+        <dt>Conflicts of interest</dt>
+        <dd>{CONFLICT_TEXT}</dd>
+        <dt>Deadline</dt>
+        <dd>{form.deadline ? `${formatDateTime(form.deadline)}, Anywhere on Earth` : "None: the form takes submissions until it is switched off."}</dd>
+        <dt>Reviewer role</dt>
+        <dd>{REVIEWER_ROLE_TEXT}</dd>
+      </dl>
+    </section>
+  );
+}
+
 export default function CfpReview({ form: initial, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
-  const { setQuery } = useSales();
+  const { setQuery, state } = useSales();
   const mode = route.query.mode === "results" ? "results" : "review";
   // The form as the committee's actions change it (closing the review).
   const [form, setForm] = useState(initial);
@@ -37,6 +76,7 @@ export default function CfpReview({ form: initial, route, config }: { form: Form
   }
   return (
     <div className="cfp">
+      {state.role !== "reviewer" && <ReviewSetup form={form} />}
       <div className="fs-bar">
         <Segmented
           label="Review mode"

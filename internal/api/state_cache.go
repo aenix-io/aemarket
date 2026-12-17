@@ -29,10 +29,11 @@ type MeResponse struct {
 	Connectors connectors.Capabilities `json:"connectors"`
 	// Today is the server's working day.
 	Today string `json:"today"`
-	// Locale, TimeZone and UserNames are as in StateResponse.
+	// Locale, TimeZone, UserNames and Users are as in StateResponse.
 	Locale    string            `json:"locale"`
 	TimeZone  string            `json:"time_zone,omitempty"`
 	UserNames map[string]string `json:"user_names"`
+	Users     []string          `json:"users"`
 	// Settings are the workspace settings the state carries too (the
 	// currency, the rates, the week start), for the screens outside
 	// Dream 100.
@@ -47,7 +48,7 @@ func (h *Handler) me(v Visitor) MeResponse {
 	set := h.svc.Settings().Normalized()
 	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL,
 		Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly}, Connectors: h.svc.Connectors(), Today: h.svc.Today(),
-		Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames(), Settings: &set}
+		Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames(), Users: h.svc.UserSeats(), Settings: &set}
 }
 
 // encoded keeps the last encoded answers of the large cached routes, by
@@ -202,7 +203,7 @@ func (h *Handler) registerCached(mux *http.ServeMux) {
 		view, key := h.svc.ViewKeyed()
 		h.writeCached(w, r, etagOf("state", key, extra), func() (any, error) {
 			return StateResponse{View: stateView(view), Me: me.Me, Role: me.Role, CanAdmin: me.CanAdmin, AemanURL: me.AemanURL, CanWrite: me.CanWrite, Pipedrive: me.Pipedrive,
-				Connectors: me.Connectors, Locale: me.Locale, TimeZone: me.TimeZone, UserNames: me.UserNames}, nil
+				Connectors: me.Connectors, Locale: me.Locale, TimeZone: me.TimeZone, UserNames: me.UserNames, Users: me.Users}, nil
 		})
 	}))
 	mux.HandleFunc("GET "+Prefix+"/directory", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

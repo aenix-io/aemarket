@@ -90,7 +90,7 @@ function UndoList({ kind }: { kind: "delete" | "bulk" }) {
     return (
       <EmptyState
         icon={kind === "delete" ? "trash" : "undo"}
-        text={kind === "delete" ? "Nothing was deleted in the last 30 days." : "Nobody changed many records at once in the last 7 days."}
+        text={kind === "delete" ? "Nothing was deleted in the last 30 days." : "Nobody changed many records at once or imported a list in the last 7 days."}
       />
     );
   }
@@ -156,7 +156,7 @@ export function TrashSection() {
 export function ActivitySection() {
   return (
     <div className="crm-set-section">
-      <p className="ui-faint crm-set-lead">Changes made to many companies or people at once can be undone for 7 days. Undo puts back the values each record had before; a record someone edited since is left as it is.</p>
+      <p className="ui-faint crm-set-lead">Changes made to many companies or people at once, and imports, can be undone for 7 days. Undo puts back the values each record had before and removes the records an import created; a record someone edited or linked to since is left as it is.</p>
       <UndoList kind="bulk" />
     </div>
   );

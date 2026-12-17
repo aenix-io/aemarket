@@ -209,3 +209,28 @@ export function useCompanies(): ListState<AccountRow> {
 export function usePeople(): ListState<ContactRow> {
   return useList(loadPeople);
 }
+
+// ---- actions asked through the address ----
+
+/** RecordDo: an action the palette asks of a record before its page is
+ *  open, passed as ?do= on the record's address. */
+export type RecordDo = "call" | "note" | "task" | "file" | "stage";
+
+/** useRecordDo runs the action ?do= names once the record is shown, if
+ *  this part of the page handles it, and takes it out of the address. */
+export function useRecordDo(handlers: Partial<Record<RecordDo, () => void>>, ready = true) {
+  const { route, setQuery } = useSales();
+  const want = route.query.do as RecordDo | undefined;
+  const ref = useRef(handlers);
+  ref.current = handlers;
+  useEffect(() => {
+    if (!ready || !want || !ref.current[want]) {
+      return;
+    }
+    const t = window.setTimeout(() => {
+      ref.current[want]?.();
+      setQuery({ do: undefined });
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [want, ready, setQuery]);
+}

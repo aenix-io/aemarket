@@ -216,6 +216,7 @@ textarea.ui-input { height: auto; padding: var(--s-2); resize: vertical; font: v
 .ui-palette-active { background: var(--bg-selected); color: var(--fg); }
 .ui-palette-label { color: var(--fg); font: var(--t-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-palette-detail { flex: 1; min-width: 0; font: var(--t-small); color: var(--fg-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-palette-kind { flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-1); font: var(--t-small); color: var(--fg-muted); }
 .ui-palette-more { margin-left: auto; }
 .ui-palette-empty { padding: var(--s-6) var(--s-4); color: var(--fg-muted); text-align: center; }
 .ui-palette-foot { display: flex; gap: var(--s-4); padding: var(--s-2) var(--s-4); border-top: 1px solid var(--line); font: var(--t-small); color: var(--fg-faint); background: var(--bg-subtle); }
@@ -252,6 +253,8 @@ textarea.ui-input { height: auto; padding: var(--s-2); resize: vertical; font: v
 .ui-optlist-items { max-height: 280px; overflow: auto; }
 .ui-opt { display: flex; align-items: center; gap: var(--s-2); min-height: 30px; padding: 0 var(--s-2); border-radius: var(--r-1); cursor: pointer; }
 .ui-opt-active { background: var(--bg-hover); }
+.ui-opt-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--s-1) 0; min-width: 0; }
+.ui-opt-hint { color: var(--fg-muted); font: var(--t-small); white-space: normal; }
 .ui-opt-tick { margin-left: auto; color: var(--accent-fg); }
 .ui-opt-create { color: var(--accent-fg); }
 .ui-opt-none { padding: var(--s-2); color: var(--fg-muted); font: var(--t-small); }
@@ -503,7 +506,7 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 
 /* ---------- side panel (peek) ---------- */
 .ui-peek {
-  position: fixed; z-index: 750; top: var(--topbar-h); right: 0; bottom: 0; display: flex; flex-direction: column;
+  position: fixed; z-index: 750; max-width: 100%; top: var(--topbar-h); right: 0; bottom: 0; display: flex; flex-direction: column;
   background: var(--bg-raised); border-left: 1px solid var(--float-border); box-shadow: var(--shadow-float);
   animation: ui-peek-in var(--d-panel) var(--ease-out);
 }

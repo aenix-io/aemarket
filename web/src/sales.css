@@ -2704,3 +2704,11 @@ span.sales-outer {
   border: 0;
   background: none;
 }
+.access-new-role { min-width: 200px; max-width: 280px; }
+.access-role-hint { margin-top: 4px !important; font-size: 12px; white-space: normal; }
+.sales-seq-stops { flex-basis: 100%; margin: 0; font-size: 12px; max-width: 64ch; }
+.sales-import-lead { margin: 8px 0 12px; max-width: 72ch; }
+.sales-import-rules { margin: 0 0 16px; max-width: 80ch; }
+.sales-import-rules h2 { margin: 0 0 6px; font-size: 14px; }
+.sales-import-rules p { margin: 0 0 6px; font-size: 13px; }
+.sales-import-after { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

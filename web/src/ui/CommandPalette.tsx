@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 
 import { Icon, type IconName } from "./icons";
 import { Kbd, Portal } from "./Overlay";
-import { flatten, merge, PALETTE_START, paletteReducer, prefixKinds, rank, rankStep, RECORD_KINDS, remember, CommandRegistry, type Command, type RecentItem, type Ranked, type RemoteSource } from "./palette";
+import { flatten, KIND_WORD, merge, PALETTE_START, paletteReducer, prefixKinds, rank, rankStep, RECORD_KINDS, remember, CommandRegistry, type Command, type RecentItem, type Ranked, type RemoteSource } from "./palette";
 import { useShortcut } from "./Shortcuts";
 
 interface PaletteApi {
@@ -286,6 +286,7 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
                     >
                       <Icon name={c.icon ?? KIND_ICON[c.kind ?? "command"]} />
                       <span className="ui-palette-label">{c.label}</span>
+                      {c.kind && KIND_WORD[c.kind] && <span className="ui-palette-kind">{KIND_WORD[c.kind]}</span>}
                       {c.detail && <span className="ui-palette-detail">{c.detail}</span>}
                       {c.steps && <Icon name="chevron-right" size={14} className="ui-palette-more" />}
                       {c.shortcut && <Kbd keys={c.shortcut} />}

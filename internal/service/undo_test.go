@@ -161,3 +161,62 @@ func TestTrashKeepsPrivateThreadsPrivate(t *testing.T) {
 		}
 	}
 }
+
+// A CSV import is in the activity log: undoing it puts back the fields it
+// filled in and removes the records it created, sparing the ones edited or
+// linked since; only the importer or an admin may undo it.
+func TestImportUndo(t *testing.T) {
+	f := salestest.New(t)
+	s := salestest.Str
+	old := salestest.Must[model.Company](t)(f.Svc.CreateCompany("tim", service.CompanyInput{Name: s("Acme"), Segment: s("dream100")}))
+	csv := "Full Name,Email,Company,Website\nAda Lovelace,ada@acme.example,Acme,acme.example\nBob Byte,bob@bytes.example,Bytes,bytes.example\nCy Cypher,cy@bytes.example,Bytes,bytes.example\n"
+	plan, err := f.Svc.ImportCSV("tim", csv, "dream100", 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.UndoID == "" || plan.Created.People != 3 || plan.Created.Companies != 1 || plan.Updated.Companies != 1 {
+		t.Fatalf("plan: %+v", plan)
+	}
+	log := salestest.Must[[]service.UndoView](t)(f.Svc.UndoList(admin, model.UndoBulk))
+	if len(log) != 1 || log[0].Kind != model.UndoImport || log[0].ID != plan.UndoID || !strings.Contains(log[0].Summary, "import 1 companies and 3 people") {
+		t.Fatalf("the log: %+v", log)
+	}
+	var bob, cy string
+	for _, p := range f.Store.Data().People {
+		switch p.Name {
+		case "Bob Byte":
+			bob = p.ID
+		case "Cy Cypher":
+			cy = p.ID
+		}
+	}
+	// Bob is edited and Cy gets a touch: both stay, and so does their company.
+	salestest.Must[model.Person](t)(f.Svc.UpdatePerson("tim", bob, service.PersonInput{Title: s("CTO")}))
+	if err := f.Store.Apply("tim", "touch", store.Change{Touches: []model.Touch{{ID: "t1", PersonID: cy, Kind: model.TouchEmail, At: "2026-12-01T09:00:00Z"}}}); err != nil {
+		t.Fatal(err)
+	}
+	other := service.Visitor{Login: "kvaps", CanRead: true, CanWrite: true}
+	if _, err := f.Svc.RevertUndo(other, plan.UndoID); err == nil || !strings.Contains(err.Error(), "ran this import") {
+		t.Fatalf("someone else: %v", err)
+	}
+	tim := service.Visitor{Login: "tim", CanRead: true, CanWrite: true}
+	res := salestest.Must[service.RevertResult](t)(f.Svc.RevertUndo(tim, plan.UndoID))
+	skipped := strings.Join(res.Skipped, "; ")
+	if res.Restored != 2 || !strings.Contains(skipped, "person Bob Byte was edited since") || !strings.Contains(skipped, "person Cy Cypher has activity since") ||
+		!strings.Contains(skipped, "company Bytes has people or activity since") {
+		t.Fatalf("revert: %+v", res)
+	}
+	d := f.Store.Data()
+	names := map[string]bool{}
+	for _, p := range d.People {
+		names[p.Name] = true
+	}
+	if names["Ada Lovelace"] || !names["Bob Byte"] || !names["Cy Cypher"] {
+		t.Fatalf("people after the undo: %v", names)
+	}
+	for _, c := range d.Companies {
+		if c.ID == old.ID && c.Domain != "" {
+			t.Fatalf("the filled-in domain is put back: %+v", c)
+		}
+	}
+}
