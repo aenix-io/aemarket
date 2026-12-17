@@ -377,3 +377,82 @@ textarea.sales-draft-body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Graph sequences: each person's position, the playbook as a flow, the
+   ready text of a manual step. */
+.sales-seq-positions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.sales-seq-positions > li {
+  padding: 6px 8px;
+  border-left: 3px solid var(--line);
+  background: var(--bg-soft);
+}
+.sales-seq-positions > li[data-status="active"] {
+  border-left-color: var(--st-connected);
+}
+.sales-seq-positions > li[data-status="scheduled"] {
+  border-left-color: var(--st-ready);
+}
+.sales-seq-pstatus,
+.sales-seq-pstep {
+  margin-left: 8px;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.sales-seq-task-text,
+.sales-act-ready blockquote {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--bg);
+  white-space: pre-wrap;
+  user-select: all;
+}
+.sales-act-step {
+  font-size: 0.85em;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sales-pb-flow {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.sales-pb-flow > li {
+  margin: 0 0 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-soft);
+}
+.sales-pb-flow > li[data-kind="branch"] {
+  border-style: dashed;
+}
+.sales-pb-node {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.sales-pb-arms {
+  margin: 4px 0 0 16px;
+  padding: 0;
+}
+.sales-pb-arm-when {
+  color: var(--muted);
+}
+.sales-pb-next {
+  margin-top: 2px;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.sales-pb-variants caption {
+  text-align: left;
+  font-weight: 600;
+}

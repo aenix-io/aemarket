@@ -30,7 +30,11 @@ export type TouchKind =
   | "media_published"
   // content made for a target
   | "content_shared"
-  | "content_engaged";
+  | "content_engaged"
+  // the outreach sequences' LinkedIn steps
+  | "profile_view"
+  | "inmail"
+  | "profile_viewed";
 export type SignalCategory =
   | "news"
   | "funding"
@@ -409,6 +413,7 @@ export type ActionKind =
   | "push"
   | "approve"
   | "linkedin_task"
+  | "sequence_task"
   | "write"
   | "connect"
   | "invite_guest"
@@ -435,6 +440,9 @@ export interface ActionItem {
   people?: boolean;
   draft_id?: string; // an approve row's draft
   sequence?: string; // a task row's company
+  step_kind?: "linkedin" | "task"; // a graph sequence's manual step
+  action?: string; // view_profile … inmail, or call, meeting, other
+  text?: string; // the text ready to paste
   event_id?: string; // a CFP row's event
   prepared?: Prep; // today's mark: the person's, else the company's
   post?: PostPick; // the post picked for the row's person
@@ -496,6 +504,7 @@ export interface SalesState {
   drafts: Draft[];
   mailboxes: MailboxView[];
   credits: { budget: number; spent: number; left: number };
+  variants?: VariantStat[]; // the A/B results of the graph playbooks' email steps
   connectors: Connectors;
 }
 
@@ -541,6 +550,18 @@ export interface Condition {
   person_left?: boolean;
   any?: Condition[];
   all?: Condition[];
+  // graph playbooks (version 2)
+  connected?: boolean;
+  accepted?: boolean;
+  opened_profile?: boolean;
+  no_change_after?: string;
+  signal?: number;
+  not?: Condition;
+}
+
+export interface BranchArm {
+  when: Condition;
+  goto: string;
 }
 
 export interface Step {
@@ -556,6 +577,23 @@ export interface Step {
   task?: string;
   touch?: TouchKind;
   note?: string;
+  // graph playbooks (version 2)
+  linkedin?: "view_profile" | "comment_post" | "connect" | "message" | "inmail";
+  email?: string;
+  variants?: string[];
+  thread?: string;
+  branch?: BranchArm[];
+  goto?: string;
+  next?: string;
+  after?: string;
+}
+
+export interface AccountReaction {
+  stop_all?: boolean;
+  create_deal?: boolean;
+  relevance_at_least?: number;
+  restart_at?: string;
+  reason?: string;
 }
 
 export interface Reaction {
@@ -573,11 +611,16 @@ export interface Playbook {
   roles: Role[];
   steps: Step[];
   on: { replied?: Reaction; meeting?: Reaction; signal?: Reaction };
+  version?: number;
+  people?: { roles?: Role[]; max_parallel?: number; stagger?: string; min_seniority?: Seniority };
+  schedule?: { days?: string[]; window?: string; mailbox_cap?: number };
+  on_account?: { replied?: AccountReaction; meeting?: AccountReaction; signal?: AccountReaction };
 }
 
 export interface PlaybookCheck {
   playbook?: Playbook;
   problem?: string;
+  problems?: { line?: number; message: string }[];
   yaml: string;
 }
 
@@ -621,6 +664,52 @@ export interface SequenceView {
   task?: string;
   task_touch?: TouchKind;
   draft_id?: string;
+  // graph playbooks: each person's position and the manual steps waiting
+  graph?: boolean;
+  positions?: SeqPersonView[];
+  tasks?: SeqTask[];
+}
+
+export type SeqPersonStatus = "scheduled" | "active" | "done" | "switched" | "stopped" | "bounced" | "left" | "declined";
+
+export interface SeqTask {
+  person_id: string;
+  step: string;
+  kind: "linkedin" | "task";
+  action: string;
+  label: string;
+  text: string;
+  touch?: TouchKind;
+  missing?: string[];
+}
+
+export interface SeqPersonView {
+  person_id: string;
+  status: SeqPersonStatus;
+  reason?: string;
+  start_at?: string;
+  started_at?: string;
+  step?: string;
+  step_since?: string;
+  visit: number;
+  last_sent_at?: string;
+  variants?: Record<string, string>;
+  // derived
+  name: string;
+  role?: Role;
+  step_kind?: string;
+  step_label?: string;
+  waiting?: string;
+  task?: SeqTask;
+}
+
+export interface VariantStat {
+  playbook: string;
+  step: string;
+  variant: string;
+  sent: number;
+  replied: number;
+  rate: number;
 }
 
 export interface SequenceBrief {

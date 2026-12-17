@@ -27,6 +27,7 @@ import { DraftRow } from "../DraftRow";
 /** What the do-button of a group says it records. */
 const DO_LABEL: Partial<Record<ActionKind, string>> = {
   linkedin_task: "Done",
+  sequence_task: "Done",
   write: "Offer sent",
   connect: "Request sent",
   invite_guest: "Invited to the podcast",
@@ -154,27 +155,29 @@ function Row({
   const companyPeople = company ? state.people.filter((p) => p.company_id === company.id && !p.alumni) : [];
   // News that is a person's LinkedIn post belongs in the person's row.
   const personPost = group.kind === "news" && !!item.signal && companyPeople.length > 0 && !!linkedInPost(signal?.url ?? item.url);
-  const label = item.touch ? (group.kind === "linkedin_task" ? `Done: ${kindLabel(item.touch)}` : `Log: ${DO_LABEL[group.kind] ?? kindLabel(item.touch)}`) : "";
+  const seqTask = (group.kind === "linkedin_task" || group.kind === "sequence_task") && !!item.sequence;
+  const label = item.touch ? (seqTask ? `Done: ${kindLabel(item.touch)}` : `Log: ${DO_LABEL[group.kind] ?? kindLabel(item.touch)}`) : seqTask ? "Done" : "";
   if (group.kind === "approve" && item.draft_id) {
     return <DraftRow item={item} name={name} where={where} onDone={(what) => onDone({ key: rowKey(group.kind, item), name, what })} />;
   }
 
   const doIt = async () => {
-    if (!item.touch) {
+    if (!item.touch && !seqTask) {
       return;
     }
     const res = await run(() =>
-      group.kind === "linkedin_task" && item.sequence
-        ? salesApi.sequence(item.sequence, "task-done").then((t) => t as { id?: string })
+      seqTask
+        ? salesApi.sequence(item.sequence!, "task-done", { person_id: item.person_id }).then((t) => t as { id?: string })
         : salesApi.logTouch({ kind: item.touch!, person_id: item.person_id, company_id: item.person_id ? undefined : item.company_id, content_id: item.content_id }),
     );
     if (res.ok) {
-      onDone({ key: rowKey(group.kind, item), name, what: kindLabel(item.touch), touchId: res.value?.id });
-      toast({ text: `Logged: ${kindLabel(item.touch)} · ${name}`, ms: UNDO_MS });
+      const what = item.touch ? kindLabel(item.touch) : "Task done";
+      onDone({ key: rowKey(group.kind, item), name, what, touchId: res.value?.id || undefined });
+      toast({ text: `${item.touch ? "Logged" : "Done"}: ${what} · ${name}`, ms: UNDO_MS });
     }
   };
   const onKey = (e: KeyboardEvent<HTMLLIElement>) => {
-    if (e.key === "l" && !e.metaKey && !e.ctrlKey && !e.altKey && canWrite && item.touch && e.target === e.currentTarget) {
+    if (e.key === "l" && !e.metaKey && !e.ctrlKey && !e.altKey && canWrite && (item.touch || seqTask) && e.target === e.currentTarget) {
       e.preventDefault();
       void doIt();
     }
@@ -189,9 +192,20 @@ function Row({
           </li>
         )}
         {post?.about && <li className="sales-act-post">{post.about}</li>}
+        {item.step_kind && (
+          <li className="sales-act-step" data-kind={item.step_kind}>
+            {item.step_kind === "linkedin" ? "LinkedIn step" : "Task step"}
+            {firstInGroup && <HelpTip id="actions.row.sequence_step" />}
+          </li>
+        )}
         {item.reasons.map((r, i) => (
           <li key={i}>{r}</li>
         ))}
+        {item.text && (
+          <li className="sales-act-ready">
+            <blockquote>{item.text}</blockquote>
+          </li>
+        )}
         {group.kind === "update" && item.research && <li className="sales-muted">Research: the agent's, through MCP</li>}
       </ul>
       <div className="sales-act-buttons">
@@ -205,7 +219,7 @@ function Row({
             {urlLabel(group.kind, item)}
           </ExternalLink>
         )}
-        {canWrite && item.touch && (
+        {canWrite && (item.touch || seqTask) && (
           <AsyncButton className="btn btn-primary sales-btn-sm" onClick={doIt} title="Press l on the focused row">
             {label}
           </AsyncButton>

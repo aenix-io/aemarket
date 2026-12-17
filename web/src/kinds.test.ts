@@ -41,6 +41,9 @@ const ALL_KINDS: TouchKind[] = [
   "media_invite",
   "media_accepted",
   "media_published",
+  "profile_view",
+  "inmail",
+  "profile_viewed",
 ];
 
 // The quick log is the most used control: three groups, ours first, every kind
@@ -66,6 +69,8 @@ describe("the quick log's kind groups", () => {
       "connect_sent",
       "message",
       "offer",
+      "profile_view",
+      "inmail",
     ]);
     expect(THEIR_KINDS.map((o) => o.kind)).toEqual([
       "reacted",
@@ -74,6 +79,7 @@ describe("the quick log's kind groups", () => {
       "replied",
       "meeting",
       "commercial_reply",
+      "profile_viewed",
     ]);
   });
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { HELP } from "./help.ru";
 
 /** The keys built at run time rather than written out: one per action group. */
-const ACTION_KINDS = ["act_now", "cfp", "push", "approve", "linkedin_task", "write", "connect", "invite_guest", "share", "ping", "engage", "start", "news", "update"];
+const ACTION_KINDS = ["act_now", "cfp", "push", "approve", "linkedin_task", "sequence_task", "write", "connect", "invite_guest", "share", "ping", "engage", "start", "news", "update"];
 const PEOPLE_ROWS = ["role", "stage", "touches", "next", "quiet", "act"];
 
 function sources(dir: string): string[] {

@@ -11,9 +11,9 @@ import { AsyncButton, ConfirmButton, Empty, Field, Segmented } from "../componen
 import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { segmentLabel } from "../kinds";
-import { CompanySequence, SequenceButtons, SequenceHistory } from "../SequenceParts";
-import { conditionWords, planKindLabel, sequenceStatusLabel, stepKind, stepWords } from "../sequence";
-import type { PlanItem, Playbook, PlaybookCheck, SequenceView, Template } from "../types";
+import { CompanySequence, SequenceButtons, SequenceHistory, SequencePositions } from "../SequenceParts";
+import { conditionWords, isGraph, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
+import type { PlanItem, Playbook, PlaybookCheck, SequenceView, Step, Template, VariantStat } from "../types";
 
 type Part = "sequences" | "playbooks" | "templates" | "plan";
 
@@ -37,7 +37,7 @@ function SequenceRow({ seq }: { seq: SequenceView }) {
           </button>
         </th>
         <td>{seq.playbook_name}</td>
-        <td>{seq.person_id ? <button type="button" className="sales-linklike" onClick={() => openPanel("person", seq.person_id!)}>{seq.person_name}</button> : "—"}</td>
+        <td>{seq.graph ? <span className="sales-muted">{peopleWords(seq)}</span> : seq.person_id ? <button type="button" className="sales-linklike" onClick={() => openPanel("person", seq.person_id!)}>{seq.person_name}</button> : "—"}</td>
         <td>{seq.step_label ?? "—"}</td>
         <td>
           <span className="sales-seq-status" data-status={seq.status}>
@@ -52,6 +52,13 @@ function SequenceRow({ seq }: { seq: SequenceView }) {
           </button>
         </td>
       </tr>
+      {seq.graph && (seq.positions?.length ?? 0) > 0 && (
+        <tr className="sales-seq-people-row">
+          <td colSpan={7}>
+            <SequencePositions seq={seq} />
+          </td>
+        </tr>
+      )}
       {open && (
         <tr className="sales-seq-history-row">
           <td colSpan={7}>
@@ -61,6 +68,18 @@ function SequenceRow({ seq }: { seq: SequenceView }) {
       )}
     </>
   );
+}
+
+/** peopleWords: how many people a graph sequence works on now. */
+function peopleWords(seq: SequenceView): string {
+  const pos = seq.positions ?? [];
+  const active = pos.filter((p) => p.status === "active").length;
+  const later = pos.filter((p) => p.status === "scheduled").length;
+  const parts = [`${active} in the work`];
+  if (later) {
+    parts.push(`${later} starting later`);
+  }
+  return parts.join(", ");
 }
 
 function SequencesPart() {
@@ -159,6 +178,46 @@ function SequencesPart() {
   );
 }
 
+const NEW_GRAPH = `name: New multithread playbook
+version: 2
+applies_to: {segment: dream100, tier: 1}
+people:
+  roles: [decision_maker, champion, technical]
+  max_parallel: 3
+  stagger: 2d
+  min_seniority: manager
+schedule:
+  days: [mon, tue, wed, thu]
+  window: "09:00-17:00"
+steps:
+  - id: view
+    linkedin: view_profile
+  - id: connect
+    linkedin: connect
+    after: 2d
+  - id: branch_connect
+    branch:
+      - when: {connected: true}
+        goto: email1
+      - when: {no_change_after: 5d}
+        goto: email1
+  - id: email1
+    email: intro
+  - id: branch_email
+    branch:
+      - when: {replied: true}
+        goto: end
+      - when: {bounced: true}
+        goto: switch
+      - when: {no_reply_after: 4d}
+        goto: call
+  - id: call
+    task: call
+on_account:
+  replied: {stop_all: true}
+  meeting: {stop_all: true, create_deal: true}
+`;
+
 const NEW_PLAYBOOK = `name: New playbook
 applies_to: {segment: dream100}
 roles: [champion, technical, decision_maker]
@@ -177,8 +236,118 @@ on:
   meeting: {stop: true}
 `;
 
+/** whereNext: where a graph step leads when it is done. */
+function whereNext(pb: Playbook, s: Step, i: number): string {
+  if (s.next) {
+    return targetWords(s.next);
+  }
+  return i + 1 < pb.steps.length ? `then “${pb.steps[i + 1].id}”` : targetWords("end");
+}
+
+/** GraphFlow: a graph playbook as a vertical flow, the branches as their arms. */
+export function GraphFlow({ pb }: { pb: Playbook }) {
+  const people = pb.people;
+  const sched = pb.schedule;
+  const on = pb.on_account;
+  return (
+    <div className="sales-pb-preview sales-pb-graph" data-fb="playbooks.preview">
+      <HelpTip id="sequences.playbook.graph" />
+      <p className="sales-muted">
+        {pb.applies_to.manual ? "Started by hand only" : `Enrols every ${pb.applies_to.segment ? `${segmentLabel(pb.applies_to.segment)} ` : ""}company${pb.applies_to.tier ? ` of tier ${pb.applies_to.tier}` : ""} on its own`}
+        {" · "}
+        {people?.max_parallel ?? 1} {(people?.max_parallel ?? 1) === 1 ? "person" : "people"} at once
+        {people?.stagger ? `, each next one ${people.stagger} later` : ""}
+        {(people?.roles ?? pb.roles).length > 0 && <>, by {(people?.roles ?? pb.roles).map((r) => r.replace("_", " ")).join(", then ")}</>}
+        {people?.min_seniority ? `, ${people.min_seniority.replace("_", " ")} or more senior` : ""}
+      </p>
+      {sched && (
+        <p className="sales-muted">
+          Acts {sched.days?.length ? `on ${sched.days.join(", ")}` : "every day"}
+          {sched.window ? `, sends between ${sched.window} in each person's time` : ""}
+          {sched.mailbox_cap ? `, at most ${sched.mailbox_cap} emails a mailbox a day` : ""}
+        </p>
+      )}
+      <ol className="sales-pb-flow">
+        {pb.steps.map((s, i) => {
+          const kind = stepKind(s);
+          return (
+            <li key={s.id} data-kind={kind} id={`pb-step-${s.id}`}>
+              <div className="sales-pb-node">
+                <span className="sales-pb-id">{s.id}</span>
+                <span>{stepWords(s)}</span>
+                {s.after && <span className="sales-muted"> · {s.after} after the step before</span>}
+              </div>
+              {s.when && <div className="sales-muted">when {conditionWords(s.when)}</div>}
+              {s.unless && <div className="sales-muted">skipped when {conditionWords(s.unless)}</div>}
+              {kind === "branch" ? (
+                <ul className="sales-pb-arms">
+                  {(s.branch ?? []).map((a, k) => (
+                    <li key={k}>
+                      <span className="sales-pb-arm-when">if {conditionWords(a.when)}</span> → {targetWords(a.goto)}
+                    </li>
+                  ))}
+                  <li className="sales-muted">while none holds, the person waits here</li>
+                </ul>
+              ) : kind === "goto" || kind === "switch" ? null : (
+                <div className="sales-pb-next">↓ {whereNext(pb, s, i)}</div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <ul className="sales-pb-on">
+        {(on?.replied?.stop_all ?? pb.on.replied?.stop ?? true) ? <li>A reply of anyone at the company stops everyone.</li> : <li>A reply goes to that person's branches; the others go on.</li>}
+        {(on?.meeting?.stop_all ?? pb.on.meeting?.stop ?? true) && <li>A meeting stops everyone{on?.meeting?.create_deal ? " and creates the deal in the CRM" : ""}.</li>}
+        {(on?.signal?.restart_at ?? pb.on.signal?.restart_at) && (
+          <li>
+            News of relevance {on?.signal?.relevance_at_least ?? pb.on.signal?.relevance_at_least ?? 1} or more brings the people back to “{on?.signal?.restart_at ?? pb.on.signal?.restart_at}”.
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+/** VariantTable: the replies per A/B variant of a playbook's email steps. */
+export function VariantTable({ stats }: { stats: readonly VariantStat[] }) {
+  if (stats.length === 0) {
+    return null;
+  }
+  return (
+    <table className="sales-table sales-pb-variants" data-fb="playbooks.variants">
+      <caption>
+        Replies per variant
+        <HelpTip id="sequences.playbook.variants" />
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Step</th>
+          <th scope="col">Variant</th>
+          <th scope="col">Sent</th>
+          <th scope="col">Replied</th>
+          <th scope="col">Reply rate</th>
+        </tr>
+      </thead>
+      <tbody>
+        {stats.map((v) => (
+          <tr key={`${v.step}-${v.variant}`}>
+            <td>{v.step}</td>
+            <td>{v.variant}</td>
+            <td>{v.sent}</td>
+            <td>{v.replied}</td>
+            <td>{Math.round(v.rate * 100)}%</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** PlaybookPreview: the steps the server read, as a numbered flow. */
 export function PlaybookPreview({ pb }: { pb: Playbook }) {
+  if (isGraph(pb)) {
+    return <GraphFlow pb={pb} />;
+  }
   return (
     <div className="sales-pb-preview" data-fb="playbooks.preview">
       <HelpTip id="sequences.playbook.preview" />
@@ -209,10 +378,10 @@ export function PlaybookPreview({ pb }: { pb: Playbook }) {
   );
 }
 
-function PlaybookEditor({ id, isNew, onSaved }: { id: string; isNew: boolean; onSaved: (id: string) => void }) {
-  const { canWrite, run, toast } = useSales();
+function PlaybookEditor({ id, isNew, graph, onSaved }: { id: string; isNew: boolean; graph?: boolean; onSaved: (id: string) => void }) {
+  const { state, canWrite, run, toast } = useSales();
   const [newId, setNewId] = useState("");
-  const [yaml, setYaml] = useState(isNew ? NEW_PLAYBOOK : "");
+  const [yaml, setYaml] = useState(isNew ? (graph ? NEW_GRAPH : NEW_PLAYBOOK) : "");
   const [check, setCheck] = useState<PlaybookCheck | null>(null);
   const loaded = useRef("");
   useEffect(() => {
@@ -268,7 +437,13 @@ function PlaybookEditor({ id, isNew, onSaved }: { id: string; isNew: boolean; on
             data-fb="playbooks.yaml"
           />
         </label>
-        {check?.problem ? (
+        {check?.problems && check.problems.length > 1 ? (
+          <ul className="sales-pb-problem" role="alert">
+            {check.problems.map((p, i) => (
+              <li key={i}>{p.line ? `line ${p.line}: ${p.message}` : p.message}</li>
+            ))}
+          </ul>
+        ) : check?.problem ? (
           <p className="sales-pb-problem" role="alert">
             {check.problem}
           </p>
@@ -283,7 +458,12 @@ function PlaybookEditor({ id, isNew, onSaved }: { id: string; isNew: boolean; on
           </div>
         )}
       </div>
-      {check?.playbook && <PlaybookPreview pb={check.playbook} />}
+      {check?.playbook && (
+        <div>
+          <PlaybookPreview pb={check.playbook} />
+          <VariantTable stats={(state.variants ?? []).filter((v) => v.playbook === target)} />
+        </div>
+      )}
     </div>
   );
 }
@@ -291,7 +471,7 @@ function PlaybookEditor({ id, isNew, onSaved }: { id: string; isNew: boolean; on
 function PlaybooksPart() {
   const { state, route, setQuery, canWrite, run } = useSales();
   const sel = route.query.pb ?? state.playbooks[0]?.id ?? "";
-  const isNew = sel === "+new";
+  const isNew = sel === "+new" || sel === "+graph";
   return (
     <section className="sales-section sales-split" data-fb="playbooks">
       <nav className="sales-split-list" aria-label="Playbooks">
@@ -313,11 +493,16 @@ function PlaybooksPart() {
             New playbook
           </button>
         )}
+        {canWrite && (
+          <button type="button" className="btn sales-btn-sm" onClick={() => setQuery({ pb: "+graph" })}>
+            New multithread playbook
+          </button>
+        )}
         {canWrite && sel && !isNew && (
           <ConfirmButton className="btn sales-btn-sm" label="Delete this playbook" confirmLabel="Delete?" onConfirm={() => run(() => salesApi.deletePlaybook(sel)).then(() => setQuery({ pb: "" }))} />
         )}
       </nav>
-      {sel ? <PlaybookEditor key={sel} id={sel} isNew={isNew} onSaved={(id) => setQuery({ pb: id })} /> : <Empty>No playbook yet.</Empty>}
+      {sel ? <PlaybookEditor key={sel} id={sel} isNew={isNew} graph={sel === "+graph"} onSaved={(id) => setQuery({ pb: id })} /> : <Empty>No playbook yet.</Empty>}
     </section>
   );
 }
