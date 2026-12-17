@@ -40,6 +40,7 @@ func (h *Handler) registerCRM(mux *http.ServeMux) {
 	h.registerMail(mux)
 	h.registerAccounts(mux)
 	h.registerViews(mux)
+	h.registerSearch(mux)
 }
 
 func (h *Handler) registerCRMConfig(mux *http.ServeMux) {
