@@ -212,6 +212,8 @@ type View struct {
 	Credits   CreditsView    `json:"credits"`
 	// Segments are the categories in display order and how each is drawn.
 	Segments []SegmentInfo `json:"segments"`
+	// CRM is the deals, activities and the CRM's configuration.
+	CRM CRMView `json:"crm"`
 }
 
 // SegmentInfo is a category and its rules: whether its people stand on
@@ -364,6 +366,7 @@ func Derive(d Dataset, today string) View {
 		Excluded:  excluded,
 	}
 	deriveV3(&v, d, st, today, now)
+	v.CRM = DeriveCRM(d, st, now)
 	v.Actions = BuildActions(v, now)
 	v.Segments = SegmentInfos()
 	return v
@@ -546,6 +549,9 @@ func nextStep(pv PersonView, co *Company, st Settings) string {
 		return "Turn the conversation into a meeting"
 	case StageCommercial:
 		if co != nil && co.Pipedrive != nil {
+			if co.Pipedrive.CRMDealID != "" {
+				return "Deal open"
+			}
 			return "In Pipedrive"
 		}
 		return "Push the company to Pipedrive"
@@ -656,6 +662,8 @@ const minCoverage = 3
 // commercial answer from one of its people.
 func canPush(c Company, best PersonStage) (bool, string) {
 	switch {
+	case c.Pipedrive != nil && c.Pipedrive.CRMDealID != "":
+		return false, "A deal is already open"
 	case c.Pipedrive != nil:
 		return false, "Already in Pipedrive"
 	case !c.Segment.Deals():

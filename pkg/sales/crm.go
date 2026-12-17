@@ -224,23 +224,32 @@ var ActivityKinds = []ActivityKind{ActivityTask, ActivityCall, ActivityMeeting, 
 
 // Activity is a task, call or meeting: planned, then done.
 type Activity struct {
-	ID          string         `yaml:"-" json:"id"`
-	Kind        ActivityKind   `yaml:"kind" json:"kind"`
-	Subject     string         `yaml:"subject" json:"subject"`
-	Due         string         `yaml:"due,omitempty" json:"due,omitempty"` // a day
-	DueTime     string         `yaml:"due_time,omitempty" json:"due_time,omitempty"`
-	DurationMin int            `yaml:"duration_min,omitempty" json:"duration_min,omitempty"`
-	Done        bool           `yaml:"done,omitempty" json:"done,omitempty"`
-	DoneAt      string         `yaml:"done_at,omitempty" json:"done_at,omitempty"`
-	Owner       string         `yaml:"owner,omitempty" json:"owner,omitempty"`
-	DealID      string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	CompanyID   string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
-	PersonIDs   []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
-	Note        string         `yaml:"note,omitempty" json:"note,omitempty"`
-	Location    string         `yaml:"location,omitempty" json:"location,omitempty"`
+	ID          string       `yaml:"-" json:"id"`
+	Kind        ActivityKind `yaml:"kind" json:"kind"`
+	Subject     string       `yaml:"subject" json:"subject"`
+	Due         string       `yaml:"due,omitempty" json:"due,omitempty"` // a day
+	DueTime     string       `yaml:"due_time,omitempty" json:"due_time,omitempty"`
+	DurationMin int          `yaml:"duration_min,omitempty" json:"duration_min,omitempty"`
+	Done        bool         `yaml:"done,omitempty" json:"done,omitempty"`
+	DoneAt      string       `yaml:"done_at,omitempty" json:"done_at,omitempty"`
+	Owner       string       `yaml:"owner,omitempty" json:"owner,omitempty"`
+	DealID      string       `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID   string       `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs   []string     `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	Note        string       `yaml:"note,omitempty" json:"note,omitempty"`
+	Location    string       `yaml:"location,omitempty" json:"location,omitempty"`
+	// RemindAt is when the owner is reminded (RFC 3339); by default the
+	// morning of Due in the server's zone. RemindedAt is when the reminder
+	// was seen or mailed.
+	RemindAt   string `yaml:"remind_at,omitempty" json:"remind_at,omitempty"`
+	RemindedAt string `yaml:"reminded_at,omitempty" json:"reminded_at,omitempty"`
+	// TouchIDs are the met touches completing the activity logged, undone
+	// when it is reopened.
+	TouchIDs    []string       `yaml:"touch_ids,omitempty" json:"touch_ids,omitempty"`
 	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
 	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	UpdatedAt   string         `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
 	Extra       map[string]any `yaml:",inline" json:"-"`
 }
 
@@ -605,6 +614,12 @@ func (s Submission) AverageScore() (float64, bool) {
 		t += r.Score
 	}
 	return float64(t) / float64(len(s.Reviews)), true
+}
+
+// CRMTarget is the pipeline and stage a company's deal opens in.
+type CRMTarget struct {
+	PipelineID string `yaml:"pipeline_id" json:"pipeline_id"`
+	StageID    string `yaml:"stage_id,omitempty" json:"stage_id,omitempty"`
 }
 
 // CRMConfig is crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml and

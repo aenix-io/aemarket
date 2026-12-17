@@ -96,6 +96,10 @@ type PipedriveLink struct {
 	StageID        int64  `yaml:"stage_id,omitempty" json:"stage_id,omitempty"`
 	Status         string `yaml:"status,omitempty" json:"status,omitempty"`
 	StageChangedAt string `yaml:"stage_changed_at,omitempty" json:"stage_changed_at,omitempty"`
+	// CRMDealID is the deal "Create deal" opened in aemarket's own CRM in
+	// place of a Pipedrive hand-over; the company leaves the rotation the
+	// same way.
+	CRMDealID string `yaml:"crm_deal_id,omitempty" json:"crm_deal_id,omitempty"`
 }
 
 // Company is one target account.
@@ -134,6 +138,8 @@ type Company struct {
 	// Prepared marks the company's rows of today's Actions as prepared for
 	// someone; it applies only on its date.
 	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
+	// Fields are the CRM's custom fields' values by key.
+	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
 	// Extra keeps the keys this version does not know, so a rewrite by an
 	// older server never drops a newer writer's fields.
 	Extra map[string]any `yaml:",inline" json:"-"`
@@ -204,8 +210,10 @@ type Person struct {
 	Snoozed *Snooze `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
 	// Consent is the person's recorded consent to mail; campaigns that
 	// require consent leave out people without consent for marketing.
-	Consent *Consent       `yaml:"consent,omitempty" json:"consent,omitempty"`
-	Extra   map[string]any `yaml:",inline" json:"-"`
+	Consent *Consent `yaml:"consent,omitempty" json:"consent,omitempty"`
+	// Fields are the CRM's custom fields' values by key.
+	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+	Extra  map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.
@@ -588,6 +596,10 @@ type Settings struct {
 	Currency           string             `yaml:"currency" json:"currency"`
 	FX                 map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
 	Pipedrive          PipedriveSettings  `yaml:"pipedrive" json:"pipedrive"`
+	// CRMTargets name the pipeline and stage "Create deal" opens a
+	// company's deal in, by its category; without one, the first pipeline's
+	// first working stage.
+	CRMTargets map[string]CRMTarget `yaml:"crm_targets,omitempty" json:"crm_targets,omitempty"`
 	// WeeklyTargets are what a week of outreach should add up to; the
 	// progress tab measures the pace against them. Zero is no target.
 	WeeklyTargets WeeklyTargets `yaml:"weekly_targets" json:"weekly_targets"`

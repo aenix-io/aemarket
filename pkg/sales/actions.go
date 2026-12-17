@@ -19,6 +19,8 @@ const (
 	ActionCFP     = "cfp"           // a call for papers closes soon
 	ActionPush    = "push"          // hand the company over to Pipedrive
 	ActionApprove = "approve"       // a sequence's draft waits for approval
+	ActionDealDue = "deal_due"      // an activity or a deal's next step is due today or overdue
+	ActionStale   = "deal_stale"    // an open deal rots in its stage or is past its expected close
 	ActionTask    = "linkedin_task" // a sequence's LinkedIn step, done by hand
 	ActionWrite   = "write"         // a reason to write an offer
 	ActionConnect = "connect"       // send the connection request
@@ -62,6 +64,10 @@ type ActionItem struct {
 	Sequence string `json:"sequence,omitempty"`
 	// EventID is the event a CFP row is about.
 	EventID string `json:"event_id,omitempty"`
+	// DealID and ActivityID are the deal and the activity a CRM row is
+	// about.
+	DealID     string `json:"deal_id,omitempty"`
+	ActivityID string `json:"activity_id,omitempty"`
 	// Prepared is the row's mark of today (the person's, else the
 	// company's); Post the post picked for the row's person.
 	Prepared *Prep     `json:"prepared,omitempty"`
@@ -80,6 +86,8 @@ var actionTitles = []struct{ kind, title string }{
 	{ActionCFP, "Calls for papers closing"},
 	{ActionPush, "Hand over"},
 	{ActionApprove, "Approve and send"},
+	{ActionDealDue, "Deals: next steps due"},
+	{ActionStale, "Deals going stale"},
 	{ActionTask, "LinkedIn tasks from sequences"},
 	{ActionWrite, "Write"},
 	{ActionConnect, "Connect"},
@@ -140,6 +148,8 @@ func BuildActions(v View, now time.Time) []ActionGroup {
 	b.cfp()
 	b.push()
 	b.approve()
+	b.dealsDue()
+	b.dealsStale()
 	b.tasks()
 	b.write()
 	b.connect()
