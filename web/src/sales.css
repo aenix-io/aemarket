@@ -2683,3 +2683,10 @@ span.sales-outer {
 .sales-chart-blank text {
   visibility: hidden;
 }
+
+/* The empty rows that stand for the rows of a long table out of view. */
+.sales-table-spacer,
+.sales-table-spacer:hover {
+  border: 0;
+  background: none;
+}

@@ -15,14 +15,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 	"gopkg.in/yaml.v3"
 
@@ -107,6 +105,8 @@ type Store struct {
 
 	mu   sync.RWMutex
 	data model.Dataset
+	// version counts the changes of the cache (see version.go).
+	version uint64
 	// paths remembers where each dated record lives, for its delete.
 	paths map[string]string
 	// crmExtra keeps the unknown keys of the CRM's configuration files.
@@ -129,28 +129,53 @@ type Store struct {
 	// lastErr is the latest sync failure, for health; nil when in step.
 	errMu   sync.Mutex
 	lastErr error
+	// broken are the files that did not decode at the last load
+	// (broken.go); guarded by mu.
+	broken []BrokenFile
+
+	// Sync and packing (sync.go, maintain.go); zero values are the
+	// defaults, tests set them.
+	backoffBase, backoffMax       time.Duration
+	looseThreshold, packThreshold int
+	packsNoted                    bool
+	pushes, repacks               atomic.Int64
 }
 
-// Open clones the sales repository into dir (or reopens the clone there),
-// initialises an empty remote with default settings, and loads it.
+// Open opens the clone in dir, or clones the sales repository there when
+// dir holds no commit; initialises an empty remote with default settings;
+// brings the clone up to the remote; loads it; and pushes what an earlier
+// run acknowledged but did not push. A clone that holds commits is never
+// deleted: an empty branch ref is recovered from its commits (recover.go),
+// and when that fails Open refuses with ErrUnrecoverable.
 func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore.Options, log *slog.Logger) (*Store, error) {
 	if log == nil {
 		log = slog.Default()
 	}
 	opts.Dir = dir
-	storer := filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())
+	storer := newStorer(dir)
 	repo := gitstore.Open(storer, opts)
 	if repo.Head().IsZero() {
-		// Nothing committed here: whatever is on disk is a clone that failed
-		// half-way, and cloning over it is refused. Start from an empty dir.
+		if _, err := repairHead(storer, dir, repo.Branch(), log); err != nil {
+			return nil, err
+		}
+	}
+	if !repo.Head().IsZero() {
+		if err := dropTornRefs(dir, repo.Branch(), log); err != nil {
+			return nil, fmt.Errorf("sales: check the refs of %s: %w", dir, err)
+		}
+	}
+	if repo.Head().IsZero() {
+		// No commit here: whatever is on disk is a clone that failed before
+		// it received one, and cloning over it is refused. Start from an
+		// empty dir; nothing written is lost.
 		if err := os.RemoveAll(dir); err != nil {
 			return nil, fmt.Errorf("sales: reset %s: %w", dir, err)
 		}
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("sales: %w", err)
 		}
-		storer = filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())
-		cloned, err := gitstore.Clone(ctx, storer, remote, opts, 0)
+		storer = newStorer(dir)
+		cloned, err := clone(ctx, storer, remote, opts, log)
 		switch {
 		case err == nil:
 			repo = cloned
@@ -163,8 +188,8 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return nil, fmt.Errorf("sales: %w", err)
 			}
-			fresh := filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())
-			repo, err = gitstore.Init(fresh, opts)
+			storer = newStorer(dir)
+			repo, err = gitstore.Init(storer, opts)
 			if err != nil {
 				return nil, fmt.Errorf("sales: init %s: %w", remote.URL, err)
 			}
@@ -180,6 +205,9 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 				return nil, fmt.Errorf("sales: push the first commit to %s: %w", remote.URL, err)
 			}
 		default:
+			if strings.HasPrefix(err.Error(), "sales:") {
+				return nil, err
+			}
 			return nil, fmt.Errorf("sales: clone %s: %w", remote.URL, err)
 		}
 	} else if tip, _, err := repo.Fetch(ctx, remote); err != nil {
@@ -191,25 +219,29 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
+	s.pushOnStart(ctx)
 	return s, nil
 }
 
 // reload reads the whole repository at its head into the cache.
 func (s *Store) reload() error {
-	d, paths, extra, cd, pd, err := load(s.repo)
+	var broken []BrokenFile
+	d, paths, extra, cd, pd, err := load(s.repo, &broken)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.data, s.paths, s.crmExtra, s.content, s.publish = d, paths, extra, cd, pd
+	s.data, s.paths, s.crmExtra, s.content, s.publish, s.broken = d, paths, extra, cd, pd, broken
+	s.version++
 	s.mu.Unlock()
 	return nil
 }
 
 // load decodes every file of the layout at the repository's head. A file
-// that does not decode is logged and skipped rather than taking the module
-// down: the repository may be edited by hand.
-func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, ContentData, PublishData, error) {
+// that does not decode is logged, skipped rather than taking the module
+// down (the repository may be edited by hand), and added to broken: the
+// health check names it and writes to it are refused (broken.go).
+func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]string, crmExtra, ContentData, PublishData, error) {
 	d := model.Dataset{Settings: model.DefaultSettings()}
 	d.CRM.Config.Lists = model.DefaultLists()
 	paths := map[string]string{}
@@ -310,7 +342,8 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, Cont
 			}
 		}
 		if derr != nil {
-			slog.Warn("sales: skipping a file that does not decode", "path", f.Name, "err", derr)
+			slog.Warn("sales: skipping a file that does not decode; writes to it are refused until it is fixed", "path", f.Name, "err", derr)
+			*broken = append(*broken, BrokenFile{Path: f.Name, Err: derr.Error()})
 		}
 		return nil
 	})
@@ -478,6 +511,15 @@ func (s *Store) apply(actor, summary string, c Change) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.applyHeld(actor, summary, c)
+}
+
+// applyHeld commits a change and mirrors it in the cache; the caller holds
+// writeMu, so a read-modify-write can read the cache and commit in one step.
+func (s *Store) applyHeld(actor, summary string, c Change) error {
+	if c.empty() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var writes []gitstore.FileWrite
@@ -578,6 +620,9 @@ func (s *Store) apply(actor, summary string, c Change) error {
 		return err
 	}
 	writes = append(writes, pw...)
+	if err := s.refuseBroken(writes); err != nil {
+		return err
+	}
 	if err := s.reindexed("commit", func() error {
 		_, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes)
 		return err
@@ -585,6 +630,7 @@ func (s *Store) apply(actor, summary string, c Change) error {
 		return fmt.Errorf("sales: commit: %w", err)
 	}
 	s.applyLocked(c, newPaths)
+	s.version++
 	select {
 	case s.kick <- struct{}{}:
 	default:
@@ -641,69 +687,6 @@ func upsert[T any](xs, put []T, id func(T) string, drop []string) []T {
 		out = append(out, x)
 	}
 	return out
-}
-
-// Run pushes what was committed and fetches what others wrote, until ctx
-// ends: right after a write, and on every tick.
-func (s *Store) Run(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = time.Minute
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.kick:
-		case <-t.C:
-		}
-		syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		err := s.Sync(syncCtx)
-		cancel()
-		s.errMu.Lock()
-		s.lastErr = err
-		s.errMu.Unlock()
-		if err != nil {
-			s.log.Warn("sales: sync failed; will retry", "err", err)
-		}
-	}
-}
-
-// Err is the latest sync failure, nil when the clone is in step.
-func (s *Store) Err() error {
-	s.errMu.Lock()
-	defer s.errMu.Unlock()
-	return s.lastErr
-}
-
-// Sync fetches the remote, replays local commits onto it when it moved, and
-// pushes; the cache is reloaded when the remote brought anything.
-func (s *Store) Sync(ctx context.Context) error {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
-	var tip plumbing.Hash
-	var changed bool
-	if err := s.reindexed("fetch", func() (err error) {
-		tip, changed, err = s.repo.Fetch(ctx, s.remote)
-		return err
-	}); err != nil {
-		return err
-	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if changed {
-		if err := s.reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
-			return fmt.Errorf("replay onto %s: %w", tip, err)
-		}
-		if err := s.reindexed("reload", s.reload); err != nil {
-			return err
-		}
-	}
-	if s.repo.Head() == s.repo.RemoteTip() {
-		return nil
-	}
-	return s.reindexed("push", func() error { return s.repo.Push(ctx, s.remote) })
 }
 
 // reindexed runs a git operation and, when it fails on an object that reads

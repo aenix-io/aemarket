@@ -291,7 +291,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
     </div>
   );
 
-  const fields = <FieldsPanel entity="person" id={p.id} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
+  const fields = <FieldsPanel entity="person" id={p.id} version={p.version} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
   const company = d.company ? (
     <div className="crm-company-card">
       <Link href={crmHref("accounts", d.company.id)} className="crm-company-name">

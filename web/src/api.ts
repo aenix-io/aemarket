@@ -36,6 +36,8 @@ import type {
   PlanItem,
   SendResult,
   Template,
+  Me,
+  Directory,
 } from "./types";
 
 import { humanError } from "./errors";
@@ -50,8 +52,11 @@ export class SalesError extends Error {
    *  the administrators' "Technical details". */
   readonly raw: string;
   readonly debug: string;
+  /** body is the whole problem object, for codes that carry more (a 409
+   *  recordChanged carries the current record). */
+  readonly body?: Record<string, unknown>;
 
-  constructor(status: number, title: string, detail: string, code: string, debug = "") {
+  constructor(status: number, title: string, detail: string, code: string, debug = "", body?: Record<string, unknown>) {
     const human = humanError(status, code, detail);
     super(human || title || `HTTP ${status}`);
     this.name = "SalesError";
@@ -61,6 +66,7 @@ export class SalesError extends Error {
     this.code = code;
     this.raw = detail;
     this.debug = debug;
+    this.body = body;
   }
 }
 
@@ -74,7 +80,7 @@ export function problemOf(status: number, statusText: string, body: string): Sal
       const detail = typeof p.detail === "string" && p.detail ? p.detail : "";
       const code = typeof p.code === "string" ? p.code : "";
       const debug = typeof p.debug === "string" ? p.debug : "";
-      return new SalesError(status, title, detail, code, debug);
+      return new SalesError(status, title, detail, code, debug, p as Record<string, unknown>);
     }
   } catch {
     // not JSON
@@ -153,6 +159,58 @@ export async function request<T>(
   }
 }
 
+/** Tagged: the answer of a tagged read — the data with its ETag, or null
+ *  when the server says the copy the client holds (tag) is still current. */
+export type Tagged<T> = { data: T; tag: string } | null;
+
+/** requestTagged: a GET that sends the ETag of the copy held, so an
+ *  unchanged answer comes back as 304 without a body. The If-None-Match
+ *  header keeps the browser's own cache out of it, so the 304 reaches here. */
+export async function requestTagged<T>(path: string, tag: string | null, fetchImpl: Fetch = fetch, timeoutMs?: number, priority?: "low" | "high"): Promise<Tagged<T>> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (tag) {
+    headers["If-None-Match"] = tag;
+  }
+  const abort = timeoutMs ? new AbortController() : null;
+  let timedOut = false;
+  const timer = abort
+    ? setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, timeoutMs)
+    : undefined;
+  try {
+    let res: Response;
+    try {
+      const init: RequestInit & { priority?: "low" | "high" } = { method: "GET", headers, credentials: "same-origin", cache: "no-store", signal: abort?.signal };
+      if (priority) {
+        init.priority = priority;
+      }
+      res = await fetchImpl(path, init);
+    } catch (e) {
+      if (timedOut) {
+        throw timeoutError(timeoutMs ?? 0);
+      }
+      throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The server did not answer.", "network");
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    if (res.status === 304) {
+      return null;
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      throw problemOf(res.status, res.statusText, text);
+    }
+    return { data: JSON.parse(text) as T, tag: res.headers.get("ETag") ?? "" };
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /** REFOCUS_MIN_MS: returning to the window refetches the state only when the last fetch is at least this old. */
 export const REFOCUS_MIN_MS = 60_000;
 
@@ -169,6 +227,13 @@ const enc = encodeURIComponent;
 
 export const salesApi = {
   state: () => request<SalesState>("GET", "/api/state", undefined, fetch, STATE_TIMEOUT_MS).then(normalizeState),
+  /** stateTagged: the state unless the copy tagged `tag` is still current (null). */
+  stateTagged: (tag: string | null) =>
+    requestTagged<SalesState>("/api/state", tag, fetch, STATE_TIMEOUT_MS).then((r) => (r ? { data: normalizeState(r.data), tag: r.tag } : null)),
+  me: () => request<Me>("GET", "/api/me", undefined, fetch, STATE_TIMEOUT_MS),
+  /** directory: the names, asked for at low priority: a screen's own data
+   *  comes first on a slow link, and the names fill in after. */
+  directory: (tag: string | null) => requestTagged<Directory>("/api/directory", tag, fetch, STATE_TIMEOUT_MS, "low"),
 
   createCompany: (body: CompanyInput) => request<unknown>("POST", "/api/companies", body),
   updateCompany: (id: string, body: CompanyInput) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),

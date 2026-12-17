@@ -48,6 +48,9 @@ type DealInput struct {
 	Labels         *[]string         `json:"labels,omitempty"`
 	NextStep       *string           `json:"next_step,omitempty"`
 	NextStepAt     *string           `json:"next_step_at,omitempty" jsonschema:"YYYY-MM-DD"`
+	// BaseVersion is the version of the deal the edit was made on (the
+	// If-Match header does the same); empty skips the check.
+	BaseVersion string `json:"base_version,omitempty" jsonschema:"the deal's version the edit was made on; a field someone else changed since is a conflict"`
 	// Fields sets custom field values by key; null clears one.
 	Fields map[string]any `json:"fields,omitempty" jsonschema:"custom field values by key; null clears one"`
 }
@@ -342,40 +345,61 @@ func (s *Service) CreateDeal(actor string, in DealInput) (model.DealView, error)
 	if err := checkDeal(d, &x); err != nil {
 		return model.DealView{}, err
 	}
-	return s.dealView(d, x), s.store.Apply(actor, "add deal "+x.Title, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
+	return s.versioned(d, x), s.store.Apply(actor, "add deal "+x.Title, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
 }
 
 func (s *Service) dealView(d model.Dataset, x model.Deal) model.DealView {
 	return model.DeriveDeal(x, d.CRM.Config, d.Settings, s.dayNow())
 }
 
-func (s *Service) putDeal(actor, summary string, d model.Dataset, x model.Deal) (model.DealView, error) {
-	x.UpdatedAt = s.stamp()
-	model.FixFX(&x, d.Settings)
-	return s.dealView(d, x), s.store.Apply(actor, summary, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
-}
-
-// UpdateDeal edits a deal's fields.
-func (s *Service) UpdateDeal(actor, id string, in DealInput) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
+// dealEdit changes a deal as one read-modify-write (editRecord): f changes
+// x and returns the commit summary, "" when there is nothing to write.
+func (s *Service) dealEdit(actor, id, base string, f func(d model.Dataset, x *model.Deal) (string, error)) (model.DealView, error) {
+	x, d, err := editRecord(s, actor, recordEdit[model.Deal]{Kind: store.KindDeal, ID: id, Base: base, Find: s.deal,
+		Apply: func(d model.Dataset, x *model.Deal) (store.Change, string, error) {
+			summary, err := f(d, x)
+			if err != nil || summary == "" {
+				return store.Change{}, "", err
+			}
+			x.UpdatedAt = s.stamp()
+			model.FixFX(x, d.Settings)
+			return store.Change{CRM: store.CRMChange{Deals: []model.Deal{*x}}}, summary, nil
+		},
+		View: func(d model.Dataset, x model.Deal) any { return s.versioned(d, x) }})
 	if err != nil {
 		return model.DealView{}, err
 	}
-	if (in.PipelineID != "" && in.PipelineID != x.PipelineID) || (in.StageID != "" && in.StageID != x.StageID) {
-		return model.DealView{}, invalid("To change a deal's stage, move it to another stage.")
-	}
-	if in.Status != "" && model.DealStatus(in.Status) != x.Status {
-		return model.DealView{}, invalid("To change a deal's status, mark it won or lost, reopen it or convert the lead.")
-	}
-	in.apply(&x)
-	if x.Fields, err = applyFieldValues(d, model.EntityDeal, x.Fields, in.Fields); err != nil {
-		return model.DealView{}, err
-	}
-	if err := checkDeal(d, &x); err != nil {
-		return model.DealView{}, err
-	}
-	return s.putDeal(actor, "edit deal "+x.Title, d, x)
+	return s.versioned(d, x), nil
+}
+
+// versioned is a deal's view with its version: the answer of the routes
+// that read or write one deal. Lists leave the version out, as it costs an
+// encoding per deal; a page that edits a deal reads it by id.
+func (s *Service) versioned(d model.Dataset, x model.Deal) model.DealView {
+	x.Version = store.Version(x)
+	return s.dealView(d, x)
+}
+
+// UpdateDeal edits a deal's fields. An edit made on an older version
+// (in.BaseVersion) is merged field by field or refused with a conflict.
+func (s *Service) UpdateDeal(actor, id string, in DealInput) (model.DealView, error) {
+	return s.dealEdit(actor, id, in.BaseVersion, func(d model.Dataset, x *model.Deal) (string, error) {
+		if (in.PipelineID != "" && in.PipelineID != x.PipelineID) || (in.StageID != "" && in.StageID != x.StageID) {
+			return "", invalid("To change a deal's stage, move it to another stage.")
+		}
+		if in.Status != "" && model.DealStatus(in.Status) != x.Status {
+			return "", invalid("To change a deal's status, mark it won or lost, reopen it or convert the lead.")
+		}
+		in.apply(x)
+		var err error
+		if x.Fields, err = applyFieldValues(d, model.EntityDeal, x.Fields, in.Fields); err != nil {
+			return "", err
+		}
+		if err := checkDeal(d, x); err != nil {
+			return "", err
+		}
+		return "edit deal " + x.Title, nil
+	})
 }
 
 // DealMoveInput is where a deal moves; a lost stage needs a lost reason.
@@ -396,35 +420,32 @@ func checkLostReason(d model.Dataset, reason string) error {
 // MoveDeal moves a deal to a stage; a won or lost stage closes it, a
 // working one opens it again. A lead moved into a pipeline is converted.
 func (s *Service) MoveDeal(actor, id string, in DealMoveInput) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	pid := in.PipelineID
-	if pid == "" {
-		pid = x.PipelineID
-	}
-	if in.StageID == "" {
-		return model.DealView{}, invalid("Choose the stage to move the deal to.")
-	}
-	p, st, err := place(d, pid, in.StageID)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if p.ID == x.PipelineID && st.ID == x.StageID {
-		return s.dealView(d, x), nil
-	}
-	if st.IsKind(model.StageLost) {
-		if err := checkLostReason(d, in.LostReason); err != nil {
-			return model.DealView{}, err
+	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+		pid := in.PipelineID
+		if pid == "" {
+			pid = x.PipelineID
 		}
-	}
-	s.enter(&x, p, st, actor)
-	if st.IsKind(model.StageLost) {
-		x.LostReason, x.LostNote = in.LostReason, strings.TrimSpace(in.LostNote)
-	}
-	return s.putDeal(actor, "move deal "+x.Title+" to "+st.Name, d, x)
+		if in.StageID == "" {
+			return "", invalid("Choose the stage to move the deal to.")
+		}
+		p, st, err := place(d, pid, in.StageID)
+		if err != nil {
+			return "", err
+		}
+		if p.ID == x.PipelineID && st.ID == x.StageID {
+			return "", nil
+		}
+		if st.IsKind(model.StageLost) {
+			if err := checkLostReason(d, in.LostReason); err != nil {
+				return "", err
+			}
+		}
+		s.enter(x, p, st, actor)
+		if st.IsKind(model.StageLost) {
+			x.LostReason, x.LostNote = in.LostReason, strings.TrimSpace(in.LostNote)
+		}
+		return "move deal " + x.Title + " to " + st.Name, nil
+	})
 }
 
 // terminal finds a pipeline's first stage of a kind.
@@ -440,21 +461,18 @@ func terminal(p model.Pipeline, k model.StageKind) (model.Stage, bool) {
 // WinDeal closes an open deal as won; a pipeline with a won stage takes it
 // there.
 func (s *Service) WinDeal(actor, id string) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if x.Status != model.DealOpen {
-		return model.DealView{}, errf(http.StatusConflict, "dealNotOpen", "Only an open deal can be marked won; this one is %s.", dealState(x.Status))
-	}
-	p, _ := d.CRM.Config.Pipeline(x.PipelineID)
-	if st, ok := terminal(p, model.StageWon); ok {
-		s.enter(&x, p, st, actor)
-	} else {
-		x.Status, x.WonAt = model.DealWon, s.stamp()
-	}
-	return s.putDeal(actor, "win deal "+x.Title, d, x)
+	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+		if x.Status != model.DealOpen {
+			return "", errf(http.StatusConflict, "dealNotOpen", "Only an open deal can be marked won; this one is %s.", dealState(x.Status))
+		}
+		p, _ := d.CRM.Config.Pipeline(x.PipelineID)
+		if st, ok := terminal(p, model.StageWon); ok {
+			s.enter(x, p, st, actor)
+		} else {
+			x.Status, x.WonAt = model.DealWon, s.stamp()
+		}
+		return "win deal " + x.Title, nil
+	})
 }
 
 // LoseInput is why a deal was lost.
@@ -466,88 +484,79 @@ type LoseInput struct {
 // LoseDeal closes an open deal or a lead as lost, with a reason from the
 // list; a pipeline with a lost stage takes it there.
 func (s *Service) LoseDeal(actor, id string, in LoseInput) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if x.Status != model.DealOpen && x.Status != model.DealLead {
-		return model.DealView{}, errf(http.StatusConflict, "dealNotOpen", "Only an open deal or a lead can be marked lost; this one is %s.", dealState(x.Status))
-	}
-	if err := checkLostReason(d, in.Reason); err != nil {
-		return model.DealView{}, err
-	}
-	p, ok := d.CRM.Config.Pipeline(x.PipelineID)
-	if st, has := terminal(p, model.StageLost); ok && has {
-		s.enter(&x, p, st, actor)
-	} else {
-		x.Status, x.LostAt, x.WonAt = model.DealLost, s.stamp(), ""
-	}
-	x.LostReason, x.LostNote = in.Reason, strings.TrimSpace(in.Note)
-	return s.putDeal(actor, "lose deal "+x.Title, d, x)
+	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+		if x.Status != model.DealOpen && x.Status != model.DealLead {
+			return "", errf(http.StatusConflict, "dealNotOpen", "Only an open deal or a lead can be marked lost; this one is %s.", dealState(x.Status))
+		}
+		if err := checkLostReason(d, in.Reason); err != nil {
+			return "", err
+		}
+		p, ok := d.CRM.Config.Pipeline(x.PipelineID)
+		if st, has := terminal(p, model.StageLost); ok && has {
+			s.enter(x, p, st, actor)
+		} else {
+			x.Status, x.LostAt, x.WonAt = model.DealLost, s.stamp(), ""
+		}
+		x.LostReason, x.LostNote = in.Reason, strings.TrimSpace(in.Note)
+		return "lose deal " + x.Title, nil
+	})
 }
 
 // ReopenDeal opens a won or lost deal again: back to the working stage it
 // was in last (else the pipeline's first); a lost lead becomes a lead.
 func (s *Service) ReopenDeal(actor, id string) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if x.Status != model.DealWon && x.Status != model.DealLost {
-		return model.DealView{}, errf(http.StatusConflict, "dealNotClosed", "Only a won or lost deal can be reopened; this one is %s.", dealState(x.Status))
-	}
-	p, ok := d.CRM.Config.Pipeline(x.PipelineID)
-	if !ok {
-		x.Status, x.PipelineID, x.StageID = model.DealLead, "", ""
-		x.WonAt, x.LostAt, x.LostReason, x.LostNote = "", "", "", ""
-		return s.putDeal(actor, "reopen lead "+x.Title, d, x)
-	}
-	if cur, _, ok := p.Stage(x.StageID); ok && cur.IsKind(model.StageOpen) {
-		x.Status = model.DealOpen
-		x.WonAt, x.LostAt, x.LostReason, x.LostNote = "", "", "", ""
-		return s.putDeal(actor, "reopen deal "+x.Title, d, x)
-	}
-	target, found := model.Stage{}, false
-	for i := len(x.StageHistory) - 1; i >= 0 && !found; i-- {
-		h := x.StageHistory[i]
-		if h.PipelineID != "" && h.PipelineID != p.ID {
-			continue
+	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+		if x.Status != model.DealWon && x.Status != model.DealLost {
+			return "", errf(http.StatusConflict, "dealNotClosed", "Only a won or lost deal can be reopened; this one is %s.", dealState(x.Status))
 		}
-		if st, _, ok := p.Stage(h.StageID); ok && st.IsKind(model.StageOpen) {
-			target, found = st, true
+		p, ok := d.CRM.Config.Pipeline(x.PipelineID)
+		if !ok {
+			x.Status, x.PipelineID, x.StageID = model.DealLead, "", ""
+			x.WonAt, x.LostAt, x.LostReason, x.LostNote = "", "", "", ""
+			return "reopen lead " + x.Title, nil
 		}
-	}
-	if !found {
-		if target, found = firstOpenStage(p); !found {
-			return model.DealView{}, invalid("The pipeline %s has no stage for deals in progress.", p.Name)
+		if cur, _, ok := p.Stage(x.StageID); ok && cur.IsKind(model.StageOpen) {
+			x.Status = model.DealOpen
+			x.WonAt, x.LostAt, x.LostReason, x.LostNote = "", "", "", ""
+			return "reopen deal " + x.Title, nil
 		}
-	}
-	s.enter(&x, p, target, actor)
-	return s.putDeal(actor, "reopen deal "+x.Title, d, x)
+		target, found := model.Stage{}, false
+		for i := len(x.StageHistory) - 1; i >= 0 && !found; i-- {
+			h := x.StageHistory[i]
+			if h.PipelineID != "" && h.PipelineID != p.ID {
+				continue
+			}
+			if st, _, ok := p.Stage(h.StageID); ok && st.IsKind(model.StageOpen) {
+				target, found = st, true
+			}
+		}
+		if !found {
+			if target, found = firstOpenStage(p); !found {
+				return "", invalid("The pipeline %s has no stage for deals in progress.", p.Name)
+			}
+		}
+		s.enter(x, p, target, actor)
+		return "reopen deal " + x.Title, nil
+	})
 }
 
 // ConvertLead qualifies a lead into an open deal in a pipeline and stage
 // (the first pipeline's first working stage by default).
 func (s *Service) ConvertLead(actor, id, pipelineID, stageID string) (model.DealView, error) {
-	d := s.store.Data()
-	x, err := s.deal(d, id)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if x.Status != model.DealLead {
-		return model.DealView{}, errf(http.StatusConflict, "notALead", "Only a lead can be converted into a deal; this one is %s.", dealState(x.Status))
-	}
-	p, st, err := place(d, pipelineID, stageID)
-	if err != nil {
-		return model.DealView{}, err
-	}
-	if !st.IsKind(model.StageOpen) {
-		return model.DealView{}, invalid("A lead must be converted into a stage for deals in progress.")
-	}
-	s.enter(&x, p, st, actor)
-	return s.putDeal(actor, "convert lead "+x.Title, d, x)
+	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+		if x.Status != model.DealLead {
+			return "", errf(http.StatusConflict, "notALead", "Only a lead can be converted into a deal; this one is %s.", dealState(x.Status))
+		}
+		p, st, err := place(d, pipelineID, stageID)
+		if err != nil {
+			return "", err
+		}
+		if !st.IsKind(model.StageOpen) {
+			return "", invalid("A lead must be converted into a stage for deals in progress.")
+		}
+		s.enter(x, p, st, actor)
+		return "convert lead " + x.Title, nil
+	})
 }
 
 // DeleteDeal removes a deal. Its activities, notes, mail and files stay on
@@ -665,5 +674,5 @@ func (s *Service) Deal(id string) (model.DealView, error) {
 	if err != nil {
 		return model.DealView{}, err
 	}
-	return s.dealView(d, x), nil
+	return s.versioned(d, x), nil
 }

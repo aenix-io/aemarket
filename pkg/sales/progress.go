@@ -120,7 +120,7 @@ func BuildProgress(d Dataset, today, segment string, weeks int) Progress {
 		return PersonStage(p.Movers[i].To).Rank() > PersonStage(p.Movers[j].To).Rank()
 	})
 
-	cur := Derive(seg, now.Format("2006-01-02"))
+	cur, _ := deriveCore(seg, now.Format("2006-01-02"))
 	p.Now = nowOf(cur)
 	thisWeek := p.Weeks[len(p.Weeks)-1].Activity
 	begun := int(now.Weekday()+6)%7 + 1 // Monday 1 … Sunday 7
@@ -214,7 +214,8 @@ func asOf(d Dataset, end time.Time) View {
 			past.Signals = append(past.Signals, s)
 		}
 	}
-	return Derive(past, day)
+	v, _ := deriveCore(past, day)
+	return v
 }
 
 // activity counts the touches of [from, to] by kind, and the hand-overs.

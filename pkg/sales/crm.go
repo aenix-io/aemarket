@@ -187,7 +187,11 @@ type StageEntry struct {
 
 // Deal is one sales opportunity, or a lead before it is qualified.
 type Deal struct {
-	ID              string     `yaml:"-" json:"id"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version         string     `yaml:"-" json:"version,omitempty"`
 	Title           string     `yaml:"title" json:"title"`
 	CompanyID       string     `yaml:"company_id,omitempty" json:"company_id,omitempty"`
 	PersonIDs       []string   `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
@@ -279,7 +283,11 @@ var ActivityKinds = []ActivityKind{ActivityTask, ActivityCall, ActivityMeeting, 
 
 // Activity is a task, call or meeting: planned, then done.
 type Activity struct {
-	ID          string       `yaml:"-" json:"id"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version     string       `yaml:"-" json:"version,omitempty"`
 	Kind        ActivityKind `yaml:"kind" json:"kind"`
 	Subject     string       `yaml:"subject" json:"subject"`
 	Due         string       `yaml:"due,omitempty" json:"due,omitempty"` // a day
@@ -315,7 +323,11 @@ type Activity struct {
 
 // Note is a note on a deal, a company or a person; the body is Markdown.
 type Note struct {
-	ID        string   `yaml:"-" json:"id"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version   string   `yaml:"-" json:"version,omitempty"`
 	Body      string   `yaml:"body" json:"body"`
 	By        string   `yaml:"by,omitempty" json:"by,omitempty"`
 	At        string   `yaml:"at" json:"at"`

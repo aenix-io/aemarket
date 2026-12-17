@@ -77,7 +77,8 @@ func TestCRMOverHTTP(t *testing.T) {
 	}
 
 	_, st := call(t, reader, "GET", "/api/state", nil)
-	crm := st["crm"].(map[string]any)
+	// The state leaves the CRM to /api/crm.
+	_, crm := call(t, reader, "GET", "/api/crm", nil)
 	deals := crm["deals"].([]any)
 	if len(deals) != 1 || crm["counts"].(map[string]any)[id].(map[string]any)["notes"] != 1.0 || crm["layouts"].(map[string]any)["deal"] == nil {
 		t.Fatalf("state's crm: %v", crm)

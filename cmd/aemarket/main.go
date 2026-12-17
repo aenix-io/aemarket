@@ -384,6 +384,13 @@ func serve(c serveConfig) error {
 		return err
 	}
 	c.Auth.DevLogin, c.Auth.UI, c.Auth.Health, c.Auth.Logger = c.DevLogin, ui, st.Err, log
+	c.Auth.BrokenFiles = func() []string {
+		var out []string
+		for _, b := range st.BrokenFiles() {
+			out = append(out, b.Path)
+		}
+		return out
+	}
 	c.Auth.PublicURL, c.Auth.HookUser, c.Auth.HookPassword = c.PublicURL, c.HookUser, c.HookPassword
 	srv := server.New(c.Auth, svc)
 
@@ -442,7 +449,7 @@ func serve(c serveConfig) error {
 	<-remindDone
 	<-campaignsDone
 	<-contentDone
-	// Push what was written before going.
+	// Push what the other loops wrote after the sync loop's own last push.
 	if err := st.Sync(shutCtx); err != nil {
 		log.Warn("the last push failed; the commits stay in the clone", "err", err)
 	}

@@ -9,8 +9,9 @@ import (
 )
 
 // fontFile is a font the interface ships in web/public/fonts: Lato 2.0,
+// whole or in its Latin, Latin Extended and Cyrillic parts (tokens.css),
 // which has Cyrillic.
-var fontFile = regexp.MustCompile(`^Lato-(Regular|Italic|Semibold|Bold)\.woff2$`)
+var fontFile = regexp.MustCompile(`^Lato-(Regular|Italic|Semibold|Bold)(-(latin|ext|cyrillic))?\.woff2$`)
 
 // registerFonts serves the fonts without a session: the public form pages
 // and the unsubscribe page use them as well as the interface.

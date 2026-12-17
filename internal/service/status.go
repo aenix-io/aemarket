@@ -118,7 +118,7 @@ func WatchLog(h slog.Handler) slog.Handler { return watchHandler{h} }
 type watchHandler struct{ slog.Handler }
 
 func (w watchHandler) Handle(ctx context.Context, r slog.Record) error {
-	if r.Message == skipMessage {
+	if strings.HasPrefix(r.Message, skipMessage) {
 		var path, why string
 		r.Attrs(func(a slog.Attr) bool {
 			switch a.Key {
@@ -412,6 +412,12 @@ func (s *Service) OpsStatus() Status {
 // head; the ones fixed since are forgotten.
 func (s *Service) unreadableFiles() []string {
 	unreadable.mu.Lock()
+	// The store keeps the files that did not decode at its last load too
+	// (the ones it refuses to write); they count whether or not the log
+	// reached the hook.
+	for _, b := range s.store.BrokenFiles() {
+		unreadable.paths[b.Path] = b.Err
+	}
 	paths := make([]string, 0, len(unreadable.paths))
 	for p := range unreadable.paths {
 		paths = append(paths, p)

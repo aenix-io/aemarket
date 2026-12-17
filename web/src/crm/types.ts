@@ -181,6 +181,8 @@ export interface DealView {
 /** The company record as stored (the fields the record page edits). */
 export interface CompanyRecord {
   id: string;
+  /** version: the record's version; an edit sends it back as base_version. */
+  version?: string;
   name: string;
   domain?: string;
   linkedin?: string;
@@ -210,6 +212,8 @@ export interface Consent {
 
 export interface PersonRecord {
   id: string;
+  /** version: the record's version; an edit sends it back as base_version. */
+  version?: string;
   name: string;
   title?: string;
   company_id?: string;

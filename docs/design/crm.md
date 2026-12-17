@@ -79,6 +79,29 @@ The scale (a few thousand deals, tens of thousands of activities and notes)
 fits the in-memory model the rest of aemarket already uses; the dashboards are
 derived in memory like the pipeline report.
 
+### Concurrent edits
+
+Every edit of a record is one read-modify-write: the service reads the
+record and commits the change while it holds the store's write lock
+(`store.UpdateTx`), so two people who edit different fields of a deal at the
+same moment both keep their change, and a background loop (the reminders
+tick, the mail sync) changes only its own fields of the record as it is at
+that moment.
+
+A record carries a version: the git blob hash of its YAML as the store
+writes it (`version` in the answers of `GET /api/crm/deals/{id}`,
+`GET /api/crm/companies/{id}`, `GET /api/crm/people/{id}` and of every edit).
+An edit may name the version it was made on, in `If-Match` or as
+`base_version` in the body. When the record changed since, the service reads
+the record at that version from git, replays the edit on it to see which
+fields it changes (custom fields count one by one), and compares them with
+the fields changed since. Different fields merge; a field someone else
+changed to another value refuses the edit with `409 recordChanged`, whose
+body names who changed it (`by`), the fields (`fields`) and carries the
+record as it is now (`current`, `version`). The page then offers to reload or
+to keep its own value, which resends the edit on the new version. An edit
+without a version is applied to the current record, as before.
+
 ## Model
 
 ### Pipeline and stage
