@@ -55,6 +55,8 @@ export interface CampaignStats {
   complained: number;
   unsubscribed: number;
   failed: number;
+  /** unknown: messages that were being sent when the server stopped; never sent again. */
+  unknown?: number;
   clicked: number;
   replied: number;
 }

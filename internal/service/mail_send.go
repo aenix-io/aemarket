@@ -164,11 +164,13 @@ func (s *Service) SendMail(actor string, in MailSendInput) (PendingMail, error) 
 	if st.pending == nil {
 		st.pending = map[string]*pendingMail{}
 	}
-	now := time.Now()
-	for k, x := range st.pending {
-		if !x.done.IsZero() && now.Sub(x.done) > 10*time.Minute {
-			delete(st.pending, k)
-		}
+	s.forget(s.Now())
+	// The message is on disk before the answer says it is held: a restart
+	// sends it after its window instead of losing it.
+	if err := s.journal(p); err != nil {
+		st.mu.Unlock()
+		s.mailLog().Error("mail: the held message could not be written to the journal", "by", actor, "err", err)
+		return PendingMail{}, errf(http.StatusServiceUnavailable, "mailNotHeld", "the server could not keep the message for sending (%v): nothing was sent, try again", err)
 	}
 	st.pending[p.ID] = p
 	p.timer = time.AfterFunc(s.undoDelay(), func() { s.deliverPending(p.ID) })
@@ -186,10 +188,13 @@ func (s *Service) CancelMail(actor, id string) (PendingMail, error) {
 	if !ok || p.By != actor {
 		return PendingMail{}, NotFound("pending message", id)
 	}
-	if p.Status != MailPending || !p.timer.Stop() {
+	if p.Status != MailPending || p.timer == nil || !p.timer.Stop() {
 		return p.PendingMail, errf(http.StatusConflict, "alreadySent", "the message is %s: too late to take it back", p.Status)
 	}
-	p.Status, p.done = MailCancelled, time.Now()
+	p.Status, p.done = MailCancelled, s.Now()
+	if err := s.journal(p); err != nil {
+		s.mailLog().Warn("mail: a cancelled message could not be written to the journal", "pending_id", id, "err", err)
+	}
 	return p.PendingMail, nil
 }
 
@@ -211,7 +216,7 @@ func (s *Service) FlushMail() {
 	st.mu.Lock()
 	var ids []string
 	for id, p := range st.pending {
-		if p.Status == MailPending && p.timer.Stop() {
+		if p.Status == MailPending && p.timer != nil && p.timer.Stop() {
 			ids = append(ids, id)
 		}
 	}
@@ -225,25 +230,38 @@ func (s *Service) deliverPending(id string) {
 	st := &s.mail
 	st.mu.Lock()
 	p, ok := st.pending[id]
-	if !ok || p.Status != MailPending {
+	if !ok || p.Status != MailPending || st.stopped {
 		st.mu.Unlock()
 		return
 	}
-	p.Status = "sending"
+	p.Status = mailSending
+	// Marked on disk before Gmail gets it: a crash while sending leaves
+	// "sending", which the next start reports instead of sending twice.
+	if err := s.journal(p); err != nil {
+		p.Status, p.Error, p.done = MailFailed, "the server could not record the message before sending it: "+err.Error(), s.Now()
+		st.mu.Unlock()
+		s.mailLog().Error("mail: a held message was not sent: the journal is not writable", "pending_id", id, "err", err)
+		return
+	}
 	in, by := p.Input, p.By
+	st.inflight.Add(1)
 	st.mu.Unlock()
+	defer st.inflight.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	threadID, err := s.deliver(ctx, by, in)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	p.done = time.Now()
+	p.done = s.Now()
 	if err != nil {
 		p.Status, p.Error = MailFailed, err.Error()
 		s.mailLog().Warn("mail: a message from the CRM was not sent", "by", by, "err", err)
-		return
+	} else {
+		p.Status, p.ThreadID = MailSent, threadID
 	}
-	p.Status, p.ThreadID = MailSent, threadID
+	if err := s.journal(p); err != nil {
+		s.mailLog().Warn("mail: the outcome of a message could not be written to the journal", "pending_id", id, "err", err)
+	}
 }
 
 // deliver sends a message through the mailbox and records it: on its
