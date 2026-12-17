@@ -137,7 +137,7 @@ const STAGE_LABEL: Record<string, string> = {
   commercial: "Commercial",
   research: "Not started",
   conversation: "Conversation",
-  pipedrive: "Pipedrive",
+  pipedrive: "In CRM",
   parked: "Parked",
 };
 
@@ -355,7 +355,7 @@ export const PERSON_ATTENTION: readonly Attention[] = ["push", "write", "connect
 export const COMPANY_ATTENTION: readonly Attention[] = ["push", "news", "coverage", "research", "quiet"];
 
 const PERSON_ATTENTION_LABEL: Record<string, string> = {
-  push: "push to Pipedrive",
+  push: "ready for a deal",
   write: "reason to write",
   connect: "ready to connect",
   invite_guest: "invite as a guest",
@@ -363,7 +363,7 @@ const PERSON_ATTENTION_LABEL: Record<string, string> = {
 };
 
 const COMPANY_ATTENTION_LABEL: Record<string, string> = {
-  push: "push to Pipedrive",
+  push: "ready for a deal",
   news: "news to act on",
   coverage: "warm up more people here",
   research: "research due",

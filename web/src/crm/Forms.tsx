@@ -31,6 +31,7 @@ import { aoeInput, embedSnippet, emptyForm, parseProblems, problemCount, sameFor
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
+import { formatDateTime } from "../ui/format";
 
 const FormBuilder = lazy(() => import("./FormBuilder"));
 const Submissions = lazy(() => import("./Submissions"));
@@ -70,7 +71,7 @@ function AllSubmissions({ route }: { route: Route }) {
       <header className="fm-head">
         <h1 className="fm-h1">Submissions</h1>
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && (
         <Suspense fallback={<Skeleton shape="row" />}>
@@ -111,7 +112,7 @@ function ReviewHome({ route }: { route: Route }) {
           </a>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="text" count={6} />}
       {forms.data && review.length === 0 && reviewer && <EmptyState icon="star" text="No call for papers lists you among its reviewers yet." />}
       {forms.data && review.length === 0 && !reviewer && (
@@ -206,7 +207,7 @@ function FormsList() {
           </button>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && forms.data.length === 0 && (
         <EmptyState icon="form" text="There are no forms yet. A form on a site creates people, companies and deals from what visitors send." primary={admin ? { label: "New form", run: () => setCreating(true) } : undefined} />
@@ -507,7 +508,11 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   if (saved.error && !saved.data) {
     return (
       <div className="sales-page">
-        <ErrorState text={saved.error.status === 404 ? "There is no such form. It may have been deleted." : `The form could not be loaded: ${saved.error.detail}`} code={saved.error.code} onRetry={() => void saved.reload()} />
+        {saved.error.status === 404 ? (
+          <ErrorState text="This form was not found. It may have been deleted, or the address is wrong." back={{ label: "Back to forms", href: sectionHref("forms"), onClick: (e) => { e.preventDefault(); navigate(sectionHref("forms")); } }} />
+        ) : (
+          <ErrorState text={`The form could not be loaded. ${saved.error.detail}`} code={saved.error.code} details={saved.error.debug || saved.error.raw} onRetry={() => void saved.reload()} />
+        )}
       </div>
     );
   }
@@ -544,7 +549,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
         <Chip hue={f.closed ? "orange" : f.active ? "green" : "gray"}>{f.closed ? "Closed" : f.active ? "Live" : "Off"}</Chip>
         <span className="ui-toolbar-gap" />
         <span className={`fm-saved${dirty ? " fm-saved-dirty" : ""}`} role="status">
-          {dirty ? "Unpublished changes" : "Published"}
+          {dirty ? "Unpublished changes" : f.active ? "Published" : "Saved; switch the form on to publish it"}
         </span>
         {dirty && admin && (
           <button type="button" className="ui-btn ui-btn-ghost" onClick={discard}>
@@ -912,7 +917,7 @@ function FormShare({ form }: { form: FormView }) {
                 <span className="ui-status-dot" aria-hidden="true" />
                 {o}
               </span>
-              <span className="fm-muted">last submission {at.slice(0, 16).replace("T", " ")}</span>
+              <span className="fm-muted">last submission {formatDateTime(at)}</span>
             </li>
           ))}
         </ul>

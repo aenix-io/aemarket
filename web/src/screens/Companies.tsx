@@ -12,6 +12,7 @@ import { attentionLabel, COMPANY_ATTENTION, COMPANY_STAGES, PERSON_ATTENTION, ki
 import { companyHref, routeHref } from "../routes";
 import { companySortValue, filterCompanies } from "../tables";
 import type { Company } from "../types";
+import { count } from "../ui/format";
 
 export function Toggle({ label, on, onChange, help }: { label: string; on: boolean; onChange: (on: boolean) => void; help?: string }) {
   return (
@@ -103,7 +104,7 @@ export function CompaniesScreen() {
       numeric: true,
       sort: (c) => companySortValue(c, "coverage"),
       render: (c) => (
-        <span title={`${c.covered} of ${c.coverage_target} people engaged`} className={c.attention.includes("coverage") ? "sales-quiet-stale" : undefined}>
+        <span title={`${c.covered} of ${count(c.coverage_target, "person")} engaged`} className={c.attention.includes("coverage") ? "sales-quiet-stale" : undefined}>
           {c.covered}/{c.coverage_target}
         </span>
       ),
@@ -177,7 +178,7 @@ export function CompaniesScreen() {
         <AttentionFilter value={q.attn ?? ""} of="company" onChange={(v) => setQuery({ attn: v })} />
         <HelpTip id="companies.filter.attention" />
         <Toggle label="Due today" help="companies.filter.due" on={q.due === "1"} onChange={(on) => setQuery({ due: on ? "1" : "" })} />
-        <Toggle label={`Quiet ${stale}+ d`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
+        <Toggle label={`Gone quiet for ${stale}+ days`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
         <input
           type="search"
           className="sales-filter-text"

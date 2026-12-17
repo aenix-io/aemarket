@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 
 	"github.com/aenix-io/aemarket/pkg/sales"
@@ -12,22 +13,26 @@ import (
 
 // The words of the form's own interface, in the form's language.
 var uiWords = map[string]map[string]string{
-	"fr": {"submit": "Envoyer", "sending": "Envoi…", "thanks": "Merci ! Nous vous contacterons bientôt.", "unavailable": "Ce formulaire n'est pas disponible.", "optional": "facultatif",
+	"fr": {"submit": "Envoyer", "sending": "Envoi…", "thanks": "Merci. Nous vous contacterons bientôt.", "unavailable": "Ce formulaire n'est pas disponible.", "optional": "facultatif",
 		"edit": "Jusqu'au %s, vous pouvez modifier vos réponses avec ce lien personnel. Ne le partagez pas :", "save": "Enregistrer les modifications", "saved": "Vos modifications sont enregistrées.",
 		"editGone": "Ce lien de modification ne fonctionne plus : le formulaire est clos ou le lien est erroné.", "notSetUp": "Ce formulaire n'est pas configuré pour ce site.",
-		"speaker": "Co-intervenant %d", "name": "Nom", "email": "E-mail", "bio": "Biographie", "editing": "Vous modifiez vos réponses."},
-	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you! We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
+		"speaker": "Co-intervenant %d", "name": "Nom", "email": "E-mail", "bio": "Biographie", "editing": "Vous modifiez vos réponses.",
+		"honeypot": "Laissez ce champ vide"},
+	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you. We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
 		"edit": "You can change your answers until %s at this private link. Keep it to yourself:", "save": "Save changes", "saved": "Your changes are saved.",
 		"editGone": "This edit link does not work any more: the form is closed or the link is wrong.", "notSetUp": "This form is not set up for this site.",
-		"speaker": "Co-speaker %d", "name": "Name", "email": "Email", "bio": "Bio", "editing": "You are changing your answers."},
-	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо! Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
+		"speaker": "Co-speaker %d", "name": "Name", "email": "Email", "bio": "Bio", "editing": "You are changing your answers.",
+		"honeypot": "Leave this field empty"},
+	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо. Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
 		"edit": "До %s ответы можно изменить по этой личной ссылке. Не передавайте её другим:", "save": "Сохранить изменения", "saved": "Изменения сохранены.",
 		"editGone": "Эта ссылка для изменения больше не работает: форма закрыта или ссылка неверна.", "notSetUp": "Эта форма не настроена для этого сайта.",
-		"speaker": "Содокладчик %d", "name": "Имя", "email": "Почта", "bio": "О себе", "editing": "Вы меняете свои ответы."},
-	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank! Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
+		"speaker": "Содокладчик %d", "name": "Имя", "email": "Почта", "bio": "О себе", "editing": "Вы меняете свои ответы.",
+		"honeypot": "Оставьте это поле пустым"},
+	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank. Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
 		"edit": "Bis zum %s können Sie Ihre Antworten über diesen privaten Link ändern. Geben Sie ihn nicht weiter:", "save": "Änderungen speichern", "saved": "Ihre Änderungen sind gespeichert.",
 		"editGone": "Dieser Link zum Ändern funktioniert nicht mehr: Das Formular ist geschlossen oder der Link ist falsch.", "notSetUp": "Dieses Formular ist für diese Website nicht eingerichtet.",
-		"speaker": "Ko-Referent %d", "name": "Name", "email": "E-Mail", "bio": "Kurzbiografie", "editing": "Sie ändern Ihre Antworten."},
+		"speaker": "Ko-Referent %d", "name": "Name", "email": "E-Mail", "bio": "Kurzbiografie", "editing": "Sie ändern Ihre Antworten.",
+		"honeypot": "Lassen Sie dieses Feld leer"},
 }
 
 // editText is the sentence before a speaker's edit link, with the
@@ -58,6 +63,36 @@ func thankYou(f sales.Form) string {
 		return f.ThankYou
 	}
 	return word(f.Language, "thanks")
+}
+
+// unavailableLanguage is the language of the page for a form that is
+// switched off or unknown: the form's when it exists, else the first
+// language of the visitor's browser the forms speak, else English.
+func unavailableLanguage(f sales.Form, found bool, acceptLanguage string) string {
+	if found {
+		if _, ok := uiWords[strings.ToLower(f.Language)]; ok {
+			return strings.ToLower(f.Language)
+		}
+		return "en"
+	}
+	best, bestQ := "en", 0.0
+	for _, part := range strings.Split(acceptLanguage, ",") {
+		tag, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		q := 1.0
+		if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			if x, err := strconv.ParseFloat(v, 64); err == nil {
+				q = x
+			}
+		}
+		base := strings.ToLower(tag)
+		if i := strings.IndexAny(base, "-_"); i >= 0 {
+			base = base[:i]
+		}
+		if _, ok := uiWords[base]; ok && q > bestQ {
+			best, bestQ = base, q
+		}
+	}
+	return best
 }
 
 func lang(f sales.Form) string {
@@ -99,6 +134,15 @@ textarea.aemarket-form__input{min-height:120px;resize:vertical}
 .aemarket-form__edit{margin:0;word-break:break-all}
 .aemarket-form__edit a{color:var(--_accent)}
 @media (max-width:480px){.aemarket-form__submit{align-self:stretch}}`
+
+// fontCSS loads the self-hosted Lato 2.0, which has Cyrillic (the Google
+// build is version 1 and has none), from the server's /fonts/ for the
+// form's own page. An embedded form uses the site's fonts.
+const fontCSS = `@font-face{font-family:Lato;font-style:normal;font-weight:400;font-display:swap;src:url("/fonts/Lato-Regular.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:italic;font-weight:400;font-display:swap;src:url("/fonts/Lato-Italic.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:normal;font-weight:600;font-display:swap;src:url("/fonts/Lato-Semibold.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:normal;font-weight:700;font-display:swap;src:url("/fonts/Lato-Bold.woff2") format("woff2")}
+`
 
 const pageCSS = `html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--aemarket-form-page-bg,#f4f6fa)}
 .aemarket-form-page{display:flex;justify-content:center;padding:32px 16px}
@@ -202,10 +246,12 @@ type pageData struct {
 	Submit    string
 	Hidden    map[string]string // the guard's and the visit's fields
 	Honeypot  string
-	SiteKey   string
-	ThankYou  string
-	Message   string // a page with a message only (unavailable)
-	CSS       template.CSS
+	// HoneypotLabel names the trap field for screen readers that expose it.
+	HoneypotLabel string
+	SiteKey       string
+	ThankYou      string
+	Message       string // a page with a message only (unavailable)
+	CSS           template.CSS
 }
 
 var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
@@ -215,8 +261,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{if .Form.Title}}{{.Form.Title}}{{else}}{{.Message}}{{end}}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&display=swap">
+<link rel="preload" href="/fonts/Lato-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <style>{{.CSS}}</style>
 {{- if .SiteKey}}
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
@@ -301,7 +346,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 </div>
 {{- end}}
 {{- end}}
-<div class="aemarket-form__hp" aria-hidden="true"><label for="aemarket-hp">Website</label><input type="text" id="aemarket-hp" name="{{.Honeypot}}" tabindex="-1" autocomplete="off" value=""></div>
+<div class="aemarket-form__hp" aria-hidden="true"><label for="aemarket-hp">{{.HoneypotLabel}}</label><input type="text" id="aemarket-hp" name="{{.Honeypot}}" tabindex="-1" autocomplete="off" value=""></div>
 {{- range $k, $v := .Hidden}}
 <input type="hidden" name="{{$k}}" value="{{$v}}">
 {{- end}}
@@ -325,7 +370,7 @@ func renderPage(f sales.Form, values map[string][]string, errs sales.FieldErrors
 
 func renderPageWith(f sales.Form, values map[string][]string, errs sales.FieldErrors, hidden map[string]string, siteKey, action, notice string) ([]byte, error) {
 	d := pageData{Form: f, Lang: lang(f), Action: action, Submit: submitLabel(f), Hidden: hidden, Notice: notice,
-		Honeypot: HoneypotField, SiteKey: siteKey, CSS: template.CSS(FormCSS + "\n" + pageCSS)}
+		Honeypot: HoneypotField, HoneypotLabel: word(f.Language, "honeypot"), SiteKey: siteKey, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)}
 	d.FormError = errs[sales.FormErrorKey]
 	for _, ff := range f.Fields {
 		pf := pageField{FormField: ff, ID: "aemarket-" + f.Slug + "-" + ff.Key, Error: errs[ff.Key], Values: map[string]bool{}}
@@ -376,18 +421,18 @@ func renderEditPage(f sales.Form, values map[string][]string, errs sales.FieldEr
 // renderSaved writes the page after an edit was saved, with the link.
 func renderSaved(f sales.Form, editURL string) ([]byte, error) {
 	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: word(f.Language, "saved"), EditURL: editURL, EditText: editText(f),
-		CSS: template.CSS(FormCSS + "\n" + pageCSS)})
+		CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
 }
 
 // renderClosed writes the page of a form past its deadline.
 func renderClosed(f sales.Form, msg string) ([]byte, error) {
-	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: msg, CSS: template.CSS(FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: msg, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
 }
 
 // renderThanks writes the thank-you page of a form, with the private edit
 // link when the form takes edits.
 func renderThanks(f sales.Form, editURL string) ([]byte, error) {
-	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: template.CSS(FormCSS + "\n" + pageCSS)}
+	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)}
 	if editURL != "" {
 		d.EditURL, d.EditText = editURL, editText(f)
 	}
@@ -399,7 +444,7 @@ func renderMessage(language, msg string) ([]byte, error) {
 	if language == "" {
 		language = "en"
 	}
-	return execPage(pageData{Lang: language, Message: msg, CSS: template.CSS(FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Lang: language, Message: msg, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
 }
 
 func execPage(d pageData) ([]byte, error) {
@@ -466,6 +511,7 @@ func renderScript(f sales.Form, token, siteKey, server string, closed bool) ([]b
 			"name":     word(f.Language, "name"),
 			"email":    word(f.Language, "email"),
 			"bio":      word(f.Language, "bio"),
+			"honeypot": word(f.Language, "honeypot"),
 		}}
 	if closed {
 		c.Closed, c.ClosedText = true, sales.ClosedMessage(f)
@@ -641,7 +687,7 @@ const embedJS = `function (cfg) {
 
     var widget = null;
     var hp = el("div", { "class": "aemarket-form__hp", "aria-hidden": "true" });
-    hp.appendChild(el("input", { type: "text", name: cfg.honeypot, tabindex: "-1", autocomplete: "off", "aria-hidden": "true" }));
+    hp.appendChild(el("input", { type: "text", name: cfg.honeypot, tabindex: "-1", autocomplete: "off", "aria-hidden": "true", "aria-label": cfg.words.honeypot }));
     form.appendChild(hp);
     if (cfg.site_key) {
       addTurnstile();

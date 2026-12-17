@@ -79,7 +79,7 @@ describe("CRM screens render", () => {
   it("says why a submission waits and hides the speakers of a blind review", () => {
     const form = { id: "f1", slug: "cfp", title: "CFP", fields: [{ key: "email", label: "Email", type: "email" }, { key: "talk", label: "Talk", type: "text" }] } as unknown as FormView;
     const held = { id: "s1", form_id: "f1", at: "2026-12-17T10:00:00Z", status: "held", spam_reason: "too fast", answers: { email: "a@example.com", talk: "GPU" } } as unknown as Submission;
-    expect(renderToStaticMarkup(<SubmissionDetail s={held} form={form} navigate={() => undefined} />)).toContain("Held: too fast.");
+    expect(renderToStaticMarkup(<SubmissionDetail s={held} form={form} navigate={() => undefined} />)).toContain("Held for review: too fast.");
     const blind = { id: "s2", form_id: "f1", at: "2026-12-17T10:00:00Z", status: "new", speakers_hidden: true, answers: { talk: "GPU" } } as unknown as Submission;
     const out = renderToStaticMarkup(<SubmissionDetail s={blind} form={form} navigate={() => undefined} />);
     expect(out).toContain("hidden until the committee");

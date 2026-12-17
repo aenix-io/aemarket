@@ -348,6 +348,8 @@ export interface Settings {
   event_lookahead_days: number;
   research_rules: string;
   currency: string;
+  /** locale: the BCP 47 tag dates, times, numbers and money are written in; en-GB by default. */
+  locale?: string;
   fx?: Record<string, number>;
   /** fx_dates: the day each rate was set, stamped by the server. */
   fx_dates?: Record<string, string>;
@@ -508,6 +510,11 @@ export interface SalesState {
   segments: SegmentInfo[];
   today: Today;
   me: string; // the visitor's login
+  /** locale and time_zone: what dates, times and numbers are written in (ui/format.ts). */
+  locale?: string;
+  time_zone?: string;
+  /** user_names: the display name of each login that has one (Access screen). */
+  user_names?: Record<string, string>;
   /** role: admin, editor, viewer, or reviewer (sees only the CFP review of the forms naming them; the state is empty). */
   role?: string;
   can_write: boolean;
@@ -909,7 +916,7 @@ export interface PushResult {
   deal_url?: string;
 }
 
-// The Pipedrive report (GET /api/pipeline).
+// The pipeline report (GET /api/pipeline), computed from the CRM's deals; url is the deal's page in the CRM (/crm/deals/<id>).
 export interface ReportDeal {
   id: number;
   title: string;

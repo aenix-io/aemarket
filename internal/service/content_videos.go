@@ -38,7 +38,7 @@ type UploadState struct {
 
 func (s *Service) uploadDir() (string, error) {
 	if s.Files == nil {
-		return "", errf(http.StatusPreconditionFailed, "noFileStore", "the file store is not configured on this server")
+		return "", errf(http.StatusPreconditionFailed, "noFileStore", "Files cannot be stored on this server yet. An administrator needs to set up file storage.")
 	}
 	d := filepath.Join(s.Files.Dir(), "tmp", "uploads")
 	return d, os.MkdirAll(d, 0o750)
@@ -48,10 +48,10 @@ func (s *Service) uploadDir() (string, error) {
 func (s *Service) StartUpload(actor, name, ctype string, size int64) (UploadState, error) {
 	name = strings.TrimSpace(filepath.Base(name))
 	if name == "" || name == "." {
-		return UploadState{}, invalid("an upload needs the file's name")
+		return UploadState{}, invalid("An upload needs the file's name.")
 	}
 	if size <= 0 || size > MaxContentUpload {
-		return UploadState{}, invalid("the file size must be between 1 byte and %d GiB", MaxContentUpload>>30)
+		return UploadState{}, invalid("The file must be larger than zero and at most %d GB.", MaxContentUpload>>30)
 	}
 	if ctype == "" {
 		ctype = mime.TypeByExtension(filepath.Ext(name))
@@ -93,7 +93,7 @@ func (s *Service) findUpload(actor, id string) (*upload, error) {
 	defer s.publishSt.mu.Unlock()
 	u, ok := s.publishSt.uploads[id]
 	if !ok || u.Actor != actor {
-		return nil, errf(http.StatusNotFound, "uploadNotFound", "no upload %q in progress: start the upload again", id)
+		return nil, errf(http.StatusNotFound, "uploadNotFound", "The upload \"%s\" is no longer in progress. Start it again.", id)
 	}
 	return u, nil
 }
@@ -119,10 +119,10 @@ func (s *Service) PutChunk(actor, id string, start, total int64, r io.Reader) (U
 	s.publishSt.mu.Lock()
 	defer s.publishSt.mu.Unlock()
 	if total != u.Size {
-		return UploadState{}, invalid("the chunk says the file is %d bytes; the upload was started for %d", total, u.Size)
+		return UploadState{}, invalid("The file is now %d bytes, but the upload was started for %d bytes. Start the upload again.", total, u.Size)
 	}
 	if start > u.Offset {
-		return UploadState{}, errf(http.StatusConflict, "uploadGap", "the upload stands at byte %d; send from there", u.Offset)
+		return UploadState{}, errf(http.StatusConflict, "uploadGap", "The upload stopped at byte %d. Continue from there.", u.Offset)
 	}
 	f, err := os.OpenFile(u.Path, os.O_WRONLY, 0)
 	if err != nil {
@@ -157,7 +157,7 @@ func (s *Service) FinishUpload(actor, id string) (pub.Media, error) {
 	s.publishSt.mu.Lock()
 	if u.Offset != u.Size {
 		s.publishSt.mu.Unlock()
-		return pub.Media{}, errf(http.StatusConflict, "uploadIncomplete", "%d of %d bytes arrived; send the rest first", u.Offset, u.Size)
+		return pub.Media{}, errf(http.StatusConflict, "uploadIncomplete", "Only %d of %d bytes have arrived. Wait until the upload finishes.", u.Offset, u.Size)
 	}
 	delete(s.publishSt.uploads, id)
 	s.publishSt.mu.Unlock()
@@ -208,7 +208,7 @@ func (in VideoInput) apply(v *pub.Video) error {
 	}
 	if in.File != nil {
 		if !in.File.IsVideo() {
-			return invalid("the video's file must be a video, not %s", in.File.Type)
+			return invalid("The video's file must be a video, not %s.", in.File.Type)
 		}
 		v.File = *in.File
 	}
@@ -241,7 +241,7 @@ func (in VideoInput) apply(v *pub.Video) error {
 		case "", "public", "unlisted", "private":
 			v.Privacy = p
 		default:
-			return invalid("privacy is public, unlisted or private")
+			return invalid("A video is public, unlisted or private.")
 		}
 	}
 	if in.PublishAt != nil {
@@ -249,7 +249,7 @@ func (in VideoInput) apply(v *pub.Video) error {
 		if at != "" {
 			t, err := time.Parse(time.RFC3339, at)
 			if err != nil {
-				return invalid("publish_at %q: give a time as 2026-12-18T09:00:00Z", at)
+				return invalid("The publishing time \"%s\" is not a date and time. Pick it again.", at)
 			}
 			at = t.UTC().Format(time.RFC3339)
 		}
@@ -325,7 +325,7 @@ func (s *Service) UpdateVideo(actor, id string, in VideoInput) (pub.Video, error
 		return pub.Video{}, contentNotFound("video", id)
 	}
 	if v.Result.VideoID != "" {
-		return pub.Video{}, errf(http.StatusConflict, "videoUploaded", "this video is already on YouTube; change it there")
+		return pub.Video{}, errf(http.StatusConflict, "videoUploaded", "This video is already on YouTube. Change it there.")
 	}
 	if err := in.apply(&v); err != nil {
 		return pub.Video{}, err
@@ -378,7 +378,7 @@ func (s *Service) DeleteVideo(actor, id string) error {
 		return err
 	}
 	if v.Result.VideoID != "" {
-		return errf(http.StatusConflict, "videoUploaded", "this video is on YouTube; it stays on record")
+		return errf(http.StatusConflict, "videoUploaded", "This video is on YouTube, so it stays on record.")
 	}
 	return s.store.Apply(actor, "content: delete the video "+v.Title, store.Change{Publish: store.PublishChange{DeleteVideos: []string{id}}})
 }
@@ -392,7 +392,7 @@ func (s *Service) PublishVideo(actor, id, accountID, scheduledAt string) (Varian
 		return VariantView{}, contentNotFound("video", id)
 	}
 	if v.File.SHA == "" {
-		return VariantView{}, invalid("upload the video's file first")
+		return VariantView{}, invalid("Upload the video's file first.")
 	}
 	fields := videoFields(v)
 	title := v.Title

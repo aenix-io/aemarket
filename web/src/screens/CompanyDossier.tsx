@@ -1,12 +1,12 @@
 // A company's dossier: who it is, where it stands, its people, its timeline,
-// and the hand-over to Pipedrive.
+// and the hand-over into the CRM ("Create deal").
 
 import { useState } from "react";
 
 import { salesApi } from "../api";
-import { AsyncButton, Chip, Empty, ExternalLink, RelDate, StageChip, linkedinUrl } from "../components";
+import { AsyncButton, Chip, CompanyDealLink, Empty, ExternalLink, RelDate, StageChip, linkedinUrl } from "../components";
 import { Link, useSales } from "../context";
-import { CompanyForm, MoveForm, PersonForm, PushForm, SignalForm } from "../forms";
+import { CompanyForm, MoveForm, PersonForm, SignalForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { CustomersSection, DeliveredThrough, EventsSection } from "../DossierV4";
 import { CompanyDealButton } from "../crm/CompanyDeal";
@@ -14,11 +14,13 @@ import { HelpTip } from "../HelpTip";
 import { attentionLabel, segmentLabel } from "../kinds";
 import { PeopleRows } from "../PeopleRows";
 import { LogButton } from "../QuickLog";
-import { crmHref, dealUrl, routeHref } from "../routes";
+import { crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { Person } from "../types";
+import { count } from "../ui/format";
+import { userName } from "../users";
 
-type Open = null | "edit" | "push" | "person" | "signal" | { move: Person };
+type Open = null | "edit" | "person" | "signal" | { move: Person };
 
 export function CompanyDossier({ id }: { id: string }) {
   const { state, companies, canWrite, run } = useSales();
@@ -39,11 +41,7 @@ export function CompanyDossier({ id }: { id: string }) {
   const ids = new Set(people.map((p) => p.id));
   const touches = state.touches.filter((t) => t.company_id === id || (t.person_id && ids.has(t.person_id)));
   const signals = state.signals.filter((s) => s.company_id === id || (!s.company_id && s.person_id && ids.has(s.person_id)));
-  const deal = dealUrl(state.pipedrive.url, company.pipedrive?.deal_id);
-  // A demo or staging server reads Pipedrive but creates nothing there.
-  const pushBlocker = state.pipedrive.read_only ? "Pipedrive is read-only on this server" : company.push_blocker;
-  const canPush = company.can_push && !state.pipedrive.read_only;
-  const pushed = !!company.pipedrive?.deal_id;
+  const inCrm = !!company.pipedrive?.crm_deal_id || !!company.pipedrive?.deal_id;
 
   return (
     <div className="sales-page">
@@ -60,8 +58,8 @@ export function CompanyDossier({ id }: { id: string }) {
           {company.domain && <ExternalLink href={`https://${company.domain.replace(/^https?:\/\//, "")}`}>{company.domain}</ExternalLink>}
           {company.linkedin && <ExternalLink href={linkedinUrl(company.linkedin)}>LinkedIn</ExternalLink>}
           <Link href={crmHref("accounts", company.id)}>CRM record</Link>
-          {company.owner && <span className="sales-muted">Owner: {company.owner}</span>}
-          {company.employees ? <span className="sales-muted">{company.employees.toLocaleString("en")} employees</span> : null}
+          {company.owner && <span className="sales-muted">Owner: {userName(company.owner)}</span>}
+          {company.employees ? <span className="sales-muted">{count(company.employees, "employee")}</span> : null}
           {company.industry && <span className="sales-muted">{company.industry}</span>}
           {company.country && <span className="sales-muted">{company.country}</span>}
           <span className="sales-muted">
@@ -89,24 +87,15 @@ export function CompanyDossier({ id }: { id: string }) {
               <HelpTip id="company.page_touch" />
             </>
           )}
-          <CompanyDealButton company={company} />
           <span className="sales-push">
-            {pushed ? (
-              deal ? (
-                <ExternalLink href={deal} className="btn">
-                  Deal in Pipedrive
-                </ExternalLink>
-              ) : (
-                <span className="sales-muted">In Pipedrive (deal {company.pipedrive?.deal_id})</span>
-              )
+            {inCrm ? (
+              <CompanyDealLink company={company} className="btn" />
             ) : (
               canWrite && (
                 <>
-                  <button type="button" className="btn btn-primary" disabled={!canPush} onClick={() => setOpen("push")}>
-                    Push to Pipedrive
-                  </button>
+                  <CompanyDealButton company={company} />
                   <HelpTip id="company.push" />
-                  {!canPush && pushBlocker && <span className="sales-blocker">{pushBlocker}</span>}
+                  {!company.can_push && company.push_blocker && <span className="sales-blocker">{company.push_blocker}</span>}
                 </>
               )
             )}
@@ -193,7 +182,6 @@ export function CompanyDossier({ id }: { id: string }) {
       />
 
       {open === "edit" && <CompanyForm company={company} onClose={() => setOpen(null)} />}
-      {open === "push" && <PushForm company={company} onClose={() => setOpen(null)} />}
       {open === "person" && <PersonForm companyId={company.id} onClose={() => setOpen(null)} />}
       {open === "signal" && <SignalForm companyId={company.id} onClose={() => setOpen(null)} />}
       {open && typeof open === "object" && <MoveForm person={open.move} onClose={() => setOpen(null)} />}

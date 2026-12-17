@@ -291,7 +291,7 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 // repeatNote is the note a repeat submission leaves on the deal it joins.
 func repeatNote(f model.Form, sub model.Submission) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Sent the form %q again.\n\n", f.Title)
+	fmt.Fprintf(&b, "Sent the form “%s” again.\n\n", f.Title)
 	for _, ff := range f.Fields {
 		v, ok := sub.Answers[ff.Key]
 		if !ok || ff.Type == model.FieldHidden {
@@ -411,9 +411,9 @@ func sameFields(a, b map[string]any) bool {
 // for review.
 func (s *Service) heldNotifications(d model.Dataset, f model.Form, sub model.Submission, now time.Time) []model.Notification {
 	var b strings.Builder
-	fmt.Fprintf(&b, "A submission of the form %q is held for review (%s): it created nothing yet. Release it from Submissions → Needs review, or mark it spam.\n\n", f.Title, sub.SpamReason)
+	fmt.Fprintf(&b, "Someone has filled in the form “%s” at %s. The submission is held for review (%s), so it has created nothing yet. Release it from Submissions → For review, or mark it as spam.\n\n", f.Title, s.mailMoment(now), sub.SpamReason)
 	writeAnswers(&b, f, sub)
-	return s.notifyLogins(d, f, sub, "Form "+f.Title+": a submission needs review", b.String(), now)
+	return s.notifyLogins(d, f, sub, "The form “"+f.Title+"”: a submission needs review", b.String(), now)
 }
 
 // writeAnswers lists the visible answers of a submission, one per line.
@@ -463,10 +463,10 @@ func (s *Service) submissionNotifications(d model.Dataset, f model.Form, sub mod
 	var b strings.Builder
 	if plan.Repeat != nil {
 		w := d.Settings.CRM.RepeatWindow()
-		fmt.Fprintf(&b, "The same person sent the form %q again within %s. The answers were added as a note to the open %s %q; no new one was opened.\n\n",
+		fmt.Fprintf(&b, "The same person sent the form “%s” again within %s. The answers were added as a note to the open %s “%s”, and no new one was opened.\n\n",
 			f.Title, hoursText(w), strings.ToLower(dealWord(plan.Repeat.Status)), plan.Repeat.Title)
 	} else {
-		fmt.Fprintf(&b, "A new submission of the form %q.\n\n", f.Title)
+		fmt.Fprintf(&b, "Someone has filled in the form “%s” at %s.\n\n", f.Title, s.mailMoment(now))
 	}
 	writeAnswers(&b, f, sub)
 	if !sub.UTM.Empty() {
@@ -653,7 +653,7 @@ func checkForm(d model.Dataset, f *model.Form) error {
 	}
 	for _, o := range d.CRM.Forms {
 		if o.Slug == f.Slug && o.ID != f.ID {
-			return errf(http.StatusConflict, "slugTaken", "the slug %q is taken by the form %q", f.Slug, o.Title)
+			return errf(http.StatusConflict, "slugTaken", "The address \"%s\" is already used by the form \"%s\". Choose another address.", f.Slug, o.Title)
 		}
 	}
 	return nil
@@ -711,7 +711,7 @@ func (s *Service) DeleteForm(actor, ref string) error {
 		}
 	}
 	if n > 0 {
-		return errf(http.StatusConflict, "formHasSubmissions", "the form %q has %s: switch it off (active: false) instead", f.Title,
+		return errf(http.StatusConflict, "formHasSubmissions", "The form \"%s\" has %s, so it cannot be deleted. Switch the form off instead.", f.Title,
 			countOf(n, "submission", "submissions"))
 	}
 	return s.store.Apply(actor, "delete form "+f.Slug, store.Change{CRM: store.CRMChange{DeleteForms: []string{f.ID}}})
@@ -742,7 +742,7 @@ func (s *Service) LoadForms(actor string, fs []model.Form, files []string, dryRu
 			r.File = files[i]
 		}
 		if j, dup := bySlug[f.Slug]; dup && f.Slug != "" {
-			r.Action, r.Problem = "invalid", "the slug is loaded twice (also "+out[j].File+")"
+			r.Action, r.Problem = "invalid", "Another form in "+out[j].File+" has the same address."
 			out = append(out, r)
 			continue
 		}

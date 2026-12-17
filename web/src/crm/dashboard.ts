@@ -2,8 +2,9 @@
 // presets and the comparison period, the change of a number against it,
 // labels of months, weeks and buckets, and money in the report currency.
 
-import { addDays, addMonths, formatLong, toDate } from "../ui/dates";
+import { addDays, addMonths, toDate } from "../ui/dates";
 import type { KpiDelta } from "../charts";
+import { count, formatDay, formatDayFull, formatMoney, formatMoneyCompact, formatMonth, formatNumber, formatPercent } from "../ui/format";
 
 export type PeriodPreset = "this_week" | "this_month" | "this_quarter" | "this_year" | "last_7" | "last_30" | "last_90" | "last_month" | "last_quarter" | "custom";
 
@@ -134,7 +135,7 @@ export function delta(cur: number | null | undefined, prev: number | null | unde
   }
   if (kind === "days") {
     const d = Math.round(diff);
-    return { text: d === 0 ? "No change" : `${d > 0 ? "▲" : "▼"} ${Math.abs(d)} days`, tone: tone(d) };
+    return { text: d === 0 ? "No change" : `${d > 0 ? "▲" : "▼"} ${count(Math.abs(d), "day")}`, tone: tone(d) };
   }
   if (prev === 0) {
     if (cur === 0) {
@@ -146,16 +147,14 @@ export function delta(cur: number | null | undefined, prev: number | null | unde
   return { text: pct === 0 ? "No change" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}%`, tone: tone(pct) };
 }
 
-const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** monthLabel: "May" for "2026-05", with the year when the months span
- *  more than one ("May 26"). */
+/** monthLabel: "May" for "2026-05", with the full year when the months
+ *  span more than one ("May 2026", never "May 26", which reads as a day). */
 export function monthLabel(month: string, withYear = false): string {
   const m = Number(month.slice(5, 7));
   if (!m) {
     return month;
   }
-  return withYear ? `${MON[m - 1]} ${month.slice(2, 4)}` : MON[m - 1];
+  return withYear ? formatMonth(month) : formatMonth(month).replace(/\s*\d{4}\s*$/, "").replace(/^\d{4}\s*/, "");
 }
 
 /** monthLabels: the labels of a run of months, with the year when the
@@ -181,36 +180,30 @@ export function bucketLabel(bucket: string, many = false): string {
 
 /** weekLabel: "13 Apr" for a week starting on 2026-04-13. */
 export function weekLabel(weekStart: string): string {
-  const d = toDate(weekStart);
-  return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
+  return formatDay(weekStart, weekStart);
 }
 
 /** rangeLabel: "1 Jul – 17 Dec 2026". */
 export function rangeLabel(r: Range): string {
-  const a = toDate(r.from);
-  const b = toDate(r.to);
-  const left = `${a.getUTCDate()} ${MON[a.getUTCMonth()]}${a.getUTCFullYear() !== b.getUTCFullYear() ? ` ${a.getUTCFullYear()}` : ""}`;
-  return `${left} – ${b.getUTCDate()} ${MON[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
+  return `${formatDay(r.from, r.to)} – ${formatDay(r.to, undefined, { year: true })}`;
 }
 
 /** moneyFormat: a compact and an exact formatter in a currency. */
 export function moneyFormat(currency: string): { compact: (v: number) => string; exact: (v: number) => string } {
   const code = /^[A-Z]{3}$/.test(currency) ? currency : "USD";
-  const compact = new Intl.NumberFormat("en", { style: "currency", currency: code, notation: "compact", maximumFractionDigits: 1 });
-  const exact = new Intl.NumberFormat("en", { style: "currency", currency: code, maximumFractionDigits: 0 });
-  return { compact: (v) => compact.format(v), exact: (v) => exact.format(v) };
+  return { compact: (v) => formatMoneyCompact(v, code), exact: (v) => formatMoney(v, code) };
 }
 
 export function pct(v: number | null | undefined): string {
-  return v === null || v === undefined ? "—" : `${Math.round(v * 1000) / 10}%`;
+  return formatPercent(v);
 }
 
 export function days(v: number | null | undefined): string {
-  return v === null || v === undefined ? "—" : `${Math.round(v)} ${Math.round(v) === 1 ? "day" : "days"}`;
+  return v === null || v === undefined ? "—" : count(Math.round(v), "day");
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+  return count(n, one, many);
 }
 
 /** chunks: ids split for query strings of a sane length. */
@@ -256,7 +249,7 @@ export function sourceLabel(key: string): string {
 export type Board = "overview" | "forecast" | "bookings" | "conversion" | "sources" | "activity" | "forms" | "outreach" | "hygiene";
 
 export const BOARD_LABEL: Record<Board, string> = {
-  overview: "Sales overview",
+  overview: "Overview",
   forecast: "Forecast",
   bookings: "Bookings",
   conversion: "Conversion and cycle",
@@ -281,12 +274,12 @@ interface FxLike {
 
 /** longDay: "9 April 2026" for 2026-04-09. */
 function longDay(day: string): string {
-  return formatLong(day).replace(/^[A-Za-z]+, /, "");
+  return formatDayFull(day);
 }
 
 /** rateNumber: a rate as it was set, without trailing zeros. */
 export function rateNumber(rate: number): string {
-  return String(Math.round(rate * 1e6) / 1e6);
+  return formatNumber(rate, 6);
 }
 
 /** fxText: how a deal's amount went into the report currency, for its money
@@ -296,7 +289,7 @@ export function fxText(fx: FxLike | undefined, status?: string): string | null {
     return null;
   }
   if (fx.missing) {
-    return `There is no rate for ${fx.currency}, so the amount counts at par in ${fx.report}. An admin adds the rate in Settings.`;
+    return `There is no rate for ${fx.currency}, so the amount counts at par in ${fx.report}. An administrator can add the rate in Settings.`;
   }
   const rate = rateNumber(fx.rate ?? 1);
   if (fx.fixed) {
@@ -319,7 +312,7 @@ export function ratesText(rates: readonly { currency: string; rate: number; set_
     parts.push(`Open deals are converted to ${currency} at the rates of the settings: ${list}.`);
   }
   if (fixed > 0) {
-    parts.push(`${fixed === 1 ? "One closed deal is" : `${fixed.toLocaleString("en")} closed deals are`} converted at the rate fixed when ${fixed === 1 ? "it" : "each"} closed.`);
+    parts.push(`${fixed === 1 ? "One closed deal is" : `${formatNumber(fixed)} closed deals are`} converted at the rate fixed when ${fixed === 1 ? "it" : "each"} closed.`);
   }
   return parts.length ? parts.join(" ") : null;
 }

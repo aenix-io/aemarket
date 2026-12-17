@@ -40,6 +40,9 @@ export interface Route {
   /** content: the Content screen of /content/<content>[/<id>]. */
   content?: ContentTab;
   query: Record<string, string>;
+  /** missing: the address asked for when no page has it; Actions opens
+   *  instead and says so. */
+  missing?: string;
 }
 
 /** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
@@ -250,7 +253,7 @@ export function parseRoute(pathname: string, search: string): Route {
     }
     return { view: parts[0] === "companies" ? "company" : "person", id, query };
   }
-  return { view: "actions", query: parts.length === 0 ? query : {} };
+  return parts.length === 0 ? { view: "actions", query } : { view: "actions", query: {}, missing: `/${parts.join("/")}` };
 }
 
 /** isLegacyPath: an address from when forms and campaigns were CRM tabs. */

@@ -300,7 +300,13 @@ and every block and drill-down list exports to CSV.
   category, without leaving the application. A graph sequence's
   `create_deal` on a meeting does the same through the executor's hook,
   with the person of the meeting; a company that already has its deal is
-  left as it is.
+  left as it is. Every Dream 100 screen offers "Create deal" in place of the
+  push (the dossier, the side panel, Actions → Hand over); a company with a
+  deal shows "In CRM" and links the deal (`/crm/deals/<id>`), the map's
+  stage and filter say "In CRM" and "Ready for a deal", and Progress counts
+  "In CRM". Dream 100 Settings no longer carries Pipedrive pipeline and stage
+  ids; it points to CRM Settings → Where deals start. Pipedrive stays only as
+  the source of the read-only import until it is switched off.
 - The company dossier shows its deals, activities, notes, mail and files;
   the person dossier the same for the person.
 - Actions gets two groups: "Deals: next steps due" (overdue tasks and next
@@ -308,8 +314,15 @@ and every block and drill-down list exports to CSV.
   close).
 - The Pipeline screen is replaced by Deals: a board per pipeline (drag a card
   to move the stage), a table with column choice and filters, and the deal
-  card.
-- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`, `crm_update_deal`,
+  card. The Dream 100 Pipeline tab (`GET /api/pipeline`, MCP
+  `sales_pipeline`) keeps its shape and reads the CRM's own deals instead of
+  Pipedrive: open and weighted pipeline, won and lost, forecast by close
+  month and deals by stage, in the report currency.
+- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`,
+  `crm_create_deal_from_company` (the hand-over: `company_id`, `person_ids`;
+  the same as `crm_create_deal` with `handover` true; the old
+  `sales_push_to_pipedrive` is its deprecated alias and creates nothing in
+  Pipedrive), `crm_update_deal`,
   `crm_move_deal`, `crm_add_activity`, `crm_complete_activity`, `crm_add_note`,
   `crm_timeline`, `crm_dashboard`, `crm_forms`, `crm_submissions` (with
   `set_status` and `undo`), `crm_review` (with `abstain`) and `crm_cfp`
@@ -432,6 +445,24 @@ every `GET`; a writer may call the rest, except the routes marked admin,
 which change the pipelines, the managed lists and the hand-over targets for
 everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
 key leaves a field as it is and an empty string clears it.
+
+The interface and the help call calls, meetings and to-dos "tasks"; the
+REST routes and the MCP tools keep their original name "activity"
+(`/api/crm/activities`, `crm_add_activity`, `crm_complete_activity`), so
+existing clients keep working. A task in the interface is one activity in
+the API, whatever its kind. In the same way the Companies and People
+screens read the routes `/api/crm/accounts` and `/api/crm/contacts`.
+
+A problem carries a stable `code`, a `detail` written for people and, when
+the cause is technical (a decoder error, a missing server setting), a
+`debug` part with the specifics. The interface maps codes to sentences that
+say what to do and shows `debug` only to administrators, under "Technical
+details"; environment variable names never reach the `detail`.
+
+Dates, times, numbers and money in the interface are written in the
+workspace's locale (`settings.locale`, en-GB by default; the interface text
+stays English) and the server's time zone (`AEMARKET_TZ`); `GET /api/state`
+returns both as `locale` and `time_zone`.
 
 `GET /api/state` carries the CRM in `crm`: `config` (the pipelines with their
 stages, the field definitions, the stored layouts and the lists), `layouts`

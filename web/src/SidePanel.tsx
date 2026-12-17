@@ -7,7 +7,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { salesApi } from "./api";
-import { AsyncButton, AttentionMark, AttentionRing, Chip, Empty, ExternalLink, RelDate, StageChip, linkedinUrl } from "./components";
+import { AsyncButton, AttentionMark, AttentionRing, Chip, CompanyDealLink, Empty, ExternalLink, RelDate, StageChip, linkedinUrl } from "./components";
 import { Link, useSales } from "./context";
 import { attentionLabel, categoryLabel, kindLabel, segmentLabel, seniorityLabel } from "./kinds";
 import { HelpTip } from "./HelpTip";
@@ -17,7 +17,9 @@ import { ScoreLines, useHistory } from "./ScoreLines";
 import { EventPresence, UrgencyMark } from "./SignalParts";
 import { CompanySequence, EnrichButtons } from "./SequenceParts";
 import { byAttention, timeline } from "./tables";
+import { CompanyDealButton } from "./crm/CompanyDeal";
 import type { Company, Person } from "./types";
+import { count, formatNumber } from "./ui/format";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -117,7 +119,7 @@ function CompanyBody({ company }: { company: Company }) {
       <div className="sales-drawer-row">
         <StageChip stage={company.stage} of="company" />
         <span className="sales-muted">{segmentLabel(company.segment)}</span>
-        {company.employees ? <span className="sales-muted">{company.employees.toLocaleString("en")} employees</span> : null}
+        {company.employees ? <span className="sales-muted">{count(company.employees, "employee")}</span> : null}
       </div>
       <div className="sales-drawer-row" data-fb="panel.attention">
         <HelpTip id="panel.attention" />
@@ -134,7 +136,7 @@ function CompanyBody({ company }: { company: Company }) {
       </div>
       <Scores warmth={company.warmth} interest={company.interest} />
       <p className="sales-muted sales-panel-coverage" data-fb="panel.coverage">
-        Coverage: <strong>{company.covered}</strong> of {company.coverage_target} people engaged
+        Coverage: <strong>{formatNumber(company.covered)}</strong> of {count(company.coverage_target, "person", "people")} engaged
         <HelpTip id="panel.coverage" />
       </p>
       {company.suggest_piece && (
@@ -148,6 +150,8 @@ function CompanyBody({ company }: { company: Company }) {
         <Link href={companyHref(company.id)} className="btn btn-primary">
           Open dossier
         </Link>
+        {company.can_push && <CompanyDealButton company={company} />}
+        <CompanyDealLink company={company} className="btn" />
         {canWrite && (
           <AsyncButton
             onClick={async () => {

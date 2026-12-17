@@ -2,7 +2,7 @@
 // per question plus the status, the records it created, the page and the
 // UTM; bulk "mark processed" and "mark spam"; a peek with the answers in
 // form order and links to what was created. Submissions held for review
-// (sent too fast, from a disposable address) wait under "Needs review"
+// (sent too fast, from a disposable address) wait under "For review"
 // until someone releases them, which creates their records then; marking a
 // processed submission spam offers to remove what it created.
 
@@ -14,15 +14,16 @@ import { Badge, DataTable, EmptyState, ErrorState, Icon, Modal, PeekPanel, peekN
 import { formsApi, type FormView, type Submission, type SubmissionStatus, type UndoItem } from "./formsApi";
 import { answerText } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
+import { count, dayOf, formatDateTime, withZone } from "../ui/format";
 
 const STATUS_OPTIONS = [
   { value: "new", label: "New", color: "blue" },
   { value: "processed", label: "Processed", color: "green" },
   { value: "spam", label: "Spam", color: "red" },
-  { value: "held", label: "Needs review", color: "yellow" },
+  { value: "held", label: "For review", color: "yellow" },
 ];
 
-const STATUS_WORD: Record<SubmissionStatus, string> = { new: "new", processed: "processed", spam: "spam", held: "for review" };
+const statusLabel = (st: string) => (STATUS_OPTIONS.find((o) => o.value === st)?.label ?? st).toLowerCase();
 
 type Box = "inbox" | "held" | "spam";
 
@@ -74,7 +75,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     () =>
       (subs.data ?? []).map((s) => {
         const values: Record<string, FieldValue> = {
-          at: s.at.slice(0, 10),
+          at: dayOf(s.at),
           status: s.status,
           person: s.person ?? "",
           company: s.company ?? "",
@@ -97,7 +98,6 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
   const peek = route.query.sub ?? "";
   const peeked = subs.data?.find((s) => s.id === peek);
 
-  const noun = (n: number) => `${n} ${n === 1 ? "submission" : "submissions"}`;
   const boxOf = (st: SubmissionStatus): Box => (st === "spam" ? "spam" : st === "held" ? "held" : "inbox");
 
   // setStatus changes the status. Releasing a held or spam submission that
@@ -121,17 +121,17 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
       ),
     );
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${noun(ids.length)} could not be marked ${STATUS_WORD[status]}: ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status, undo) }] });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be marked as ${statusLabel(status)}. ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status, undo) }] });
       await subs.reload();
       return;
     }
     subs.set((xs) => xs.map((s) => updated.get(s.id) ?? s));
     if (releases) {
-      toast.toast({ text: `${noun(ids.length)} released; the person, company and deal were created as the form's settings say.` });
+      toast.toast({ text: `${count(ids.length, "submission")} released. The person, company and deal were created as the form's settings say.` });
     } else if (undo) {
-      toast.toast({ text: `${noun(ids.length)} marked spam; the records nobody had changed since were removed.` });
+      toast.toast({ text: `${count(ids.length, "submission")} marked as spam. The records nobody had changed since were removed.` });
     } else {
-      toast.change(`${noun(ids.length)} marked ${STATUS_WORD[status]}`, async () => {
+      toast.change(`${count(ids.length, "submission")} marked as ${statusLabel(status)}`, async () => {
         await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
         await subs.reload();
       });
@@ -156,18 +156,18 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     await Promise.all(ids.map((id) => formsApi.deleteSubmission(id).catch((e) => void failed.push(errorText(e)))));
     subs.set((xs) => xs.filter((s) => !ids.includes(s.id) || failed.length > 0));
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${noun(ids.length)} could not be deleted: ${failed[0]}` });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be deleted. ${failed[0]}` });
       await subs.reload();
       return;
     }
-    toast.toast({ text: `${noun(ids.length)} deleted` });
+    toast.toast({ text: `${count(ids.length, "submission")} deleted` });
     if (ids.includes(peek)) {
       setQuery({ sub: undefined });
     }
   };
 
   if (subs.error && !subs.data) {
-    return <ErrorState text={`The submissions could not be loaded: ${subs.error.detail}`} code={subs.error.code} onRetry={() => void subs.reload()} />;
+    return <ErrorState text={`The submissions could not be loaded. ${subs.error.detail}`} code={subs.error.code} details={subs.error.debug || subs.error.raw} onRetry={() => void subs.reload()} />;
   }
   const order = rows.map((r) => r.id);
   const nb = peek ? peekNeighbours(order, peek) : null;
@@ -190,7 +190,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
           onChange={(v) => setQuery({ box: v === "inbox" ? undefined : v, sub: undefined })}
           items={[
             { id: "inbox", label: "Received" },
-            { id: "held", label: `Needs review${heldCount ? ` ${heldCount}` : ""}` },
+            { id: "held", label: `For review${heldCount ? ` ${heldCount}` : ""}` },
             { id: "spam", label: `Spam${spamCount ? ` ${spamCount}` : ""}` },
           ]}
         />
@@ -245,7 +245,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
         <PeekPanel
           title={peeked.person || peeked.answers.email ? String(peeked.person || peeked.answers.email) : "Submission"}
           label="Submission"
-          subtitle={`${peeked.at.slice(0, 16).replace("T", " ")} · ${peeked.status}`}
+          subtitle={`${withZone(formatDateTime(peeked.at))} · ${STATUS_OPTIONS.find((o) => o.value === peeked.status)?.label ?? peeked.status}`}
           position={nb?.position}
           onPrev={nb?.prev ? () => setQuery({ sub: nb.prev }) : undefined}
           onNext={nb?.next ? () => setQuery({ sub: nb.next }) : undefined}
@@ -404,7 +404,7 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
     <div className="fs-detail">
       {s.status === "held" && (
         <p>
-          <Badge tone="warning">Needs review</Badge> {s.spam_reason ? `Held: ${s.spam_reason}.` : "Held."} Release it to create its person, company and deal.
+          <Badge tone="warning">For review</Badge> {s.spam_reason ? `Held for review: ${s.spam_reason}.` : "Held for review."} Release it to create its person, company and deal.
         </p>
       )}
       {s.speakers_hidden ? (

@@ -191,7 +191,7 @@ describe("the dashboards", () => {
   it("draws the overview with its period, comparison and filters", () => {
     const html = dash();
     expect(html).toContain("1 Oct – 2 Dec 2026");
-    expect(html).toContain("compared with 1 Jul – 2 Sep 2026");
+    expect(html).toMatch(/compared with 1 Jul – 2 Sept? 2026/);
     expect(html).toContain("Pipeline:");
     expect(html).toContain("Segment:");
     expect(html).toContain("Open pipeline by stage");
@@ -212,7 +212,7 @@ describe("the dashboards", () => {
       bookings: "Bookings per month by deal type",
       conversion: "Win rate per month",
       sources: "Where deals come from",
-      activity: "Activities done per week",
+      activity: "Tasks done per week",
       forms: "Contact us",
       outreach: "Outreach to revenue by segment",
       hygiene: "Without a next step",
@@ -235,7 +235,7 @@ describe("the dashboards", () => {
   });
 
   it("says how many imported deals the conversion leaves out and why", () => {
-    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out: their stage history is rebuilt from two dates, not recorded");
+    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out, because Pipedrive kept only two dates of their stage history.");
   });
 
   it("offers a CSV export of every block", () => {

@@ -49,6 +49,9 @@ import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
 import { privateThreadTitle } from "./records";
 import { useCrm } from "./store";
+import { count, dayOf, formatConverted, formatDateTime, withZone } from "../ui/format";
+
+import { userName } from "../users";
 
 /** The fields the card shows but changes elsewhere. */
 const RECORD_READONLY: Record<string, string> = Object.fromEntries(
@@ -131,9 +134,9 @@ export function DealPage({ id }: { id: string }) {
       <div className="sales-page">
         <EmptyState
           icon="deal"
-          text="This deal is not on file: it was removed, or the address is wrong."
+          text="This deal was not found. It may have been deleted, or the address is wrong."
           primary={{
-            label: "Back to Deals",
+            label: "Back to deals",
             run: () => navigate(crmHref("deals")),
           }}
         />
@@ -168,7 +171,7 @@ export function DealPeek({ id, dialogs }: { id: string; dialogs: Dialogs }) {
   const crm = useCrm();
   const deal = crm.data.deals.find((d) => d.id === id);
   if (!deal) {
-    return <EmptyState icon="deal" text="This deal is not on file any more." />;
+    return <EmptyState icon="deal" text="This deal was not found. It may have been deleted." />;
   }
   return (
     <div className="dl-peek">
@@ -399,9 +402,12 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
           title={deal.fx_missing ? `No rate for ${deal.currency}: counted at par in ${deal.report_currency}` : [`${formatMoney(deal.amount_report, deal.report_currency)} in the report currency.`, fxText(deal.fx, deal.status)].filter(Boolean).join(" ")}
         >
           {deal.amount ? formatMoney(deal.amount, deal.currency || deal.report_currency) : "No amount"}
+          {deal.amount && deal.currency && deal.currency !== deal.report_currency && !deal.fx_missing ? (
+            <span className="ui-faint"> ({formatConverted(deal.amount_report, deal.report_currency, deal.fx?.rate ?? (deal.amount_report && deal.amount ? deal.amount_report / deal.amount : undefined), deal.fx?.set_on, crm.today)})</span>
+          ) : null}
         </span>
-        {deal.owner && <span>Owner {deal.owner}</span>}
-        {deal.created_at && <span title={formatLong(deal.created_at.slice(0, 10))}>Created {formatDate(deal.created_at.slice(0, 10), crm.today)}</span>}
+        {deal.owner && <span>Owner: {userName(deal.owner)}</span>}
+        {deal.created_at && <span title={formatLong(dayOf(deal.created_at))}>Created {formatDate(dayOf(deal.created_at), crm.today)}</span>}
         <Chip hue={deal.status === "won" ? "green" : deal.status === "lost" ? "red" : deal.status === "lead" ? "purple" : "blue"}>{STATUS_LABEL[deal.status]}</Chip>
         {deal.status === "lost" && deal.lost_reason && <span className="ui-danger-text">Lost: {deal.lost_reason}</span>}
       </div>
@@ -409,18 +415,18 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
       {deal.status === "open" && stage && (
         <p className="dl-stage-line">
           <span className={rot === "none" ? undefined : rot === "late" ? "ui-warning-text" : "ui-danger-text"}>
-            {stage.name} for {deal.days_in_stage ?? 0} {(deal.days_in_stage ?? 0) === 1 ? "day" : "days"}
-            {rot !== "none" && ` (the stage allows ${stage.rotting_days})`}
+            {stage.name} for {count(deal.days_in_stage ?? 0, "day")}
+            {rot !== "none" && ` (rotting: the stage allows ${count(stage.rotting_days ?? 0, "day")})`}
           </span>
           <span className="ui-faint"> · </span>
           {next ? (
             <span>
-              Next: {next.subject}
+              Next task: {next.subject}
               {next.due && <span className={next.due < crm.today ? "ui-danger-text" : "ui-faint"}> {relativeDate(next.due, crm.today)}</span>}
             </span>
           ) : deal.next_step ? (
             <span>
-              Next: {deal.next_step}
+              Next step: {deal.next_step}
               {deal.next_step_at && <span className={deal.next_step_overdue ? "ui-danger-text" : "ui-faint"}> {relativeDate(deal.next_step_at, crm.today)}</span>}
             </span>
           ) : (
@@ -912,7 +918,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             <span>Contract</span>
             <span className="dl-inline">
               <ItemInput
-                label="Contract, months"
+                label="Contract length, months"
                 num
                 value={deal.contract_months ? String(deal.contract_months) : ""}
                 disabled={ro}
@@ -946,7 +952,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
                   Use the stage's {stage?.probability ?? 0}%
                 </button>
               ) : (
-                <span className="ui-faint">the stage's</span>
+                <span className="ui-faint">from the stage</span>
               )}
             </span>
           </div>
@@ -980,8 +986,8 @@ function MoneyBlock({ deal }: { deal: DealView }) {
         </div>
         <dl className="dl-derived ui-tnum">
           <div>
-            <dt>Weighted</dt>
-            <dd title={`${formatMoney(deal.amount_report, rc)} × ${deal.effective_probability}%`}>{formatMoney(deal.weighted, rc)}</dd>
+            <dt>{cur && cur !== rc ? `Weighted, in ${rc}` : "Weighted"}</dt>
+            <dd title={`${formatMoney(deal.amount_report, rc)} × ${deal.effective_probability}%`}>{cur && cur !== rc && deal.weighted ? formatConverted(deal.weighted, rc) : formatMoney(deal.weighted, rc)}</dd>
           </div>
           <div>
             <dt>MRR</dt>
@@ -1233,7 +1239,7 @@ function NextStepBlock({ deal }: { deal: DealView }) {
         <DatePicker
           value={deal.next_step_at ?? null}
           today={crm.today}
-          label="Next step on"
+          label="Next step date"
           placeholder="When"
           danger={deal.next_step_overdue}
           disabled={ro}
@@ -1646,7 +1652,7 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
             <button type="button" className="dl-thread" onClick={() => onOpen(t)}>
               <span className="dl-thread-top">
                 <strong className="ui-ellipsis">{t.subject || "(no subject)"}</strong>
-                <span className="ui-faint ui-tnum">{formatDate(t.at.slice(0, 10), crm.today)}</span>
+                <span className="ui-faint ui-tnum">{formatDate(dayOf(t.at), crm.today)}</span>
               </span>
               <span className="ui-faint ui-ellipsis">
                 {(t.participants ?? []).join(", ")} · {t.messages.length} {t.messages.length === 1 ? "message" : "messages"}
@@ -1680,8 +1686,8 @@ function ThreadView({ thread, onBack }: { thread: MailThread; onBack: () => void
               <strong>{m.from}</strong>
               <span className="ui-faint"> → {(m.to ?? []).join(", ")}</span>
               <span className="ui-toolbar-gap" />
-              <span className="ui-faint ui-tnum" title={m.at}>
-                {formatDate(m.at.slice(0, 10), crm.today)} {m.at.slice(11, 16)}
+              <span className="ui-faint ui-tnum" title={withZone(formatDateTime(m.at, crm.today))}>
+                {formatDateTime(m.at, crm.today)}
               </span>
             </button>
             {open[i] ? <pre className="dl-message-body">{m.body_text || "(no text part)"}</pre> : <p className="ui-faint ui-ellipsis">{(m.body_text ?? "").slice(0, 160)}</p>}
@@ -1769,7 +1775,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
               <span className="ui-faint ui-tnum">{formatSize(f.size)}</span>
               <span className="ui-faint">
                 {f.by ? `${f.by}, ` : ""}
-                {formatDate(f.at.slice(0, 10), crm.today)}
+                {formatDate(dayOf(f.at), crm.today)}
               </span>
               {f.type?.startsWith("image/") && (
                 <a href={crmApi.fileUrl(f.id)} target="_blank" rel="noreferrer" className="dl-link">

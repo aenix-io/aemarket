@@ -14,6 +14,7 @@ import { chapterProblems, fromLocalInput, parseTags, tagsLength, toLocalInput, Y
 import { Confirm, Uploader } from "./parts";
 import type { ContentScreenProps } from "./screens";
 import type { Caption, Chapter, Video } from "./types";
+import { formatDateTime } from "../ui/format";
 
 export default function VideosScreen({ id }: ContentScreenProps) {
   if (id === "new") {
@@ -72,7 +73,7 @@ function VideoList() {
                   <a className="cp-row-main cp-video-row" href={contentHref("videos", v.id)} onClick={(e) => (e.preventDefault(), navigate(contentHref("videos", v.id)))}>
                     {v.thumbnail ? <img className="cp-thumb" src={mediaUrl(v.thumbnail.sha)} alt="" /> : <span className="cp-thumb cp-thumb-empty"><Icon name="play" size={16} /></span>}
                     <span className="cp-row-text ui-ellipsis">{v.title || v.file.name || "Untitled video"}</span>
-                    <span className="ui-faint ui-tnum">{v.created_at.slice(0, 10)}</span>
+                    <span className="ui-faint ui-tnum">{formatDateTime(v.created_at)}</span>
                     <Badge tone={st.tone}>{st.label}</Badge>
                   </a>
                   {v.result?.url && (

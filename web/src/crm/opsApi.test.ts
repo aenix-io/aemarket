@@ -19,8 +19,8 @@ describe("ops", () => {
 
   it("says what a restore did", () => {
     expect(revertText({ restored: 1, skipped: [] }, "Restored")).toBe("Restored 1 record.");
-    expect(revertText({ restored: 2, skipped: ["activity Mail was edited since"] }, "Reverted")).toBe(
-      "Reverted 2 records. Left as they are, because they changed since: activity Mail was edited since.",
+    expect(revertText({ restored: 2, skipped: ["activity Mail was edited since"] }, "Undone")).toBe(
+      "Undid the change on 2 records. Left as they are, because they changed since: activity Mail was edited since.",
     );
   });
 

@@ -18,6 +18,7 @@ import { formsApi, type DealOption, type Decision, type DecisionMailView, type F
 import type { CRMConfig } from "./types";
 import { answerText, isIdentityField, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
+import { count } from "../ui/format";
 
 const DECISION_LABEL: Record<Decision, string> = { accepted: "Accepted", rejected: "Rejected", waitlisted: "Waiting list" };
 
@@ -32,7 +33,7 @@ export default function CfpReview({ form: initial, route, config }: { form: Form
     return <EmptyState icon="star" text="Reviews are off for this form. Switch on scoring by the program committee in Settings and publish." secondary={{ label: "Open Settings", run: () => setQuery({ tab: "settings" }) }} />;
   }
   if (subs.error && !subs.data) {
-    return <ErrorState text={`The submissions could not be loaded: ${subs.error.detail}`} code={subs.error.code} onRetry={() => void subs.reload()} />;
+    return <ErrorState text={`The submissions could not be loaded. ${subs.error.detail}`} code={subs.error.code} details={subs.error.debug || subs.error.raw} onRetry={() => void subs.reload()} />;
   }
   return (
     <div className="cfp">
@@ -112,7 +113,7 @@ function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormVie
       if (n) {
         go(n);
       } else {
-        toast.toast({ tone: "success", text: `You scored all ${order.length} submissions.` });
+        toast.toast({ tone: "success", text: `You scored all ${count(order.length, "submission")}.` });
       }
     }
     setSaving(true);
@@ -380,7 +381,7 @@ function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormV
     await Promise.all(xs.map((s) => formsApi.moveDeal(s.deal_id as string, stage, pipeline.id).catch((e) => failed.push(errorText(e)))));
     const name = stages.find((x) => x.id === stage)?.name ?? "the stage";
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${xs.length} deals were not moved to ${name}: ${failed[0]}` });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(xs.length, "deal")} could not be moved to ${name}. ${failed[0]}` });
     } else {
       toast.change(`${xs.length} ${xs.length === 1 ? "talk" : "talks"} moved to ${name}${missing ? `; ${missing} without a deal stayed` : ""}`, async () => {
         const stageIds = new Map((pipeline?.stages ?? []).map((st) => [st.name, st.id]));

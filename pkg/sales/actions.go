@@ -17,7 +17,7 @@ import (
 const (
 	ActionActNow  = "act_now"       // an act-now signal of the last two weeks
 	ActionCFP     = "cfp"           // a call for papers closes soon
-	ActionPush    = "push"          // hand the company over to Pipedrive
+	ActionPush    = "push"          // create the company's deal in the CRM
 	ActionApprove = "approve"       // a sequence's draft waits for approval
 	ActionDealDue = "deal_due"      // an activity or a deal's next step is due today or overdue
 	ActionStale   = "deal_stale"    // an open deal rots in its stage or is past its expected close

@@ -1,7 +1,9 @@
 // Money for inputs, cells and board totals: parsing what people type
 // ("24k", "1.5m", "24 000", "24,000.50", "1 234,5"), formatting with the
-// currency symbol and thin-space grouping ("€24 000"), and the compact form
-// of totals ("€84k"). Pure.
+// currency in the workspace's locale ("€24,000"), and the compact form of
+// totals ("€84K"); the formatting itself is ui/format.ts.
+
+import { csvSeparator, formatMoney as wholeMoney, formatMoneyCompact, formatNumber as localNumber } from "./format";
 
 export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "CZK", "PLN", "KZT", "UZS", "AED", "RUB"] as const;
 
@@ -35,7 +37,10 @@ export function parseAmount(input: string): number | null {
   if (neg) {
     s = s.slice(1);
   }
-  if (/,\d{1,2}$/.test(s) && !/\.\d/.test(s)) {
+  if (csvSeparator() === ";" && /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s.replace(/[\s'\u00a0\u202f]/g, ""))) {
+    // a decimal-comma locale writes 1.600 for one thousand six hundred
+    s = s.replace(/[\s.'\u00a0\u202f]/g, "").replace(",", ".");
+  } else if (/,\d{1,2}$/.test(s) && !/\.\d/.test(s)) {
     s = s.replace(/[\s.'\u00a0\u202f]/g, "").replace(",", ".");
   } else {
     s = s.replace(/[\s,'\u00a0\u202f]/g, "");
@@ -50,42 +55,19 @@ export function parseAmount(input: string): number | null {
   return Math.round((neg ? -n : n) * 100) / 100;
 }
 
-function group(n: number): string {
-  const [int, frac] = Math.abs(n).toFixed(n % 1 === 0 ? 0 : 2).split(".");
-  const g = int.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
-  return `${n < 0 ? "−" : ""}${g}${frac ? `.${frac}` : ""}`;
-}
-
-/** formatMoney: "€24 000", "$60 000.50"; an em dash for an empty amount. */
+/** formatMoney: "€24,000" — the whole amount in the workspace's locale;
+ *  an em dash for an empty amount (ui/format.ts). */
 export function formatMoney(amount: number | null | undefined, currency: string): string {
-  if (amount === null || amount === undefined || Number.isNaN(amount)) {
-    return "—";
-  }
-  return `${currencySymbol(currency)}${group(amount)}`;
+  return wholeMoney(amount, currency);
 }
 
-/** formatCompact: "€84k", "€1.2m" for column totals. */
+/** formatCompact: "€84K", "€1.2M" for column totals. */
 export function formatCompact(amount: number, currency: string): string {
-  const abs = Math.abs(amount);
-  const sign = amount < 0 ? "−" : "";
-  const sym = currencySymbol(currency);
-  if (abs >= 1e6) {
-    return `${sign}${sym}${trim(abs / 1e6)}m`;
-  }
-  if (abs >= 1e3) {
-    return `${sign}${sym}${trim(abs / 1e3)}k`;
-  }
-  return `${sign}${sym}${Math.round(abs)}`;
+  return formatMoneyCompact(amount, currency);
 }
 
-function trim(n: number): string {
-  return n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
-}
-
-/** formatNumber groups an integer or decimal with thin spaces. */
+/** formatNumber groups a number the locale's way, with up to two decimals
+ *  (an amount being typed keeps its cents). */
 export function formatNumber(n: number | null | undefined): string {
-  if (n === null || n === undefined || Number.isNaN(n)) {
-    return "—";
-  }
-  return group(n);
+  return localNumber(n, 2);
 }

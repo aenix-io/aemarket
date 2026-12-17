@@ -93,10 +93,10 @@ func TestRemindersLoop(t *testing.T) {
 		t.Fatalf("the summary of missed reminders: %+v", summary)
 	}
 	if n := kinds[model.NotifyReminder]; n.ActivityID != call.ID || n.Subject != "Call: Discovery" || n.Mail ||
-		!strings.Contains(n.Body, "due 2026-12-01 11:00") || !strings.Contains(n.Body, "Company: Acme") || !strings.Contains(n.Body, "People: Anna") {
+		!strings.Contains(n.Body, "due Tuesday, 1 December 2026 at 11:00 UTC.") || !strings.Contains(n.Body, "Company: Acme") || !strings.Contains(n.Body, "People: Anna") {
 		t.Fatalf("the activity's reminder: %+v", n)
 	}
-	if n := kinds[model.NotifyNextStep]; n.DealID != deal.ID || n.Subject != "Call the CTO — Acme" {
+	if n := kinds[model.NotifyNextStep]; n.DealID != deal.ID || n.Subject != "Call the CTO — Acme" || !strings.HasPrefix(n.Body, "Call the CTO of the deal “Acme” is due ") || strings.Contains(n.Body, `\"`) {
 		t.Fatalf("the next step's reminder: %+v", n)
 	}
 	d := f.Store.Data()
@@ -227,6 +227,33 @@ func TestRunRemindersStops(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Reminder mail writes days and times for people, with the zone.
+func TestReminderWordsDaysTimesAndZones(t *testing.T) {
+	f := salestest.New(t)
+	prague, err := time.LoadLocation("Europe/Prague")
+	if err != nil {
+		t.Skip("no zone database")
+	}
+	for _, c := range []struct {
+		loc  *time.Location
+		want string
+	}{
+		{time.UTC, "Friday, 18 December 2026 at 09:00 UTC"},
+		{prague, "Friday, 18 December 2026 at 09:00 Prague time"},
+	} {
+		f.Svc.Location = c.loc
+		if got := service.MailMomentForTest(f.Svc, time.Date(2026, 12, 18, 9, 0, 0, 0, c.loc)); got != c.want {
+			t.Errorf("%s: %q, want %q", c.loc, got, c.want)
+		}
+	}
+	if ny, err := time.LoadLocation("America/New_York"); err == nil {
+		f.Svc.Location = ny
+		if got := service.MailMomentForTest(f.Svc, time.Date(2026, 12, 18, 9, 0, 0, 0, ny)); got != "Friday, 18 December 2026 at 09:00 New York time" {
+			t.Errorf("New York: %q", got)
+		}
+	}
 }
 
 // A notification whose mail was handed to the mailbox when the server

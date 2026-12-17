@@ -75,12 +75,12 @@ func (s *Service) ConnectAccount(ctx context.Context, actor string, d pub.Destin
 	}
 	o, ok := s.Publish.Registry.OAuth[d]
 	if !ok {
-		return "", errf(http.StatusPreconditionFailed, "noOAuth", "%s cannot be connected by signing in on this server: its client is not configured", d)
+		return "", errf(http.StatusPreconditionFailed, "noOAuth", "%s accounts cannot be connected on this server yet. An administrator needs to set up the sign-in for it.", d)
 	}
 	instance = strings.TrimRight(strings.TrimSpace(instance), "/")
 	if d == pub.DestMastodon {
 		if instance == "" {
-			return "", invalid("give the Mastodon server, e.g. https://mastodon.social")
+			return "", invalid("Enter the address of your Mastodon server, such as https://mastodon.social.")
 		}
 		if !strings.HasPrefix(instance, "https://") {
 			instance = "https://" + strings.TrimPrefix(instance, "http://")
@@ -98,7 +98,7 @@ func (s *Service) ConnectAccount(ctx context.Context, actor string, d pub.Destin
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	u, err := o.AuthURL(ctx, state, redirect, challenge, instance)
 	if err != nil {
-		return "", errf(http.StatusBadGateway, "connectFailed", "%v", err)
+		return "", failed(http.StatusBadGateway, "connectFailed", "The site did not accept the connection. Try again; if it keeps failing, tell an administrator.", err)
 	}
 	now := s.Now()
 	s.publishSt.mu.Lock()
@@ -125,7 +125,7 @@ func (s *Service) FinishAccount(ctx context.Context, actor string, d pub.Destina
 	delete(s.publishSt.oauth, state)
 	s.publishSt.mu.Unlock()
 	if !ok || s.Now().After(st.expires) || st.actor != actor || st.destination != d {
-		return AccountView{}, errf(http.StatusBadRequest, "oauthState", "this sign-in has expired or was started by someone else: start it again from Content → Channels")
+		return AccountView{}, errf(http.StatusBadRequest, "oauthState", "This sign-in has expired or was started by someone else. Start it again from Content, Channels.")
 	}
 	o, ok := s.Publish.Registry.OAuth[d]
 	if !ok {
@@ -133,7 +133,7 @@ func (s *Service) FinishAccount(ctx context.Context, actor string, d pub.Destina
 	}
 	cred, id, err := o.Exchange(ctx, code, st.redirect, st.verifier, st.instance)
 	if err != nil {
-		return AccountView{}, errf(http.StatusBadGateway, "connectFailed", "%v", err)
+		return AccountView{}, failed(http.StatusBadGateway, "connectFailed", "The site did not accept the connection. Try again; if it keeps failing, tell an administrator.", err)
 	}
 	return s.fileAccount(ctx, actor, d, st.accountID, cred, id)
 }
@@ -162,7 +162,7 @@ func (s *Service) ConnectToken(ctx context.Context, actor string, d pub.Destinat
 	}
 	cred, id, err := t.Connect(ctx, clean)
 	if err != nil {
-		return AccountView{}, errf(http.StatusBadGateway, "connectFailed", "%v", err)
+		return AccountView{}, failed(http.StatusBadGateway, "connectFailed", "The site did not accept the connection. Try again; if it keeps failing, tell an administrator.", err)
 	}
 	accountID := ""
 	if r := strings.TrimSpace(values["account_id"]); r != "" {
@@ -194,7 +194,7 @@ func (s *Service) fileAccount(ctx context.Context, actor string, d pub.Destinati
 		a.SecretRef = refJunk.ReplaceAllString(strings.ToLower(string(d)+"-"+a.ID), "-")
 	}
 	if err := s.Publish.Secrets.Put(ctx, a.SecretRef, cred); err != nil {
-		return AccountView{}, errf(http.StatusInternalServerError, "secretWrite", "the credentials could not be stored in %s: %v", s.Publish.Secrets.Where(), err)
+		return AccountView{}, failed(http.StatusInternalServerError, "secretWrite", "The account's sign-in could not be saved on the server. Try again; if it keeps failing, tell an administrator.", fmt.Errorf("the credentials could not be stored in %s: %w", s.Publish.Secrets.Where(), err))
 	}
 	if id.Name != "" {
 		a.Name = id.Name
@@ -285,7 +285,7 @@ func (s *Service) UpdateAccount(actor, id string, in AccountInput) (AccountView,
 		if in.Slots != nil {
 			for _, sl := range *in.Slots {
 				if sl.Weekday < 0 || sl.Weekday > 6 || !slotTime.MatchString(sl.Time) {
-					return AccountView{}, invalid("a posting slot is a weekday 0–6 and a time as 09:30")
+					return AccountView{}, invalid("A posting time needs a day of the week and a time of day.")
 				}
 			}
 			a.Slots = append([]pub.Slot(nil), (*in.Slots)...)
@@ -320,7 +320,7 @@ func (s *Service) DeleteAccount(ctx context.Context, actor, id string) error {
 	}
 	if gone.SecretRef != "" && s.Publish.Secrets != nil {
 		if err := s.Publish.Secrets.Delete(ctx, gone.SecretRef); err != nil {
-			return errf(http.StatusInternalServerError, "secretWrite", "the credentials could not be removed from %s: %v", s.Publish.Secrets.Where(), err)
+			return failed(http.StatusInternalServerError, "secretWrite", "The account's sign-in could not be removed from the server. Try again; if it keeps failing, tell an administrator.", fmt.Errorf("the credentials could not be removed from %s: %w", s.Publish.Secrets.Where(), err))
 		}
 	}
 	if keep == nil {
@@ -343,7 +343,7 @@ func (s *Service) RefreshAccount(ctx context.Context, actor, id string) (Account
 		}
 		f, ok := s.Publish.Registry.Refreshers[a.Destination]
 		if !ok {
-			return AccountView{}, invalid("%s tokens are not renewed by the service: reconnect the account instead", a.Destination)
+			return AccountView{}, invalid("%s sign-ins cannot be renewed from here. Connect the account again instead.", a.Destination)
 		}
 		cred, err := s.Publish.Secrets.Get(ctx, a.SecretRef)
 		if err != nil {
@@ -354,9 +354,9 @@ func (s *Service) RefreshAccount(ctx context.Context, actor, id string) (Account
 			if fl, ok := content.AsFailure(err); ok && fl.Expired {
 				a.State, a.StateNote = pub.AccountExpired, fl.Message
 				_ = s.store.Apply(actor, "content: the account "+a.Name+" expired", store.Change{Publish: store.PublishChange{Accounts: &accts}})
-				return s.viewAccount(*a), errf(http.StatusConflict, "expired", "%s refused the renewal: reconnect the account", a.Name)
+				return s.viewAccount(*a), errf(http.StatusConflict, "expired", "%s refused to renew the sign-in. Connect the account again.", a.Name)
 			}
-			return AccountView{}, errf(http.StatusBadGateway, "refreshFailed", "%v", err)
+			return AccountView{}, failed(http.StatusBadGateway, "refreshFailed", "The site did not renew the account's sign-in. Try again later or connect the account again.", err)
 		}
 		if err := s.Publish.Secrets.Put(ctx, a.SecretRef, fresh); err != nil {
 			return AccountView{}, err

@@ -42,7 +42,7 @@ describe("Signals in v4", () => {
     const html = signals({ events: "1" });
     expect(html).toContain("speaking at");
     expect(html).toContain('href="/events?e=e1"');
-    expect(html).toContain("2027-01-10 – 2027-01-12, Amsterdam");
+    expect(html).toMatch(/10\s?–\s?12 Jan 2027, Amsterdam/);
     expect(html).toContain("exhibiting at");
     expect(html).not.toContain("City of Lisbon");
   });

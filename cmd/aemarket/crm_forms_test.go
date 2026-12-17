@@ -61,7 +61,7 @@ func TestLoadForms(t *testing.T) {
 		t.Fatalf("an invalid form fails the command: %v", err)
 	}
 	report := out.String()
-	if !strings.Contains(report, "created    contact") || !strings.Contains(report, "invalid    demo") || !strings.Contains(report, `no pipeline "pd-5"`) {
+	if !strings.Contains(report, "created    contact") || !strings.Contains(report, "invalid    demo") || !strings.Contains(report, `The pipeline "pd-5" does not exist`) {
 		t.Fatalf("report:\n%s", report)
 	}
 	if got := f.Store.Data().CRM.Forms; len(got) != 1 || got[0].Slug != "contact" {

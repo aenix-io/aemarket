@@ -11,15 +11,15 @@ import (
 func (s *Service) Dashboard(q model.DashboardQuery) (model.Dashboard, error) {
 	for _, day := range []string{q.From, q.To} {
 		if day != "" && !isDay(day) {
-			return model.Dashboard{}, invalid("from and to are days, YYYY-MM-DD")
+			return model.Dashboard{}, invalid("The period is not a pair of dates. Pick them again.")
 		}
 	}
 	if q.From != "" && q.To != "" && q.From > q.To {
-		return model.Dashboard{}, invalid("from is not after to")
+		return model.Dashboard{}, invalid("The start date must not be after the end date.")
 	}
 	for _, sg := range q.Segments {
 		if sg != model.SegmentNone && !sg.Valid() {
-			return model.Dashboard{}, invalid("unknown segment %q", sg)
+			return model.Dashboard{}, invalid("unknown segment \"%s\"", sg)
 		}
 	}
 	d := s.store.Data()

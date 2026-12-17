@@ -221,13 +221,13 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 	switch model.SubmissionStatus(q.Status) {
 	case "", model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam, model.SubmissionHeld:
 	default:
-		return nil, invalid("unknown status %q (new, processed, held, spam)", q.Status)
+		return nil, invalid("A submission is new, processed, held for review or spam; \"%s\" is not one of these.", q.Status)
 	}
 	if q.Since != "" && !isDay(q.Since) {
-		return nil, invalid("since is a day, YYYY-MM-DD")
+		return nil, invalid("The start date is not a date. Pick it again.")
 	}
 	if q.Sort != "" && q.Sort != "new" && q.Sort != "score" {
-		return nil, invalid("sort is new or score")
+		return nil, invalid("Submissions can be sorted by date or by score.")
 	}
 	sc := s.scope(d, v)
 	needle := strings.ToLower(strings.TrimSpace(q.Query))
@@ -299,7 +299,7 @@ func (s *Service) submission(d model.Dataset, id string) (model.Submission, erro
 
 // conflicted is the error of a talk the caller has a conflict with.
 func conflicted() error {
-	return errf(http.StatusForbidden, "conflictOfInterest", "you have a conflict of interest with this talk, so it is not shown to you")
+	return errf(http.StatusForbidden, "conflictOfInterest", "You declared a conflict of interest with this talk, so it is not shown to you.")
 }
 
 // Submission is one submission as v sees it.
@@ -338,7 +338,7 @@ func (s *Service) SetSubmissionStatus(v Visitor, id, status string, undo bool) (
 	switch st {
 	case model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam:
 	default:
-		return SubmissionView{}, invalid("the status is new, processed or spam")
+		return SubmissionView{}, invalid("A submission is new, processed or spam.")
 	}
 	s.crm.submitMu.Lock()
 	defer s.crm.submitMu.Unlock()
@@ -355,7 +355,7 @@ func (s *Service) SetSubmissionStatus(v Visitor, id, status string, undo bool) (
 	switch {
 	case release:
 		if f.ID == "" {
-			return SubmissionView{}, errf(http.StatusConflict, "formGone", "the form of this submission was deleted, so it cannot be processed")
+			return SubmissionView{}, errf(http.StatusConflict, "formGone", "The form of this submission was deleted, so the submission cannot be processed.")
 		}
 		x.Status = st
 		ch, who, err := s.processSubmission(d, f, &x, s.Now())
@@ -448,7 +448,7 @@ func (s *Service) DeleteSubmission(actor, id string) error {
 		return err
 	}
 	if x.Status != model.SubmissionSpam {
-		return errf(http.StatusConflict, "notSpam", "only a spam submission can be deleted; mark it spam first")
+		return errf(http.StatusConflict, "notSpam", "Only a submission marked as spam can be deleted. Mark it as spam first.")
 	}
 	return s.store.Apply(actor, "delete a spam submission", store.Change{CRM: store.CRMChange{DeleteSubmissions: []string{x.ID}}})
 }
@@ -478,11 +478,11 @@ func (s *Service) reviewable(d model.Dataset, v Visitor, id string) (model.Submi
 	}
 	switch {
 	case !ok || !f.Review:
-		return x, f, errf(http.StatusConflict, "reviewOff", "the form of this submission takes no reviews")
+		return x, f, errf(http.StatusConflict, "reviewOff", "The form of this submission does not take reviews.")
 	case x.Status == model.SubmissionSpam:
-		return x, f, errf(http.StatusConflict, "spamSubmission", "a spam submission is not reviewed")
+		return x, f, errf(http.StatusConflict, "spamSubmission", "A submission marked as spam cannot be reviewed.")
 	case reviewClosed(f):
-		return x, f, errf(http.StatusConflict, "reviewClosed", "the review of %q is closed and the scores are locked", f.Title)
+		return x, f, errf(http.StatusConflict, "reviewClosed", "The review of “%s” is closed, and its scores can no longer change.", f.Title)
 	}
 	if _, c := s.scope(d, v).conflict(f, x, v.Login); c {
 		return x, f, conflicted()
@@ -496,11 +496,11 @@ func (s *Service) reviewable(d model.Dataset, v Visitor, id string) (model.Submi
 func (s *Service) ReviewSubmission(v Visitor, id string, in ReviewInput) (SubmissionView, error) {
 	switch {
 	case in.Abstain && in.Score != 0:
-		return SubmissionView{}, invalid("an abstention has no score")
+		return SubmissionView{}, invalid("An abstention has no score. Clear the score or the abstention.")
 	case !in.Abstain && (in.Score < 1 || in.Score > 5):
-		return SubmissionView{}, invalid("the score is 1 to 5, or abstain")
+		return SubmissionView{}, invalid("The score must be from 1 to 5, or choose to abstain.")
 	case len(in.Comment) > maxReviewComment:
-		return SubmissionView{}, invalid("a comment is at most %d bytes", maxReviewComment)
+		return SubmissionView{}, invalid("A comment can be at most %d bytes long. Shorten it.", maxReviewComment)
 	}
 	d := s.store.Data()
 	x, f, err := s.reviewable(d, v, id)
@@ -529,7 +529,7 @@ func (s *Service) DeclareConflict(v Visitor, id, reason string) error {
 	}
 	reason = strings.TrimSpace(reason)
 	if len(reason) > 500 {
-		return invalid("a reason is at most 500 bytes")
+		return invalid("A reason can be at most 500 bytes long. Shorten it.")
 	}
 	x.Conflicts = append(x.Conflicts, model.Conflict{By: v.Login, Reason: reason, At: s.stamp()})
 	return s.store.Apply(v.Login, "declare a conflict of interest on a talk of "+f.Slug, store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}})
@@ -550,7 +550,7 @@ func (s *Service) WithdrawConflict(v Visitor, id string) error {
 	n := len(x.Conflicts)
 	x.Conflicts = slices.DeleteFunc(x.Conflicts, func(c model.Conflict) bool { return strings.EqualFold(c.By, v.Login) })
 	if len(x.Conflicts) == n {
-		return errf(http.StatusConflict, "noConflict", "you declared no conflict of interest with this talk")
+		return errf(http.StatusConflict, "noConflict", "You have not declared a conflict of interest with this talk.")
 	}
 	return s.store.Apply(v.Login, "withdraw a conflict of interest", store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}})
 }
@@ -564,7 +564,7 @@ func (s *Service) CloseReview(actor, ref string, closed bool) (FormView, error) 
 		return FormView{}, NotFound("form", ref)
 	}
 	if !f.Review {
-		return FormView{}, errf(http.StatusConflict, "reviewOff", "the form %q takes no reviews", f.Title)
+		return FormView{}, errf(http.StatusConflict, "reviewOff", "The form “%s” does not take reviews.", f.Title)
 	}
 	what := "close the review of " + f.Slug
 	if closed {
@@ -590,7 +590,7 @@ func (s *Service) CloseReview(actor, ref string, closed bool) (FormView, error) 
 func (s *Service) SetDecision(v Visitor, id, decision string) (SubmissionView, error) {
 	dc := model.Decision(strings.TrimSpace(decision))
 	if dc != "" && !dc.Valid() {
-		return SubmissionView{}, invalid("the decision is accepted, rejected or waitlisted")
+		return SubmissionView{}, invalid("A decision is accepted, rejected or on the waiting list.")
 	}
 	d := s.store.Data()
 	x, err := s.submission(d, id)
@@ -600,11 +600,11 @@ func (s *Service) SetDecision(v Visitor, id, decision string) (SubmissionView, e
 	f, ok := formByRef(d, x.FormID)
 	switch {
 	case !ok || !f.Review:
-		return SubmissionView{}, errf(http.StatusConflict, "reviewOff", "the form of this submission takes no reviews")
+		return SubmissionView{}, errf(http.StatusConflict, "reviewOff", "The form of this submission does not take reviews.")
 	case !reviewClosed(f):
-		return SubmissionView{}, errf(http.StatusConflict, "reviewOpen", "close the review of %q before deciding", f.Title)
+		return SubmissionView{}, errf(http.StatusConflict, "reviewOpen", "Close the review of “%s” before deciding.", f.Title)
 	case x.Status == model.SubmissionSpam:
-		return SubmissionView{}, errf(http.StatusConflict, "spamSubmission", "a spam submission gets no decision")
+		return SubmissionView{}, errf(http.StatusConflict, "spamSubmission", "A submission marked as spam gets no decision.")
 	}
 	if x.Decision != dc {
 		x.Decision, x.DecisionBy, x.DecisionAt = dc, v.Login, s.stamp()
@@ -644,7 +644,7 @@ func (s *Service) PromoteWaitlist(v Visitor, ref string) (SubmissionView, error)
 		}
 	}
 	if best == nil {
-		return SubmissionView{}, errf(http.StatusConflict, "waitlistEmpty", "no talk of %q is on the waiting list", f.Title)
+		return SubmissionView{}, errf(http.StatusConflict, "waitlistEmpty", "No talk of “%s” is on the waiting list.", f.Title)
 	}
 	return s.SetDecision(v, best.ID, string(model.DecisionAccept))
 }
@@ -767,7 +767,7 @@ func (s *Service) SendDecisions(ctx context.Context, actor, ref string, ids []st
 		return res, NotFound("form", ref)
 	}
 	if !reviewClosed(f) {
-		return res, errf(http.StatusConflict, "reviewOpen", "close the review of %q before sending decisions", f.Title)
+		return res, errf(http.StatusConflict, "reviewOpen", "Close the review of “%s” before sending the decisions.", f.Title)
 	}
 	mails, err := s.DecisionMails(ref)
 	if err != nil {
@@ -781,7 +781,7 @@ func (s *Service) SendDecisions(ctx context.Context, actor, ref string, ids []st
 	}
 	box, token, why, _ := s.serviceBox(d)
 	if box == nil {
-		return res, errf(http.StatusConflict, "noServiceMailbox", "%s; choose one in Settings → Mail", why)
+		return res, errf(http.StatusConflict, "noServiceMailbox", "%s. Choose one in Settings → Mail.", why)
 	}
 	for _, m := range mails {
 		x, err := s.submission(s.store.Data(), m.SubmissionID)

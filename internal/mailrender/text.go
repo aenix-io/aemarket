@@ -27,7 +27,7 @@ func PlainText(m Message, t Theme) string {
 	for _, l := range strings.Split(strings.TrimSpace(m.PostalAddress), "\n") {
 		footer = append(footer, strings.TrimSpace(l))
 	}
-	footer = append(footer, "", "Unsubscribe: "+sales.UnsubscribePlaceholder)
+	footer = append(footer, "", strings.TrimSuffix(footerOf(m.Lang).Unsubscribe, ".")+": "+sales.UnsubscribePlaceholder)
 	parts = append(parts, strings.Join(footer, "\n"))
 	return strings.Join(parts, "\n\n") + "\n"
 }

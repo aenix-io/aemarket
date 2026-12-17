@@ -3,6 +3,7 @@
 // POST /api/crm/undo/{id}/revert.
 
 import { request } from "../api";
+import { count } from "../ui/format";
 
 export type StatusState = "ok" | "warn" | "red";
 
@@ -72,12 +73,13 @@ export function bannerText(s: OpsStatus | null | undefined): string {
 }
 
 /** revertText says what a restore or a revert did. */
-export function revertText(r: RevertResult, verb: "Restored" | "Reverted"): string {
-  const n = r.restored === 1 ? "1 record" : `${r.restored} records`;
+export function revertText(r: RevertResult, verb: "Restored" | "Undone"): string {
+  const lead = verb === "Restored" ? "Restored" : "Undid the change on";
+  const n = count(r.restored, "record");
   if (r.skipped.length === 0) {
-    return `${verb} ${n}.`;
+    return `${lead} ${n}.`;
   }
-  return `${verb} ${n}. Left as they are, because they changed since: ${r.skipped.join("; ")}.`;
+  return `${lead} ${n}. Left as they are, because they changed since: ${r.skipped.join("; ")}.`;
 }
 
 /** daysLeft: whole days until an ISO time, at least 0. */

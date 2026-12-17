@@ -29,8 +29,10 @@ func TestEnrichmentCostsProvenanceAndBudget(t *testing.T) {
 		t.Fatal("an unknown company")
 	}
 	c := co(t, f, "Acme", "acme.com")
-	if _, err := f.Svc.EnrichCompany(ctx, "tim", c.ID, "", false); err == nil || !strings.Contains(err.Error(), "AEMARKET_APOLLO_KEY") {
-		t.Fatalf("without an enricher the refusal says what to set: %v", err)
+	if _, err := f.Svc.EnrichCompany(ctx, "tim", c.ID, "", false); err == nil || strings.Contains(err.Error(), "AEMARKET_") {
+		t.Fatalf("without an enricher the refusal is a sentence without settings: %v", err)
+	} else if e, ok := service.AsError(err); !ok || e.Code != "enricherNotConfigured" || !strings.Contains(e.Debug, "AEMARKET_APOLLO_KEY") {
+		t.Fatalf("the administrator's details name what to set: %+v", e)
 	}
 	f.V3(t)
 

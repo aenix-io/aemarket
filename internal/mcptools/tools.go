@@ -33,14 +33,15 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_update_person", Description: "Edit a person's fields, or record that they left their company (moved): to a tracked company (company_id) or an untracked one (employer). A person who left without joining a tracked company becomes alumni and stays in the work."}, t.updatePerson)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_add_event", Description: "Add an event we care about: one of ours (kind ours, the default) or a conference, exhibition, meetup or webinar of others, with our role (organising, speaking, exhibiting, attending, considering), the call for papers (cfp_deadline, cfp_url), the region (na, eu, me, other), the cost and the companies and people of our list there (company_ids, person_ids; what each does goes in notes). An upcoming event of ours, or one where we organise, speak or exhibit, gives connected people a reason to hear from us; a call for papers closing within 21 days is listed among the actions."}, t.addEvent)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_progress", Description: "How the outreach moves, week by week (12 weeks by default), for one segment (dream100, integrator, foundation, industry, science, other) or all: people and companies by stage as each week ended, the week's activity (touches, reactions, connections, guest invitations, offers, meetings, hand-overs), who moved up this week, and this week's pace against the weekly targets."}, t.progress)
-	mcp.AddTool(s, &mcp.Tool{Name: "sales_pipeline", Description: "The Pipedrive pipeline report: open and weighted pipeline, new pipeline, won and lost (churn), win rate, forecast by close month, stages, deals moved this week, overdue deals and deals that came from the sales module."}, t.pipeline)
+	mcp.AddTool(s, &mcp.Tool{Name: "sales_pipeline", Description: "The pipeline report of the CRM's own deals, in the report currency: open and weighted pipeline, new pipeline, won and lost (churn), win rate, forecast by close month, deals by stage, deals moved this week, overdue deals and the deals that came from the outreach (each with its CRM page, /crm/deals/<id>, and its company_id)."}, t.pipeline)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_actions", Description: "Today's prioritised to-do list, grouped: hand over (create the deal), the drafts to approve, the deals' activities and next steps due today or overdue (deal_id, activity_id), the deals going stale (rotting in a stage or past the expected close), write (with the reasons), connect, invite as a guest, share the piece made for them, ping the quiet, like or comment (warming people with no public touch of ours for a week, the most interested first), start warming (the first comment to up to three cold people of each company in today's batch, deciders first), react to company news, update data (today's research batch). Each row names the person or company, the reason and the touch the action records, the post picked to comment on (post) and today's mark (prepared: for whom, by whom). Optional segment filter; view prepared with for (default: the caller) keeps only the rows prepared today for them, in the same groups."}, t.actions)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_add_content", Description: "Record a content piece made for particular people or companies (an article, post, episode, webinar or video), with its URL, channel (habr, blog, linkedin, youtube, podcast), published_at and the targets' ids. Once published, the Actions list asks to share it with each person it was made for; sharing is logged as a content_shared touch with content_id, their reaction as content_engaged."}, t.addContent)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_content", Description: "List the content pieces, newest first; with target (a person's or a company's id), only those made for it."}, t.content)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_feedback_list", Description: "The sales team's comments on the interface, newest first: the element (its nearest data-fb anchor, or page, and a short CSS path below it), the screen route, the label the element showed, the quote (the text selected, when the comment is on part of a text), the text, the author, the status (open, done, wontfix) and the replies. Default: open ones. Read them to improve the UI, then close each with sales_feedback_close naming the change."}, t.feedbackList)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_feedback_reply", Description: "Reply to a comment on the interface (keeps its status)."}, t.feedbackReply)
 	mcp.AddTool(s, &mcp.Tool{Name: "sales_feedback_close", Description: "Close a comment on the interface as done (the change is made) or wontfix, with a reply naming the change or the reason."}, t.feedbackClose)
-	mcp.AddTool(s, &mcp.Tool{Name: "sales_push_to_pipedrive", Description: "Hand a company over to Pipedrive: organisation, the chosen people and a deal with the history as a note. Refused until a person there has answered commercially (booked a meeting or asked for a proposal). Confirm with the user before calling."}, t.push)
+	mcp.AddTool(s, &mcp.Tool{Name: "crm_create_deal_from_company", Description: createDealFromCompanyDesc}, t.createDealFromCompany)
+	mcp.AddTool(s, &mcp.Tool{Name: "sales_push_to_pipedrive", Description: "Deprecated: use crm_create_deal_from_company. " + createDealFromCompanyDesc}, t.createDealFromCompany)
 	addV3(s, t)
 	addV4(s, t)
 	addPrep(s, t)
@@ -313,13 +314,13 @@ func (t *tools) find(ctx context.Context, _ *mcp.CallToolRequest, in findIn) (*m
 	if _, err := t.visitor(ctx, false); err != nil {
 		return nil, nil, err
 	}
-	q := strings.ToLower(strings.TrimSpace(in.Query))
+	q := model.Fold(strings.TrimSpace(in.Query))
 	if q == "" {
 		return nil, nil, errors.New("query is empty")
 	}
 	match := func(xs ...string) bool {
 		for _, x := range xs {
-			if x != "" && strings.Contains(strings.ToLower(x), q) {
+			if x != "" && strings.Contains(model.Fold(x), q) {
 				return true
 			}
 		}
@@ -530,21 +531,25 @@ func (t *tools) pipeline(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (
 	return nil, r, nil
 }
 
-type pushIn struct {
+// createDealFromCompanyDesc describes the hand-over of an outreach company
+// into the CRM, the same as crm_create_deal with handover true.
+const createDealFromCompanyDesc = "Create the CRM deal of an outreach company (company_id): the deal opens in the pipeline and stage set for the company's category (CRM Settings → Where deals start), with the chosen people (person_ids; by default everyone who replied or answered commercially, the furthest first as the main contact) and a pinned note of the history; the company leaves the daily rotation. Refused until a person there has answered commercially (booked a meeting or asked for a proposal), and refused when the company already has a deal. Nothing is created in Pipedrive. Confirm with the user before calling."
+
+type dealFromCompanyIn struct {
 	CompanyID string   `json:"company_id"`
-	PersonIDs []string `json:"person_ids,omitempty" jsonschema:"the people to create in Pipedrive; default: those who replied or answered commercially"`
+	PersonIDs []string `json:"person_ids,omitempty" jsonschema:"the people on the deal; default: those who replied or answered commercially"`
 }
 
-func (t *tools) push(ctx context.Context, _ *mcp.CallToolRequest, in pushIn) (*mcp.CallToolResult, any, error) {
+func (t *tools) createDealFromCompany(ctx context.Context, _ *mcp.CallToolRequest, in dealFromCompanyIn) (*mcp.CallToolResult, any, error) {
 	v, err := t.visitor(ctx, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	res, err := t.svc.Push(ctx, v.Login, in.CompanyID, in.PersonIDs)
+	x, err := t.svc.CreateCompanyDeal(v.Login, in.CompanyID, service.HandoverInput{PersonIDs: in.PersonIDs})
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, res, nil
+	return nil, t.briefDeal(t.svc.View(), x), nil
 }
 
 type progressIn struct {

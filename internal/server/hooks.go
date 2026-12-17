@@ -35,7 +35,7 @@ func (s *Server) pipedriveHook(w http.ResponseWriter, r *http.Request) {
 	changed, err := s.svc.PipedriveWebhook(raw)
 	if err != nil {
 		if e, ok := service.AsError(err); ok {
-			api.WriteProblem(w, e.Status, e.Code, e.Detail)
+			api.WriteProblemDebug(w, e.Status, e.Code, e.Detail, e.Debug)
 			return
 		}
 		s.cfg.Logger.Warn("pipedrive webhook", "err", err)

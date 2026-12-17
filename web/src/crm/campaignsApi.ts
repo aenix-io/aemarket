@@ -67,6 +67,9 @@ export interface Campaign {
   sender_id: string;
   subject: string;
   preheader?: string;
+  /** language: what the campaign is written in (en, de, ru); the footer
+   *  and the unsubscribe page follow it. Empty is English. */
+  language?: string;
   blocks: Block[] | null;
   audience: Audience;
   scheduled_at?: string;
@@ -84,6 +87,7 @@ export interface CampaignInput {
   sender_id?: string;
   subject?: string;
   preheader?: string;
+  language?: string;
   blocks?: Block[];
   audience?: Audience;
 }
@@ -120,6 +124,8 @@ export interface LintIssue {
   code: string;
   severity: "error" | "warning" | "info";
   message: string;
+  /** hint: for administrators, the server setting that fixes the issue. */
+  hint?: string;
 }
 
 export interface CampaignCheck {

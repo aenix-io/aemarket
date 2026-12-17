@@ -109,13 +109,13 @@ func (s *Service) snoozedUntil(a model.Activity, now time.Time) (time.Time, bool
 func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 	for _, k := range f.Kinds {
 		if !slices.Contains(model.ActivityKinds, model.ActivityKind(k)) {
-			return TaskList{}, invalid("unknown activity kind %q (task, call, meeting, email, deadline, lunch)", k)
+			return TaskList{}, invalid("A task is a task, call, meeting, email, deadline or lunch; \"%s\" is not one of these.", k)
 		}
 	}
 	d := s.store.Data()
 	today := s.Today()
 	now := s.Now().UTC()
-	q := strings.ToLower(strings.TrimSpace(f.Query))
+	q := model.Fold(strings.TrimSpace(f.Query))
 	deals := map[string]model.Deal{}
 	for _, x := range d.CRM.Deals {
 		deals[x.ID] = x
@@ -198,7 +198,7 @@ func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 		}
 		n := NextStepView{DealID: x.ID, DealTitle: x.Title, CompanyID: x.CompanyID, CompanyName: companies[x.CompanyID], Owner: x.Owner,
 			Subject: subject, Due: x.NextStepAt, Overdue: x.NextStepAt != "" && x.NextStepAt < today, StageName: stageName(d, x)}
-		if q != "" && !strings.Contains(strings.ToLower(n.Subject+" "+n.DealTitle+" "+n.CompanyName), q) {
+		if q != "" && !strings.Contains(model.Fold(n.Subject+" "+n.DealTitle+" "+n.CompanyName), q) {
 			continue
 		}
 		out.NextSteps = append(out.NextSteps, n)
@@ -228,7 +228,7 @@ func taskMatches(v TaskView, q string) bool {
 	for _, p := range v.People {
 		parts = append(parts, p.Name)
 	}
-	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
+	return strings.Contains(model.Fold(strings.Join(parts, " ")), q)
 }
 
 // stageName is the name of a deal's stage in its pipeline.

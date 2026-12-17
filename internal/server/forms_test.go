@@ -196,7 +196,7 @@ func TestFormSubmissionEndToEnd(t *testing.T) {
 	if len(d.People) != 1 || len(d.CRM.Deals) != 1 || len(d.CRM.Submissions) != 2 || len(d.CRM.Notes) != 1 || d.CRM.Notes[0].DealID != deal.ID {
 		t.Fatalf("the person is found by email, the deal joined: people %d deals %d notes %+v", len(d.People), len(d.CRM.Deals), d.CRM.Notes)
 	}
-	if b := f.Svc.Notifications("tim", false); b.Unseen != 2 || !strings.Contains(b.Notifications[0].Body, "sent the form \"Book a demo\" again") {
+	if b := f.Svc.Notifications("tim", false); b.Unseen != 2 || !strings.Contains(b.Notifications[0].Body, "sent the form “Book a demo” again") {
 		t.Fatalf("one notification for the repeat: %+v", b.Notifications[0])
 	}
 	// After the window, a second deal.

@@ -15,6 +15,7 @@ import { LogButton, QuickLog } from "../QuickLog";
 import { companyHref, personHref } from "../routes";
 import { batchProgress, byAttention, isToday } from "../tables";
 import type { Company, Person } from "../types";
+import { count } from "../ui/format";
 
 function Stat({ label, value, href }: { label: string; value: string; href?: string }) {
   const body = (
@@ -158,7 +159,7 @@ export function TodayScreen() {
                   {ready.map((p) => (
                     <li key={p.id}>
                       <PersonLine person={p} />
-                      <span className="sales-muted sales-line-meta" title={`${p.our_touches} touches of ours, ${p.their_reactions} reactions of theirs`}>
+                      <span className="sales-muted sales-line-meta" title={`${count(p.our_touches, "touch", "touches")} of ours, ${count(p.their_reactions, "reaction")} of theirs`}>
                         {p.our_touches} / {p.their_reactions}
                       </span>
                       <LogButton kind="connect_sent" personId={p.id} companyId={p.company_id}>

@@ -209,7 +209,7 @@ describe("campaign rules", () => {
     expect(blocked(lines)).toBe(true);
     const ok = checklist({ blocking: false, issues: [] }, { recipients: 10, allowanceLeft: 50, tested: true });
     expect(blocked(ok)).toBe(false);
-    expect(ok.find((l) => l.id === "volume")?.label).toBe("Volume of 10 fits today's allowance of 50");
+    expect(ok.find((l) => l.id === "volume")?.label).toBe("10 recipients fit today's allowance of 50 emails");
   });
 
   it("plans the ramp and computes rates", () => {
@@ -284,5 +284,17 @@ describe("mail rules", () => {
     expect(validAddress("a@x")).toBe(false);
     expect([...openByDefault(5)].sort()).toEqual([3, 4]);
     expect([...openByDefault(1)]).toEqual([0]);
+  });
+});
+
+describe("server-only checks (R9-9)", () => {
+  it("offer no Fix and show the setting only to administrators", () => {
+    const check = { blocking: true, issues: [{ code: "no_relay", severity: "error" as const, message: "Campaign mail cannot be sent yet: the server has no outgoing mail server.", hint: "AEMARKET_SMTP_HOST" }] };
+    const people = checklist(check, { recipients: 1, allowanceLeft: 10, tested: true });
+    const relay = people.find((l) => l.id === "relay")!;
+    expect(relay.fix).toBeUndefined();
+    expect(relay.messages.join(" ")).not.toContain("AEMARKET_");
+    const admin = checklist(check, { recipients: 1, allowanceLeft: 10, tested: true, admin: true });
+    expect(admin.find((l) => l.id === "relay")!.messages[0]).toContain("AEMARKET_SMTP_HOST");
   });
 });

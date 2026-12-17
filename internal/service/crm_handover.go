@@ -36,7 +36,7 @@ func handoverPeople(v model.View, cv model.CompanyView, personIDs []string) ([]m
 			found = found || p.ID == id
 		}
 		if !found {
-			return nil, invalid("person %q does not work at %s", id, cv.Name)
+			return nil, invalid("person \"%s\" does not work at %s", id, cv.Name)
 		}
 	}
 	sort.SliceStable(people, func(i, j int) bool { return people[i].Stage.Rank() > people[j].Stage.Rank() })
