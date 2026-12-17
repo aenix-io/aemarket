@@ -190,7 +190,7 @@ describe("campaign rules", () => {
     expect(blocked(lines)).toBe(true);
     const ok = checklist({ blocking: false, issues: [] }, { recipients: 10, allowanceLeft: 50, tested: true });
     expect(blocked(ok)).toBe(false);
-    expect(ok.find((l) => l.id === "volume")?.label).toBe("Volume of 10 fits today's allowance of 50");
+    expect(ok.find((l) => l.id === "volume")?.label).toBe("10 recipients fit today's allowance of 50 emails");
   });
 
   it("plans the ramp and computes rates", () => {

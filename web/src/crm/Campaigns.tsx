@@ -63,6 +63,7 @@ import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
 import "./campaigns.css";
+import { count, formatDateTime, formatDayLong, formatNumber, fromZoneInput, noun, todayHere, toZoneInput, withZone, zoneName } from "../ui/format";
 
 const SEGMENTS = ["dream100", "integrator", "foundation", "community", "industry", "science", "other"];
 const segLabel = (s: string) => (s === "dream100" ? "Dream 100" : s.charAt(0).toUpperCase() + s.slice(1));
@@ -78,8 +79,7 @@ function when(iso?: string): string {
   if (!iso) {
     return "";
   }
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return formatDateTime(iso, todayHere());
 }
 
 export default function Campaigns({ route }: { route: Route }) {
@@ -119,7 +119,7 @@ function CampaignList() {
   const create = async () => {
     setBusy(true);
     try {
-      const c = await campaignsApi.createCampaign({ name: `Campaign ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })}` });
+      const c = await campaignsApi.createCampaign({ name: `Campaign ${formatDayLong(todayHere())}` });
       navigate(campaignHref(c.id));
     } catch (e) {
       toast.toast({ tone: "error", text: `The campaign was not created: ${errorText(e)}` });
@@ -522,7 +522,7 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
             <span className="fm-label">Preheader</span>
             <span className="fm-col">
               <input className="ui-input" disabled={!editable} value={preheader} onChange={(e) => setPreheader(e.target.value)} placeholder="The line inboxes show after the subject" />
-              <span className={`fm-hint ui-tnum${preheader && (preheader.length < 40 || preheader.length > 100) ? " ui-warning-text" : ""}`}>{preheader.length} of 40 to 100</span>
+              <span className={`fm-hint ui-tnum${preheader && (preheader.length < 40 || preheader.length > 100) ? " ui-warning-text" : ""}`}>{count(preheader.length, "character")}; 40 to 100 work best</span>
             </span>
           </label>
           {!sender && senders.length > 0 && <p className="fm-hint ui-warning-text">Choose the sender before sending.</p>}
@@ -932,7 +932,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
           <input type="checkbox" disabled={!editable} checked={!!a.require_consent} onChange={(e) => set({ require_consent: e.target.checked || undefined })} />
           <span>Only people who agreed to marketing mail through a form</span>
         </label>
-        {(a.person_ids?.length ?? 0) > 0 && <p className="fm-hint">Plus {a.person_ids?.length} people chosen one by one.</p>}
+        {(a.person_ids?.length ?? 0) > 0 && <p className="fm-hint">Plus {count(a.person_ids?.length ?? 0, "person")} chosen one by one.</p>}
         <p className="fm-hint">A person in any chosen segment, with any chosen tag or who sent any chosen form gets the email once.</p>
       </section>
       <section className="fm-card cm-aud-result" aria-live="polite">
@@ -990,7 +990,7 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
               </ul>
             )}
             {showSkipped && (p.skipped_by[showSkipped as SkipReason] ?? 0) > 100 && (
-              <p className="fm-hint">The list shows the first 100 of {p.skipped_by[showSkipped as SkipReason]} people left out for this reason.</p>
+              <p className="fm-hint">The list shows the first 100 of {count(p.skipped_by[showSkipped as SkipReason] ?? 0, "person")} left out for this reason.</p>
             )}
             {providers.length > 0 && (
               <p className="fm-hint">
@@ -1058,8 +1058,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   const [mode, setMode] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => {
     const d = new Date(Date.now() + 3600_000);
-    d.setMinutes(0, 0, 0);
-    return toLocalInput(d);
+    return `${toZoneInput(d).slice(0, 14)}00`;
   });
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1105,7 +1104,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
     setArmed(false);
     setBusy(true);
     try {
-      const v = await campaignsApi.schedule(c.id, mode === "later" ? new Date(at).toISOString() : undefined);
+      const v = await campaignsApi.schedule(c.id, mode === "later" ? fromZoneInput(at) : undefined);
       onCampaign(v);
       toast.toast({ tone: "success", text: mode === "later" ? `${c.name} is scheduled for ${when(v.scheduled_at)}.` : `${c.name} is sending; the warm-up spreads it over the coming days.` });
     } catch (e) {
@@ -1230,7 +1229,12 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
         </h2>
         <div className="fm-row">
           <Segmented label="When" value={mode} onChange={setMode} items={[{ id: "now", label: "Now" }, { id: "later", label: "At a set time" }]} />
-          {mode === "later" && <input type="datetime-local" className="ui-input cm-when" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Send at" />}
+          {mode === "later" && (
+            <label className="cm-when-field">
+              <input type="datetime-local" className="ui-input cm-when" value={at} onChange={(e) => setAt(e.target.value)} aria-label={`Send at, ${zoneName()}`} />
+              <span className="fm-hint">{zoneName()}</span>
+            </label>
+          )}
         </div>
         <button
           type="button"
@@ -1240,17 +1244,12 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
           onBlur={() => setArmed(false)}
           title={stop ? "Fix the failed checks above first." : undefined}
         >
-          {armed ? `Press again to send to ${aud.data?.total ?? 0} people` : mode === "now" ? `Send to ${aud.data?.total ?? 0} people` : `Schedule for ${when(new Date(at).toISOString())}`}
+          {armed ? `Press again to send to ${count(aud.data?.total ?? 0, "person")}` : mode === "now" ? `Send to ${count(aud.data?.total ?? 0, "person")}` : `Schedule for ${withZone(when(fromZoneInput(at)))}`}
         </button>
         {stop && <p className="fm-hint ui-danger-text">Sending stays locked until every failed check passes.</p>}
       </section>
     </div>
   );
-}
-
-function toLocalInput(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // ---- results ----
@@ -1549,7 +1548,7 @@ export function RampChart({ d }: { d: Deliverability }) {
   return (
     <div className="cm-ramp">
       <p>
-        Today the warm-up allows {d.allowance} emails; {d.sent_today} are sent. Each clean day grows the allowance {d.ramp.growth}×{d.ramp.max ? ` up to ${d.ramp.max}` : ""}; a bounce rate over {(d.ramp.max_bounce_rate * 100).toFixed(1)}% or complaints over {(d.ramp.max_complaint_rate * 100).toFixed(2)}% hold it.
+        Today the warm-up allows {count(d.allowance, "email")}; {formatNumber(d.sent_today)} {noun(d.sent_today, "is", "are")} sent. Each clean day grows the allowance {d.ramp.growth}×{d.ramp.max ? ` up to ${d.ramp.max}` : ""}; a bounce rate over {(d.ramp.max_bounce_rate * 100).toFixed(1)}% or complaints over {(d.ramp.max_complaint_rate * 100).toFixed(2)}% hold it.
       </p>
       <svg viewBox={`0 -18 ${W} ${H + 42}`} className="cm-ramp-svg" role="img" aria-label={`The allowance for the next 14 days if every day stays clean: ${plan.join(", ")}`}>
         {plan.map((n, i) => {

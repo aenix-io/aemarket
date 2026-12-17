@@ -4,6 +4,7 @@
 // ("call Anna tomorrow 3pm"). Pure.
 
 import { addDays, formatDate, parseDate } from "./dates";
+import { dayOf } from "./format";
 
 export type ItemKind = "note" | "task" | "mail" | "call" | "meeting" | "file" | "stage" | "change" | "touch" | "system";
 
@@ -97,7 +98,7 @@ export function groupTimeline(items: TimelineItem[], today: string, filter: Time
   }
   const days = new Map<string, TimelineItem[]>();
   for (const i of rest) {
-    const d = i.at.slice(0, 10);
+    const d = dayOf(i.at);
     days.set(d, [...(days.get(d) ?? []), i]);
   }
   for (const [day, list] of days) {

@@ -31,6 +31,7 @@ import { embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf,
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
+import { formatDateTime } from "../ui/format";
 
 const FormBuilder = lazy(() => import("./FormBuilder"));
 const Submissions = lazy(() => import("./Submissions"));
@@ -830,7 +831,7 @@ function FormShare({ form }: { form: FormView }) {
                 <span className="ui-status-dot" aria-hidden="true" />
                 {o}
               </span>
-              <span className="fm-muted">last submission {at.slice(0, 16).replace("T", " ")}</span>
+              <span className="fm-muted">last submission {formatDateTime(at)}</span>
             </li>
           ))}
         </ul>

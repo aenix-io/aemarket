@@ -9,6 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 
 import { DatePicker } from "./DatePicker";
 import { formatDate } from "./dates";
+import { dayOf, formatClock, formatDateTime, formatDue, formatTime, withZone } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Menu, type MenuItem } from "./Overlay";
 import { Chip, EmptyState, Tabs } from "./primitives";
@@ -32,7 +33,7 @@ export interface TimelineProps {
 }
 
 function timeOf(at: string): string {
-  return at.length > 10 ? at.slice(11, 16) : "";
+  return formatTime(at);
 }
 
 export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTask, people, pageSize = TIMELINE_PAGE, filters }: TimelineProps) {
@@ -78,7 +79,7 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
 
   const row = (i: TimelineItem): ReactNode => {
     const expanded = open[i.id];
-    const overdue = i.kind === "task" && !i.done && i.at.slice(0, 10) < today;
+    const overdue = i.kind === "task" && !i.done && dayOf(i.at) < today;
     return (
       <li key={i.id} className={`ui-tl-item ui-tl-${i.kind}`}>
         {i.kind === "task" && onToggleTask ? (
@@ -103,7 +104,11 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
           {i.body && <p className={`ui-tl-body${expanded ? "" : " ui-clamp-2"}`}>{i.body}</p>}
         </div>
         <span className={`ui-tl-when ui-tnum${overdue ? " ui-danger-text" : ""}`}>
-          {i.kind === "task" && !i.done ? `${formatDate(i.at.slice(0, 10), today)}${timeOf(i.at) ? ` ${timeOf(i.at)}` : ""}` : timeOf(i.at)}
+          {i.kind === "task" && !i.done ? (
+            <span title={timeOf(i.at) ? withZone(formatDateTime(i.at, today)) : undefined}>{formatDue(dayOf(i.at), timeOf(i.at) ? i.at.slice(11, 16) : undefined, today)}</span>
+          ) : (
+            <span title={withZone(formatDateTime(i.at, today))}>{timeOf(i.at)}</span>
+          )}
           {i.by && <span className="ui-faint"> · {i.by}</span>}
           {i.meta && <span className="ui-faint"> · {i.meta}</span>}
         </span>
@@ -514,7 +519,7 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
           <div className="ui-chips" aria-label="Recognised in the task">
             {parsed.parts.map((pt) => (
               <Chip key={pt.kind} hue="blue" icon={pt.kind === "due" ? "calendar" : pt.kind === "time" ? "clock" : "task"} onRemove={() => setText(text.replace(pt.text, "").replace(/\s+/g, " ").trim())} removeLabel={`Remove ${pt.text}`}>
-                {pt.kind === "due" && parsed.due ? formatDate(parsed.due, today) : pt.kind === "time" ? parsed.time : pt.text}
+                {pt.kind === "due" && parsed.due ? formatDate(parsed.due, today) : pt.kind === "time" && parsed.time ? formatClock(parsed.time) : pt.text}
               </Chip>
             ))}
           </div>

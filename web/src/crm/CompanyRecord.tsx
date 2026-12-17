@@ -20,6 +20,7 @@ import { errorText, useCompanyRefs, useCrmConfig } from "./hooks";
 import { cardDefs, companyValues, optionsOf, SEGMENT_OPTIONS, TIER_OPTIONS, unprefix } from "./records";
 import { ActivityPanel, Block, Committee, DealList, FieldsPanel, namesOf, recordEnv, type ActivityTarget } from "./RecordParts";
 import type { AccountDetail, CRMConfigView, Pipeline } from "./types";
+import { dayOf, formatDateTime } from "../ui/format";
 
 const KEY_FACTS = ["segment", "tier", "owner", "country"];
 
@@ -237,7 +238,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
       <span>
         {d.row.people} {d.row.people === 1 ? "person" : "people"}
       </span>
-      {d.row.last_activity && <span title={d.row.last_activity}>active {relativeDate(d.row.last_activity.slice(0, 10), today)}</span>}
+      {d.row.last_activity && <span title={formatDateTime(d.row.last_activity, today)}>active {relativeDate(dayOf(d.row.last_activity), today)}</span>}
       {c.domain && (
         <a className="ui-link" href={`https://${c.domain}`} target="_blank" rel="noopener noreferrer">
           {c.domain}

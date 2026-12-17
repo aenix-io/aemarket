@@ -11,12 +11,15 @@ import { Badge, DataTable, EmptyState, ErrorState, Icon, PeekPanel, peekNeighbou
 import { formsApi, type FormView, type Submission, type SubmissionStatus } from "./formsApi";
 import { answerText } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
+import { count, dayOf, formatDateTime, withZone } from "../ui/format";
 
 const STATUS_OPTIONS = [
   { value: "new", label: "New", color: "blue" },
   { value: "processed", label: "Processed", color: "green" },
   { value: "spam", label: "Spam", color: "red" },
 ];
+
+const statusLabel = (st: string) => (STATUS_OPTIONS.find((o) => o.value === st)?.label ?? st).toLowerCase();
 
 const FIXED: Column[] = [
   { key: "at", label: "Submitted", type: "date", width: 150, readOnly: true },
@@ -60,7 +63,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     () =>
       (subs.data ?? []).map((s) => {
         const values: Record<string, FieldValue> = {
-          at: s.at.slice(0, 10),
+          at: dayOf(s.at),
           status: s.status,
           person: s.person ?? "",
           company: s.company ?? "",
@@ -90,16 +93,16 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     await Promise.all(
       ids.map((id) =>
         formsApi.setSubmissionStatus(id, status).catch((e) => {
-          failed.push(`${id}: ${errorText(e)}`);
+          failed.push(errorText(e));
         }),
       ),
     );
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${ids.length} submissions were not marked ${status}: ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status) }] });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be marked as ${statusLabel(status)}: ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status) }] });
       await subs.reload();
       return;
     }
-    toast.change(`${ids.length} ${ids.length === 1 ? "submission" : "submissions"} marked ${status}`, async () => {
+    toast.change(`${count(ids.length, "submission")} marked as ${statusLabel(status)}`, async () => {
       await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
       await subs.reload();
     });
@@ -180,7 +183,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
         <PeekPanel
           title={peeked.person || peeked.answers.email ? String(peeked.person || peeked.answers.email) : "Submission"}
           label="Submission"
-          subtitle={`${peeked.at.slice(0, 16).replace("T", " ")} · ${peeked.status}`}
+          subtitle={`${withZone(formatDateTime(peeked.at))} · ${STATUS_OPTIONS.find((o) => o.value === peeked.status)?.label ?? peeked.status}`}
           position={nb?.position}
           onPrev={nb?.prev ? () => setQuery({ sub: nb.prev }) : undefined}
           onNext={nb?.next ? () => setQuery({ sub: nb.next }) : undefined}

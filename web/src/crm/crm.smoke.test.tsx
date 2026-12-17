@@ -184,7 +184,7 @@ describe("the dashboards", () => {
   it("draws the overview with its period, comparison and filters", () => {
     const html = dash();
     expect(html).toContain("1 Oct – 2 Dec 2026");
-    expect(html).toContain("compared with 1 Jul – 2 Sep 2026");
+    expect(html).toMatch(/compared with 1 Jul – 2 Sept? 2026/);
     expect(html).toContain("Pipeline:");
     expect(html).toContain("Segment:");
     expect(html).toContain("Open pipeline by stage");

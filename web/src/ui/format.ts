@@ -207,6 +207,11 @@ export function formatPartialDay(value: string | null | undefined, today?: strin
 
 // ---- instants ----
 
+/** wallClock: "2026-12-18T09:00" or "…T09:00:00" without a zone is a time
+ *  already in the workspace's zone (a task's due time); its day and clock
+ *  time are read as they are, never converted. */
+const WALL = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/;
+
 function instant(at: string | number | Date | null | undefined): Date | null {
   if (at === null || at === undefined || at === "") {
     return null;
@@ -223,6 +228,10 @@ export function dayOf(at: string | null | undefined): string {
   }
   if (ISO_DAY.test(at)) {
     return at;
+  }
+  const wall = WALL.exec(at);
+  if (wall) {
+    return wall[1];
   }
   const d = instant(at);
   if (!d) {
@@ -241,9 +250,24 @@ function clockOpts(): Intl.DateTimeFormatOptions {
   return { hour: h24 ? "2-digit" : "numeric", minute: "2-digit" };
 }
 
+/** todayHere: the workspace's calendar day now (screens that have the
+ *  server's "today" use that instead). */
+export function todayHere(now: Date = new Date()): string {
+  return dayOf(now.toISOString());
+}
+
 /** formatTime: the clock time of an instant, "16:53" (or "4:53 pm" where
  *  the locale uses a 12-hour clock). */
 export function formatTime(at: string | number | Date | null | undefined): string {
+  if (typeof at === "string") {
+    if (ISO_DAY.test(at)) {
+      return "";
+    }
+    const wall = WALL.exec(at);
+    if (wall) {
+      return formatClock(wall[2]);
+    }
+  }
   const d = instant(at);
   if (!d) {
     return "";
@@ -267,6 +291,10 @@ export function formatClock(hhmm: string | null | undefined): string {
 
 /** formatDateTime: "15 Dec, 16:53"; the year when it is not today's. */
 export function formatDateTime(at: string | number | Date | null | undefined, today?: string): string {
+  if (typeof at === "string" && (ISO_DAY.test(at) || WALL.test(at))) {
+    const time = formatTime(at);
+    return time ? `${formatDay(dayOf(at), today)}, ${time}` : formatDay(at, today);
+  }
   const d = instant(at);
   if (!d) {
     return typeof at === "string" ? at : "";
@@ -277,19 +305,32 @@ export function formatDateTime(at: string | number | Date | null | undefined, to
 
 /** formatWhen: a time today, "yesterday 16:53", or the date and time. */
 export function formatWhen(at: string | null | undefined, today: string): string {
-  const d = instant(at);
-  if (!d) {
-    return at ?? "";
+  if (!at) {
+    return "";
   }
-  const day = dayOf(d.toISOString());
+  const day = dayOf(at);
+  if (!dayDate(day)) {
+    return at;
+  }
+  const time = formatTime(at);
   const n = daysFrom(today, day);
   if (n === 0) {
-    return formatTime(d);
+    return time || "today";
   }
   if (n === -1) {
-    return `yesterday ${formatTime(d)}`;
+    return time ? `yesterday ${time}` : "yesterday";
   }
-  return formatDateTime(d, today);
+  return time ? `${formatDay(day, today)}, ${time}` : formatDay(day, today);
+}
+
+/** formatDue: a task's due day and optional wall-clock time, "tomorrow
+ *  08:30", "18 Dec", "in 3 days 09:00". */
+export function formatDue(due: string | null | undefined, time: string | null | undefined, today: string): string {
+  if (!due) {
+    return "";
+  }
+  const day = formatRelativeDay(due, today);
+  return time ? `${day} ${formatClock(time)}` : day;
 }
 
 /** formatAgo: "just now", "5 minutes ago", "3 hours ago", then relative days. */
@@ -309,6 +350,46 @@ export function formatAgo(at: string | null | undefined, now: Date, today: strin
     return `${count(Math.round(min / 60), "hour")} ago`;
   }
   return formatRelativeDay(dayOf(d.toISOString()), today);
+}
+
+function zoneParts(d: Date): number[] {
+  const parts = dtf("wall", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", ...zoneOpt() }).formatToParts(d);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return [get("year"), get("month"), get("day"), get("hour") % 24, get("minute"), get("second")];
+}
+
+/** toZoneInput: an instant as the "YYYY-MM-DDTHH:MM" of a datetime-local
+ *  input, in the workspace's zone (not the browser's). */
+export function toZoneInput(at: string | number | Date): string {
+  const d = instant(at);
+  if (!d) {
+    return "";
+  }
+  const [y, mo, da, h, mi] = zoneParts(d);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${y}-${p(mo)}-${p(da)}T${p(h)}:${p(mi)}`;
+}
+
+/** fromZoneInput: a datetime-local value read in the workspace's zone, as
+ *  an RFC 3339 instant; "" when it is not a date and time. */
+export function fromZoneInput(value: string): string {
+  const m = WALL.exec(value);
+  if (!m) {
+    return "";
+  }
+  const [y, mo, da] = m[1].split("-").map(Number);
+  const [h, mi] = m[2].split(":").map(Number);
+  const wanted = Date.UTC(y, mo - 1, da, h, mi);
+  let guess = wanted;
+  for (let i = 0; i < 3; i++) {
+    const [gy, gmo, gda, gh, gmi, gs] = zoneParts(new Date(guess));
+    const shown = Date.UTC(gy, gmo - 1, gda, gh, gmi, gs);
+    if (shown === wanted) {
+      break;
+    }
+    guess += wanted - shown;
+  }
+  return new Date(guess).toISOString();
 }
 
 /** zoneName: the workspace's zone in words, "Prague time"; the browser's

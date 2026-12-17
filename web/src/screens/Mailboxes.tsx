@@ -11,6 +11,7 @@ import { AsyncButton, ConfirmButton, Empty, RelDate } from "../components";
 import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import type { MailboxView } from "../types";
+import { dayOf } from "../ui/format";
 
 /** MAILBOX_MESSAGE: what the sign-in popup posts back when it is done. */
 export const MAILBOX_MESSAGE = "aemarket-mailbox";
@@ -165,7 +166,7 @@ export function MailboxesScreen() {
                   <th scope="row">
                     <div className="sales-strong">{m.email}</div>
                     <div className="sales-muted">
-                      connected <RelDate at={m.connected_at.slice(0, 10)} />
+                      connected <RelDate at={dayOf(m.connected_at)} />
                       {m.connected_by ? ` by ${m.connected_by}` : ""}
                     </div>
                   </th>

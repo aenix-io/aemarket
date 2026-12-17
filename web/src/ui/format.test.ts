@@ -12,6 +12,7 @@ import {
   formatDay,
   formatDayLong,
   formatDayRange,
+  formatDue,
   formatMoney,
   formatMoneyCompact,
   formatMonth,
@@ -22,6 +23,8 @@ import {
   formatRelativeDay,
   formatTime,
   formatWhen,
+  fromZoneInput,
+  toZoneInput,
   noun,
   pluralOf,
   withZone,
@@ -76,6 +79,17 @@ describe("instants", () => {
     expect(formatDateTime("2026-12-15T15:53:22Z", TODAY)).toBe("15 Dec, 16:53");
   });
 
+  it("reads a time without a zone as already in the workspace's zone", () => {
+    configureFormat({ locale: "en-GB", timeZone: "America/New_York" });
+    expect(dayOf("2026-12-18T09:00:00")).toBe("2026-12-18");
+    expect(formatTime("2026-12-18T09:00")).toBe("09:00");
+    expect(formatTime("2026-12-18")).toBe("");
+    expect(formatDateTime("2026-12-18", TODAY)).toBe("18 Dec");
+    expect(formatWhen("2026-12-17", TODAY)).toBe("today");
+    expect(formatDue("2026-12-18", "08:30", TODAY)).toBe("tomorrow 08:30");
+    expect(formatDue("2026-12-30", undefined, TODAY)).toBe("30 Dec");
+  });
+
   it("groups by the workspace's day, not the UTC one", () => {
     configureFormat({ locale: "en-GB", timeZone: "Europe/Prague" });
     expect(dayOf("2026-12-14T23:30:00Z")).toBe("2026-12-15");
@@ -101,6 +115,16 @@ describe("instants", () => {
     expect(formatAgo("2026-12-14T09:00:00Z", now, TODAY)).toBe("3 days ago");
     expect(formatWhen("2026-12-17T09:00:00Z", TODAY)).toBe("10:00");
     expect(formatWhen("2026-12-16T09:00:00Z", TODAY)).toBe("yesterday 10:00");
+  });
+
+  it("reads and writes a datetime-local input in the workspace's zone", () => {
+    configureFormat({ locale: "en-GB", timeZone: "Europe/Prague" });
+    expect(fromZoneInput("2026-12-18T09:00")).toBe("2026-12-18T08:00:00.000Z");
+    expect(fromZoneInput("2026-07-18T09:00")).toBe("2026-07-18T07:00:00.000Z");
+    expect(toZoneInput("2026-12-18T08:00:00Z")).toBe("2026-12-18T09:00");
+    configureFormat({ timeZone: "America/New_York" });
+    expect(fromZoneInput("2026-12-18T09:00")).toBe("2026-12-18T14:00:00.000Z");
+    expect(fromZoneInput("not a time")).toBe("");
   });
 
   it("names the zone where a time could be read in another one (R9-20)", () => {

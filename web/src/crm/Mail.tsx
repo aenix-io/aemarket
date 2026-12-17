@@ -15,6 +15,7 @@ import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
 import "./mail.css";
+import { dayOf, formatDay, formatTime, todayHere, withZone } from "../ui/format";
 
 // MAILBOX_MESSAGE is the type of the message the sign-in callback page
 // posts to its opener (internal/api/v3.go, callbackPage).
@@ -27,16 +28,12 @@ function mailHref(id?: string, query: Record<string, string> = {}): string {
 }
 
 function shortDate(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  }
-  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+  const today = todayHere();
+  return dayOf(iso) === today ? formatTime(iso) : formatDay(dayOf(iso), today);
 }
 
 function longDate(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return withZone(`${formatDay(dayOf(iso), undefined, { year: true, weekday: true })}, ${formatTime(iso)}`);
 }
 
 type LinkFilter = "" | "linked" | "unlinked";

@@ -4,6 +4,7 @@
 
 import type { IconName } from "../ui";
 import type { Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./campaignsApi";
+import { count } from "../ui/format";
 
 export const BLOCK_KINDS: readonly { type: BlockType; label: string; icon: IconName; keywords: string[] }[] = [
   { type: "heading", label: "Heading", icon: "text", keywords: ["title", "h1", "h2"] },
@@ -212,10 +213,10 @@ export function checklist(check: CampaignCheck, extra: { recipients: number; all
   if (extra.recipients > extra.allowanceLeft) {
     vol.state = "warn";
     vol.messages.push(
-      `${extra.recipients} recipients and ${Math.max(0, extra.allowanceLeft)} left in today's allowance: the warm-up spreads the campaign over several days.`,
+      `The campaign has ${count(extra.recipients, "recipient")} and today's allowance has ${count(Math.max(0, extra.allowanceLeft), "email")} left, so the warm-up spreads the campaign over several days.`,
     );
   } else {
-    vol.label = `Volume of ${extra.recipients} fits today's allowance of ${Math.max(0, extra.allowanceLeft)}`;
+    vol.label = `${count(extra.recipients, "recipient")} fit today's allowance of ${count(Math.max(0, extra.allowanceLeft), "email")}`;
   }
   lines.push(vol);
   lines.push({

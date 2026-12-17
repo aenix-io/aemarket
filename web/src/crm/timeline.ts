@@ -30,7 +30,7 @@ export function refOf(itemId: string): ItemRef {
 
 function activityAt(a: Activity): string {
   if (!a.done && a.due) {
-    return `${a.due}T${a.due_time ?? "00:00"}:00`;
+    return a.due_time ? `${a.due}T${a.due_time}:00` : a.due;
   }
   return a.done_at ?? a.created_at ?? (a.due ? `${a.due}T00:00:00` : "");
 }

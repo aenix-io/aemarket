@@ -47,6 +47,7 @@ import {
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
 import { useCrm } from "./store";
+import { dayOf, formatDateTime, withZone } from "../ui/format";
 
 /** The fields the card shows but changes elsewhere. */
 const RECORD_READONLY: Record<string, string> = Object.fromEntries(
@@ -399,7 +400,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
           {deal.amount ? formatMoney(deal.amount, deal.currency || deal.report_currency) : "No amount"}
         </span>
         {deal.owner && <span>Owner {deal.owner}</span>}
-        {deal.created_at && <span title={formatLong(deal.created_at.slice(0, 10))}>Created {formatDate(deal.created_at.slice(0, 10), crm.today)}</span>}
+        {deal.created_at && <span title={formatLong(dayOf(deal.created_at))}>Created {formatDate(dayOf(deal.created_at), crm.today)}</span>}
         <Chip hue={deal.status === "won" ? "green" : deal.status === "lost" ? "red" : deal.status === "lead" ? "purple" : "blue"}>{STATUS_LABEL[deal.status]}</Chip>
         {deal.status === "lost" && deal.lost_reason && <span className="ui-danger-text">Lost: {deal.lost_reason}</span>}
       </div>
@@ -1628,7 +1629,7 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
             <button type="button" className="dl-thread" onClick={() => onOpen(t)}>
               <span className="dl-thread-top">
                 <strong className="ui-ellipsis">{t.subject || "(no subject)"}</strong>
-                <span className="ui-faint ui-tnum">{formatDate(t.at.slice(0, 10), crm.today)}</span>
+                <span className="ui-faint ui-tnum">{formatDate(dayOf(t.at), crm.today)}</span>
               </span>
               <span className="ui-faint ui-ellipsis">
                 {(t.participants ?? []).join(", ")} · {t.messages.length} {t.messages.length === 1 ? "message" : "messages"}
@@ -1662,8 +1663,8 @@ function ThreadView({ thread, onBack }: { thread: MailThread; onBack: () => void
               <strong>{m.from}</strong>
               <span className="ui-faint"> → {(m.to ?? []).join(", ")}</span>
               <span className="ui-toolbar-gap" />
-              <span className="ui-faint ui-tnum" title={m.at}>
-                {formatDate(m.at.slice(0, 10), crm.today)} {m.at.slice(11, 16)}
+              <span className="ui-faint ui-tnum" title={withZone(formatDateTime(m.at, crm.today))}>
+                {formatDateTime(m.at, crm.today)}
               </span>
             </button>
             {open[i] ? <pre className="dl-message-body">{m.body_text || "(no text part)"}</pre> : <p className="ui-faint ui-ellipsis">{(m.body_text ?? "").slice(0, 160)}</p>}
@@ -1751,7 +1752,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
               <span className="ui-faint ui-tnum">{formatSize(f.size)}</span>
               <span className="ui-faint">
                 {f.by ? `${f.by}, ` : ""}
-                {formatDate(f.at.slice(0, 10), crm.today)}
+                {formatDate(dayOf(f.at), crm.today)}
               </span>
               {f.type?.startsWith("image/") && (
                 <a href={crmApi.fileUrl(f.id)} target="_blank" rel="noreferrer" className="dl-link">

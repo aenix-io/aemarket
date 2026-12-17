@@ -17,6 +17,7 @@ import { AvatarStack, Avatar, Chip } from "./primitives";
 import { useShortcutDocs } from "./Shortcuts";
 import { useToast } from "./Toast";
 import { measureTargets, useDrag } from "./useDrag";
+import { count, formatNumber } from "./format";
 
 export const WON = "__won";
 export const LOST = "__lost";
@@ -251,10 +252,10 @@ export function Board(p: BoardProps) {
                     <Icon name="more" size={14} />
                   </button>
                 </div>
-                <div className="ui-bcol-stats ui-tnum" title={`${t.count} deals, total ${formatMoney(t.sum, p.currency)}, weighted at ${s.probability}%: ${formatMoney(Math.round(t.weighted), p.currency)}`}>
-                  <span>{t.count}</span>
+                <div className="ui-bcol-stats ui-tnum" title={`${count(t.count, "deal")}, total ${formatMoney(t.sum, p.currency)}, weighted at ${s.probability}%: ${formatMoney(Math.round(t.weighted), p.currency)}`}>
+                  <span>{formatNumber(t.count)}</span>
                   <span className={p.big === "total" ? "ui-strong" : undefined}>{formatCompact(t.sum, p.currency)}</span>
-                  <span className={p.big !== "total" ? "ui-strong" : undefined}>w {formatCompact(t.weighted, p.currency)}</span>
+                  <span className={p.big !== "total" ? "ui-strong" : undefined} aria-label={`weighted ${formatCompact(t.weighted, p.currency)}`}>weighted {formatCompact(t.weighted, p.currency)}</span>
                 </div>
                 <div className="ui-prob" role="img" aria-label={`Probability ${s.probability}%`}>
                   <span style={{ width: `${s.probability}%` }} />
