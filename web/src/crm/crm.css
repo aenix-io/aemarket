@@ -915,6 +915,7 @@ span.crm-c4 {
 .crm-dash-head .ui-tabs [role="tab"] {
   white-space: nowrap;
   flex: none;
+}
 
 /* The CRM's Companies, People and Settings screens (crm-ux.md 4, 6, 7). */
 
