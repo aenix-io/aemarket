@@ -256,3 +256,35 @@ func TestDefaultsAndParams(t *testing.T) {
 		t.Fatal("public suffix")
 	}
 }
+
+func TestFoundRecords(t *testing.T) {
+	ids := byID(Run(context.Background(), goodDNS(t), params()))
+	for id, want := range map[string]Record{
+		"spf_relay":      {Type: "TXT", Name: "bounce.news.aenix.io", Value: "v=spf1 include:amazonses.com -all"},
+		"dmarc":          {Type: "TXT", Name: "_dmarc.news.aenix.io", Value: "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@aenix.io; adkim=r; aspf=r"},
+		"mx_sending":     {Type: "MX", Name: "news.aenix.io", Value: "10 aspmx.l.google.com"},
+		"mx_return_path": {Type: "MX", Name: "bounce.news.aenix.io", Value: "10 feedback-smtp.eu-central-1.amazonses.com"},
+	} {
+		got := ids[id].Found
+		if got == nil || *got != want {
+			t.Errorf("%s found %+v, want %+v", id, got, want)
+		}
+	}
+	if f := ids["dkim:s1"].Found; f == nil || !strings.HasPrefix(f.Value, "v=DKIM1; k=rsa; p=") {
+		t.Errorf("dkim found %+v", f)
+	}
+	// Nothing in DNS: nothing found, and the record to add is given.
+	none := fakeDNS{txt: map[string][]string{}, mx: map[string][]string{}, fail: map[string]bool{}}
+	empty := byID(Run(context.Background(), none, params()))
+	for _, id := range []string{"spf", "dkim:s1", "dmarc", "mx_sending"} {
+		if empty[id].Found != nil || empty[id].Record == nil {
+			t.Errorf("%s: found %+v, record %+v", id, empty[id].Found, empty[id].Record)
+		}
+	}
+	// The policy of the organisation's domain is what was found.
+	weak := goodDNS(t)
+	delete(weak.txt, "_dmarc.news.aenix.io")
+	if f := byID(Run(context.Background(), weak, params()))["dmarc"].Found; f == nil || f.Name != "_dmarc.aenix.io" || f.Value != "v=DMARC1; p=none" {
+		t.Errorf("inherited dmarc found %+v", f)
+	}
+}

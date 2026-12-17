@@ -290,6 +290,9 @@ func TestCampaignSendingHonoursDNSRampAndProviderCaps(t *testing.T) {
 	if !rep.Blocking || !rep.Relay || rep.Allowance != 1 {
 		t.Fatalf("deliverability: %+v", rep)
 	}
+	if rep.Ramp.Start <= 0 || rep.Ramp.Growth <= 1 || rep.Ramp.MaxBounceRate <= 0 {
+		t.Fatalf("the report carries the ramp settings: %+v", rep.Ramp)
+	}
 	if _, err := svc.ScheduleCampaign(ctx, "tim", c.ID, ""); err == nil || !strings.Contains(err.Error(), "DNS") {
 		t.Fatalf("schedule while DNS fails: %v", err)
 	}

@@ -24,6 +24,12 @@ func (s *Service) CRM() model.CRMView {
 	return model.DeriveCRM(d, d.Settings, s.dayNow())
 }
 
+// CRMConfig is the CRM's configuration alone: the pipelines, the field
+// definitions, the stored layouts and the managed lists.
+func (s *Service) CRMConfig() model.CRMConfig {
+	return s.store.Data().CRM.Config
+}
+
 // dayNow is today at midnight UTC, the moment the derivations count days
 // from.
 func (s *Service) dayNow() time.Time {

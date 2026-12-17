@@ -740,6 +740,10 @@ type DeliverabilityReport struct {
 	Suppressed    int                    `json:"suppressed"`
 	Relay         bool                   `json:"relay"`
 	BounceHook    bool                   `json:"bounce_hook"`
+	// Ramp is how the allowance grows, for the ramp plan of the setup
+	// screen: the start, the growth per clean day, the cap and the
+	// thresholds that stop it.
+	Ramp model.RampSettings `json:"ramp"`
 }
 
 // Deliverability checks the sending setup (from the cache of 10 minutes
@@ -755,7 +759,7 @@ func (s *Service) Deliverability(ctx context.Context, refresh bool) Deliverabili
 	return DeliverabilityReport{SendingDomain: st.SendingDomain, MainDomain: st.MainDomain, CheckedAt: at.UTC().Format(time.RFC3339),
 		Blocking: deliverability.Blocking(checks), Checks: checks, Allowance: s.allowance(d),
 		SentToday: model.SentOn(d.CRM.Campaigns, s.Now().UTC().Format("2006-01-02")), History: hist, Suppressed: len(d.CRM.Suppressions),
-		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil}
+		Relay: s.Campaigns.Mailer != nil, BounceHook: s.Campaigns.SNS != nil, Ramp: st.Normalized().Ramp}
 }
 
 // ---- the design system for an agent composing a campaign ----
