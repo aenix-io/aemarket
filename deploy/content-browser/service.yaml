@@ -1,0 +1,18 @@
+# noVNC of the browser worker. Cluster-internal only: aemarket proxies it at
+# /content/browser-view/ behind its own sign-in, for admins.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aemarket-browser
+  namespace: aemarket-demo
+  labels:
+    app.kubernetes.io/name: aemarket-browser
+    app.kubernetes.io/part-of: aemarket
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aemarket-browser
+  ports:
+    - name: novnc
+      port: 6080
+      targetPort: novnc

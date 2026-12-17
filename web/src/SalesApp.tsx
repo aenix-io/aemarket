@@ -14,7 +14,8 @@ import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
-import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
+import { CONTENT_SCREENS } from "./content/screens";
+import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
   OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
@@ -204,6 +205,25 @@ function SectionScreen({ route }: { route: Route }) {
     <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
       <Built route={route} id={route.id} />
     </Suspense>
+  );
+}
+
+/** ContentScreen: the Content section's screens, drawn as CrmScreen draws
+ *  the CRM's; a tab built elsewhere says what it will hold until then. */
+function ContentScreen({ route }: { route: Route }) {
+  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[2];
+  const Built = CONTENT_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Built route={route} id={route.id} />
+      </Suspense>
+    );
+  }
+  return (
+    <div className="sales-page" data-fb={`content.${tab.tab}`}>
+      <EmptyState icon="text" text={`The ${tab.label} screen is not built yet.`} />
+    </div>
   );
 }
 
@@ -408,7 +428,7 @@ function SalesShell() {
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
   const view = route.view;
-  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "ui" ? null : tabOf(view);
+  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
   const sections: ShellSection[] =
@@ -455,6 +475,14 @@ function SalesShell() {
             chord: "f",
             tabs: FORMS_TABS.map((t) => ({ id: t.tab, label: t.label, href: sectionHref("forms", t.tab) })),
           },
+          {
+            id: "content",
+            label: "Content",
+            icon: "text",
+            href: contentHref("posts"),
+            chord: "w",
+            tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
+          },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
             label: TABS.find((x) => x.tab === t)?.label ?? t,
@@ -465,7 +493,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "posts") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
 
   const account = (
@@ -547,6 +575,8 @@ function SalesShell() {
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               {view === "crm" ? (
                 <CrmScreen route={route} />
+              ) : view === "content" ? (
+                <ContentScreen route={route} />
               ) : view === "campaigns" || view === "forms" ? (
                 <SectionScreen route={route} />
               ) : view === "ui" ? (

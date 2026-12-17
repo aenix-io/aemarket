@@ -17,6 +17,9 @@ const (
 	NotifyNextStep NotificationKind = "next_step"
 	// NotifySubmission: a form the user is notified of was submitted.
 	NotifySubmission NotificationKind = "submission"
+	// NotifyContent: a publication failed, or a connected account of the
+	// Content section expires or expired (docs/design/content.md).
+	NotifyContent NotificationKind = "content"
 )
 
 // Notification is one entry of a user's bell
@@ -37,12 +40,16 @@ type Notification struct {
 	PersonIDs    []string         `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
 	FormID       string           `yaml:"form_id,omitempty" json:"form_id,omitempty"`
 	SubmissionID string           `yaml:"submission_id,omitempty" json:"submission_id,omitempty"`
-	SeenAt       string           `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
-	Mail         bool             `yaml:"mail,omitempty" json:"mail,omitempty"`
-	MailedAt     string           `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
-	MailError    string           `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
-	MailAttempts int              `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
-	Extra        map[string]any   `yaml:",inline" json:"-"`
+	// VariantID and ContentAccountID: a NotifyContent notification's
+	// post or account.
+	VariantID        string         `yaml:"variant_id,omitempty" json:"variant_id,omitempty"`
+	ContentAccountID string         `yaml:"content_account_id,omitempty" json:"content_account_id,omitempty"`
+	SeenAt           string         `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
+	Mail             bool           `yaml:"mail,omitempty" json:"mail,omitempty"`
+	MailedAt         string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError        string         `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	MailAttempts     int            `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
+	Extra            map[string]any `yaml:",inline" json:"-"`
 }
 
 // MailPending reports a notification still to be mailed.

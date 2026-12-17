@@ -1,0 +1,14 @@
+# The browser profiles, one directory per account: the logins live here.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: aemarket-browser
+  namespace: aemarket-demo
+  labels:
+    app.kubernetes.io/name: aemarket-browser
+    app.kubernetes.io/part-of: aemarket
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi

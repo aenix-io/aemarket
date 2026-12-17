@@ -56,6 +56,12 @@ export function SettingsScreen() {
     e_monthly_credits: String(s.enrichment.monthly_credits),
     e_clay_people: s.enrichment.clay_people_routine ?? "",
     e_clay_company: s.enrichment.clay_company_routine ?? "",
+    k_authors: (s.k8s_blog?.authors ?? []).map((a) => [a.name, a.github ?? "", a.affiliation].join(" | ")).join("\n"),
+    k_git_name: s.k8s_blog?.git_name ?? "",
+    k_git_email: s.k8s_blog?.git_email ?? "",
+    k_cla_email: s.k8s_blog?.cla_email ?? "",
+    k_products: (s.k8s_blog?.products ?? []).join(", "),
+    k_fork: s.k8s_blog?.fork ?? "",
   });
   // The pipeline and stage a pushed deal of each category lands in; empty
   // falls back to the general pipeline and stage above.
@@ -117,6 +123,21 @@ export function SettingsScreen() {
         monthly_credits: num(v.e_monthly_credits),
         clay_people_routine: v.e_clay_people.trim(),
         clay_company_routine: v.e_clay_company.trim(),
+      },
+      k8s_blog: {
+        authors: v.k_authors
+          .split("\n")
+          .map((line) => line.split("|").map((x) => x.trim()))
+          .filter((p) => p[0])
+          .map(([name, github, affiliation]) => ({ name, github: github ?? "", affiliation: affiliation ?? "" })),
+        git_name: v.k_git_name.trim(),
+        git_email: v.k_git_email.trim(),
+        cla_email: v.k_cla_email.trim(),
+        products: v.k_products
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+        fork: v.k_fork.trim(),
       },
       weekly_targets: {
         touches: num(v.t_touches),
@@ -292,6 +313,31 @@ export function SettingsScreen() {
         </Field>
         <Field label="Clay routine: companies">
           <input value={v.e_clay_company} readOnly={ro} onChange={(e) => set({ e_clay_company: e.target.value })} />
+        </Field>
+
+        <h2 className="sales-h2 sales-field-wide" data-fb="settings.k8s_blog">
+          Kubernetes blog
+        </h2>
+        <p className="sales-muted sales-field-wide">
+          A submission to the Kubernetes blog takes these from here rather than from the article. The commit is signed with the name and email of your CNCF CLA signature.
+        </p>
+        <Field label="Authors, one a line: name | GitHub login | affiliation" wide>
+          <textarea rows={3} value={v.k_authors} readOnly={ro} placeholder="Timur Tukaev | tym83 | Ænix" onChange={(e) => set({ k_authors: e.target.value })} />
+        </Field>
+        <Field label="Commit author name">
+          <input value={v.k_git_name} readOnly={ro} onChange={(e) => set({ k_git_name: e.target.value })} />
+        </Field>
+        <Field label="Commit author email">
+          <input type="email" value={v.k_git_email} readOnly={ro} onChange={(e) => set({ k_git_email: e.target.value })} />
+        </Field>
+        <Field label="Email of the CNCF CLA signature">
+          <input type="email" value={v.k_cla_email} readOnly={ro} onChange={(e) => set({ k_cla_email: e.target.value })} />
+        </Field>
+        <Field label="Your products and companies, comma-separated">
+          <input value={v.k_products} readOnly={ro} placeholder="Cozystack, Ænix" onChange={(e) => set({ k_products: e.target.value })} />
+        </Field>
+        <Field label="Your fork of kubernetes/website (empty: the connected account's)" wide>
+          <input value={v.k_fork} readOnly={ro} placeholder="owner/website" onChange={(e) => set({ k_fork: e.target.value })} />
         </Field>
 
         <h2 className="sales-h2 sales-field-wide">
