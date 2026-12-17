@@ -21,7 +21,7 @@ func addCRM(s *mcp.Server, t *tools) {
 	mcp.AddTool(s, &mcp.Tool{Name: "crm_add_activity", Description: "Plan a task, call, meeting, email, deadline or lunch: subject, due (YYYY-MM-DD) and due_time (HH:MM), the deal_id, company_id and person_ids it is about, owner (the caller by default), note, location. Its owner is reminded at 09:00 of the due day (remind_at overrides it)."}, t.crmAddActivity)
 	mcp.AddTool(s, &mcp.Tool{Name: "crm_complete_activity", Description: "Mark an activity done (done false opens it again), with an optional note of the outcome. A done call, meeting or lunch with people logs a met touch with each of them."}, t.crmCompleteActivity)
 	mcp.AddTool(s, &mcp.Tool{Name: "crm_add_note", Description: "Add a note (Markdown body) to a deal, a company or people; pinned keeps it on top of the card."}, t.crmAddNote)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_timeline", Description: "The timeline of exactly one company_id, person_id or deal_id: activities, notes, mail threads, files and touches, newest first. A company's includes its deals' records."}, t.crmTimeline)
+	mcp.AddTool(s, &mcp.Tool{Name: "crm_timeline", Description: "The timeline of exactly one company_id, person_id or deal_id: activities, notes, mail threads, files, touches and the campaign messages its people got, newest first. A company's includes its deals' records."}, t.crmTimeline)
 }
 
 type crmDealsIn struct {

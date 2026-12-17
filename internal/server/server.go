@@ -85,6 +85,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	h.AemanURL = cfg.AemanURL
 	h.Register(mux)
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
+	s.registerCampaigns(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
