@@ -226,3 +226,36 @@ func (zeroes) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
 }
+
+func TestViewsOverHTTP(t *testing.T) {
+	f := salestest.New(t)
+	tim := serve(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
+	kv := serve(t, f, service.Visitor{Login: "kvaps", CanRead: true, CanWrite: true})
+	reader := serve(t, f, service.Visitor{Login: "ro", CanRead: true})
+	view := map[string]any{"entity": "deal", "name": "Rotting", "layout": "table", "state": map[string]any{"filters": []any{}}}
+	if code, out := call(t, reader, "PUT", "/api/crm/views/rotting", view); code != http.StatusForbidden {
+		t.Fatalf("a reader saves no view: %d %v", code, out)
+	}
+	if code, out := call(t, tim, "PUT", "/api/crm/views/rotting", view); code != http.StatusOK || out["owner"] != "tim" || out["shared"] != false {
+		t.Fatalf("put: %d %v", code, out)
+	}
+	if code, out := call(t, tim, "PUT", "/api/crm/views/other", view); code != http.StatusOK || out["id"] != "other" {
+		t.Fatalf("the id comes from the path: %d %v", code, out)
+	}
+	view["id"] = "elsewhere"
+	if code, out := call(t, tim, "PUT", "/api/crm/views/rotting", view); code != http.StatusBadRequest {
+		t.Fatalf("an id unlike the path's: %d %v", code, out)
+	}
+	if code, list := callList(t, kv, "/api/crm/views?entity=deal"); code != http.StatusOK || len(list) != 0 {
+		t.Fatalf("another user's personal views: %d %v", code, list)
+	}
+	if code, list := callList(t, tim, "/api/crm/views?entity=deal"); code != http.StatusOK || len(list) != 2 {
+		t.Fatalf("own views: %d %v", code, list)
+	}
+	if code, out := call(t, kv, "DELETE", "/api/crm/views/rotting", nil); code != http.StatusNotFound {
+		t.Fatalf("another user's view is not found: %d %v", code, out)
+	}
+	if code, _ := call(t, tim, "DELETE", "/api/crm/views/rotting", nil); code != http.StatusNoContent && code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+}

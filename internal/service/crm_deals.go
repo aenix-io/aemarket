@@ -23,6 +23,8 @@ type DealInput struct {
 	CompanyID       *string   `json:"company_id,omitempty"`
 	PersonIDs       *[]string `json:"person_ids,omitempty" jsonschema:"the people on the deal"`
 	PrimaryPersonID *string   `json:"primary_person_id,omitempty" jsonschema:"the main contact, one of person_ids; the first when empty"`
+	// PersonRoles replaces the roles of the deal's people.
+	PersonRoles *map[string][]string `json:"person_roles,omitempty" jsonschema:"roles by person id: decision_maker, champion, technical, finance, user"`
 	// On creation only.
 	PipelineID string `json:"pipeline_id,omitempty" jsonschema:"on creation: the pipeline; the first pipeline when empty and the deal is open"`
 	StageID    string `json:"stage_id,omitempty" jsonschema:"on creation: the stage; the pipeline's first working stage when empty"`
@@ -81,6 +83,9 @@ func (in DealInput) apply(x *model.Deal) {
 		x.PersonIDs = cleanStrings(*in.PersonIDs)
 	}
 	set(&x.PrimaryPersonID, in.PrimaryPersonID)
+	if in.PersonRoles != nil {
+		x.PersonRoles = *in.PersonRoles
+	}
 	set(&x.Owner, in.Owner)
 	if in.Amount != nil {
 		x.Amount = *in.Amount
@@ -144,6 +149,11 @@ func checkDeal(d model.Dataset, x *model.Deal) error {
 	if err := knownIDs(d, nil, x.PersonIDs); err != nil {
 		return err
 	}
+	roles, err := model.CleanPersonRoles(x.PersonRoles, x.PersonIDs)
+	if err != nil {
+		return invalid("%v", err)
+	}
+	x.PersonRoles = roles
 	switch {
 	case x.PrimaryPersonID == "" && len(x.PersonIDs) > 0:
 		x.PrimaryPersonID = x.PersonIDs[0]

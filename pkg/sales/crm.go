@@ -188,6 +188,10 @@ type Deal struct {
 	StageHistory []StageEntry `yaml:"stage_history,omitempty" json:"stage_history,omitempty"`
 	// Fields are the custom fields' values by key.
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+
+	// PersonRoles are the roles of the deal's people in the buying
+	// committee, by person id (DealRoles).
+	PersonRoles map[string][]string `yaml:"person_roles,omitempty" json:"person_roles,omitempty"`
 	// The origin of an imported deal or lead.
 	PipedriveID     int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	PipedriveLeadID string         `yaml:"pipedrive_lead_id,omitempty" json:"pipedrive_lead_id,omitempty"`
@@ -707,4 +711,6 @@ type CRMData struct {
 	// MailSync is where the sync of each connected mailbox stands
 	// (crm/mailsync.yaml).
 	MailSync []MailboxSync
+	// Views are the saved views of the lists (crm/views.yaml).
+	Views []SavedView
 }

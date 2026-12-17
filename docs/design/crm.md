@@ -95,6 +95,7 @@ stages of that kind).
 | --- | --- |
 | `title` | the deal's name |
 | `company_id`, `person_ids`, `primary_person_id` | the account, the people on the deal, the main contact |
+| `person_roles` | each person's roles in the buying committee: `decision_maker`, `champion`, `technical`, `finance`, `user` |
 | `pipeline_id`, `stage_id` | where it stands; empty on a lead |
 | `status` | `lead` (not qualified yet, outside the pipelines), `open`, `won`, `lost` |
 | `owner` | the login responsible |
@@ -355,6 +356,9 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `PATCH /api/crm/fields/{entity}/{key}` | write | edit a field; a type change while records hold values (`409 fieldHasValues`) or the removal of an option in use (`409 optionInUse`) is refused |
 | `DELETE /api/crm/fields/{entity}/{key}` | write | remove a field nobody filled in; otherwise archive it |
 | `PUT /api/crm/layouts/{entity}` | write | the card: `sections` with `title`, `collapsed`, `fields` and `hidden`, each key once |
+| `GET /api/crm/views` | read | `?entity=` (`deal`, `lead`, `company`, `person`, `task`, `submission`, `campaign`): the saved views of a list, the shared ones and the caller's own, by `order` then name |
+| `PUT /api/crm/views/{id}` | write | create or replace a saved view (`crm/views.yaml`): `entity`, `name`, `shared`, `layout` (`table` or `board`), `default`, `hidden`, `order` and the screen's `state` (at most 64 KB); a personal view is its owner's alone (`403 notYourView`), a shared one any writer's, and `default` clears the mark on the list's other views |
+| `DELETE /api/crm/views/{id}` | write | remove a shared view or one's own |
 | `PATCH /api/crm/values/{entity}/{id}` | write | custom field values of a company, a person or a deal: `{"fields": {"budget": 5000, "region": null}}`, checked by type (options, numbers, days, emails, URLs, phones, record ids) |
 | `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=` |
 | `GET /api/crm/deals/{id}` | read | one deal view |
