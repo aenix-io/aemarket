@@ -220,7 +220,7 @@ export function RecordFields(p: RecordFieldsProps) {
         data-drag-id={opts.draggable ? key : undefined}
         data-field-row=""
         tabIndex={0}
-        role={p.canEdit && !ro ? "button" : "group"}
+        role="group"
         aria-label={`${d.label}: ${displayText(d, v, p.env) || "empty"}`}
         aria-description={rowHelp(p.canEdit && !ro, !!p.canEditLayout, ro)}
         aria-keyshortcuts={[p.canEdit && !ro ? "Enter" : "", p.canEditLayout ? "Shift+F10 Alt+ArrowUp Alt+ArrowDown" : ""].filter(Boolean).join(" ") || undefined}
