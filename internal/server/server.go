@@ -92,6 +92,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	s.registerForms(mux)
 	s.registerCampaigns(mux)
+	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,8 @@ func New(cfg Config, svc *service.Service) *Server {
 			limit := int64(maxBody)
 			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" {
 				limit = api.MaxUploadBody // a file upload
+			} else if r.Method == http.MethodPost && screenshotPath(r.URL.Path) {
+				limit = service.MaxScreenshot + 1 // a browser step's screenshot
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
