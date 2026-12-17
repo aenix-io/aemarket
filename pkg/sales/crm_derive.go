@@ -23,6 +23,8 @@ type DealView struct {
 	AmountReport   float64 `json:"amount_report"`
 	ReportCurrency string  `json:"report_currency"`
 	FXMissing      bool    `json:"fx_missing,omitempty"`
+	// FX is the rate the amount converted at and where it comes from.
+	FX FXUse `json:"fx"`
 	// EffectiveProbability is the owner's own, else the stage's; a lead
 	// has none.
 	EffectiveProbability int `json:"effective_probability"`
@@ -75,16 +77,64 @@ type CRMView struct {
 }
 
 // ToReport converts an amount to the report currency by the fx table; ok
-// is false when the currency has no rate (the amount is then at par).
+// is false when the currency has no positive rate (the amount is then at
+// par).
 func ToReport(amount float64, currency string, st Settings) (float64, bool) {
 	if currency == "" || currency == st.Currency {
 		return amount, true
 	}
-	if rate, ok := st.FX[currency]; ok && rate > 0 {
+	if rate, _, ok := st.Rate(currency); ok {
 		return amount * rate, true
 	}
 	return amount, false
 }
+
+// FXUse says how a deal's money went into the report currency: at the
+// rate fixed when the deal closed (Fixed, SetOn the close day) or at the fx
+// table's rate (SetOn the day the rate was set). Missing is a currency
+// without a positive rate, counted at par.
+type FXUse struct {
+	Currency string  `json:"currency"`
+	Report   string  `json:"report"`
+	Rate     float64 `json:"rate,omitempty"`
+	SetOn    string  `json:"set_on,omitempty"`
+	Fixed    bool    `json:"fixed,omitempty"`
+	Missing  bool    `json:"missing,omitempty"`
+}
+
+// DealFX is the rate a deal's money converts at: a won or lost deal's own
+// rate fixed at the close when it was fixed in today's report currency,
+// else the fx table's. It is the one conversion of the deal views, the
+// lists and the dashboards. Pure.
+func DealFX(d Deal, st Settings) FXUse {
+	u := FXUse{Currency: d.Currency, Report: st.Currency}
+	if u.Currency == "" {
+		u.Currency = st.Currency
+	}
+	closed := d.Status == DealWon || d.Status == DealLost
+	if fx := d.ClosedFX; closed && fx != nil && fx.Report == st.Currency && fx.Rate > 0 {
+		u.Rate, u.Fixed = fx.Rate, true
+		at := d.WonAt
+		if d.Status == DealLost {
+			at = d.LostAt
+		}
+		u.SetOn = dayKey(at)
+		return u
+	}
+	if u.Currency == st.Currency {
+		u.Rate = 1
+		return u
+	}
+	if rate, on, ok := st.Rate(u.Currency); ok {
+		u.Rate, u.SetOn = rate, on
+		return u
+	}
+	u.Rate, u.Missing = 1, true
+	return u
+}
+
+// Convert puts an amount of the deal's currency into the report currency.
+func (u FXUse) Convert(amount float64) float64 { return amount * u.Rate }
 
 // round2 rounds money to cents.
 func round2(x float64) float64 { return math.Round(x*100) / 100 }
@@ -120,11 +170,8 @@ func DeriveDeal(d Deal, cfg CRMConfig, st Settings, now time.Time) DealView {
 			}
 		}
 	}
-	amount, ok := ToReport(d.Amount, d.Currency, st)
-	if fx := d.ClosedFX; fx != nil && fx.Report == st.Currency && fx.Rate > 0 && (d.Status == DealWon || d.Status == DealLost) {
-		amount, ok = d.Amount*fx.Rate, true
-	}
-	v.AmountReport, v.FXMissing = round2(amount), !ok
+	v.FX = DealFX(d, st)
+	v.AmountReport, v.FXMissing = round2(v.FX.Convert(d.Amount)), v.FX.Missing
 	switch {
 	case d.Probability != nil:
 		v.EffectiveProbability = *d.Probability
@@ -161,7 +208,7 @@ func DeriveDeal(d Deal, cfg CRMConfig, st Settings, now time.Time) DealView {
 		mrr = m
 	}
 	if mrr != 0 {
-		mrrReport, _ := ToReport(mrr, d.Currency, st)
+		mrrReport := v.FX.Convert(mrr)
 		v.MRR, v.ARR = round2(mrrReport), round2(mrrReport*12)
 	}
 	// Days in the stage: from the latest entry into it, else the creation.

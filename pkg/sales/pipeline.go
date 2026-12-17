@@ -168,14 +168,11 @@ func (b *reportBuilder) resolve(deals []PDDeal, st Settings) {
 			continue
 		}
 		rd := reportDeal{d: d, value: d.Value}
-		if d.Currency != "" && d.Currency != st.Currency {
-			if rate, ok := st.FX[d.Currency]; ok {
-				rd.value = d.Value * rate
-			} else {
-				// At par rather than dropped: a missing rate should skew the
-				// numbers visibly, not hide the deal; the report flags it.
-				b.unknown[d.Currency] = true
-			}
+		// At par rather than dropped: a missing rate should skew the
+		// numbers visibly, not hide the deal; the report flags it.
+		var ok bool
+		if rd.value, ok = ToReport(d.Value, d.Currency, st); !ok {
+			b.unknown[d.Currency] = true
 		}
 		if d.Probability != nil {
 			rd.p = *d.Probability

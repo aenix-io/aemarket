@@ -122,7 +122,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it. One conversion serves the deal card, the lists, the dashboards and MCP: a closed deal at its fixed rate, the rest at the table's; a currency without a positive rate counts at par and sets `fx_missing`, never 0. The view's `fx` says which rate was used and since when (`set_on`: the day the table's rate was set, kept in `fx_dates` of `sales.yaml`, or the close day for a fixed rate). A table saved over the API replaces the one on record, so a currency left out is removed, and every rate must be above 0.
 
 ### Activity
 
@@ -229,6 +229,17 @@ segment and source, every number linking to the deals behind it:
 - forms: submissions per form per week and how many became deals;
 - outreach to revenue: for Dream 100 and integrators, the companies with a
   deal, the pipeline and won value per segment, next to the outreach funnel.
+
+Days, months and weeks are read in the workspace's time zone (the server's
+`AEMARKET_TZ`), and weeks start on `week_start` of `sales.yaml` (`monday` by
+default, or `sunday`). The screen names the rates it converted at with their
+days and the currencies without a rate. The source and segment filters take
+`none` for the deals without one. Conversion and days in stage count only
+deals whose stage history was recorded in the application: a deal imported
+from Pipedrive has a history rebuilt from two dates, so it is left out and
+the block says how many were. A drill-down lists exactly the deals its number
+counts (a forecast bucket lists the deals left out of the forecast apart),
+and every block and drill-down list exports to CSV.
 
 ## aemarket integration
 

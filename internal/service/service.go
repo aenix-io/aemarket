@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -825,14 +826,74 @@ func (s *Service) DeleteEvent(actor, id string) error {
 // ---- settings ----
 
 // UpdateSettings replaces the settings; zero values fall back to defaults.
+// A nil FX keeps the table on record as it is; any other FX (an empty one
+// too) replaces it whole, so a currency left out is removed. Every rate must be above 0. The days the
+// rates were set are the service's: a rate that changes, or a new one,
+// takes today; an unchanged one keeps its day.
 func (s *Service) UpdateSettings(actor string, st model.Settings) (model.Settings, error) {
 	old := s.store.Data().Settings
 	st.Extra = old.Extra
+	if st.WeekStart != "" && st.WeekStart != model.WeekMonday && st.WeekStart != model.WeekSunday {
+		return st, invalid("week_start is monday or sunday, not %q", st.WeekStart)
+	}
 	if st.FX == nil {
-		st.FX = old.FX
+		st.FX, st.FXDates = old.FX, old.FXDates
+	} else {
+		fx, dates, err := s.fxTable(st.FX, old)
+		if err != nil {
+			return st, err
+		}
+		st.FX, st.FXDates = fx, dates
 	}
 	st = st.Normalized()
 	return st, s.store.Apply(actor, "edit settings", store.Change{Settings: &st})
+}
+
+// fxTable checks a new fx table and dates its rates against the old one.
+func (s *Service) fxTable(in map[string]float64, old model.Settings) (map[string]float64, map[string]string, error) {
+	fx := map[string]float64{}
+	dates := map[string]string{}
+	codes := make([]string, 0, len(in))
+	for code := range in {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	for _, raw := range codes {
+		rate := in[raw]
+		code := strings.ToUpper(strings.TrimSpace(raw))
+		if !currencyCode(code) {
+			return nil, nil, invalid("fx: %q is not a three-letter currency code", raw)
+		}
+		if _, dup := fx[code]; dup {
+			return nil, nil, invalid("fx: %s is given twice", code)
+		}
+		if !(rate > 0) || math.IsInf(rate, 0) {
+			return nil, nil, invalid("fx: the rate of %s must be a number above 0; leave the currency out to remove it", code)
+		}
+		fx[code] = rate
+		if was, ok := old.FX[code]; ok && was == rate && old.FXDates[code] != "" {
+			dates[code] = old.FXDates[code]
+		} else {
+			dates[code] = s.Today()
+		}
+	}
+	if len(fx) == 0 {
+		return nil, nil, nil
+	}
+	return fx, dates, nil
+}
+
+// currencyCode is three letters A–Z.
+func currencyCode(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- import ----

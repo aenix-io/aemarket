@@ -216,6 +216,7 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, Cont
 	var extra crmExtra
 	var cl contentLoader
 	var pd PublishData
+	var settingsBlob plumbing.Hash
 	head := repo.Head()
 	if head.IsZero() {
 		return d, paths, extra, cl.finish(), pd, nil
@@ -250,8 +251,12 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, Cont
 			_, derr = loadPublish(&pd, paths, f.Name, id, raw)
 		case f.Name == settingsPath:
 			st := model.DefaultSettings()
+			// The file's fx table is the table: yaml would lay it over the
+			// defaults' and bring back a currency it no longer has.
+			st.FX = nil
 			derr = yaml.Unmarshal(raw, &st)
 			d.Settings = st
+			settingsBlob = f.Hash
 		case top == companiesDir:
 			var x model.Company
 			if derr = yaml.Unmarshal(raw, &x); derr == nil {
@@ -325,7 +330,68 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, Cont
 	sortCRM(&d)
 	finishCampaigns(&d, &extra)
 	sortPublish(&pd)
+	if missingFXDates(d.Settings) && !settingsBlob.IsZero() {
+		datesFX(&d.Settings, settingsDay(c, settingsBlob))
+	}
 	return d, paths, extra, cl.finish(), pd, nil
+}
+
+// missingFXDates reports a rate of the fx table without the day it was set:
+// a table saved before the days were kept.
+func missingFXDates(st model.Settings) bool {
+	for code := range st.FX {
+		if st.FXDates[code] == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// datesFX gives every rate without a day the given one. The next save of
+// the settings writes them.
+func datesFX(st *model.Settings, day string) {
+	if day == "" {
+		return
+	}
+	dates := make(map[string]string, len(st.FX))
+	for code := range st.FX {
+		dates[code] = st.FXDates[code]
+		if dates[code] == "" {
+			dates[code] = day
+		}
+	}
+	st.FXDates = dates
+}
+
+// settingsDays caches settingsDay by the blob of sales.yaml: the walk reads
+// the history and a reload must not repeat it.
+var settingsDays sync.Map
+
+// settingsDayWalk bounds the walk through the history.
+const settingsDayWalk = 50000
+
+// settingsDay is the day (UTC) the settings file took its current content:
+// the oldest commit of the head's first-parent line that still holds the
+// blob without a break.
+func settingsDay(head *object.Commit, blob plumbing.Hash) string {
+	if v, ok := settingsDays.Load(blob); ok {
+		return v.(string)
+	}
+	c := head
+	for i := 0; i < settingsDayWalk && c.NumParents() > 0; i++ {
+		p, err := c.Parent(0)
+		if err != nil {
+			break
+		}
+		f, err := p.File(settingsPath)
+		if err != nil || f.Hash != blob {
+			break
+		}
+		c = p
+	}
+	day := c.Committer.When.UTC().Format("2006-01-02")
+	settingsDays.Store(blob, day)
+	return day
 }
 
 // Data is a copy of the dataset: the caller may keep and change it.
