@@ -626,7 +626,7 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 	if f.Status != "" && !slices.Contains(model.DealStatuses, model.DealStatus(f.Status)) {
 		return nil, invalid("A deal is a lead, open, won or lost; \"%s\" is not one of these.", f.Status)
 	}
-	q := strings.ToLower(strings.TrimSpace(f.Query))
+	q := model.Fold(strings.TrimSpace(f.Query))
 	var only map[string]bool
 	if len(f.IDs) > 0 {
 		only = map[string]bool{}
@@ -645,7 +645,7 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 			f.Owner != "" && x.Owner != f.Owner,
 			f.CompanyID != "" && x.CompanyID != f.CompanyID && x.PartnerCompanyID != f.CompanyID,
 			f.PersonID != "" && !slices.Contains(x.PersonIDs, f.PersonID),
-			q != "" && !strings.Contains(strings.ToLower(x.Title), q),
+			q != "" && !strings.Contains(model.Fold(x.Title), q),
 			f.Stale && !(x.Rotting || x.PastExpectedClose),
 			f.Due && !x.NextStepDue:
 			continue

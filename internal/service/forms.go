@@ -568,7 +568,7 @@ func (s *Service) Submissions(login string, q SubmissionFilter) ([]SubmissionVie
 	if q.Sort != "" && q.Sort != "new" && q.Sort != "score" {
 		return nil, invalid("Submissions can be sorted by date or by score.")
 	}
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	needle := model.Fold(strings.TrimSpace(q.Query))
 	out := []SubmissionView{}
 	for _, x := range d.CRM.Submissions {
 		switch {
@@ -584,7 +584,7 @@ func (s *Service) Submissions(login string, q SubmissionFilter) ([]SubmissionVie
 		if needle != "" {
 			hit := false
 			for _, v := range x.Answers {
-				if strings.Contains(strings.ToLower(answerText(v)), needle) {
+				if strings.Contains(model.Fold(answerText(v)), needle) {
 					hit = true
 					break
 				}
