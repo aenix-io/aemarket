@@ -45,15 +45,16 @@ func RedactThread(t MailThread, owner string) MailThread {
 var identityKey = regexp.MustCompile(`(name|email|linkedin|company|bio|twitter|github|phone|previous|speaker|co_speaker)`)
 
 // IdentityField reports a question that tells who the speaker is (name,
-// email, company, links, phone): blind review hides it. Pure.
+// email, company, links, phone, the co-speakers): blind review hides it.
+// The key and the CRM field it maps to are both looked at. Pure.
 func IdentityField(f FormField) bool {
 	if strings.HasPrefix(f.MapsTo, "person.") || strings.HasPrefix(f.MapsTo, "company.") {
 		return true
 	}
-	if f.Type == FieldEmail || f.Type == FieldPhone {
+	if f.Type == FieldEmail || f.Type == FieldPhone || f.Type == FieldSpeakers {
 		return true
 	}
-	return identityKey.MatchString(f.Key)
+	return identityKey.MatchString(strings.ToLower(f.Key + " " + f.MapsTo))
 }
 
 // BlindSubmission is a submission as a reviewer sees it: the answers

@@ -82,14 +82,26 @@ type ReviewStats struct {
 	// even count), for a program committee that ranks by it.
 	Median *float64 `json:"median"`
 	Split  bool     `json:"split"`
+	// Abstained counts the reviewers who abstained; Count holds scores
+	// only.
+	Abstained int `json:"abstained"`
 }
 
 // SplitStdev is the standard deviation from which reviewers disagree.
 const SplitStdev = 1.0
 
 // ReviewStatsOf derives the review statistics, rounded to two decimals. Pure.
-func ReviewStatsOf(rs []Review) ReviewStats {
-	st := ReviewStats{Count: len(rs)}
+func ReviewStatsOf(all []Review) ReviewStats {
+	var rs []Review
+	abstained := 0
+	for _, r := range all {
+		if r.Abstain {
+			abstained++
+		} else {
+			rs = append(rs, r)
+		}
+	}
+	st := ReviewStats{Count: len(rs), Abstained: abstained}
 	if len(rs) == 0 {
 		return st
 	}
@@ -135,7 +147,8 @@ func BlindReviews(rs []Review, login string) (mine *Review, others []Review, sta
 		}
 	}
 	if mine == nil {
-		return nil, []Review{}, ReviewStats{Count: len(rs)}, true
+		st := ReviewStatsOf(rs)
+		return nil, []Review{}, ReviewStats{Count: st.Count, Abstained: st.Abstained}, true
 	}
 	sort.SliceStable(others, func(i, j int) bool { return others[i].At < others[j].At })
 	return mine, others, ReviewStatsOf(rs), false

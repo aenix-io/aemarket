@@ -91,51 +91,58 @@ func TestSubmissionsAndBlindReviews(t *testing.T) {
 	}
 
 	// Blind: kvaps sees no score until he reviews.
-	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("tim", ann.ID, service.ReviewInput{Score: 5, Comment: "great"}))
-	v := salestest.Must[service.SubmissionView](t)(f.Svc.Submission("kvaps", ann.ID))
+	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(vis("tim"), ann.ID, service.ReviewInput{Score: 5, Comment: "great"}))
+	v := salestest.Must[service.SubmissionView](t)(f.Svc.Submission(vis("kvaps"), ann.ID))
 	if !v.Blind || len(v.Reviews) != 0 || v.Stats.Count != 1 || v.Stats.Average != nil || v.MyReview != nil {
 		t.Fatalf("blind before reviewing: %+v", v)
 	}
-	v = salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("kvaps", ann.ID, service.ReviewInput{Score: 2}))
+	v = salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(vis("kvaps"), ann.ID, service.ReviewInput{Score: 2}))
 	if v.Blind || len(v.Reviews) != 2 || *v.Stats.Average != 3.5 || !v.Stats.Split || v.MyReview.Score != 2 {
 		t.Fatalf("after reviewing: %+v", v)
 	}
-	v = salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("kvaps", ann.ID, service.ReviewInput{Score: 4, Comment: "on reread"}))
+	v = salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(vis("kvaps"), ann.ID, service.ReviewInput{Score: 4, Comment: "on reread"}))
 	if len(v.Reviews) != 2 || *v.Stats.Average != 4.5 || v.Stats.Split {
 		t.Fatalf("a second review replaces the first: %+v", v)
 	}
-	if _, err := f.Svc.ReviewSubmission("kvaps", ann.ID, service.ReviewInput{Score: 6}); err == nil {
+	if _, err := f.Svc.ReviewSubmission(vis("kvaps"), ann.ID, service.ReviewInput{Score: 6}); err == nil {
 		t.Fatal("score 1 to 5")
 	}
-	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("tim", bob.ID, service.ReviewInput{Score: 3}))
+	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(vis("tim"), bob.ID, service.ReviewInput{Score: 3}))
 
-	list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions("tim", service.SubmissionFilter{Form: "cfp", Sort: "score"}))
-	if len(list) != 2 || list[0].ID != ann.ID || list[0].FormSlug != "cfp" || list[0].Person != "Ann Berg" {
-		t.Fatalf("by score: %+v", list)
+	list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Form: "cfp", Sort: "score"}))
+	if len(list) != 2 || list[0].ID != ann.ID || list[0].FormSlug != "cfp" || list[0].Person != "" || !list[0].SpeakersHidden ||
+		list[0].Answers["name"] != nil || list[0].Answers["email"] != nil || list[0].Answers["talk"] != "Etcd at scale" || list[0].PersonID != "" {
+		t.Fatalf("by score, the speakers hidden while the review is open: %+v", list)
 	}
-	list = salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions("kvaps", service.SubmissionFilter{Sort: "score"}))
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(adminVis("tim"), service.SubmissionFilter{Form: "cfp"})); list[0].Person != "" {
+		t.Fatalf("even from an admin: %+v", list[0])
+	}
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Query: "Ann Berg"})); len(list) != 0 {
+		t.Fatal("a blind search finds nothing by the hidden answers")
+	}
+	list = salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("kvaps"), service.SubmissionFilter{Sort: "score"}))
 	if list[0].ID != ann.ID || !list[1].Blind {
 		t.Fatalf("kvaps has not reviewed Bob, whose score he cannot see: %+v", list)
 	}
-	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions("tim", service.SubmissionFilter{Query: "kubevirt"})); len(list) != 1 || list[0].ID != bob.ID {
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Query: "kubevirt"})); len(list) != 1 || list[0].ID != bob.ID {
 		t.Fatalf("q: %+v", list)
 	}
-	if _, err := f.Svc.Submissions("tim", service.SubmissionFilter{Status: "odd"}); err == nil {
+	if _, err := f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Status: "odd"}); err == nil {
 		t.Fatal("unknown status")
 	}
 
-	x := salestest.Must[service.SubmissionView](t)(f.Svc.SetSubmissionStatus("tim", bob.ID, "processed"))
+	x := salestest.Must[service.SubmissionView](t)(f.Svc.SetSubmissionStatus(vis("tim"), bob.ID, "processed", false))
 	if x.Status != model.SubmissionProcessed {
 		t.Fatalf("%+v", x)
 	}
-	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions("tim", service.SubmissionFilter{Status: "new"})); len(list) != 1 {
+	if list := salestest.Must[[]service.SubmissionView](t)(f.Svc.Submissions(vis("tim"), service.SubmissionFilter{Status: "new"})); len(list) != 1 {
 		t.Fatalf("status filter: %d", len(list))
 	}
-	if _, err := f.Svc.SetSubmissionStatus("tim", bob.ID, "done"); err == nil {
+	if _, err := f.Svc.SetSubmissionStatus(vis("tim"), bob.ID, "done", false); err == nil {
 		t.Fatal("unknown status")
 	}
-	salestest.Must[service.SubmissionView](t)(f.Svc.SetSubmissionStatus("tim", bob.ID, "spam"))
-	_, err = f.Svc.ReviewSubmission("kvaps", bob.ID, service.ReviewInput{Score: 3})
+	salestest.Must[service.SubmissionView](t)(f.Svc.SetSubmissionStatus(vis("tim"), bob.ID, "spam", false))
+	_, err = f.Svc.ReviewSubmission(vis("kvaps"), bob.ID, service.ReviewInput{Score: 3})
 	code(t, err, "spamSubmission")
 
 	// A form without reviews refuses them.
@@ -143,7 +150,7 @@ func TestSubmissionsAndBlindReviews(t *testing.T) {
 	plain.Slug, plain.Review = "plain", false
 	pf := salestest.Must[service.FormView](t)(f.Svc.CreateForm("tim", plain)).Form
 	s, _ := f.Svc.Submit(ctx, pf, map[string]any{"name": "Cy", "email": "cy@example.org", "talk": "x"}, forms.SubmissionMeta{})
-	_, err = f.Svc.ReviewSubmission("tim", s.ID, service.ReviewInput{Score: 3})
+	_, err = f.Svc.ReviewSubmission(vis("tim"), s.ID, service.ReviewInput{Score: 3})
 	code(t, err, "reviewOff")
 }
 
@@ -241,4 +248,13 @@ func TestDashboard(t *testing.T) {
 	if got := service.SplitList([]string{"a,b", " c ", ""}); strings.Join(got, "|") != "a|b|c" {
 		t.Fatalf("%v", got)
 	}
+}
+
+// vis is a user who reads and writes; admin also administers.
+func vis(login string) service.Visitor {
+	return service.Visitor{Login: login, CanRead: true, CanWrite: true}
+}
+
+func adminVis(login string) service.Visitor {
+	return service.Visitor{Login: login, CanRead: true, CanWrite: true, CanAdmin: true}
 }

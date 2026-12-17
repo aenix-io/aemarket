@@ -26,14 +26,17 @@ const formsQueueDir = "forms-queue"
 
 // queuedSubmission is one entry of the queue.
 type queuedSubmission struct {
-	ID       string               `json:"id"`
-	Form     model.Form           `json:"form"`
-	Answers  map[string]any       `json:"answers"`
-	Meta     forms.SubmissionMeta `json:"meta"`
-	QueuedAt string               `json:"queued_at"`
-	Reason   string               `json:"reason"`
-	Attempts int                  `json:"attempts,omitempty"`
-	Error    string               `json:"error,omitempty"`
+	ID      string               `json:"id"`
+	Form    model.Form           `json:"form"`
+	Answers map[string]any       `json:"answers"`
+	Meta    forms.SubmissionMeta `json:"meta"`
+	// EditKey is the hash of the edit link the visitor was given; the
+	// token itself is never written down.
+	EditKey  string `json:"edit_key,omitempty"`
+	QueuedAt string `json:"queued_at"`
+	Reason   string `json:"reason"`
+	Attempts int    `json:"attempts,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // maxQueueAttempts bounds the tries of an entry the rules refuse (not the
@@ -47,8 +50,8 @@ func (s *Service) queueDir() string {
 	return filepath.Join(s.StateDir, formsQueueDir)
 }
 
-func (s *Service) queueSubmission(f model.Form, answers map[string]any, meta forms.SubmissionMeta, id string, cause error) error {
-	q := queuedSubmission{ID: id, Form: f, Answers: answers, Meta: meta, QueuedAt: s.stamp(), Reason: cause.Error()}
+func (s *Service) queueSubmission(f model.Form, answers map[string]any, meta forms.SubmissionMeta, id, editKey string, cause error) error {
+	q := queuedSubmission{ID: id, Form: f, Answers: answers, Meta: meta, EditKey: editKey, QueuedAt: s.stamp(), Reason: cause.Error()}
 	raw, err := json.Marshal(q)
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func (s *Service) DrainFormQueue() (int, error) {
 		if err := json.Unmarshal(raw, &q); err != nil || q.ID == "" {
 			return applied, fmt.Errorf("forms queue: %s does not decode: %v", name, err)
 		}
-		_, err = s.submit(q.Form, q.Answers, q.Meta, q.ID)
+		_, err = s.submit(q.Form, q.Answers, q.Meta, q.ID, q.EditKey)
 		var we writeFailed
 		switch {
 		case err == nil:
@@ -133,7 +136,7 @@ func (s *Service) DrainFormQueue() (int, error) {
 			q.Meta.Note = strings.TrimSpace(q.Meta.Note + " Queued while the store could not write; applying it failed: " + err.Error())
 			bare := q.Form
 			bare.Target = model.FormTarget{Kind: model.TargetNone}
-			if _, err := s.submit(bare, q.Answers, q.Meta, q.ID); err != nil {
+			if _, err := s.submit(bare, q.Answers, q.Meta, q.ID, q.EditKey); err != nil {
 				return applied, err
 			}
 		}

@@ -33,6 +33,10 @@ type SubmissionMeta struct {
 	// and creates nothing from it.
 	Spam       bool
 	SpamReason string
+	// Signals are the guard's doubts about the submission (sales.SignalTooFast,
+	// sales.SignalHoneypot): the service adds the answers' own and scores
+	// them (sales.ScreenVerdict) into spam, held for review, or normal.
+	Signals []string
 	// Note is a remark for whoever reviews the submission, such as a
 	// captcha that could not be checked because Cloudflare was unreachable.
 	Note string
@@ -49,6 +53,11 @@ type Backend interface {
 	// submission. A sales.FieldErrors error is shown to the visitor as
 	// field errors (422); any other error is a failure (500).
 	Submit(ctx context.Context, form sales.Form, answers map[string]any, meta SubmissionMeta) (sales.Submission, error)
+	// EditableSubmission finds the submission a private edit link's
+	// token opens, while the form takes edits (its deadline ahead).
+	EditableSubmission(form sales.Form, token string) (sales.Submission, bool)
+	// EditSubmission replaces the answers of that submission.
+	EditSubmission(ctx context.Context, form sales.Form, token string, answers map[string]any) (sales.Submission, error)
 }
 
 // Config sets up the form endpoints.
@@ -83,6 +92,8 @@ type Config struct {
 //	GET     /f/{slug}.js  the embed script
 //	POST    /f/{slug}     a submission, JSON or form-encoded
 //	OPTIONS /f/{slug}     the CORS preflight of an embedded form
+//	GET     /f/{slug}/edit/{token}  a speaker's private edit page
+//	POST    /f/{slug}/edit/{token}  the edited answers
 type Handler struct {
 	c   Config
 	mux *http.ServeMux
@@ -118,6 +129,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /f/{name}", h.get)
 	mux.HandleFunc("POST /f/{slug}", h.post)
 	mux.HandleFunc("OPTIONS /f/{slug}", h.preflight)
+	mux.HandleFunc("GET /f/{slug}/edit/{token}", h.getEdit)
+	mux.HandleFunc("POST /f/{slug}/edit/{token}", h.postEdit)
 }
 
 // ServeHTTP serves the routes on their own.
@@ -151,6 +164,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	f, ok := h.activeForm(name)
 	if !ok {
 		h.notFoundPage(w, r, name)
+		return
+	}
+	if sales.FormClosed(f, h.c.Now()) {
+		h.closedPage(w, r, f, http.StatusOK)
 		return
 	}
 	q := r.URL.Query()
@@ -187,7 +204,7 @@ func (h *Handler) script(w http.ResponseWriter, r *http.Request, slug string) {
 		_, _ = io.WriteString(w, "/* aemarket: no such form */\n")
 		return
 	}
-	js, err := renderScript(f, h.c.Guard.Token(f.Slug, h.c.Now()), h.siteKey())
+	js, err := renderScript(f, h.c.Guard.Token(f.Slug, h.c.Now()), h.siteKey(), h.origin(r), sales.FormClosed(f, h.c.Now()))
 	if err != nil {
 		h.fail(w, r, f, err)
 		return
@@ -216,11 +233,28 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, r *http.Request, slug stri
 	writeHTML(w, http.StatusNotFound, page)
 }
 
+// closedPage answers for a form past its deadline.
+func (h *Handler) closedPage(w http.ResponseWriter, r *http.Request, f sales.Form, status int) {
+	msg := sales.ClosedMessage(f)
+	if r.Method == http.MethodPost && wantsJSON(r) {
+		writeJSON(w, status, map[string]any{"ok": false, "closed": true, "errors": sales.FieldErrors{sales.FormErrorKey: msg}})
+		return
+	}
+	page, err := renderClosed(f, msg)
+	if err != nil {
+		h.fail(w, r, f, err)
+		return
+	}
+	writeHTML(w, status, page)
+}
+
 func writeHTML(w http.ResponseWriter, status int, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	if w.Header().Get("Referrer-Policy") == "" {
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(page)
 }
@@ -435,6 +469,10 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 	}
 	now := h.c.Now()
+	if sales.FormClosed(f, now) {
+		h.closedPage(w, r, f, http.StatusGone)
+		return
+	}
 	ip := h.clientIP(r)
 	ok, wait := h.c.Limiter.Allow(ip, now)
 	if ok {
@@ -479,8 +517,11 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	formErr := func(msg string) sales.FieldErrors {
 		return sales.FieldErrors{sales.FormErrorKey: sales.FormMessage(f.Language, msg)}
 	}
+	// The guard's signals: a filled honeypot is spam on its own; a form
+	// sent sooner than a person fills it in (or a browser's autofill) is
+	// held for review unless the honeypot agrees (sales.ScreenVerdict).
 	if str(raw[HoneypotField]) != "" {
-		meta.Spam, meta.SpamReason = true, "honeypot"
+		meta.Signals = append(meta.Signals, sales.SignalHoneypot)
 	}
 	token := str(raw[TokenField])
 	err = h.c.Guard.Check(f.Slug, token, now)
@@ -491,10 +532,13 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, ErrTooFast) && !errors.Is(err, ErrUsedUp):
-		meta.Spam, meta.SpamReason = true, "too fast"
+		meta.Signals = append(meta.Signals, sales.SignalTooFast)
 	case err != nil:
 		h.reject(w, r, f, raw, formErr(sales.MsgExpired), asJSON)
 		return
+	}
+	if sales.ScreenVerdict(meta.Signals) == sales.SubmissionSpam {
+		meta.Spam, meta.SpamReason = true, strings.Join(meta.Signals, ", ")
 	}
 	if !meta.Spam && h.c.Turnstile != nil {
 		switch err := h.c.Turnstile.Verify(r.Context(), str(raw[TurnstileField]), ip); {
@@ -527,9 +571,15 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		}
 		h.c.Logger.Warn("forms: storing spam failed", "form", f.Slug, "err", err)
 	}
+	editURL := ""
+	if sub.EditToken != "" && !meta.Spam {
+		editURL = h.origin(r) + "/f/" + f.Slug + "/edit/" + sub.EditToken
+	}
 	if asJSON {
 		out := map[string]any{"ok": true}
-		if f.RedirectURL != "" {
+		// A speaker who may edit sees the link instead of leaving for
+		// the thank-you page.
+		if f.RedirectURL != "" && editURL == "" {
 			out["redirect_url"] = f.RedirectURL
 		} else {
 			out["thank_you"] = thankYou(f)
@@ -537,14 +587,18 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		if sub.ID != "" && !meta.Spam {
 			out["submission_id"] = sub.ID
 		}
+		if editURL != "" {
+			out["edit_url"] = editURL
+			out["edit_text"] = editText(f)
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if f.RedirectURL != "" {
+	if f.RedirectURL != "" && editURL == "" {
 		http.Redirect(w, r, f.RedirectURL, http.StatusSeeOther)
 		return
 	}
-	page, err := renderThanks(f)
+	page, err := renderThanks(f, editURL)
 	if err != nil {
 		h.fail(w, r, f, err)
 		return
@@ -626,4 +680,143 @@ func utmFromURL(page string) sales.UTM {
 	q := u.Query()
 	return sales.UTM{Source: clip(q.Get("utm_source"), 200), Medium: clip(q.Get("utm_medium"), 200),
 		Campaign: clip(q.Get("utm_campaign"), 200), Content: clip(q.Get("utm_content"), 200), Term: clip(q.Get("utm_term"), 200)}
+}
+
+// editTarget finds the form and the submission of an edit link.
+func (h *Handler) editTarget(w http.ResponseWriter, r *http.Request) (sales.Form, sales.Submission, string, bool) {
+	f, ok := h.activeForm(r.PathValue("slug"))
+	if !ok {
+		h.notFoundPage(w, r, r.PathValue("slug"))
+		return f, sales.Submission{}, "", false
+	}
+	token := r.PathValue("token")
+	if sales.FormClosed(f, h.c.Now()) {
+		h.closedPage(w, r, f, http.StatusGone)
+		return f, sales.Submission{}, "", false
+	}
+	sub, ok := h.c.Backend.EditableSubmission(f, token)
+	if !ok {
+		page, err := renderMessage(lang(f), word(f.Language, "editGone"))
+		if err != nil {
+			http.NotFound(w, r)
+			return f, sub, "", false
+		}
+		writeHTML(w, http.StatusNotFound, page)
+		return f, sub, "", false
+	}
+	return f, sub, token, true
+}
+
+// getEdit shows a speaker's submission with its answers, to change them.
+func (h *Handler) getEdit(w http.ResponseWriter, r *http.Request) {
+	f, sub, token, ok := h.editTarget(w, r)
+	if !ok {
+		return
+	}
+	page, err := renderEditPage(f, answerValues(f, sub.Answers), nil, h.c.Guard.Token(f.Slug, h.c.Now()), token)
+	if err != nil {
+		h.fail(w, r, f, err)
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	writeHTML(w, http.StatusOK, page)
+}
+
+// postEdit saves the edited answers of a speaker's submission.
+func (h *Handler) postEdit(w http.ResponseWriter, r *http.Request) {
+	asJSON := wantsJSON(r)
+	f, _, token, ok := h.editTarget(w, r)
+	if !ok {
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "null" && !strings.EqualFold(o, h.origin(r)) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "origin not allowed"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	raw, err := readBody(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "cannot read the submission"})
+		return
+	}
+	again := func(errs sales.FieldErrors) {
+		if asJSON {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"ok": false, "errors": errs, "token": h.c.Guard.Token(f.Slug, h.c.Now())})
+			return
+		}
+		values := map[string][]string{}
+		for k, v := range raw {
+			if vs := rawStrings(v); len(vs) > 0 {
+				values[k] = vs
+			}
+		}
+		page, err := renderEditPage(f, values, errs, h.c.Guard.Token(f.Slug, h.c.Now()), token)
+		if err != nil {
+			h.fail(w, r, f, err)
+			return
+		}
+		writeHTML(w, http.StatusUnprocessableEntity, page)
+	}
+	// The render token proves the page was ours; an edit is not timed.
+	if err := h.c.Guard.Check(f.Slug, str(raw[TokenField]), h.c.Now().Add(h.c.Guard.MinFill)); err != nil {
+		again(sales.FieldErrors{sales.FormErrorKey: sales.FormMessage(f.Language, sales.MsgExpired)})
+		return
+	}
+	answers, errs := sales.NormalizeSubmission(f, raw)
+	if errs != nil {
+		again(errs)
+		return
+	}
+	if _, err := h.c.Backend.EditSubmission(r.Context(), f, token, answers); err != nil {
+		h.fail(w, r, f, err)
+		return
+	}
+	editURL := h.origin(r) + "/f/" + f.Slug + "/edit/" + token
+	if asJSON {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "thank_you": word(f.Language, "saved"), "edit_url": editURL, "edit_text": editText(f)})
+		return
+	}
+	page, err := renderSaved(f, editURL)
+	if err != nil {
+		h.fail(w, r, f, err)
+		return
+	}
+	writeHTML(w, http.StatusOK, page)
+}
+
+// answerValues are stored answers as the page's form values.
+func answerValues(f sales.Form, answers map[string]any) map[string][]string {
+	values := map[string][]string{}
+	for _, ff := range f.Fields {
+		v, ok := answers[ff.Key]
+		if !ok {
+			continue
+		}
+		if ff.Type == sales.FieldSpeakers {
+			for i, c := range sales.CoSpeakersOf(v) {
+				p := ff.Key + "." + strconv.Itoa(i) + "."
+				values[p+"name"], values[p+"email"], values[p+"bio"] = []string{c.Name}, []string{c.Email}, []string{c.Bio}
+			}
+			continue
+		}
+		switch x := v.(type) {
+		case []string:
+			values[ff.Key] = x
+		case []any:
+			for _, y := range x {
+				values[ff.Key] = append(values[ff.Key], str(y))
+			}
+		case bool:
+			if x {
+				values[ff.Key] = []string{"true"}
+			}
+		case float64:
+			values[ff.Key] = []string{strconv.FormatFloat(x, 'f', -1, 64)}
+		case int:
+			values[ff.Key] = []string{strconv.Itoa(x)}
+		default:
+			values[ff.Key] = []string{str(v)}
+		}
+	}
+	return values
 }

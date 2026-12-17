@@ -21,7 +21,7 @@ func TestMCPForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("tim", sub.ID, service.ReviewInput{Score: 4}))
+	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission(vis("tim"), sub.ID, service.ReviewInput{Score: 4}))
 	cs := connectMCP(t, f, service.Visitor{Login: "kvaps", CanRead: true, CanWrite: true})
 
 	out, isErr := callTool(t, cs, "crm_forms", map[string]any{"form": "cfp"})
@@ -51,8 +51,42 @@ func TestMCPForms(t *testing.T) {
 	if isErr || len(d["pipelines"].([]any)) != 1 || len(d["forms"].([]any)) != 1 {
 		t.Fatalf("dashboard: %v", d)
 	}
+	// The committee: a conflict, then the admin closes the review and decides.
+	if _, isErr := callTool(t, cs, "crm_cfp", map[string]any{"action": "declare_conflict", "submission_id": sub.ID, "reason": "a friend"}); isErr {
+		t.Fatal("declare")
+	}
+	if _, isErr := callTool(t, cs, "crm_review", map[string]any{"submission_id": sub.ID, "abstain": true}); !isErr {
+		t.Fatal("a conflicted reviewer does not review")
+	}
+	if _, isErr := callTool(t, cs, "crm_cfp", map[string]any{"action": "withdraw_conflict", "submission_id": sub.ID}); isErr {
+		t.Fatal("withdraw")
+	}
+	if _, isErr := callTool(t, cs, "crm_cfp", map[string]any{"action": "close_review", "form": "cfp"}); !isErr {
+		t.Fatal("admins only")
+	}
+	adm := connectMCP(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true})
+	if out, isErr := callTool(t, adm, "crm_cfp", map[string]any{"action": "close_review", "form": "cfp"}); isErr || out["review_closed_at"] == "" {
+		t.Fatalf("close: %v", out)
+	}
+	if out, isErr := callTool(t, adm, "crm_cfp", map[string]any{"action": "decide", "submission_id": sub.ID, "decision": "accepted"}); isErr || out["decision"] != "accepted" {
+		t.Fatalf("decide: %v", out)
+	}
+	if out, isErr := callTool(t, adm, "crm_cfp", map[string]any{"action": "preview_decisions", "form": "cfp"}); isErr || len(out["mails"].([]any)) != 1 {
+		t.Fatalf("preview: %v", out)
+	}
+	if _, isErr := callTool(t, adm, "crm_cfp", map[string]any{"action": "send_decisions", "form": "cfp"}); !isErr {
+		t.Fatal("no service mailbox")
+	}
+	if _, isErr := callTool(t, adm, "crm_cfp", map[string]any{"action": "dance"}); !isErr {
+		t.Fatal("unknown action")
+	}
 	ro := connectMCP(t, f, service.Visitor{Login: "ro", CanRead: true})
 	if _, isErr := callTool(t, ro, "crm_review", map[string]any{"submission_id": sub.ID, "score": 3}); !isErr {
 		t.Fatal("a reader reviews nothing")
 	}
+}
+
+// vis is a user who reads and writes; admin also administers.
+func vis(login string) service.Visitor {
+	return service.Visitor{Login: login, CanRead: true, CanWrite: true}
 }

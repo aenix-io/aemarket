@@ -27,7 +27,7 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
+import { aoeInput, embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
@@ -546,7 +546,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
           <Icon name="chevron-left" size={14} /> Forms
         </a>
         <h1 className="fm-work-title">{draft.title || f.title}</h1>
-        <Chip hue={f.active ? "green" : "gray"}>{f.active ? "Live" : "Off"}</Chip>
+        <Chip hue={f.closed ? "orange" : f.active ? "green" : "gray"}>{f.closed ? "Closed" : f.active ? "Live" : "Off"}</Chip>
         <span className="ui-toolbar-gap" />
         <span className={`fm-saved${dirty ? " fm-saved-dirty" : ""}`} role="status">
           {dirty ? "Unpublished changes" : f.active ? "Published" : "Saved; switch the form on to publish it"}
@@ -581,6 +581,14 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
           </span>
         </div>
       )}
+      {f.warnings && f.warnings.length > 0 && (
+        <div className="fm-problems fm-warnings" role="status">
+          <Icon name="info" size={14} />
+          <span>
+            {f.warnings.join(" ")} A submission with such an answer adds the option to the CRM field and says so in its notification.
+          </span>
+        </div>
+      )}
       <div className="fm-work-body">
         <Suspense fallback={<Skeleton shape="text" />}>
           {tab === "build" && <FormBuilder draft={draft} setDraft={setDraft} config={config.data} problems={problems} readOnly={!admin} />}
@@ -595,7 +603,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
 }
 
 function stripView(f: FormView | Form): Form {
-  const { path: _p, submissions: _s, new: _n, spam: _sp, ...rest } = f as FormView;
+  const { path: _p, submissions: _s, new: _n, spam: _sp, held: _h, warnings: _w, closed: _c, review_closed_at: _ra, review_closed_by: _rb, ...rest } = f as FormView;
   return rest;
 }
 
@@ -783,9 +791,71 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
           <span>Live: the form accepts submissions once published.</span>
         </label>
       </section>
+
+      <section className="fm-card" aria-labelledby="fm-s-deadline">
+        <h2 id="fm-s-deadline" className="fm-h2">
+          Deadline
+        </h2>
+        <div className="fm-row">
+          <span className="fm-label">Closes</span>
+          <span className="fm-col">
+            <input
+              className="ui-input"
+              type="datetime-local"
+              disabled={readOnly}
+              value={aoeInput(draft.deadline)}
+              onChange={(e) => set({ deadline: e.target.value ? `${e.target.value}:00-12:00` : undefined })}
+              aria-label="Deadline, Anywhere on Earth"
+            />
+            <span className="fm-hint">Anywhere on Earth (UTC−12): the form closes when the date has ended everywhere. Until then, each sender gets a private link to edit their answers.</span>
+          </span>
+        </div>
+        {draft.deadline && (
+          <div className="fm-row">
+            <span className="fm-label">After it</span>
+            <textarea
+              className="ui-input fm-textarea"
+              rows={2}
+              disabled={readOnly}
+              value={draft.closed_message ?? ""}
+              placeholder="This form closed on the deadline and takes no more submissions."
+              onChange={(e) => set({ closed_message: e.target.value || undefined })}
+              aria-label="Message after the deadline"
+            />
+          </div>
+        )}
+      </section>
+
+      {draft.review && (
+        <section className="fm-card" aria-labelledby="fm-s-decisions">
+          <h2 id="fm-s-decisions" className="fm-h2">
+            Decision mails
+          </h2>
+          <p className="fm-hint">Sent from the service mailbox when an admin sends the decisions after the review. {"{name}"}, {"{talk}"} and {"{form}"} are filled in; an empty text uses the standard one.</p>
+          {(["accept", "reject", "waitlist"] as const).map((k) => {
+            const dm = draft.decision_mail ?? { accept: {}, reject: {}, waitlist: {} };
+            const setMail = (patch: { subject?: string; body?: string }) => {
+              const next = { ...dm, [k]: { ...dm[k], ...patch } };
+              const empty = (["accept", "reject", "waitlist"] as const).every((x) => !next[x].subject && !next[x].body);
+              set({ decision_mail: empty ? undefined : next });
+            };
+            const word = k === "accept" ? "Accepted" : k === "reject" ? "Rejected" : "Waiting list";
+            return (
+              <div key={k} className="fm-row">
+                <span className="fm-label">{word}</span>
+                <span className="fm-col">
+                  <input className="ui-input" disabled={readOnly} value={dm[k].subject ?? ""} placeholder="The standard subject" aria-label={`${word}: subject`} onChange={(e) => setMail({ subject: e.target.value || undefined })} />
+                  <textarea className="ui-input fm-textarea" rows={4} disabled={readOnly} value={dm[k].body ?? ""} placeholder="The standard text, which greets {name} and names {talk}" aria-label={`${word}: text`} onChange={(e) => setMail({ body: e.target.value || undefined })} />
+                </span>
+              </div>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 }
+
 
 // ---- share ----
 

@@ -24,7 +24,8 @@ func TestUnavailablePageLanguage(t *testing.T) {
 		{"/f/demo-de", "", "de", "Dieses Formular ist nicht verfügbar."},
 		{"/f/old", "de", "en", "This form is not available."},
 		{"/f/nope", "de-AT,de;q=0.9,en;q=0.5", "de", "Dieses Formular ist nicht verfügbar."},
-		{"/f/nope", "fr, ru;q=0.4", "ru", "Эта форма недоступна."},
+		{"/f/nope", "fr, ru;q=0.4", "fr", "Ce formulaire n&#39;est pas disponible."},
+		{"/f/nope", "es, ru;q=0.4", "ru", "Эта форма недоступна."},
 		{"/f/nope", "", "en", "This form is not available."},
 	} {
 		r := httptest.NewRequest(http.MethodGet, c.path, nil)

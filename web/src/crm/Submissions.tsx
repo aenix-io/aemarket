@@ -1,14 +1,17 @@
 // A form's submissions (crm-ux.md 9.6): the record table with one column
 // per question plus the status, the records it created, the page and the
 // UTM; bulk "mark processed" and "mark spam"; a peek with the answers in
-// form order and links to what was created.
+// form order and links to what was created. Submissions held for review
+// (sent too fast, from a disposable address) wait under "For review"
+// until someone releases them, which creates their records then; marking a
+// processed submission spam offers to remove what it created.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useSales } from "../context";
 import { companyHref, crmHref, personHref, type Route } from "../routes";
-import { Badge, DataTable, EmptyState, ErrorState, Icon, PeekPanel, peekNeighbours, Segmented, Select, Skeleton, useToast, type Column, type FieldEnv, type FieldValue, type Row, type SavedView } from "../ui";
-import { formsApi, type FormView, type Submission, type SubmissionStatus } from "./formsApi";
+import { Badge, DataTable, EmptyState, ErrorState, Icon, Modal, PeekPanel, peekNeighbours, Segmented, Select, Skeleton, useToast, type Column, type FieldEnv, type FieldValue, type Row, type SavedView } from "../ui";
+import { formsApi, type FormView, type Submission, type SubmissionStatus, type UndoItem } from "./formsApi";
 import { answerText } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 import { count, dayOf, formatDateTime, withZone } from "../ui/format";
@@ -17,9 +20,12 @@ const STATUS_OPTIONS = [
   { value: "new", label: "New", color: "blue" },
   { value: "processed", label: "Processed", color: "green" },
   { value: "spam", label: "Spam", color: "red" },
+  { value: "held", label: "For review", color: "yellow" },
 ];
 
 const statusLabel = (st: string) => (STATUS_OPTIONS.find((o) => o.value === st)?.label ?? st).toLowerCase();
+
+type Box = "inbox" | "held" | "spam";
 
 const FIXED: Column[] = [
   { key: "at", label: "Submitted", type: "date", width: 150, readOnly: true },
@@ -39,12 +45,18 @@ const FIXED: Column[] = [
 export default function Submissions({ form, route, forms }: { form: FormView | null; route: Route; forms?: FormView[] }) {
   const { state, setQuery, navigate, canWrite } = useSales();
   const toast = useToast();
-  const box = (route.query.box as "inbox" | "spam") || "inbox";
+  const box: Box = route.query.box === "spam" || route.query.box === "held" ? route.query.box : "inbox";
   const formId = form?.id ?? "";
   const subs = useLoad(async () => {
-    const xs = await formsApi.submissions({ form: formId || undefined, status: box === "spam" ? "spam" : "", limit: 1000 });
-    return box === "spam" ? xs : xs.filter((x) => x.status !== "spam");
+    const xs = await formsApi.submissions({ form: formId || undefined, status: box === "inbox" ? "" : box, limit: 1000 });
+    return box === "inbox" ? xs.filter((x) => x.status !== "spam" && x.status !== "held") : xs;
   }, [formId, box]);
+  const [spamAsk, setSpamAsk] = useState<string[] | null>(null);
+  const [deleteAsk, setDeleteAsk] = useState<string[] | null>(null);
+  const counted = form ? [form] : (forms ?? []);
+  // The open box counts what it shows, so a release or a mark updates it at once.
+  const heldCount = box === "held" && subs.data ? subs.data.length : counted.reduce((n, f) => n + (f.held ?? 0), 0);
+  const spamCount = box === "spam" && subs.data ? subs.data.length : counted.reduce((n, f) => n + (f.spam ?? 0), 0);
   const byForm = useMemo(() => new Map((forms ?? (form ? [form] : [])).map((f) => [f.id, f])), [forms, form]);
   const fields = form?.fields ?? [];
   const columns = useMemo<Column[]>(() => {
@@ -86,28 +98,71 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
   const peek = route.query.sub ?? "";
   const peeked = subs.data?.find((s) => s.id === peek);
 
-  const setStatus = async (ids: string[], status: SubmissionStatus) => {
+  const boxOf = (st: SubmissionStatus): Box => (st === "spam" ? "spam" : st === "held" ? "held" : "inbox");
+
+  // setStatus changes the status. Releasing a held or spam submission that
+  // never went through creates its person, company and deal now, so the
+  // change is not offered for undo then; nor is a spam mark that removed
+  // records.
+  const setStatus = async (ids: string[], status: SubmissionStatus, undo = false) => {
     const before = new Map((subs.data ?? []).filter((s) => ids.includes(s.id)).map((s) => [s.id, s.status]));
+    const releases = [...before.values()].some((st) => st === "spam" || st === "held") && status !== "spam" && status !== "held";
     subs.set((xs) => xs.map((s) => (ids.includes(s.id) ? { ...s, status } : s)));
     const failed: string[] = [];
+    const updated = new Map<string, Submission>();
     await Promise.all(
       ids.map((id) =>
-        formsApi.setSubmissionStatus(id, status).catch((e) => {
-          failed.push(errorText(e));
-        }),
+        formsApi
+          .setSubmissionStatus(id, status, undo)
+          .then((x) => void updated.set(id, x))
+          .catch((e) => {
+            failed.push(errorText(e));
+          }),
       ),
     );
     if (failed.length) {
-      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be marked as ${statusLabel(status)}: ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status) }] });
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be marked as ${statusLabel(status)}. ${failed[0]}`, actions: [{ label: "Retry", run: () => void setStatus(ids, status, undo) }] });
       await subs.reload();
       return;
     }
-    toast.change(`${count(ids.length, "submission")} marked as ${statusLabel(status)}`, async () => {
-      await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
-      await subs.reload();
-    });
-    if ((box === "spam") !== (status === "spam")) {
+    subs.set((xs) => xs.map((s) => updated.get(s.id) ?? s));
+    if (releases) {
+      toast.toast({ text: `${count(ids.length, "submission")} released. The person, company and deal were created as the form's settings say.` });
+    } else if (undo) {
+      toast.toast({ text: `${count(ids.length, "submission")} marked as spam. The records nobody had changed since were removed.` });
+    } else {
+      toast.change(`${count(ids.length, "submission")} marked as ${statusLabel(status)}`, async () => {
+        await Promise.all([...before.entries()].map(([id, st]) => formsApi.setSubmissionStatus(id, st)));
+        await subs.reload();
+      });
+    }
+    if (boxOf(status) !== box) {
       subs.set((xs) => xs.filter((s) => !ids.includes(s.id)));
+    }
+  };
+
+  // markSpam asks first when a submission already created records.
+  const markSpam = (ids: string[]) => {
+    const processed = (subs.data ?? []).some((s) => ids.includes(s.id) && s.applied_at);
+    if (processed) {
+      setSpamAsk(ids);
+    } else {
+      void setStatus(ids, "spam");
+    }
+  };
+
+  const remove = async (ids: string[]) => {
+    const failed: string[] = [];
+    await Promise.all(ids.map((id) => formsApi.deleteSubmission(id).catch((e) => void failed.push(errorText(e)))));
+    subs.set((xs) => xs.filter((s) => !ids.includes(s.id) || failed.length > 0));
+    if (failed.length) {
+      toast.toast({ tone: "error", text: `${failed.length} of ${count(ids.length, "submission")} could not be deleted. ${failed[0]}` });
+      await subs.reload();
+      return;
+    }
+    toast.toast({ text: `${count(ids.length, "submission")} deleted` });
+    if (ids.includes(peek)) {
+      setQuery({ sub: undefined });
     }
   };
 
@@ -135,7 +190,8 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
           onChange={(v) => setQuery({ box: v === "inbox" ? undefined : v, sub: undefined })}
           items={[
             { id: "inbox", label: "Received" },
-            { id: "spam", label: `Spam${form?.spam ? ` ${form.spam}` : ""}` },
+            { id: "held", label: `For review${heldCount ? ` ${heldCount}` : ""}` },
+            { id: "spam", label: `Spam${spamCount ? ` ${spamCount}` : ""}` },
           ]}
         />
       </div>
@@ -143,8 +199,8 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
       {subs.data && rows.length === 0 && (
         <EmptyState
           icon="form"
-          text={box === "spam" ? "No submission was caught as spam." : !form ? "No form has received a submission yet." : form.active ? "Nobody has sent this form yet. Its link and embed code are under Share." : "Nobody has sent this form yet. It is off; switch it on in Settings and publish it."}
-          secondary={box === "spam" || !form || forms ? undefined : { label: "Open Share", run: () => setQuery({ tab: "share" }) }}
+          text={box === "spam" ? "No submission was caught as spam." : box === "held" ? "No submission waits for review. Those sent too fast or from a disposable address appear here." : !form ? "No form has received a submission yet." : form.active ? "Nobody has sent this form yet. Its link and embed code are under Share." : "Nobody has sent this form yet. It is off; switch it on in Settings and publish it."}
+          secondary={box !== "inbox" || !form || forms ? undefined : { label: "Open Share", run: () => setQuery({ tab: "share" }) }}
         />
       )}
       {subs.data && rows.length > 0 && (
@@ -169,13 +225,19 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
             await setStatus([id], value as SubmissionStatus);
           }}
           bulkActions={
-            canWrite
-              ? [
-                  { id: "processed", label: "Mark processed", icon: "check", run: (ids) => void setStatus(ids, "processed") },
-                  { id: "spam", label: "Mark spam", icon: "alert", danger: true, run: (ids) => void setStatus(ids, "spam") },
-                  { id: "new", label: "Mark new", icon: "undo", run: (ids) => void setStatus(ids, "new") },
-                ]
-              : []
+            !canWrite
+              ? []
+              : box === "inbox"
+                ? [
+                    { id: "processed", label: "Mark processed", icon: "check", run: (ids) => void setStatus(ids, "processed") },
+                    { id: "spam", label: "Mark spam", icon: "alert", danger: true, run: markSpam },
+                    { id: "new", label: "Mark new", icon: "undo", run: (ids) => void setStatus(ids, "new") },
+                  ]
+                : [
+                    { id: "release", label: box === "spam" ? "Not spam" : "Release", icon: "check", run: (ids) => void setStatus(ids, "new") },
+                    ...(box === "held" ? [{ id: "spam", label: "Mark spam", icon: "alert" as const, danger: true, run: (ids: string[]) => void setStatus(ids, "spam") }] : []),
+                    ...(box === "spam" ? [{ id: "delete", label: "Delete", icon: "trash" as const, danger: true, run: (ids: string[]) => setDeleteAsk(ids) }] : []),
+                  ]
           }
         />
       )}
@@ -191,14 +253,24 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
           actions={
             canWrite ? (
               <>
-                {peeked.status !== "processed" && (
+                {(peeked.status === "held" || peeked.status === "spam") && (
+                  <button type="button" className="ui-btn ui-btn-small ui-btn-primary" onClick={() => void setStatus([peeked.id], "new")}>
+                    <Icon name="check" size={14} /> {peeked.status === "spam" ? "Not spam" : "Release"}
+                  </button>
+                )}
+                {(peeked.status === "new" || peeked.status === "processed") && peeked.status !== "processed" && (
                   <button type="button" className="ui-btn ui-btn-small" onClick={() => void setStatus([peeked.id], "processed")}>
                     <Icon name="check" size={14} /> Processed
                   </button>
                 )}
                 {peeked.status !== "spam" && (
-                  <button type="button" className="ui-btn ui-btn-small" onClick={() => void setStatus([peeked.id], "spam")}>
+                  <button type="button" className="ui-btn ui-btn-small" onClick={() => markSpam([peeked.id])}>
                     Spam
+                  </button>
+                )}
+                {peeked.status === "spam" && (
+                  <button type="button" className="ui-btn ui-btn-small ui-btn-danger" onClick={() => setDeleteAsk([peeked.id])}>
+                    <Icon name="trash" size={14} /> Delete
                   </button>
                 )}
               </>
@@ -208,7 +280,107 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
           <SubmissionDetail s={peeked} form={byForm.get(peeked.form_id) ?? form ?? undefined} navigate={navigate} />
         </PeekPanel>
       )}
+      {spamAsk && (
+        <SpamDialog
+          ids={spamAsk}
+          subs={subs.data ?? []}
+          onClose={() => setSpamAsk(null)}
+          onConfirm={(undo) => {
+            const ids = spamAsk;
+            setSpamAsk(null);
+            void setStatus(ids, "spam", undo);
+          }}
+        />
+      )}
+      <Modal
+        open={deleteAsk !== null}
+        onClose={() => setDeleteAsk(null)}
+        title={deleteAsk && deleteAsk.length > 1 ? `Delete ${deleteAsk.length} spam submissions?` : "Delete this spam submission?"}
+        footer={
+          <>
+            <button type="button" className="ui-btn" onClick={() => setDeleteAsk(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-danger"
+              data-autofocus
+              onClick={() => {
+                const ids = deleteAsk ?? [];
+                setDeleteAsk(null);
+                void remove(ids);
+              }}
+            >
+              Delete
+            </button>
+          </>
+        }
+      >
+        <p>The answers are deleted for good; the history of the data repository keeps them.</p>
+      </Modal>
     </div>
+  );
+}
+
+const KIND_WORD: Record<UndoItem["kind"], string> = { deal: "Deal", lead: "Lead", person: "Person", company: "Company", touch: "Touch", note: "Note" };
+
+/** SpamDialog: marking processed submissions spam lists what they
+ *  created and offers to remove what nobody has worked on since. */
+function SpamDialog({ ids, subs, onClose, onConfirm }: { ids: string[]; subs: Submission[]; onClose: () => void; onConfirm: (undo: boolean) => void }) {
+  const processed = subs.filter((s) => ids.includes(s.id) && s.applied_at).map((s) => s.id);
+  const items = useLoad(async () => {
+    const all = await Promise.all(processed.map((id) => formsApi.submissionUndo(id)));
+    return all.flatMap((u) => u.items ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids.join(",")]);
+  const removable = (items.data ?? []).filter((x) => x.remove);
+  const [undo, setUndo] = useState(true);
+  // The button waits for the list; once it is there, Enter confirms.
+  const confirm = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (items.data || items.error) {
+      confirm.current?.focus();
+    }
+  }, [items.data, items.error]);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={560}
+      title={ids.length > 1 ? `Mark ${ids.length} submissions spam?` : "Mark this submission spam?"}
+      footer={
+        <>
+          <button type="button" className="ui-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button ref={confirm} type="button" className="ui-btn ui-btn-danger" disabled={!items.data && !items.error} onClick={() => onConfirm(undo && removable.length > 0)}>
+            {undo && removable.length > 0 ? "Mark spam and remove" : "Mark spam"}
+          </button>
+        </>
+      }
+    >
+      {items.error && <ErrorState text={`What the submissions created could not be loaded: ${items.error.detail}`} code={items.error.code} onRetry={() => void items.reload()} />}
+      {!items.data && !items.error && <Skeleton shape="text" count={3} />}
+      {items.data && (
+        <div className="fs-undo">
+          <p>{ids.length > 1 ? "These submissions" : "This submission"} already created records. Those nobody has worked on since can be removed with the mark.</p>
+          <ul className="fs-undo-list">
+            {items.data.map((x) => (
+              <li key={`${x.kind}-${x.id}`}>
+                <span className="ui-micro">{KIND_WORD[x.kind]}</span> {x.name || x.id}
+                {x.remove ? <Badge tone="danger">Can be removed</Badge> : <span className="ui-faint"> stays: {x.why}</span>}
+              </li>
+            ))}
+          </ul>
+          {removable.length > 0 && (
+            <label className="ui-form-check">
+              <input type="checkbox" checked={undo} onChange={(e) => setUndo(e.target.checked)} />
+              Remove the {removable.length === 1 ? "record" : `${removable.length} records`} marked Can be removed
+            </label>
+          )}
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -230,6 +402,14 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
   );
   return (
     <div className="fs-detail">
+      {s.status === "held" && (
+        <p>
+          <Badge tone="warning">For review</Badge> {s.spam_reason ? `Held for review: ${s.spam_reason}.` : "Held for review."} Release it to create its person, company and deal.
+        </p>
+      )}
+      {s.speakers_hidden ? (
+        <p className="ui-faint">The speakers and where the talk came from are hidden until the committee's review is closed.</p>
+      ) : (
       <section>
         <h3 className="ui-micro">Created</h3>
         <dl className="fs-dl">
@@ -239,12 +419,25 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
           <dd>{s.company_id ? link(companyHref(s.company_id), s.company || "Open") : <span className="ui-faint">None</span>}</dd>
           <dt>Deal</dt>
           <dd>{s.deal_id ? link(crmHref("deals", s.deal_id), s.deal || "Open") : <span className="ui-faint">None</span>}</dd>
+          {s.repeat_of && (
+            <>
+              <dt>Repeat</dt>
+              <dd>Sent again within the repeat window; added to the open deal as a note.</dd>
+            </>
+          )}
+          {s.created?.options?.length ? (
+            <>
+              <dt>Options added</dt>
+              <dd>{s.created.options.join(", ")}</dd>
+            </>
+          ) : null}
         </dl>
       </section>
+      )}
       <section>
         <h3 className="ui-micro">Answers</h3>
         <dl className="fs-dl fs-answers">
-          {qs.map((f) => {
+          {qs.filter((f) => !s.speakers_hidden || f.key in s.answers).map((f) => {
             const v = answerText(s.answers[f.key]);
             return [
               <dt key={`${f.key}-t`}>{f.label || f.key}</dt>,
@@ -255,6 +448,7 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
           })}
         </dl>
       </section>
+      {!s.speakers_hidden && (
       <section>
         <h3 className="ui-micro">Where it came from</h3>
         <dl className="fs-dl">
@@ -277,10 +471,11 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
           )}
         </dl>
       </section>
-      {(s.spam_reason || s.note) && (
+      )}
+      {((s.spam_reason && s.status === "spam") || s.note) && (
         <section>
           <h3 className="ui-micro">Notes</h3>
-          {s.spam_reason && (
+          {s.spam_reason && s.status === "spam" && (
             <p>
               <Badge tone="danger">Spam</Badge> {s.spam_reason}
             </p>

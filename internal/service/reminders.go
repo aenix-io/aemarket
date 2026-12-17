@@ -528,6 +528,9 @@ func (s *Service) SetCRMSettings(actor string, in model.CRMSettings) (model.Sett
 	if in.RemindByMail && in.ServiceMailbox == "" {
 		return model.Settings{}, invalid("mailing reminders needs a service mailbox")
 	}
+	if in.FormRepeatHours < -1 || in.FormRepeatHours > 24*30 {
+		return model.Settings{}, invalid("the repeat window is 0 to 720 hours, or -1 to treat every submission as new")
+	}
 	st := d.Settings
 	st.CRM = in
 	return st, s.store.Apply(actor, "edit the CRM's mail settings", store.Change{Settings: &st})
