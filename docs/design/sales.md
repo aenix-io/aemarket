@@ -51,6 +51,61 @@ and, on a rejected push, fetches and replays its commits onto the remote tip
 (the board's `gitstore.Rebase`; a sales file is replaced whole, the last writer
 wins per file).
 
+### Writes, pushes and what a crash keeps
+
+The server keeps a clone of the data repository on its volume
+(`<data>/sales`). A write is committed to that clone under the write lock and
+answered as soon as the commit is on disk: **the local commit is the
+acknowledgement**. Pushing is the background sync's job (`internal/store`,
+`sync.go`), and a write never waits for it:
+
+- soon after a write, and on every tick, a sync round fetches, replays the
+  local commits when the remote moved (the only part that takes the write
+  lock), and pushes. Writes made while a round runs are pushed together by
+  the next one;
+- the round pushes `refs/aemarket/push`, a ref only the sync writes, set to
+  the head when the round starts, so a push never reads the branch ref while
+  a commit rewrites it;
+- a failed round is retried with a backoff that doubles from one second to a
+  minute; `/healthz` says "synchronization pending" meanwhile. A push that
+  fails while the deployment's sidecar repacks the clone is covered by the
+  same retry;
+- when the server stops, the sync makes one last push (at most 15 seconds),
+  and on start the server pushes whatever an earlier run acknowledged but did
+  not push.
+
+So a crash, a kill or a remote outage loses no acknowledged write: it is in
+the clone and goes out on the next start. What is not pushed lives only on the
+volume until then; losing the volume itself loses it.
+
+The clone is never deleted while it holds a commit. go-git rewrites a ref file
+in place, and a crash or a full volume between the truncation and the write
+leaves it empty. On start an empty branch ref is recovered from the clone's
+own commits: the newest commit that nothing else builds on and that descends
+from the remote-tracking ref or the push ref (commits a replay left behind
+descend from an older remote tip and are passed over). Empty tracking or push
+refs are removed; the next fetch then reads the remote branch whole. If the
+branch cannot be recovered, the server refuses to start and names the
+directory. A clone is made again only when the directory holds no commit at
+all. When the data repository is a local path with many packs, a failed clone
+says to run `git repack -a -d` in it.
+
+Every commit leaves a few loose objects, and a push slows down as they pile
+up. After a push, once there are 2 000 of them, the sync packs them in process
+into one new pack (go-git's pack encoder; the image has no git program) and
+then removes them; this runs without the write lock. When packs exceed 50 and
+the git program is present, `git repack -a -d` merges them under the write
+lock.
+
+A file that does not decode is skipped when the clone is loaded, so the rest
+of the data stays usable, but it is not hidden: `/healthz` answers
+`{"status": "degraded", "broken_files": [...]}` (still 200, so the readiness
+probe keeps the server in service), admins see a notice naming the files, and
+a write that would replace such a file, or a record with its id, is refused
+with `409 brokenFile` naming it, so the file's content is never overwritten
+with defaults. Once the file is fixed in the repository and fetched, writes
+go through again.
+
 ```
 sales.yaml                          settings: thresholds, batch size, research rules, Pipedrive targets, people per company
 companies/<id>.yaml                 one company

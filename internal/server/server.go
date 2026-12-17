@@ -38,7 +38,10 @@ type Config struct {
 	UI fs.FS
 	// Health reports the store's last sync failure, nil when in step.
 	Health func() error
-	Logger *slog.Logger
+	// BrokenFiles lists the data repository's files that did not decode;
+	// /healthz names them.
+	BrokenFiles func() []string
+	Logger      *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// PublicURL is the standalone HTTPS origin used for callbacks and CSRF.
@@ -123,12 +126,23 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// healthz answers 200 whenever the server serves, so the readiness probe
+// keeps it in the service; what is wrong is said in the body. A file of the
+// data repository that did not decode makes the status "degraded" and is
+// named in broken_files: its record or configuration is missing from the
+// screens and writes to it are refused until it is fixed.
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
-	out := map[string]string{"status": "ok"}
+	out := map[string]any{"status": "ok"}
 	if s.cfg.Health != nil {
 		if err := s.cfg.Health(); err != nil {
 			// The clone still serves; the sync retries. Said, not failed.
 			out["sync"] = "synchronization pending"
+		}
+	}
+	if s.cfg.BrokenFiles != nil {
+		if files := s.cfg.BrokenFiles(); len(files) > 0 {
+			out["status"] = "degraded"
+			out["broken_files"] = files
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

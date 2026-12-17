@@ -7,6 +7,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Logo } from "./Logo";
+import { BrokenFilesBanner } from "./BrokenFilesBanner";
 import { applyAppearance, readAppearance } from "./theme";
 import { useShellData } from "./shellData";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
@@ -289,7 +290,7 @@ function SalesShell() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const routeRef = useRef(route);
   routeRef.current = route;
-  const { state, load, fullError, retry, afterWrite } = useShellData(route);
+  const { me, state, load, fullError, retry, afterWrite } = useShellData(route);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
   const [feedbackMode, setFeedbackMode] = useState(false);
@@ -499,6 +500,7 @@ function SalesShell() {
         mainId={MAIN_ID}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
+          <BrokenFilesBanner admin={!!me?.can_admin} />
           {((load.kind === "loading" && !state) || (load.kind === "ok" && !state && !fullError)) && (
             <p className="sales-center-note sales-muted" role="status">
               Loading…

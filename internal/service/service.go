@@ -1049,8 +1049,16 @@ func (s *Service) Report(ctx context.Context, refresh bool) (model.Report, error
 // AsError unwraps a refusal of this package.
 func AsError(err error) (*Error, bool) {
 	var e *Error
-	ok := errors.As(err, &e)
-	return e, ok
+	if errors.As(err, &e) {
+		return e, true
+	}
+	// A write to a file of the data repository that did not decode: a
+	// refusal the admin can act on, not a server failure.
+	var b *store.BrokenFileError
+	if errors.As(err, &b) {
+		return &Error{Status: http.StatusConflict, Code: "brokenFile", Detail: b.Error()}, true
+	}
+	return nil, false
 }
 
 // Settings is the module's settings as they stand — what a partial settings
