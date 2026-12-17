@@ -205,7 +205,6 @@ func (x *X) call(ctx context.Context, token, method, path string, body, out any)
 	return r, nil
 }
 
-
 // Publish posts the parts as a thread, each a reply to the one before,
 // then the first comment as a reply to the last.
 func (x *X) Publish(ctx context.Context, req Request) (Published, error) {
