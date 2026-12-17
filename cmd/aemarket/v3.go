@@ -69,6 +69,7 @@ func wireV3(c serveConfig, svc *service.Service, st *store.Store, pd service.Pip
 	reg := registry(c, svc, pd, hub)
 	exec := sequences.New(st, reg, box)
 	exec.Location, exec.Log = c.Location, log
+	exec.Hooks = svc.SequenceHooks()
 	svc.V3 = service.V3{Reg: reg, Box: box, Exec: exec, FakeHub: hub}
 	return nil
 }

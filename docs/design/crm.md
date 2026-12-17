@@ -225,8 +225,11 @@ segment and source, every number linking to the deals behind it:
 ## aemarket integration
 
 - The Pipedrive hand-over becomes "Create deal": the same rule and button, a
-  deal in the pipeline and stage `pipedrive.targets` names per category,
-  without leaving the application.
+  deal in the pipeline and stage `crm_targets` of `sales.yaml` names per
+  category, without leaving the application. A graph sequence's
+  `create_deal` on a meeting does the same through the executor's hook,
+  with the person of the meeting; a company that already has its deal is
+  left as it is.
 - The company dossier shows its deals, activities, notes, mail and files;
   the person dossier the same for the person.
 - Actions gets two groups: "Deals: next steps due" (overdue tasks and next
@@ -237,7 +240,8 @@ segment and source, every number linking to the deals behind it:
   card.
 - MCP: `crm_deals`, `crm_deal`, `crm_create_deal`, `crm_update_deal`,
   `crm_move_deal`, `crm_add_activity`, `crm_complete_activity`, `crm_add_note`,
-  `crm_dashboard`, `crm_submissions`.
+  `crm_timeline`, `crm_dashboard`, `crm_forms`, `crm_submissions` (with
+  `set_status`) and `crm_review`.
 
 ## Migration from Pipedrive
 
@@ -272,6 +276,37 @@ top of Actions in "Due today", and is mailed to the owner from the service
 mailbox when `crm.remind_by_mail` is on. A deal's `next_step_at` is a reminder
 of its own. Activities are created from any card, from Actions, over MCP
 (`crm_add_activity`) and by a sequence step.
+
+The bell is a record kind of its own, a notification per user:
+`notifications/<login>/<yyyy>/<mm>/<id>.yaml` with `login`, `kind`
+(`reminder`, `next_step`, `submission`), `subject`, `body`, the activity,
+deal, company, people, form and submission it is about, `seen_at`, and for
+mail `mail`, `mailed_at`, `mail_error` and `mail_attempts`. The loop
+(`RunReminders`, started by `serve`) works in two passes:
+
+- An open activity whose `remind_at` passed and whose `reminded_at` is
+  empty gets a `reminder` notification for its owner (else its creator), and
+  `reminded_at` is set in the same commit. An open deal whose
+  `next_step_at` came (09:00 of that day) and whose `next_step_reminded_for`
+  is not that day gets a `next_step` notification, and
+  `next_step_reminded_for` takes the day, so a new day reminds again. Both
+  marks live in the records, so a restart never reminds twice. A reminder
+  that went off more than 72 hours ago (an imported task, a server that was
+  down) is marked without a notification, so a first run does not flood
+  the bell; it stays on `GET /api/crm/reminders`, where `seen` now also
+  means "already reminded".
+- Every notification with `mail` and no `mailed_at` goes out through the
+  service mailbox's Gmail connector, to the user's first email in the access
+  policy (else the mailbox they connected, else the login when it is an
+  address), one commit per mail right after it went, so a crash sends none
+  twice. A send that fails is tried three times; a user without an address,
+  or a service mailbox that is not set or was removed, drops the mail with
+  the reason in `mail_error`, and the bell still shows it.
+
+`crm` in `sales.yaml` holds `service_mailbox` (the id of a connected
+mailbox the system mail goes from) and `remind_by_mail`. Reminders are
+mailed only with both; form notifications are mailed whenever the mailbox
+is set. A submission kicks the loop, so its mail leaves within seconds.
 
 ## REST
 
@@ -334,6 +369,19 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `DELETE /api/crm/activities/{id}` | write | remove it |
 | `POST /api/crm/activities/{id}/complete` | write | `{"done": true, "note": "…"}`; a done call, meeting or lunch logs a `met` touch with each person, undone when it is opened again |
 | `POST /api/crm/activities/{id}/reminded` | write | the reminder was seen: the bell stops showing it |
+| `GET /api/crm/notifications` | read | the signed-in user's bell: `unseen` and the unseen `notifications`, newest first; `?all=1` the latest 200 seen or not |
+| `POST /api/crm/notifications/seen` | write | `{"ids": […]}` marks the caller's notifications seen, every one without ids; another user's id is not found |
+| `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox) |
+| `GET /api/crm/forms` | read | the forms by title, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
+| `GET /api/crm/forms/{id}` | read | one form, by id or slug |
+| `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
+| `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
+| `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
+| `GET /api/crm/submissions` | read | `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
+| `GET /api/crm/submissions/{id}` | read | one submission; reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
+| `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam"}`; spam removes nothing it created |
+| `POST /api/crm/submissions/{id}/review` | write | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
+| `GET /api/crm/dashboard` | read | the Dashboards screen: `from`, `to` (days), `pipeline_id`, `owner`, `segment`, `source` (repeated or comma-separated) |
 | `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
 | `PATCH /api/crm/notes/{id}` | write | edit it |
 | `DELETE /api/crm/notes/{id}` | write | remove it |
@@ -736,6 +784,29 @@ the `engaged` touch, merges `PersonFields` and `CompanyFields` into their
 custom fields, and notifies the `notify` logins. A `sales.FieldErrors` error
 is shown to the visitor as field errors. A form is checked with
 `sales.ValidateForm` before it is saved.
+
+All of a real submission is one commit by `form`: the new or changed person
+and company (an answer that no longer fits its custom field stays on the
+submission only), the lead or deal, the touch, the submission with the ids
+of what it created, and a `submission` notification for each `notify` login
+(mailed when the service mailbox is set). When the form's target no longer
+fits the configuration, the deal is kept rather than lost: a source or deal
+type off the lists is dropped, and a deal whose pipeline or stage is gone
+becomes a lead. Submissions run one at a time, so two at once never create
+the same person twice.
+
+The server mounts the handler at `/f/` with the token key
+`AEMARKET_FORMS_KEY` (by default derived from `AEMARKET_SESSION_KEY` with
+HKDF-SHA256), Turnstile when `AEMARKET_TURNSTILE_SITE_KEY` and
+`AEMARKET_TURNSTILE_SECRET` are set, and the proxy trusted for the visitor's
+address.
+
+Forms are kept as YAML files and loaded with
+`aemarket crm load-forms --dir DIR [--dry-run]`: every `*.yaml` in the
+directory is checked against the pipelines, fields and lists, the valid
+ones are written in one commit (a slug on record is updated in place and
+keeps its id), and every problem of the others is printed; with any invalid
+form the command fails after writing the rest.
 
 ### How the graph runs
 

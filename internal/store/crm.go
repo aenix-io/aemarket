@@ -1,6 +1,7 @@
 package store
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -21,27 +22,42 @@ import (
 //	files/<yyyy>/<mm>/<id>.yaml
 //	forms/<id>.yaml
 //	submissions/<yyyy>/<mm>/<id>.yaml
+//	notifications/<login>/<yyyy>/<mm>/<id>.yaml
 //
 // A dated record stays where it was first written, also when its date
 // changes; the store remembers each one's path under "<dir>/<id>", so the
 // same id in two kinds never collides.
 const (
-	crmDir         = "crm"
-	pipelinesPath  = crmDir + "/pipelines.yaml"
-	fieldsPath     = crmDir + "/fields.yaml"
-	layoutsPath    = crmDir + "/layouts.yaml"
-	listsPath      = crmDir + "/lists.yaml"
-	dealsDir       = "deals"
-	activitiesDir  = "activities"
-	notesDir       = "notes"
-	mailDir        = "mail"
-	filesDir       = "files"
-	formsDir       = "forms"
-	submissionsDir = "submissions"
+	crmDir           = "crm"
+	pipelinesPath    = crmDir + "/pipelines.yaml"
+	fieldsPath       = crmDir + "/fields.yaml"
+	layoutsPath      = crmDir + "/layouts.yaml"
+	listsPath        = crmDir + "/lists.yaml"
+	dealsDir         = "deals"
+	activitiesDir    = "activities"
+	notesDir         = "notes"
+	mailDir          = "mail"
+	filesDir         = "files"
+	formsDir         = "forms"
+	submissionsDir   = "submissions"
+	notificationsDir = "notifications"
 )
 
 func dealPath(id string) string { return dealsDir + "/" + id + ".yaml" }
 func formPath(id string) string { return formsDir + "/" + id + ".yaml" }
+
+// notificationPath files a user's notification under their login, made
+// safe for a path, then the year and month.
+func notificationPath(n model.Notification) string {
+	login := loginJunk.ReplaceAllString(n.Login, "_")
+	if login == "" || login == "." || login == ".." {
+		login = "_"
+	}
+	return datedPath(notificationsDir+"/"+login, n.ID, n.At)
+}
+
+var loginJunk = regexp.MustCompile(`[^A-Za-z0-9._@-]+`)
+
 func pathKey(dir, id string) string {
 	return dir + "/" + id
 }
@@ -159,6 +175,15 @@ func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, t
 			c.Forms = append(c.Forms, x)
 		}
 		return true, err
+	case top == notificationsDir:
+		var x model.Notification
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Notifications = append(c.Notifications, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
 	case top == submissionsDir:
 		var x model.Submission
 		err := yaml.Unmarshal(raw, &x)
@@ -188,6 +213,7 @@ func sortCRM(d *model.Dataset) {
 	sort.Slice(c.Files, func(i, j int) bool { return c.Files[i].ID < c.Files[j].ID })
 	sort.Slice(c.Forms, func(i, j int) bool { return c.Forms[i].ID < c.Forms[j].ID })
 	sort.Slice(c.Submissions, func(i, j int) bool { return c.Submissions[i].ID < c.Submissions[j].ID })
+	sort.Slice(c.Notifications, func(i, j int) bool { return c.Notifications[i].ID < c.Notifications[j].ID })
 }
 
 // copyCRM gives a caller its own slices of the CRM records.
@@ -202,6 +228,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Files = append([]model.File(nil), c.Files...)
 	c.Forms = append([]model.Form(nil), c.Forms...)
 	c.Submissions = append([]model.Submission(nil), c.Submissions...)
+	c.Notifications = append([]model.Notification(nil), c.Notifications...)
 	return c
 }
 
@@ -220,6 +247,8 @@ type CRMChange struct {
 	Files       []model.File
 	Forms       []model.Form
 	Submissions []model.Submission
+	// Notifications are put only; nothing deletes one.
+	Notifications []model.Notification
 
 	DeleteDeals       []string
 	DeleteActivities  []string
@@ -232,7 +261,7 @@ type CRMChange struct {
 
 func (c CRMChange) empty() bool {
 	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil &&
-		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+
+		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
 			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0
 }
@@ -316,6 +345,20 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 			return nil, err
 		}
 	}
+	for _, x := range c.Notifications {
+		k := pathKey(notificationsDir, x.ID)
+		p := s.paths[k]
+		if p == "" {
+			p = newPaths[k]
+		}
+		if p == "" {
+			p = notificationPath(x)
+		}
+		newPaths[k] = p
+		if err := put(p, x); err != nil {
+			return nil, err
+		}
+	}
 	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
 	for _, id := range c.DeleteDeals {
 		del(dealPath(id))
@@ -364,6 +407,7 @@ func (s *Store) applyCRM(c CRMChange) {
 	d.Files = upsert(d.Files, c.Files, func(x model.File) string { return x.ID }, c.DeleteFiles)
 	d.Forms = upsert(d.Forms, c.Forms, func(x model.Form) string { return x.ID }, c.DeleteForms)
 	d.Submissions = upsert(d.Submissions, c.Submissions, func(x model.Submission) string { return x.ID }, c.DeleteSubmissions)
+	d.Notifications = upsert(d.Notifications, c.Notifications, func(x model.Notification) string { return x.ID }, nil)
 	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,
 		filesDir: c.DeleteFiles, submissionsDir: c.DeleteSubmissions} {
 		for _, id := range ids {

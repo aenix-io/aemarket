@@ -634,7 +634,17 @@ type Settings struct {
 	// budget and the Clay routines.
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
 	Enrichment EnrichmentSettings `yaml:"enrichment" json:"enrichment"`
-	Extra      map[string]any     `yaml:",inline" json:"-"`
+	// CRM are the CRM's system mail settings.
+	CRM   CRMSettings    `yaml:"crm,omitempty" json:"crm"`
+	Extra map[string]any `yaml:",inline" json:"-"`
+}
+
+// CRMSettings say how the CRM mails its users: ServiceMailbox is the id of
+// a connected mailbox the system mail (reminders, form notifications) goes
+// from; RemindByMail mails each reminder besides the bell.
+type CRMSettings struct {
+	RemindByMail   bool   `yaml:"remind_by_mail,omitempty" json:"remind_by_mail"`
+	ServiceMailbox string `yaml:"service_mailbox,omitempty" json:"service_mailbox"`
 }
 
 // WeeklyTargets are a week's goals for the outreach.

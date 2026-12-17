@@ -31,6 +31,7 @@ const crmUsage = `Usage: aemarket crm <command> [flags]
 Commands:
   dump-pipedrive    download a Pipedrive account into a dump directory
   import-pipedrive  import a dump into the data repository
+  load-forms        load form definitions (YAML) into the data repository
 
 Run "aemarket crm <command> -h" for the flags.
 `
@@ -47,6 +48,8 @@ func runCRM(args []string, env func(string) string, stderr io.Writer) error {
 		err = dumpPipedrive(args[1:], env, stderr)
 	case "import-pipedrive":
 		err = importPipedrive(args[1:], env, stderr)
+	case "load-forms":
+		err = loadForms(args[1:], env, stderr)
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stderr, crmUsage)
 		return nil

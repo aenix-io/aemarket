@@ -43,7 +43,7 @@ func usage(w io.Writer) {
 
 Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
-  aemarket crm <command>    dump Pipedrive and import it into the CRM
+  aemarket crm <command>    import Pipedrive, load forms: the CRM tools
   aemarket version          print the version
 
 Run "aemarket serve -h" for the flags and the environment.
@@ -144,6 +144,9 @@ Environment (secrets are read from the environment only):
   AEMARKET_AEMAN_URL           aeman's address, for a link in the header (optional)
   AEMARKET_PIPEDRIVE_WEBHOOK_USER, AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD
                             the basic auth of Pipedrive's webhooks to POST /hooks/pipedrive
+  AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
+  AEMARKET_TURNSTILE_SITE_KEY, AEMARKET_TURNSTILE_SECRET
+                            Cloudflare Turnstile in every public form (optional)
 
 Flags:
 `
@@ -233,6 +236,11 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	}
 	c.HookUser, c.HookPassword = env("AEMARKET_PIPEDRIVE_WEBHOOK_USER"), env("AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD")
+	c.Auth.FormsKey = env("AEMARKET_FORMS_KEY")
+	c.Auth.TurnstileSiteKey, c.Auth.TurnstileSecret = strings.TrimSpace(env("AEMARKET_TURNSTILE_SITE_KEY")), env("AEMARKET_TURNSTILE_SECRET")
+	if (c.Auth.TurnstileSiteKey == "") != (c.Auth.TurnstileSecret == "") {
+		return c, errors.New("set both AEMARKET_TURNSTILE_SITE_KEY and AEMARKET_TURNSTILE_SECRET, or neither")
+	}
 	if c.SecretKey != "" {
 		if _, err := secretbox.New(c.SecretKey); err != nil {
 			return c, err
@@ -305,6 +313,7 @@ func serve(c serveConfig) error {
 		return err
 	}
 	svc.PipedriveReadOnly = c.PipedriveReadOnly
+	svc.PublicURL = c.PublicURL
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return err
 	}
@@ -328,6 +337,12 @@ func serve(c serveConfig) error {
 	go func() {
 		defer close(seqDone)
 		svc.V3.Exec.Run(ctx, c.SequenceInterval)
+	}()
+
+	remindDone := make(chan struct{})
+	go func() {
+		defer close(remindDone)
+		svc.RunReminders(ctx, time.Minute)
 	}()
 
 	ln, err := net.Listen("tcp", c.Listen)
@@ -354,6 +369,7 @@ func serve(c serveConfig) error {
 	_ = hs.Shutdown(shutCtx)
 	<-syncDone
 	<-seqDone
+	<-remindDone
 	// Push what was written before going.
 	if err := st.Sync(shutCtx); err != nil {
 		log.Warn("the last push failed; the commits stay in the clone", "err", err)
