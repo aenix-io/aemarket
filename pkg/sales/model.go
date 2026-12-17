@@ -175,12 +175,15 @@ type Person struct {
 	Segment Segment `yaml:"segment,omitempty" json:"segment,omitempty"`
 	// Tier is how closely the person is watched (1 daily, 2 weekly, 3
 	// background); Tags are free labels (region, list membership).
-	Tier      int          `yaml:"tier,omitempty" json:"tier,omitempty"`
-	Tags      []string     `yaml:"tags,omitempty" json:"tags,omitempty"`
-	Source    string       `yaml:"source,omitempty" json:"source,omitempty"`
-	LinkedIn  string       `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
-	Email     string       `yaml:"email,omitempty" json:"email,omitempty"`
-	Location  string       `yaml:"location,omitempty" json:"location,omitempty"`
+	Tier     int      `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Tags     []string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Source   string   `yaml:"source,omitempty" json:"source,omitempty"`
+	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
+	Email    string   `yaml:"email,omitempty" json:"email,omitempty"`
+	Location string   `yaml:"location,omitempty" json:"location,omitempty"`
+	// Timezone is the person's IANA time zone (Europe/Berlin); empty is
+	// guessed from Location where a sequence's schedule needs it.
+	Timezone  string       `yaml:"timezone,omitempty" json:"timezone,omitempty"`
 	ApolloID  string       `yaml:"apollo_id,omitempty" json:"apollo_id,omitempty"`
 	Owner     string       `yaml:"owner,omitempty" json:"owner,omitempty"`
 	Notes     string       `yaml:"notes,omitempty" json:"notes,omitempty"`
@@ -236,6 +239,11 @@ const (
 	// them in it); they reacted to, commented on or reshared it.
 	TouchContentShared  TouchKind = "content_shared"
 	TouchContentEngaged TouchKind = "content_engaged"
+	// The outreach sequences' LinkedIn steps: we opened their profile, we
+	// sent an InMail; they opened ours.
+	TouchProfileView   TouchKind = "profile_view"
+	TouchInMail        TouchKind = "inmail"
+	TouchProfileViewed TouchKind = "profile_viewed"
 )
 
 // TouchKinds lists every kind in the order a person meets them.
@@ -245,6 +253,7 @@ var TouchKinds = []TouchKind{
 	TouchReplied, TouchMeeting, TouchCommercialReply,
 	TouchPodcastInvite, TouchPodcastAccepted, TouchPodcastRecorded, TouchMediaInvite, TouchMediaAccepted, TouchMediaPublished,
 	TouchContentShared, TouchContentEngaged,
+	TouchProfileView, TouchInMail, TouchProfileViewed,
 }
 
 // Valid reports whether k is a known kind.
@@ -263,7 +272,7 @@ func (k TouchKind) Ours() bool {
 	switch k {
 	case TouchCommentPost, TouchSameThread, TouchCommentCompanyPost, TouchLike, TouchEmail, TouchMet,
 		TouchConnectSent, TouchMessage, TouchOffer, TouchPodcastInvite, TouchMediaInvite,
-		TouchPodcastRecorded, TouchMediaPublished, TouchContentShared:
+		TouchPodcastRecorded, TouchMediaPublished, TouchContentShared, TouchProfileView, TouchInMail:
 		return true
 	}
 	return false
@@ -281,7 +290,7 @@ func (k TouchKind) Guest() bool {
 // sent reports a direct message of ours: what answers a reason to write.
 func (k TouchKind) sent() bool {
 	switch k {
-	case TouchMessage, TouchOffer, TouchPodcastInvite, TouchMediaInvite:
+	case TouchMessage, TouchOffer, TouchPodcastInvite, TouchMediaInvite, TouchInMail:
 		return true
 	}
 	return false
@@ -300,7 +309,8 @@ func (k TouchKind) public() bool {
 func (k TouchKind) reaction() bool {
 	switch k {
 	case TouchReacted, TouchEngaged, TouchMet, TouchReplied,
-		TouchPodcastAccepted, TouchPodcastRecorded, TouchMediaAccepted, TouchMediaPublished, TouchContentEngaged:
+		TouchPodcastAccepted, TouchPodcastRecorded, TouchMediaAccepted, TouchMediaPublished, TouchContentEngaged,
+		TouchProfileViewed:
 		return true
 	}
 	return false

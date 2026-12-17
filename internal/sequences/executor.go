@@ -32,6 +32,19 @@ const Actor = "aemarket"
 // are read.
 const healthEvery = time.Hour
 
+// Hooks are what the executor asks of the rest of the system when a
+// sequence's decision carries an intent: the CRM service creates the deal
+// when a graph playbook says create_deal on a meeting.
+type Hooks interface {
+	CreateDeal(ctx context.Context, in model.Intent) error
+}
+
+// NoHooks does nothing with the intents.
+type NoHooks struct{}
+
+// CreateDeal does nothing.
+func (NoHooks) CreateDeal(context.Context, model.Intent) error { return nil }
+
 // Executor runs the sequences.
 type Executor struct {
 	Store    *store.Store
@@ -40,6 +53,8 @@ type Executor struct {
 	Now      func() time.Time
 	Location *time.Location
 	Log      *slog.Logger
+	// Hooks receive the intents of the decisions (NoHooks by default).
+	Hooks Hooks
 
 	mu         sync.Mutex
 	lastHealth time.Time
@@ -47,7 +62,7 @@ type Executor struct {
 
 // New is an executor over a store and the connectors.
 func New(st *store.Store, reg *connectors.Registry, box *secretbox.Box) *Executor {
-	return &Executor{Store: st, Reg: reg, Box: box, Now: time.Now, Location: time.Local, Log: slog.Default()}
+	return &Executor{Store: st, Reg: reg, Box: box, Now: time.Now, Location: time.Local, Log: slog.Default(), Hooks: NoHooks{}}
 }
 
 // Today is the day the executor works on.
@@ -160,6 +175,7 @@ func (e *Executor) advance(only string) (int, int, error) {
 	}
 	vars := map[string]string{"sender_name": d.Settings.Mail.SenderName}
 	var ch store.Change
+	var intents []model.Intent
 	for _, c := range d.Companies {
 		if only != "" && c.ID != only {
 			continue
@@ -173,30 +189,58 @@ func (e *Executor) advance(only string) (int, int, error) {
 			continue
 		}
 		r := model.Advance(model.SeqInput{Today: today, Playbook: pb, State: st, Company: c, People: people, Touches: d.Touches,
-			Signals: d.Signals, Drafts: d.Drafts, Templates: tpls, Vars: vars})
+			Signals: d.Signals, Drafts: d.Drafts, Templates: tpls, Vars: vars, Now: e.Now(), Location: e.Location})
 		if !has && r.State.Status == model.SeqDone {
 			continue // nobody to work through yet: enrol when someone is added
 		}
-		if r.Draft != nil {
-			dr := *r.Draft
+		linked := map[int]bool{}
+		for _, dr := range r.AllDrafts() {
 			dr.ID, dr.CreatedAt = gitstore.NewID(e.Now()), e.stamp()
-			dr.ThreadOf = threadOf(d.Drafts, c.ID, dr.PersonID)
+			if !pb.IsGraph() {
+				dr.ThreadOf = threadOf(d.Drafts, c.ID, dr.PersonID)
+			}
 			for i := len(r.State.History) - 1; i >= 0; i-- {
-				if r.State.History[i].Kind == "draft" {
+				h := r.State.History[i]
+				if h.Kind == "draft" && !linked[i] && h.PersonID == dr.PersonID && h.Step == dr.Step {
 					r.State.History[i].DraftID = dr.ID
+					linked[i] = true
 					break
 				}
 			}
 			ch.Drafts = append(ch.Drafts, dr)
 		}
-		if r.Changed || r.Draft != nil {
+		intents = append(intents, r.Intents...)
+		if r.Changed || len(r.AllDrafts()) > 0 {
 			ch.Sequences = append(ch.Sequences, r.State)
 		}
 	}
 	if len(ch.Sequences) == 0 {
 		return 0, 0, nil
 	}
-	return len(ch.Sequences), len(ch.Drafts), e.Store.Apply(Actor, fmt.Sprintf("sequences: %d advanced, %d drafts", len(ch.Sequences), len(ch.Drafts)), ch)
+	if err := e.Store.Apply(Actor, fmt.Sprintf("sequences: %d advanced, %d drafts", len(ch.Sequences), len(ch.Drafts)), ch); err != nil {
+		return 0, 0, err
+	}
+	e.hand(intents)
+	return len(ch.Sequences), len(ch.Drafts), nil
+}
+
+// hand gives the intents of the decisions just stored to the hooks; a
+// failure is logged, the decision stays (it is in the history).
+func (e *Executor) hand(intents []model.Intent) {
+	hooks := e.Hooks
+	if hooks == nil {
+		hooks = NoHooks{}
+	}
+	for _, in := range intents {
+		var err error
+		switch in.Kind {
+		case model.IntentCreateDeal:
+			err = hooks.CreateDeal(context.Background(), in)
+		}
+		if err != nil {
+			e.Log.Warn("sequences: intent failed", "kind", in.Kind, "company", in.CompanyID, "err", err)
+		}
+	}
 }
 
 // threadOf is the thread of our latest email to the person at the company:
@@ -224,6 +268,16 @@ func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[stri
 	sort.Slice(drafts, func(i, j int) bool { return drafts[i].ID < drafts[j].ID })
 	all := append([]model.Draft(nil), d.Drafts...)
 	st := d.Settings.Normalized()
+	books := map[string]model.Playbook{}
+	for _, p := range d.Playbooks {
+		if p.IsGraph() {
+			books[p.ID] = p
+		}
+	}
+	persons := map[string]model.Person{}
+	for _, p := range d.People {
+		persons[p.ID] = p
+	}
 	today := e.Today()
 	for _, dr := range drafts {
 		if only != "" && dr.ID != only {
@@ -237,7 +291,16 @@ func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[stri
 			held[dr.ID] = "no mailbox provider is configured"
 			continue
 		}
-		mbID, why := model.PickMailbox(d.Mailboxes, all, dr.CompanyID, today, st.Mail)
+		sched := books[dr.Playbook].Schedule
+		if ok, why := model.ScheduleAllows(sched, model.PersonZone(persons[dr.PersonID], e.Location), e.Now(), today, true); !ok {
+			held[dr.ID] = why
+			continue
+		}
+		limit := 0
+		if sched != nil {
+			limit = sched.MailboxCap
+		}
+		mbID, why := model.PickMailboxCapped(d.Mailboxes, all, dr.CompanyID, today, st.Mail, limit)
 		if mbID == "" {
 			held[dr.ID] = why
 			continue

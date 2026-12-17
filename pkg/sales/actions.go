@@ -20,6 +20,7 @@ const (
 	ActionPush    = "push"          // hand the company over to Pipedrive
 	ActionApprove = "approve"       // a sequence's draft waits for approval
 	ActionTask    = "linkedin_task" // a sequence's LinkedIn step, done by hand
+	ActionSeqTask = "sequence_task" // a graph sequence's call or other task
 	ActionWrite   = "write"         // a reason to write an offer
 	ActionConnect = "connect"       // send the connection request
 	ActionInvite  = "invite_guest"  // invite on the podcast or into our media
@@ -60,6 +61,11 @@ type ActionItem struct {
 	// whose sequence a task row belongs to.
 	DraftID  string `json:"draft_id,omitempty"`
 	Sequence string `json:"sequence,omitempty"`
+	// A graph sequence's manual step: its kind (linkedin or task), the
+	// action (connect, call …) and the text ready to paste.
+	StepKind string `json:"step_kind,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Text     string `json:"text,omitempty"`
 	// EventID is the event a CFP row is about.
 	EventID string `json:"event_id,omitempty"`
 	// Prepared is the row's mark of today (the person's, else the
@@ -81,6 +87,7 @@ var actionTitles = []struct{ kind, title string }{
 	{ActionPush, "Hand over"},
 	{ActionApprove, "Approve and send"},
 	{ActionTask, "LinkedIn tasks from sequences"},
+	{ActionSeqTask, "Calls and tasks from sequences"},
 	{ActionWrite, "Write"},
 	{ActionConnect, "Connect"},
 	{ActionInvite, "Invite as a guest"},
@@ -243,6 +250,23 @@ func (b *actionBuilder) tasks() {
 		return lessName(b.companies[seqs[i].CompanyID].Name, b.companies[seqs[j].CompanyID].Name)
 	})
 	for _, s := range seqs {
+		for _, t := range s.Tasks {
+			p, ok := b.people[t.PersonID]
+			if !ok {
+				continue
+			}
+			reasons := []string{t.Label, s.PlaybookName}
+			if len(t.Missing) > 0 {
+				reasons = append(reasons, "fill in: "+strings.Join(t.Missing, ", "))
+			}
+			it := b.personItem(p, t.Touch, reasons...)
+			it.Sequence, it.StepKind, it.Action, it.Text = s.CompanyID, t.Kind, t.Action, t.Text
+			kind := ActionTask
+			if t.Kind == StepTask {
+				kind = ActionSeqTask
+			}
+			b.add(kind, "p:"+p.ID, it)
+		}
 		p, ok := b.people[s.PersonID]
 		if s.Task == "" || !ok {
 			continue

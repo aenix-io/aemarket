@@ -422,3 +422,108 @@ The rules:
 - every decision is in the sequence's history, the week-ahead plan replays
   the graph, and the playbook is checked as it is typed (unknown step ids,
   unreachable steps, cycles without a wait).
+
+### How the graph runs
+
+A graph playbook is one with `version: 2`, `people`, `schedule`,
+`on_account`, or a step with `linkedin`, `email`, `branch`, `goto`, `next`,
+`after` or `thread`; anything else is a linear playbook of v3 and runs as
+before. The rules are pure (`pkg/sales/sequence_graph.go`) and each edge has
+a table test; the executor (`internal/sequences`) applies them.
+
+**People.** The candidates are the company's people in the switch order of
+v3 (by `people.roles`, else the playbook's `roles`, the most senior first),
+without the people the sequence already had, those who answered no, those
+whose address bounced and those with a known level below `min_seniority`
+(a person whose level is unknown stays in). The first `max_parallel` (1 when
+unset) are chosen at the start; each next one starts `stagger` after the
+latest start, and the sequence records "chose … starts on …". When a person
+finishes, is switched, bounced, left or answered no, the next candidate takes
+the free place on the same run, never more than `max_parallel` at once.
+Nobody left to choose and nobody in the work finishes the sequence.
+
+**Steps.** Each person has a step, the day they reached it and a visit
+counter. `after` holds a step that many days after the person reached it;
+`wait` waits that long and moves on; `next` leads to a step, to `end` (the
+person is done) or to `switch` (the next person takes their place); without
+`next` a step leads to the one below it, and the last one to `end`. `goto`
+jumps. `when` and `unless` work as in v3.
+
+- `branch` tries its arms in order and takes the first whose `when` holds;
+  while none holds, the person waits on the branch. A person who left the
+  company is ended unless an arm routes them first.
+- `linkedin` and `task` steps are done by hand: each is a task in Actions
+  ("LinkedIn tasks from sequences", or "Calls and tasks from sequences" for
+  a task) with its text ready: the template named in `template:` or the
+  `note:`, filled for the person (`{{personal}}` lines dropped), else a
+  sentence for the action ("Send Anna Berg a connection request with a
+  personal note."). The button logs the step's touch (`view_profile` →
+  `profile_view`, `comment_post` → `comment_post`, `connect` →
+  `connect_sent`, `message` → `message`, `inmail` → `inmail`, a call or a
+  meeting → `met`, another task nothing; `touch:` overrides) and marks the
+  step done; a touch of that kind logged elsewhere since the step began does
+  the same.
+- `email` makes one draft per visit through the approval queue and moves on
+  when it is sent (the next step counts from the day it went) or skipped. With
+  `variants`, the person gets the variant fewest people of the playbook got at
+  that step (the first on a tie), recorded on the person and the draft, and
+  kept on later visits. `thread: <step>` replies in the thread of the person's
+  sent email of that step this round. An address that bounced ends the
+  person at the next email step; a person without an address skips it.
+
+**Conditions** read the person since they entered the sequence (or since
+the latest restart): `replied`, `bounced`, `person_left` and `stage_at_least`
+as in v3; `connected` (a LinkedIn connection at all), `accepted` (a
+connection accepted since they entered), `opened_profile` (a
+`profile_viewed` touch since they entered), `no_reply_after` (days since our
+latest email to them without an answer), `no_change_after` (days since they
+reached the current step), `signal: N` (company news of relevance N or more
+since they entered), and `any`, `all`, `not`.
+
+**Schedule.** On a day not in `days` (in the person's time zone: their
+`timezone`, else guessed from their `location`, else the server's) a manual
+step makes no task and an email step no draft; the person waits and says
+why. The executor sends an approved draft only inside `window` of the
+person's local time, and each mailbox sends at most `mailbox_cap` emails a
+day (counting all its sends) for the playbook, on top of the mailbox caps,
+the ramp and the warm-up rules of v3.
+
+**The account.** A meeting or a commercial answer at the company since the
+start stops everyone when `on_account.meeting.stop_all` holds (the default);
+with `create_deal` the decision carries a `create_deal` intent, logged once,
+which the executor hands to its `Hooks.CreateDeal` (a no-op until the deals
+service sets it). A reply of anyone there this round stops everyone when
+`on_account.replied.stop_all` holds (the default); without it the reply goes
+to that person's branches. News at least `relevance_at_least` relevant,
+dated after the start and the latest restart, starts a new round: the people
+who finished or were switched go back to `restart_at`, up to
+`max_parallel`. A stopped sequence never restarts. Without `on_account` the
+playbook's `on` is read the same way.
+
+**By hand.** Starting a sequence chooses its people at once. Switching by
+hand takes the person named out of the work (or the first active one), and a
+candidate named takes the place at once; their open drafts are skipped. The
+task button (`POST /api/sequences/{company}/task-done` with `person_id`)
+logs the touch and marks the step done.
+
+**What the screens show.** The Sequences screen lists, under a graph
+sequence, every person with their state, step, what they wait for and the
+ready text of their task; the playbook editor draws the graph as a vertical
+flow with each branch's arms and where each step leads, and the replies per
+A/B variant (`variants` in the state: sent, replied and the rate per
+playbook, step and variant). The history records every decision with the
+person and the reason (start, choose, draft, branch, task done, skip, end,
+switch, bounce, left, restart, create_deal). The week ahead replays graph
+playbooks day by day as if each draft were approved and each task done the
+day it appears.
+
+**The checker** (`pkg/sales/sequence_check.go`) reads the YAML strictly and
+reports every problem with its line: unknown keys, step ids missing, used
+twice or named `end`/`switch`, a step with no kind or two, `send:` in a graph
+playbook, unknown LinkedIn actions and task kinds, templates that do not
+exist (also in `variants`), a `thread` that is not an email step, `goto`,
+`next` and arm targets that are not steps, unreadable durations and
+conditions, steps no path reaches (from the first step or `restart_at`),
+and loops that never wait: a cycle must pass through a `wait`, a step with
+`after`, or a branch arm that holds only after time passes
+(`no_reply_after`, `no_change_after`).

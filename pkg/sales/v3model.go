@@ -16,6 +16,20 @@ type Condition struct {
 	PersonLeft   *bool       `yaml:"person_left,omitempty" json:"person_left,omitempty"`
 	Any          []Condition `yaml:"any,omitempty" json:"any,omitempty"`
 	All          []Condition `yaml:"all,omitempty" json:"all,omitempty"`
+	// The conditions of graph playbooks (version 2). Connected: the person
+	// is a LinkedIn connection at all; Accepted: they accepted a request
+	// since they entered the sequence; OpenedProfile: they opened our
+	// profile since then.
+	Connected     *bool `yaml:"connected,omitempty" json:"connected,omitempty"`
+	Accepted      *bool `yaml:"accepted,omitempty" json:"accepted,omitempty"`
+	OpenedProfile *bool `yaml:"opened_profile,omitempty" json:"opened_profile,omitempty"`
+	// NoChangeAfter is a duration since the person reached the current
+	// step: nothing else happened for that long.
+	NoChangeAfter string `yaml:"no_change_after,omitempty" json:"no_change_after,omitempty"`
+	// Signal is the least relevance (1–3) of a company signal dated after
+	// the person entered the sequence.
+	Signal int        `yaml:"signal,omitempty" json:"signal,omitempty"`
+	Not    *Condition `yaml:"not,omitempty" json:"not,omitempty"`
 }
 
 // The kinds of a step.
@@ -47,6 +61,127 @@ type Step struct {
 	Task  string    `yaml:"task,omitempty" json:"task,omitempty"`
 	Touch TouchKind `yaml:"touch,omitempty" json:"touch,omitempty"`
 	Note  string    `yaml:"note,omitempty" json:"note,omitempty"`
+
+	// The keys of graph playbooks (version 2). A step is one of linkedin,
+	// email, task (call, meeting or other: Task names the kind there),
+	// wait, branch, goto or switch.
+	LinkedIn string `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
+	// Email is the template; Variants split the people evenly between
+	// several templates, which then go instead of it (A/B); Thread names
+	// an earlier email step whose thread this one replies in.
+	Email    string   `yaml:"email,omitempty" json:"email,omitempty"`
+	Variants []string `yaml:"variants,omitempty" json:"variants,omitempty"`
+	Thread   string   `yaml:"thread,omitempty" json:"thread,omitempty"`
+	// Branch takes the first arm whose condition holds and waits while
+	// none does.
+	Branch []BranchArm `yaml:"branch,omitempty" json:"branch,omitempty"`
+	// Goto jumps; Next is where the step leads instead of the step after
+	// it: a step id, end (the person is done) or switch (the next person
+	// takes their place).
+	Goto string `yaml:"goto,omitempty" json:"goto,omitempty"`
+	Next string `yaml:"next,omitempty" json:"next,omitempty"`
+	// After holds the step this long after the person reached it.
+	After string `yaml:"after,omitempty" json:"after,omitempty"`
+}
+
+// BranchArm is one way out of a branch.
+type BranchArm struct {
+	When Condition `yaml:"when" json:"when"`
+	Goto string    `yaml:"goto" json:"goto"`
+}
+
+// The kinds of graph steps besides wait and switch.
+const (
+	StepLinkedIn = "linkedin"
+	StepTask     = "task"
+	StepBranch   = "branch"
+	StepGoto     = "goto"
+)
+
+// The special targets of goto, next and a branch arm.
+const (
+	TargetEnd    = "end"
+	TargetSwitch = "switch"
+)
+
+// The LinkedIn actions of a graph step.
+const (
+	LinkedInViewProfile = "view_profile"
+	LinkedInCommentPost = "comment_post"
+	LinkedInConnect     = "connect"
+	LinkedInMessage     = "message"
+	LinkedInInMail      = "inmail"
+)
+
+// LinkedInActions lists them in the order a person meets them.
+var LinkedInActions = []string{LinkedInViewProfile, LinkedInCommentPost, LinkedInConnect, LinkedInMessage, LinkedInInMail}
+
+// The kinds of a graph task step.
+const (
+	TaskCall    = "call"
+	TaskMeeting = "meeting"
+	TaskOther   = "other"
+)
+
+// GraphKind is what a step of a graph playbook does.
+func (s Step) GraphKind() string {
+	switch {
+	case s.LinkedIn != "":
+		return StepLinkedIn
+	case s.Email != "" || len(s.Variants) > 0:
+		return StepEmail
+	case len(s.Branch) > 0:
+		return StepBranch
+	case s.Goto != "":
+		return StepGoto
+	case s.Wait != "":
+		return StepWait
+	case s.Switch != "":
+		return StepSwitch
+	case s.Task != "":
+		return StepTask
+	case s.Send == StepNote:
+		return StepNote
+	}
+	return ""
+}
+
+// PeopleRule is how a graph playbook chooses the people it works at once.
+type PeopleRule struct {
+	// Roles order the candidates as a linear playbook's roles do.
+	Roles []Role `yaml:"roles,omitempty" json:"roles,omitempty"`
+	// MaxParallel is how many people are worked at the same time (1 when
+	// unset); Stagger how much later each next person starts.
+	MaxParallel int    `yaml:"max_parallel,omitempty" json:"max_parallel,omitempty"`
+	Stagger     string `yaml:"stagger,omitempty" json:"stagger,omitempty"`
+	// MinSeniority leaves out people of a known level below it.
+	MinSeniority Seniority `yaml:"min_seniority,omitempty" json:"min_seniority,omitempty"`
+}
+
+// Schedule is when a graph playbook acts: on the days named, within the
+// window of the person's local time; MailboxCap lowers each mailbox's
+// daily cap for this playbook's email.
+type Schedule struct {
+	Days       []string `yaml:"days,omitempty" json:"days,omitempty"`
+	Window     string   `yaml:"window,omitempty" json:"window,omitempty"`
+	MailboxCap int      `yaml:"mailbox_cap,omitempty" json:"mailbox_cap,omitempty"`
+}
+
+// AccountReaction is what a graph playbook does when something happens at
+// the company: stop everyone, hand over with a deal, restart on news.
+type AccountReaction struct {
+	StopAll          *bool  `yaml:"stop_all,omitempty" json:"stop_all,omitempty"`
+	CreateDeal       bool   `yaml:"create_deal,omitempty" json:"create_deal,omitempty"`
+	RelevanceAtLeast int    `yaml:"relevance_at_least,omitempty" json:"relevance_at_least,omitempty"`
+	RestartAt        string `yaml:"restart_at,omitempty" json:"restart_at,omitempty"`
+	Reason           string `yaml:"reason,omitempty" json:"reason,omitempty"`
+}
+
+// AccountReactions are a graph playbook's `on_account`.
+type AccountReactions struct {
+	Replied *AccountReaction `yaml:"replied,omitempty" json:"replied,omitempty"`
+	Meeting *AccountReaction `yaml:"meeting,omitempty" json:"meeting,omitempty"`
+	Signal  *AccountReaction `yaml:"signal,omitempty" json:"signal,omitempty"`
 }
 
 // Kind is what the step does.
@@ -89,13 +224,34 @@ type AppliesTo struct {
 // Playbook is an account sequence: the people we work through at a
 // company, in order of roles, and the steps with each.
 type Playbook struct {
-	ID        string         `yaml:"-" json:"id"`
-	Name      string         `yaml:"name" json:"name"`
-	AppliesTo AppliesTo      `yaml:"applies_to" json:"applies_to"`
-	Roles     []Role         `yaml:"roles,omitempty" json:"roles"`
-	Steps     []Step         `yaml:"steps" json:"steps"`
-	On        Reactions      `yaml:"on,omitempty" json:"on"`
-	Extra     map[string]any `yaml:",inline" json:"-"`
+	ID        string    `yaml:"-" json:"id"`
+	Name      string    `yaml:"name" json:"name"`
+	AppliesTo AppliesTo `yaml:"applies_to" json:"applies_to"`
+	Roles     []Role    `yaml:"roles,omitempty" json:"roles"`
+	Steps     []Step    `yaml:"steps" json:"steps"`
+	On        Reactions `yaml:"on,omitempty" json:"on"`
+	// Version 2 is a graph playbook; one with people, schedule,
+	// on_account or a graph step key is one without saying so.
+	Version   int               `yaml:"version,omitempty" json:"version,omitempty"`
+	People    *PeopleRule       `yaml:"people,omitempty" json:"people,omitempty"`
+	Schedule  *Schedule         `yaml:"schedule,omitempty" json:"schedule,omitempty"`
+	OnAccount *AccountReactions `yaml:"on_account,omitempty" json:"on_account,omitempty"`
+	Extra     map[string]any    `yaml:",inline" json:"-"`
+}
+
+// IsGraph reports a graph playbook (version 2): several people at once,
+// each with their own position in a graph of steps.
+func (pb Playbook) IsGraph() bool {
+	if pb.Version >= 2 || pb.People != nil || pb.Schedule != nil || pb.OnAccount != nil {
+		return true
+	}
+	for _, s := range pb.Steps {
+		if s.LinkedIn != "" || s.Email != "" || len(s.Variants) > 0 || len(s.Branch) > 0 || s.Goto != "" || s.Next != "" ||
+			s.After != "" || s.Thread != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Template is an approved text with placeholders, kept as
@@ -153,12 +309,53 @@ type Sequence struct {
 	LastSentAt string `yaml:"last_sent_at,omitempty" json:"last_sent_at,omitempty"`
 	// Tried are the people worked through before; Declined answered no;
 	// Bounced had an address that bounced.
-	Tried    []string       `yaml:"tried,omitempty" json:"tried,omitempty"`
-	Declined []string       `yaml:"declined,omitempty" json:"declined,omitempty"`
-	Bounced  []string       `yaml:"bounced,omitempty" json:"bounced,omitempty"`
-	History  []SeqEvent     `yaml:"history,omitempty" json:"history"`
-	Extra    map[string]any `yaml:",inline" json:"-"`
+	Tried    []string   `yaml:"tried,omitempty" json:"tried,omitempty"`
+	Declined []string   `yaml:"declined,omitempty" json:"declined,omitempty"`
+	Bounced  []string   `yaml:"bounced,omitempty" json:"bounced,omitempty"`
+	History  []SeqEvent `yaml:"history,omitempty" json:"history"`
+	// People are the positions of a graph playbook's people, in the order
+	// they were chosen; PersonID and Step then name the first one active.
+	People []SeqPerson    `yaml:"people,omitempty" json:"people,omitempty"`
+	Extra  map[string]any `yaml:",inline" json:"-"`
 }
+
+// The states of a person in a graph sequence.
+const (
+	PersonScheduled = "scheduled" // chosen, starts on StartAt
+	PersonActive    = "active"
+	PersonDone      = "done"     // reached the end
+	PersonSwitched  = "switched" // a switch: the next person takes the place
+	PersonStopped   = "stopped"  // the account's answer stopped everyone
+	PersonBounced   = "bounced"
+	PersonLeft      = "left"
+	PersonDeclined  = "declined"
+)
+
+// SeqPerson is one person's position in a graph sequence.
+type SeqPerson struct {
+	PersonID string `yaml:"person_id" json:"person_id"`
+	Status   string `yaml:"status" json:"status"`
+	Reason   string `yaml:"reason,omitempty" json:"reason,omitempty"`
+	// StartAt is the day the person starts (the stagger); StartedAt the
+	// day they did.
+	StartAt   string `yaml:"start_at,omitempty" json:"start_at,omitempty"`
+	StartedAt string `yaml:"started_at,omitempty" json:"started_at,omitempty"`
+	Step      string `yaml:"step,omitempty" json:"step,omitempty"`
+	StepSince string `yaml:"step_since,omitempty" json:"step_since,omitempty"`
+	// Visit counts the steps the person entered: an email step entered
+	// again in a loop makes a new draft.
+	Visit int `yaml:"visit,omitempty" json:"visit"`
+	// LastSentAt is our latest email to the person.
+	LastSentAt string `yaml:"last_sent_at,omitempty" json:"last_sent_at,omitempty"`
+	// Variants are the A/B templates the person got, by step.
+	Variants map[string]string `yaml:"variants,omitempty" json:"variants,omitempty"`
+	// DoneStep and DoneVisit mark a manual step done by its button.
+	DoneStep  string `yaml:"done_step,omitempty" json:"done_step,omitempty"`
+	DoneVisit int    `yaml:"done_visit,omitempty" json:"done_visit,omitempty"`
+}
+
+// Live reports a person still in the work: scheduled or active.
+func (p SeqPerson) Live() bool { return p.Status == PersonScheduled || p.Status == PersonActive }
 
 // The states of a draft.
 const (
@@ -179,10 +376,14 @@ type Draft struct {
 	Playbook  string `yaml:"playbook" json:"playbook"`
 	Step      string `yaml:"step" json:"step"`
 	Round     int    `yaml:"round,omitempty" json:"round"`
-	Template  string `yaml:"template" json:"template"`
-	To        string `yaml:"to" json:"to"`
-	Subject   string `yaml:"subject" json:"subject"`
-	Body      string `yaml:"body" json:"body"`
+	// Visit is the person's step visit in a graph sequence; Variant the
+	// A/B template the person got.
+	Visit    int    `yaml:"visit,omitempty" json:"visit,omitempty"`
+	Variant  string `yaml:"variant,omitempty" json:"variant,omitempty"`
+	Template string `yaml:"template" json:"template"`
+	To       string `yaml:"to" json:"to"`
+	Subject  string `yaml:"subject" json:"subject"`
+	Body     string `yaml:"body" json:"body"`
 	// Personal is the paragraph written for this person (Claude's
 	// proposal or the owner's), placed where {{personal}} stands.
 	Personal string `yaml:"personal,omitempty" json:"personal,omitempty"`
