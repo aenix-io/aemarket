@@ -497,7 +497,7 @@ func (g *GitSite) Publish(ctx context.Context, r Request) (Published, error) {
 	if f, ok := AsFailure(err); ok && f.Status == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(string(resp.Body)), "already exists") {
 		owner := login
 		if !g.cfg.Fork {
-			owner = g.cfg.Upstream[:strings.Index(g.cfg.Upstream, "/")]
+			owner, _, _ = strings.Cut(g.cfg.Upstream, "/")
 		}
 		var open []ghPull
 		q := url.Values{"head": {owner + ":blog/" + p.Slug}, "state": {"open"}}

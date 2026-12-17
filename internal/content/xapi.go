@@ -197,12 +197,13 @@ func xFailure(err error, body []byte) error {
 	return f
 }
 
-func (x *X) call(ctx context.Context, token, method, path string, body, out any) (Response, error) {
+// call is a JSON call of the API.
+func (x *X) call(ctx context.Context, token, method, path string, body, out any) error {
 	r, err := x.c.Do(ctx, Call{Service: "X", Method: method, URL: x.cfg.APIURL + path, Header: x.headers(token), JSON: body, Secrets: []string{token}}, out)
 	if err != nil {
-		return r, xFailure(err, r.Body)
+		return xFailure(err, r.Body)
 	}
-	return r, nil
+	return nil
 }
 
 // Publish posts the parts as a thread, each a reply to the one before,
@@ -284,7 +285,7 @@ func (x *X) post(ctx context.Context, token string, body map[string]any) (string
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if _, err := x.call(ctx, token, http.MethodPost, "/2/tweets", body, &out); err != nil {
+	if err := x.call(ctx, token, http.MethodPost, "/2/tweets", body, &out); err != nil {
 		return "", err
 	}
 	if out.Data.ID == "" {
@@ -329,7 +330,7 @@ func (x *X) upload(ctx context.Context, r *Request, m model.Media) (string, erro
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if _, err := x.call(ctx, token, http.MethodPost, "/2/media/upload/initialize",
+	if err := x.call(ctx, token, http.MethodPost, "/2/media/upload/initialize",
 		map[string]any{"media_type": m.Type, "total_bytes": len(data), "media_category": xCategory(m)}, &init); err != nil {
 		return "", err
 	}
@@ -355,7 +356,7 @@ func (x *X) upload(ctx context.Context, r *Request, m model.Media) (string, erro
 			ProcessingInfo *xProcessing `json:"processing_info"`
 		} `json:"data"`
 	}
-	if _, err := x.call(ctx, token, http.MethodPost, "/2/media/upload/"+url.PathEscape(id)+"/finalize", nil, &fin); err != nil {
+	if err := x.call(ctx, token, http.MethodPost, "/2/media/upload/"+url.PathEscape(id)+"/finalize", nil, &fin); err != nil {
 		return "", err
 	}
 	if err := x.wait(ctx, token, id, fin.Data.ProcessingInfo); err != nil {
@@ -363,7 +364,7 @@ func (x *X) upload(ctx context.Context, r *Request, m model.Media) (string, erro
 	}
 	if alt := strings.TrimSpace(m.Alt); alt != "" {
 		body := map[string]any{"id": id, "metadata": map[string]any{"alt_text": map[string]any{"text": alt}}}
-		if _, err := x.call(ctx, token, http.MethodPost, "/2/media/metadata", body, nil); err != nil {
+		if err := x.call(ctx, token, http.MethodPost, "/2/media/metadata", body, nil); err != nil {
 			return "", err
 		}
 	}
@@ -397,7 +398,7 @@ func (x *X) wait(ctx context.Context, token, id string, p *xProcessing) error {
 			} `json:"data"`
 		}
 		q := url.Values{"command": {"STATUS"}, "media_id": {id}}
-		if _, err := x.call(ctx, token, http.MethodGet, "/2/media/upload?"+q.Encode(), nil, &st); err != nil {
+		if err := x.call(ctx, token, http.MethodGet, "/2/media/upload?"+q.Encode(), nil, &st); err != nil {
 			return err
 		}
 		p = st.Data.ProcessingInfo

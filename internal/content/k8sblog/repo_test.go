@@ -2,6 +2,7 @@ package k8sblog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,7 +186,7 @@ func TestReadBase(t *testing.T) {
 	if len(got) != 3 || string(got["README.md"]) != "website\n" || !strings.Contains(string(got["content/en/blog/_posts/2026/other/index.md"]), "slug: other") {
 		t.Fatalf("%v", got)
 	}
-	if _, err := r.ReadBase(context.Background(), "nothing/here"); err != ErrNotFound {
+	if _, err := r.ReadBase(context.Background(), "nothing/here"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }

@@ -118,124 +118,101 @@ func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, t
 	if ok, err := loadCampaigns(d, extra, name, top, raw); ok {
 		return true, err
 	}
-	switch {
-	case name == pipelinesPath:
+	if ok, err := loadCRMConfig(c, extra, name, raw); ok {
+		return true, err
+	}
+	switch top {
+	case crmDir:
+		return true, nil
+	case undoDir:
+		return true, loadUndo(d, paths, name, id, raw)
+	}
+	return loadCRMRecord(c, paths, name, top, id, raw)
+}
+
+// loadCRMConfig decodes one of the CRM's configuration files; handled is
+// false for any other path.
+func loadCRMConfig(c *model.CRMData, extra *crmExtra, name string, raw []byte) (bool, error) {
+	switch name {
+	case pipelinesPath:
 		var f pipelinesFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Config.Pipelines, extra.pipelines = f.Pipelines, f.Extra
 		return true, err
-	case name == fieldsPath:
+	case fieldsPath:
 		var f fieldsFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Config.Fields, extra.fields = f.Fields, f.Extra
 		return true, err
-	case name == layoutsPath:
+	case layoutsPath:
 		var f layoutsFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Config.Layouts, extra.layouts = f.Layouts, f.Extra
 		return true, err
-	case name == viewsPath:
+	case viewsPath:
 		var f viewsFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Views, extra.views = f.Views, f.Extra
 		return true, err
-	case name == duplicatesPath:
+	case duplicatesPath:
 		var f duplicatesFile
 		err := yaml.Unmarshal(raw, &f)
 		c.Duplicates, extra.duplicates = f.Duplicates, f.Extra
 		return true, err
-	case name == listsPath:
+	case listsPath:
 		l := model.DefaultLists()
 		err := yaml.Unmarshal(raw, &l)
 		if err == nil {
 			c.Config.Lists = l
 		}
 		return true, err
-	case top == crmDir:
-		return true, nil
-	case top == dealsDir:
-		var x model.Deal
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Deals = append(c.Deals, x)
-		}
-		return true, err
-	case top == activitiesDir:
-		var x model.Activity
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Activities = append(c.Activities, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == notesDir:
-		var x model.Note
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Notes = append(c.Notes, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == mailDir:
-		var x model.MailThread
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Mail = append(c.Mail, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == filesDir:
-		var x model.File
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Files = append(c.Files, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == formsDir:
-		var x model.Form
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Forms = append(c.Forms, x)
-		}
-		return true, err
-	case top == notificationsDir:
-		var x model.Notification
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Notifications = append(c.Notifications, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == undoDir:
-		return true, loadUndo(d, paths, name, id, raw)
-	case top == auditDir:
-		var x model.AuditEvent
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Audit = append(c.Audit, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
-	case top == submissionsDir:
-		var x model.Submission
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			c.Submissions = append(c.Submissions, x)
-			paths[pathKey(top, id)] = name
-		}
-		return true, err
 	}
 	return false, nil
+}
+
+// loadCRMRecord decodes one CRM record file; handled is false for a path
+// outside the record folders.
+func loadCRMRecord(c *model.CRMData, paths map[string]string, name, top, id string, raw []byte) (bool, error) {
+	// dated records are filed by day: the cache keeps their paths.
+	dated := func(err error) error {
+		if err == nil {
+			paths[pathKey(top, id)] = name
+		}
+		return err
+	}
+	switch top {
+	case dealsDir:
+		return true, loadRecord(raw, func(x *model.Deal) { x.ID = id }, &c.Deals)
+	case activitiesDir:
+		return true, dated(loadRecord(raw, func(x *model.Activity) { x.ID = id }, &c.Activities))
+	case notesDir:
+		return true, dated(loadRecord(raw, func(x *model.Note) { x.ID = id }, &c.Notes))
+	case mailDir:
+		return true, dated(loadRecord(raw, func(x *model.MailThread) { x.ID = id }, &c.Mail))
+	case filesDir:
+		return true, dated(loadRecord(raw, func(x *model.File) { x.ID = id }, &c.Files))
+	case formsDir:
+		return true, loadRecord(raw, func(x *model.Form) { x.ID = id }, &c.Forms)
+	case notificationsDir:
+		return true, dated(loadRecord(raw, func(x *model.Notification) { x.ID = id }, &c.Notifications))
+	case auditDir:
+		return true, dated(loadRecord(raw, func(x *model.AuditEvent) { x.ID = id }, &c.Audit))
+	case submissionsDir:
+		return true, dated(loadRecord(raw, func(x *model.Submission) { x.ID = id }, &c.Submissions))
+	}
+	return false, nil
+}
+
+// loadRecord decodes a record file, gives the record its id and adds it to
+// its list; a file that does not decode adds nothing.
+func loadRecord[T any](raw []byte, setID func(*T), list *[]T) error {
+	var x T
+	if err := yaml.Unmarshal(raw, &x); err != nil {
+		return err
+	}
+	setID(&x)
+	*list = append(*list, x)
+	return nil
 }
 
 func sortCRM(d *model.Dataset) {
@@ -354,101 +331,11 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 		writes = append(writes, gitstore.FileWrite{Path: p, Data: data})
 		return nil
 	}
-	if c.Pipelines != nil {
-		if err := put(pipelinesPath, pipelinesFile{Pipelines: orNone(*c.Pipelines), Extra: s.crmExtra.pipelines}); err != nil {
-			return nil, err
-		}
+	if err := s.writesCRMConfig(c, put); err != nil {
+		return nil, err
 	}
-	if c.Fields != nil {
-		if err := put(fieldsPath, fieldsFile{Fields: orNone(*c.Fields), Extra: s.crmExtra.fields}); err != nil {
-			return nil, err
-		}
-	}
-	if c.Layouts != nil {
-		if err := put(layoutsPath, layoutsFile{Layouts: orNone(*c.Layouts), Extra: s.crmExtra.layouts}); err != nil {
-			return nil, err
-		}
-	}
-	if c.Lists != nil {
-		if err := put(listsPath, c.Lists); err != nil {
-			return nil, err
-		}
-	}
-	if c.Views != nil {
-		if err := put(viewsPath, viewsFile{Views: orNone(*c.Views), Extra: s.crmExtra.views}); err != nil {
-			return nil, err
-		}
-	}
-	if c.Duplicates != nil {
-		if err := put(duplicatesPath, duplicatesFile{Duplicates: orNone(*c.Duplicates), Extra: s.crmExtra.duplicates}); err != nil {
-			return nil, err
-		}
-	}
-	dated := func(dir, id, at string, v any) error {
-		k := pathKey(dir, id)
-		p := s.paths[k]
-		if p == "" {
-			p = newPaths[k]
-		}
-		if p == "" {
-			p = datedPath(dir, id, at)
-		}
-		newPaths[k] = p
-		return put(p, v)
-	}
-	for _, x := range c.Deals {
-		if err := put(dealPath(x.ID), x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Activities {
-		if err := dated(activitiesDir, x.ID, activityDate(x), x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Notes {
-		if err := dated(notesDir, x.ID, x.At, x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Mail {
-		if err := dated(mailDir, x.ID, x.At, x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Files {
-		if err := dated(filesDir, x.ID, x.At, x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Forms {
-		if err := put(formPath(x.ID), x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Submissions {
-		if err := dated(submissionsDir, x.ID, x.At, x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Audit {
-		if err := dated(auditDir, x.ID, x.At, x); err != nil {
-			return nil, err
-		}
-	}
-	for _, x := range c.Notifications {
-		k := pathKey(notificationsDir, x.ID)
-		p := s.paths[k]
-		if p == "" {
-			p = newPaths[k]
-		}
-		if p == "" {
-			p = notificationPath(x)
-		}
-		newPaths[k] = p
-		if err := put(p, x); err != nil {
-			return nil, err
-		}
+	if err := s.writesCRMRecords(c, newPaths, put); err != nil {
+		return nil, err
 	}
 	if err := s.writesCampaignsTo(c, &writes); err != nil {
 		return nil, err
@@ -472,6 +359,113 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 		}
 	}
 	return writes, nil
+}
+
+// writesCRMConfig puts the configuration files a change replaces.
+func (s *Store) writesCRMConfig(c CRMChange, put func(string, any) error) error {
+	if c.Pipelines != nil {
+		if err := put(pipelinesPath, pipelinesFile{Pipelines: orNone(*c.Pipelines), Extra: s.crmExtra.pipelines}); err != nil {
+			return err
+		}
+	}
+	if c.Fields != nil {
+		if err := put(fieldsPath, fieldsFile{Fields: orNone(*c.Fields), Extra: s.crmExtra.fields}); err != nil {
+			return err
+		}
+	}
+	if c.Layouts != nil {
+		if err := put(layoutsPath, layoutsFile{Layouts: orNone(*c.Layouts), Extra: s.crmExtra.layouts}); err != nil {
+			return err
+		}
+	}
+	if c.Lists != nil {
+		if err := put(listsPath, c.Lists); err != nil {
+			return err
+		}
+	}
+	if c.Views != nil {
+		if err := put(viewsPath, viewsFile{Views: orNone(*c.Views), Extra: s.crmExtra.views}); err != nil {
+			return err
+		}
+	}
+	if c.Duplicates != nil {
+		if err := put(duplicatesPath, duplicatesFile{Duplicates: orNone(*c.Duplicates), Extra: s.crmExtra.duplicates}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writesCRMRecords puts a change's records; newPaths gets the dated
+// records' paths.
+func (s *Store) writesCRMRecords(c CRMChange, newPaths map[string]string, put func(string, any) error) error {
+	dated := func(dir, id, at string, v any) error {
+		k := pathKey(dir, id)
+		p := s.paths[k]
+		if p == "" {
+			p = newPaths[k]
+		}
+		if p == "" {
+			p = datedPath(dir, id, at)
+		}
+		newPaths[k] = p
+		return put(p, v)
+	}
+	for _, x := range c.Deals {
+		if err := put(dealPath(x.ID), x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Activities {
+		if err := dated(activitiesDir, x.ID, activityDate(x), x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Notes {
+		if err := dated(notesDir, x.ID, x.At, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Mail {
+		if err := dated(mailDir, x.ID, x.At, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Files {
+		if err := dated(filesDir, x.ID, x.At, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Forms {
+		if err := put(formPath(x.ID), x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Submissions {
+		if err := dated(submissionsDir, x.ID, x.At, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Audit {
+		if err := dated(auditDir, x.ID, x.At, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range c.Notifications {
+		k := pathKey(notificationsDir, x.ID)
+		p := s.paths[k]
+		if p == "" {
+			p = newPaths[k]
+		}
+		if p == "" {
+			p = notificationPath(x)
+		}
+		newPaths[k] = p
+		if err := put(p, x); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // orNone keeps an empty list a list in the file.

@@ -119,13 +119,13 @@ type gatedPush struct {
 
 func (p *gatedPush) ReceivePack(ctx context.Context, req *packp.ReferenceUpdateRequest) (*packp.ReportStatus, error) {
 	p.g.attempts.Add(1)
-	open, fail := p.g.state()
+	open, _ := p.g.state()
 	select {
 	case <-open:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if _, fail = p.g.state(); fail != nil {
+	if _, fail := p.g.state(); fail != nil {
 		return nil, fail
 	}
 	p.g.receives.Add(1)

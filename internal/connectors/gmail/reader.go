@@ -301,21 +301,30 @@ func addressList(addrs []string) (string, error) {
 	return strings.Join(out, ", "), nil
 }
 
+// checkCompose refuses a message without a recipient or a body, or with a
+// header value that could inject another header.
+func checkCompose(c Compose) error {
+	if len(c.To) == 0 {
+		return errors.New("a message needs a recipient")
+	}
+	for name, v := range map[string]string{"the subject": c.Subject, "the sender name": c.FromName, "In-Reply-To": c.InReplyTo, "References": c.References} {
+		if err := headerSafe(name, v); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.Text) == "" && strings.TrimSpace(c.HTML) == "" {
+		return errors.New("the message has no body")
+	}
+	return nil
+}
+
 // BuildRaw writes a composed message as RFC 5322: multipart/alternative
 // with the plain text and the HTML in quoted-printable UTF-8 (one part
 // when only one body is given), a Message-ID on the sender's domain, and
 // In-Reply-To and References for a reply. It returns the Message-ID.
 func BuildRaw(c Compose) ([]byte, string, error) {
-	if len(c.To) == 0 {
-		return nil, "", errors.New("a message needs a recipient")
-	}
-	for name, v := range map[string]string{"the subject": c.Subject, "the sender name": c.FromName, "In-Reply-To": c.InReplyTo, "References": c.References} {
-		if err := headerSafe(name, v); err != nil {
-			return nil, "", err
-		}
-	}
-	if strings.TrimSpace(c.Text) == "" && strings.TrimSpace(c.HTML) == "" {
-		return nil, "", errors.New("the message has no body")
+	if err := checkCompose(c); err != nil {
+		return nil, "", err
 	}
 	from, err := mail.ParseAddress(c.From)
 	if err != nil {

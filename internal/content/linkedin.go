@@ -42,9 +42,6 @@ type LinkedInConfig struct {
 // LinkedInVersion is the pinned API version.
 const LinkedInVersion = "202611"
 
-// linkedInPartSize is the size of a video upload part (4 MB, [LI-VID]).
-const linkedInPartSize = 4 * 1024 * 1024
-
 // NewLinkedIn builds the connector.
 func NewLinkedIn(cfg LinkedInConfig) *LinkedIn {
 	if cfg.Version == "" {
@@ -244,9 +241,9 @@ func linkedInFailure(err error, body []byte) error {
 	return f
 }
 
-// call is a JSON call of the REST API.
-func (l *LinkedIn) call(ctx context.Context, token, method, path string, body, out any) (Response, error) {
-	r, err := l.c.Do(ctx, Call{Service: "LinkedIn", Method: method, URL: l.cfg.APIURL + path, Header: l.headers(token), JSON: body, Secrets: []string{token}}, out)
+// post is a JSON POST call of the REST API.
+func (l *LinkedIn) post(ctx context.Context, token, path string, body, out any) (Response, error) {
+	r, err := l.c.Do(ctx, Call{Service: "LinkedIn", Method: http.MethodPost, URL: l.cfg.APIURL + path, Header: l.headers(token), JSON: body, Secrets: []string{token}}, out)
 	if err != nil {
 		return r, linkedInFailure(err, r.Body)
 	}
@@ -301,7 +298,7 @@ func (l *LinkedIn) Publish(ctx context.Context, req Request) (Published, error) 
 		if content != nil {
 			body["content"] = content
 		}
-		resp, err := l.call(ctx, token, http.MethodPost, "/rest/posts", body, nil)
+		resp, err := l.post(ctx, token, "/rest/posts", body, nil)
 		if err != nil {
 			return Published{}, err
 		}
@@ -324,7 +321,7 @@ func (l *LinkedIn) Publish(ctx context.Context, req Request) (Published, error) 
 				URN string `json:"$URN"`
 			}
 			body := map[string]any{"actor": author, "object": urn, "message": map[string]any{"text": model.EscapeLinkedIn(c)}}
-			resp, err := l.call(ctx, token, http.MethodPost, "/rest/socialActions/"+url.QueryEscape(urn)+"/comments", body, &out)
+			resp, err := l.post(ctx, token, "/rest/socialActions/"+url.QueryEscape(urn)+"/comments", body, &out)
 			if err != nil {
 				return pub, err
 			}
@@ -488,7 +485,7 @@ func (l *LinkedIn) upload(ctx context.Context, r *Request, author, api string, m
 		} `json:"value"`
 	}
 	body := map[string]any{"initializeUploadRequest": map[string]any{"owner": author}}
-	if _, err := l.call(ctx, token, http.MethodPost, "/rest/"+api+"?action=initializeUpload", body, &out); err != nil {
+	if _, err := l.post(ctx, token, "/rest/"+api+"?action=initializeUpload", body, &out); err != nil {
 		return "", err
 	}
 	urn := out.Value.Image
@@ -532,7 +529,7 @@ func (l *LinkedIn) uploadVideo(ctx context.Context, r *Request, author string, m
 	body := map[string]any{"initializeUploadRequest": map[string]any{
 		"owner": author, "fileSizeBytes": len(data), "uploadCaptions": false, "uploadThumbnail": false,
 	}}
-	if _, err := l.call(ctx, token, http.MethodPost, "/rest/videos?action=initializeUpload", body, &out); err != nil {
+	if _, err := l.post(ctx, token, "/rest/videos?action=initializeUpload", body, &out); err != nil {
 		return "", err
 	}
 	if out.Value.Video == "" || len(out.Value.UploadInstructions) == 0 {
@@ -554,7 +551,7 @@ func (l *LinkedIn) uploadVideo(ctx context.Context, r *Request, author string, m
 	fin := map[string]any{"finalizeUploadRequest": map[string]any{
 		"video": out.Value.Video, "uploadToken": out.Value.UploadToken, "uploadedPartIds": etags,
 	}}
-	if _, err := l.call(ctx, token, http.MethodPost, "/rest/videos?action=finalizeUpload", fin, nil); err != nil {
+	if _, err := l.post(ctx, token, "/rest/videos?action=finalizeUpload", fin, nil); err != nil {
 		return "", err
 	}
 	return out.Value.Video, r.Save(step, out.Value.Video)

@@ -12,11 +12,17 @@ import (
 // The routes of the forms, their submissions and reviews, the dashboards,
 // the bell and the CRM's mail settings; docs/design/crm.md, "REST".
 func (h *Handler) registerForms(mux *http.ServeMux) {
-	read, write, admin := h.read, h.write, h.admin
+	h.registerFormRoutes(mux)
+	h.registerSubmissionRoutes(mux)
+	h.registerCRMHomeRoutes(mux)
+}
+
+// registerFormRoutes serves the forms and their live preview.
+func (h *Handler) registerFormRoutes(mux *http.ServeMux) {
+	read, admin := h.read, h.admin
 	// The routes of the CFP review serve a reviewer too, narrowed by the
 	// service to the forms naming them.
 	review := func(fn route) http.HandlerFunc { return h.reviewing(false, fn) }
-	scoring := func(fn route) http.HandlerFunc { return h.reviewing(true, fn) }
 
 	mux.HandleFunc("GET "+Prefix+"/crm/forms", review(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.FormsFor(v))
@@ -56,6 +62,16 @@ func (h *Handler) registerForms(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+Prefix+"/crm/forms/{id}", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		replyEmpty(w, h.svc.DeleteForm(v.Login, r.PathValue("id")))
 	}))
+}
+
+// registerSubmissionRoutes serves the submissions, the CFP review and the
+// decisions.
+func (h *Handler) registerSubmissionRoutes(mux *http.ServeMux) {
+	read, write, admin := h.read, h.write, h.admin
+	// The routes of the CFP review serve a reviewer too, narrowed by the
+	// service to the forms naming them.
+	review := func(fn route) http.HandlerFunc { return h.reviewing(false, fn) }
+	scoring := func(fn route) http.HandlerFunc { return h.reviewing(true, fn) }
 
 	mux.HandleFunc("GET "+Prefix+"/crm/submissions", review(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		q := r.URL.Query()
@@ -144,6 +160,12 @@ func (h *Handler) registerForms(mux *http.ServeMux) {
 		x, err := h.svc.PromoteWaitlist(v, r.PathValue("id"))
 		reply(w, http.StatusOK, x, err)
 	}))
+}
+
+// registerCRMHomeRoutes serves the dashboard, the notifications and the
+// settings.
+func (h *Handler) registerCRMHomeRoutes(mux *http.ServeMux) {
+	read, write, admin := h.read, h.write, h.admin
 
 	mux.HandleFunc("GET "+Prefix+"/crm/dashboard", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		q := r.URL.Query()

@@ -189,7 +189,7 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, lo
 		return false, nil
 	}
 	if err := st.SetReference(plumbing.NewHashReference(branch, h)); err != nil {
-		return false, fmt.Errorf("%w: set %s in %s to %s: %v", ErrUnrecoverable, branch, dir, h, err)
+		return false, fmt.Errorf("%w: set %s in %s to %s: %w", ErrUnrecoverable, branch, dir, h, err)
 	}
 	log.Warn("sales: the clone's branch ref was empty or unreadable (a crash or a full volume while it was written); recovered it from the clone's own commits",
 		"dir", dir, "branch", branch.String(), "head", h.String(), "from", how)
@@ -204,6 +204,16 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, lo
 // lost. Left in place, they fail every fetch.
 func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) error {
 	root := filepath.Join(dir, "refs")
+	// The files are read and removed through the clone's root, so a ref
+	// that is a symlink cannot lead outside the clone.
+	clone, err := os.OpenRoot(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = clone.Close() }()
 	return filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			if os.IsNotExist(err) {
@@ -219,7 +229,7 @@ func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) e
 		if name == branch.String() {
 			return nil
 		}
-		raw, err := os.ReadFile(p)
+		raw, err := clone.ReadFile(rel)
 		if err != nil {
 			return err
 		}
@@ -228,7 +238,7 @@ func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) e
 			return nil
 		}
 		log.Warn("sales: removing a ref a crash left empty or torn; the next fetch reads the remote's branch whole", "ref", name, "dir", dir)
-		return os.Remove(p)
+		return clone.Remove(rel)
 	})
 }
 

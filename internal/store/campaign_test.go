@@ -31,12 +31,12 @@ func TestCampaignRecordsRoundTripAndShardTheRecipients(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, err := f.Store.File("campaigns/c1.yaml")
-	if err != nil || strings.Contains(string(raw), "u000@acme.com") || !strings.Contains(string(raw), "queued: 300") {
+	if err != nil || strings.Contains(raw, "u000@acme.com") || !strings.Contains(raw, "queued: 300") {
 		t.Fatalf("the campaign file holds the totals, not the recipients: %v\n%s", err, raw)
 	}
 	shard := store.RecipientShard("u000@acme.com")
 	raw, err = f.Store.File("campaigns/c1/recipients/" + shard + ".yaml")
-	if err != nil || !strings.Contains(string(raw), "u000@acme.com") {
+	if err != nil || !strings.Contains(raw, "u000@acme.com") {
 		t.Fatalf("shard %s: %v\n%s", shard, err, raw)
 	}
 	head := f.Store.Head()

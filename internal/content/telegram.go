@@ -182,7 +182,6 @@ func (t *Telegram) Publish(ctx context.Context, r Request) (Published, error) {
 	if mode == "" {
 		mode = "message"
 	}
-	first := r.Variant.Parts[0]
 	done := func(step string, msg tgMessage) (Published, error) {
 		if err := r.Save(step, strconv.FormatInt(msg.MessageID, 10)); err != nil {
 			return out, err
@@ -195,115 +194,141 @@ func (t *Telegram) Publish(ctx context.Context, r Request) (Published, error) {
 	}
 	switch mode {
 	case "message":
-		for i, p := range r.Variant.Parts {
-			step := "part:" + strconv.Itoa(i+1)
-			if v, ok := r.Done(step); ok {
-				if i == 0 {
-					n, _ := strconv.ParseInt(v, 10, 64)
-					out = Published{RemoteID: v, URL: t.postURL(r.Account, chat, n)}
-				}
-				continue
-			}
-			body := map[string]any{"chat_id": chat, "text": p.Text}
-			if parse != "" {
-				body["parse_mode"] = parse
-			}
-			switch r.Variant.Field("link_preview") {
-			case "none":
-				body["link_preview_options"] = map[string]any{"is_disabled": true}
-			case "small":
-				body["link_preview_options"] = map[string]any{"prefer_small_media": true}
-			case "large":
-				body["link_preview_options"] = map[string]any{"prefer_large_media": true}
-			}
-			if silent {
-				body["disable_notification"] = true
-			}
-			var msg tgMessage
-			if err := t.call(ctx, token, "sendMessage", body, nil, &msg); err != nil {
-				return out, err
-			}
-			if err := r.Save(step, strconv.FormatInt(msg.MessageID, 10)); err != nil {
-				return out, err
-			}
-			if i == 0 {
-				out = Published{RemoteID: strconv.FormatInt(msg.MessageID, 10), URL: t.postURL(r.Account, chat, msg.MessageID)}
-			}
-		}
-		return out, nil
+		return t.messages(ctx, r, token, chat, parse, silent)
 	case "photo":
-		if len(first.Media) == 0 {
-			return out, Permanent("telegram: a photo post needs an image")
-		}
-		md := first.Media[0]
-		data, err := ReadAll(r.Media, md.SHA, 10<<20)
+		msg, err := t.photo(ctx, r, token, chat, parse, silent)
 		if err != nil {
-			return out, err
-		}
-		fields := [][2]string{{"chat_id", chat}, {"caption", first.Text}}
-		if parse != "" {
-			fields = append(fields, [2]string{"parse_mode", parse})
-		}
-		if silent {
-			fields = append(fields, [2]string{"disable_notification", "true"})
-		}
-		mp, err := newCMultipartBody(fields, []cFile{{Field: "photo", Name: cBaseName(cNameOr(md.Name, "photo")), Type: md.Type, Data: data}})
-		if err != nil {
-			return out, err
-		}
-		var msg tgMessage
-		if err := t.call(ctx, token, "sendPhoto", nil, mp, &msg); err != nil {
 			return out, err
 		}
 		return done("message", msg)
 	case "album":
-		if len(first.Media) < 2 || len(first.Media) > 10 {
-			return out, Permanent("telegram: an album takes 2 to 10 images or videos, this one has %d", len(first.Media))
-		}
-		var media []map[string]any
-		var files []cFile
-		for i, md := range first.Media {
-			max := int64(10 << 20)
-			kind := "photo"
-			if md.IsVideo() {
-				kind, max = "video", 50<<20
-			}
-			data, err := ReadAll(r.Media, md.SHA, max)
-			if err != nil {
-				return out, err
-			}
-			field := "file" + strconv.Itoa(i)
-			item := map[string]any{"type": kind, "media": "attach://" + field}
-			if i == 0 && first.Text != "" {
-				item["caption"] = first.Text
-				if parse != "" {
-					item["parse_mode"] = parse
-				}
-			}
-			media = append(media, item)
-			files = append(files, cFile{Field: field, Name: cBaseName(cNameOr(md.Name, field)), Type: md.Type, Data: data})
-		}
-		raw, _ := json.Marshal(media)
-		fields := [][2]string{{"chat_id", chat}, {"media", string(raw)}}
-		if silent {
-			fields = append(fields, [2]string{"disable_notification", "true"})
-		}
-		mp, err := newCMultipartBody(fields, files)
+		msg, err := t.album(ctx, r, token, chat, parse, silent)
 		if err != nil {
 			return out, err
 		}
-		var msgs []tgMessage
-		if err := t.call(ctx, token, "sendMediaGroup", nil, mp, &msgs); err != nil {
-			return out, err
-		}
-		if len(msgs) == 0 {
-			return out, Permanent("telegram: the album was sent without messages in the answer")
-		}
-		return done("message", msgs[0])
+		return done("message", msg)
 	case "rich":
 		return t.rich(ctx, r, token, chat, parse, silent, done)
 	}
 	return out, Permanent("telegram: unknown message type %q", mode)
+}
+
+// messages sends each part as a message; a resumed run skips the parts
+// already sent.
+func (t *Telegram) messages(ctx context.Context, r Request, token, chat, parse string, silent bool) (Published, error) {
+	var out Published
+	for i, p := range r.Variant.Parts {
+		step := "part:" + strconv.Itoa(i+1)
+		if v, ok := r.Done(step); ok {
+			if i == 0 {
+				n, _ := strconv.ParseInt(v, 10, 64)
+				out = Published{RemoteID: v, URL: t.postURL(r.Account, chat, n)}
+			}
+			continue
+		}
+		body := map[string]any{"chat_id": chat, "text": p.Text}
+		if parse != "" {
+			body["parse_mode"] = parse
+		}
+		switch r.Variant.Field("link_preview") {
+		case "none":
+			body["link_preview_options"] = map[string]any{"is_disabled": true}
+		case "small":
+			body["link_preview_options"] = map[string]any{"prefer_small_media": true}
+		case "large":
+			body["link_preview_options"] = map[string]any{"prefer_large_media": true}
+		}
+		if silent {
+			body["disable_notification"] = true
+		}
+		var msg tgMessage
+		if err := t.call(ctx, token, "sendMessage", body, nil, &msg); err != nil {
+			return out, err
+		}
+		if err := r.Save(step, strconv.FormatInt(msg.MessageID, 10)); err != nil {
+			return out, err
+		}
+		if i == 0 {
+			out = Published{RemoteID: strconv.FormatInt(msg.MessageID, 10), URL: t.postURL(r.Account, chat, msg.MessageID)}
+		}
+	}
+	return out, nil
+}
+
+// photo sends the first image of the first part with its text as caption.
+func (t *Telegram) photo(ctx context.Context, r Request, token, chat, parse string, silent bool) (tgMessage, error) {
+	var msg tgMessage
+	first := r.Variant.Parts[0]
+	if len(first.Media) == 0 {
+		return msg, Permanent("telegram: a photo post needs an image")
+	}
+	md := first.Media[0]
+	data, err := ReadAll(r.Media, md.SHA, 10<<20)
+	if err != nil {
+		return msg, err
+	}
+	fields := [][2]string{{"chat_id", chat}, {"caption", first.Text}}
+	if parse != "" {
+		fields = append(fields, [2]string{"parse_mode", parse})
+	}
+	if silent {
+		fields = append(fields, [2]string{"disable_notification", "true"})
+	}
+	mp, err := newCMultipartBody(fields, []cFile{{Field: "photo", Name: cBaseName(cNameOr(md.Name, "photo")), Type: md.Type, Data: data}})
+	if err != nil {
+		return msg, err
+	}
+	err = t.call(ctx, token, "sendPhoto", nil, mp, &msg)
+	return msg, err
+}
+
+// album sends the media of the first part as a media group, the caption on
+// the first item, and returns the first message.
+func (t *Telegram) album(ctx context.Context, r Request, token, chat, parse string, silent bool) (tgMessage, error) {
+	first := r.Variant.Parts[0]
+	if len(first.Media) < 2 || len(first.Media) > 10 {
+		return tgMessage{}, Permanent("telegram: an album takes 2 to 10 images or videos, this one has %d", len(first.Media))
+	}
+	var media []map[string]any
+	var files []cFile
+	for i, md := range first.Media {
+		max := int64(10 << 20)
+		kind := "photo"
+		if md.IsVideo() {
+			kind, max = "video", 50<<20
+		}
+		data, err := ReadAll(r.Media, md.SHA, max)
+		if err != nil {
+			return tgMessage{}, err
+		}
+		field := "file" + strconv.Itoa(i)
+		item := map[string]any{"type": kind, "media": "attach://" + field}
+		if i == 0 && first.Text != "" {
+			item["caption"] = first.Text
+			if parse != "" {
+				item["parse_mode"] = parse
+			}
+		}
+		media = append(media, item)
+		files = append(files, cFile{Field: field, Name: cBaseName(cNameOr(md.Name, field)), Type: md.Type, Data: data})
+	}
+	raw, _ := json.Marshal(media)
+	fields := [][2]string{{"chat_id", chat}, {"media", string(raw)}}
+	if silent {
+		fields = append(fields, [2]string{"disable_notification", "true"})
+	}
+	mp, err := newCMultipartBody(fields, files)
+	if err != nil {
+		return tgMessage{}, err
+	}
+	var msgs []tgMessage
+	if err := t.call(ctx, token, "sendMediaGroup", nil, mp, &msgs); err != nil {
+		return tgMessage{}, err
+	}
+	if len(msgs) == 0 {
+		return tgMessage{}, Permanent("telegram: the album was sent without messages in the answer")
+	}
+	return msgs[0], nil
 }
 
 var mdImage = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)`)

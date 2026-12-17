@@ -286,7 +286,7 @@ func (f *Facebook) post(ctx context.Context, r *Request, page string, p model.Pa
 		if err := f.multipart(ctx, f.cfg.VideoURL+"/"+f.cfg.Version+"/"+url.PathEscape(page)+"/videos", token, fields, fbMediaName(m), data, &out); err != nil {
 			return "", err
 		}
-		return fbID("Facebook", out.ID)
+		return fbID(out.ID)
 	case len(p.Media) == 1:
 		m := p.Media[0]
 		data, err := ReadAll(r.Media, m.SHA, 10<<20)
@@ -303,7 +303,7 @@ func (f *Facebook) post(ctx context.Context, r *Request, page string, p model.Pa
 		if out.PostID != "" {
 			return out.PostID, nil
 		}
-		return fbID("Facebook", out.ID)
+		return fbID(out.ID)
 	case len(p.Media) > 1:
 		form := url.Values{"message": {p.Text}}
 		for i, m := range p.Media {
@@ -323,7 +323,7 @@ func (f *Facebook) post(ctx context.Context, r *Request, page string, p model.Pa
 				if err := f.multipart(ctx, f.graph("/"+url.PathEscape(page)+"/photos"), token, map[string]string{"published": "false"}, fbMediaName(m), data, &out); err != nil {
 					return "", err
 				}
-				if fbid, err = fbID("Facebook", out.ID); err != nil {
+				if fbid, err = fbID(out.ID); err != nil {
 					return "", err
 				}
 				if err := r.Save(step, fbid); err != nil {
@@ -339,7 +339,7 @@ func (f *Facebook) post(ctx context.Context, r *Request, page string, p model.Pa
 		if err := f.form(ctx, f.graph("/"+url.PathEscape(page)+"/feed"), token, form, &out); err != nil {
 			return "", err
 		}
-		return fbID("Facebook", out.ID)
+		return fbID(out.ID)
 	default:
 		form := url.Values{"message": {p.Text}, "published": {"true"}}
 		if link != "" {
@@ -351,13 +351,13 @@ func (f *Facebook) post(ctx context.Context, r *Request, page string, p model.Pa
 		if err := f.form(ctx, f.graph("/"+url.PathEscape(page)+"/feed"), token, form, &out); err != nil {
 			return "", err
 		}
-		return fbID("Facebook", out.ID)
+		return fbID(out.ID)
 	}
 }
 
-func fbID(service, id string) (string, error) {
+func fbID(id string) (string, error) {
 	if id == "" {
-		return "", Permanent("%s: the post was created but its id did not come back", service)
+		return "", Permanent("Facebook: the post was created but its id did not come back")
 	}
 	return id, nil
 }

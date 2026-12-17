@@ -41,7 +41,14 @@ func (h *Handler) contentRedirect(r *http.Request, d pub.Destination) string {
 var contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
 
 func (h *Handler) registerPublish(mux *http.ServeMux) {
-	read, write, admin := h.read, h.write, h.admin
+	h.registerVariantRoutes(mux)
+	h.registerMediaRoutes(mux)
+	h.registerAccountRoutes(mux)
+}
+
+// registerVariantRoutes serves the destinations and the variants.
+func (h *Handler) registerVariantRoutes(mux *http.ServeMux) {
+	read, write := h.read, h.write
 	p := Prefix + "/content"
 
 	mux.HandleFunc("GET "+p+"/destinations", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
@@ -147,6 +154,12 @@ func (h *Handler) registerPublish(mux *http.ServeMux) {
 		c, err := h.svc.Calendar(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 		reply(w, http.StatusOK, c, err)
 	}))
+}
+
+// registerMediaRoutes serves the videos, the uploads and the media.
+func (h *Handler) registerMediaRoutes(mux *http.ServeMux) {
+	read, write := h.read, h.write
+	p := Prefix + "/content"
 
 	// ---- videos ----
 	mux.HandleFunc("GET "+p+"/videos", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
@@ -244,6 +257,12 @@ func (h *Handler) registerPublish(mux *http.ServeMux) {
 		st, _ := f.Stat()
 		http.ServeContent(w, r, "", st.ModTime(), f)
 	}))
+}
+
+// registerAccountRoutes serves the accounts and the browser jobs.
+func (h *Handler) registerAccountRoutes(mux *http.ServeMux) {
+	read, admin := h.read, h.admin
+	p := Prefix + "/content"
 
 	// ---- accounts ----
 	mux.HandleFunc("GET "+p+"/accounts", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {

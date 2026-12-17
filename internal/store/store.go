@@ -350,6 +350,20 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 	if err != nil {
 		return d, paths, extra, ContentData{}, pd, err
 	}
+	sortSales(&d)
+	sortV3(&d)
+	sortCRM(&d)
+	finishCampaigns(&d, &extra)
+	sortPublish(&pd)
+	if missingFXDates(d.Settings) && !settingsBlob.IsZero() {
+		datesFX(&d.Settings, settingsDay(c, settingsBlob))
+	}
+	return d, paths, extra, cl.finish(), pd, nil
+}
+
+// sortSales puts the first version's records in their order: companies
+// and people by name, events by date, the rest by id.
+func sortSales(d *model.Dataset) {
 	sort.Slice(d.Companies, func(i, j int) bool {
 		return strings.ToLower(d.Companies[i].Name) < strings.ToLower(d.Companies[j].Name)
 	})
@@ -359,14 +373,6 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 	sort.Slice(d.Events, func(i, j int) bool { return d.Events[i].Date < d.Events[j].Date })
 	sort.Slice(d.Content, func(i, j int) bool { return d.Content[i].ID < d.Content[j].ID })
 	sort.Slice(d.Feedback, func(i, j int) bool { return d.Feedback[i].ID < d.Feedback[j].ID })
-	sortV3(&d)
-	sortCRM(&d)
-	finishCampaigns(&d, &extra)
-	sortPublish(&pd)
-	if missingFXDates(d.Settings) && !settingsBlob.IsZero() {
-		datesFX(&d.Settings, settingsDay(c, settingsBlob))
-	}
-	return d, paths, extra, cl.finish(), pd, nil
 }
 
 // missingFXDates reports a rate of the fx table without the day it was set:
@@ -522,106 +528,11 @@ func (s *Store) applyHeld(actor, summary string, c Change) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if edit := c.CRM.EditSuppressions; edit != nil {
-		cur := append([]model.Suppression(nil), s.data.CRM.Suppressions...)
-		if c.CRM.Suppressions != nil {
-			cur = append([]model.Suppression(nil), (*c.CRM.Suppressions)...)
-		}
-		next := edit(cur)
-		c.CRM.Suppressions, c.CRM.EditSuppressions = &next, nil
-	}
-	if len(c.CRM.EditCampaigns) > 0 {
-		ids := make([]string, 0, len(c.CRM.EditCampaigns))
-		for id := range c.CRM.EditCampaigns {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			for _, x := range s.data.CRM.Campaigns {
-				if x.ID == id {
-					c.CRM.Campaigns = append(c.CRM.Campaigns, c.CRM.EditCampaigns[id](x))
-				}
-			}
-		}
-		c.CRM.EditCampaigns = nil
-	}
-	var writes []gitstore.FileWrite
-	put := func(p string, v any) error {
-		data, err := yaml.Marshal(v)
-		if err != nil {
-			return err
-		}
-		writes = append(writes, gitstore.FileWrite{Path: p, Data: data})
-		return nil
-	}
-	if c.Settings != nil {
-		if err := put(settingsPath, c.Settings); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.Companies {
-		if err := put(companyPath(x.ID), x); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.People {
-		if err := put(personPath(x.ID), x); err != nil {
-			return err
-		}
-	}
+	s.resolveEdits(&c)
 	newPaths := map[string]string{}
-	for _, x := range c.Touches {
-		p := s.paths[x.ID]
-		if p == "" {
-			p = datedPath(touchesDir, x.ID, x.At)
-		}
-		newPaths[x.ID] = p
-		if err := put(p, x); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.Signals {
-		p := s.paths[x.ID]
-		if p == "" {
-			p = datedPath(signalsDir, x.ID, x.At)
-		}
-		newPaths[x.ID] = p
-		if err := put(p, x); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.Events {
-		if err := put(eventPath(x.ID), x); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.Content {
-		if err := put(contentPath(x.ID), x); err != nil {
-			return err
-		}
-	}
-	for _, x := range c.Feedback {
-		if err := put(feedbackPath(x.ID), x); err != nil {
-			return err
-		}
-	}
-	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
-	for _, id := range c.DeleteCompanies {
-		del(companyPath(id))
-	}
-	for _, id := range c.DeletePeople {
-		del(personPath(id))
-	}
-	for _, id := range append(append([]string(nil), c.DeleteTouches...), c.DeleteSignals...) {
-		if p := s.paths[id]; p != "" {
-			del(p)
-		}
-	}
-	for _, id := range c.DeleteEvents {
-		del(eventPath(id))
-	}
-	for _, id := range c.DeleteContent {
-		del(contentPath(id))
+	writes, err := s.writesSales(c, newPaths)
+	if err != nil {
+		return err
 	}
 	v3, err := s.writesV3(c, newPaths)
 	if err != nil {
@@ -659,6 +570,117 @@ func (s *Store) applyHeld(actor, summary string, c Change) error {
 	default:
 	}
 	return nil
+}
+
+// resolveEdits turns a change's edit functions into plain records, run on
+// the cache as it is now (the caller holds mu).
+func (s *Store) resolveEdits(c *Change) {
+	if edit := c.CRM.EditSuppressions; edit != nil {
+		cur := append([]model.Suppression(nil), s.data.CRM.Suppressions...)
+		if c.CRM.Suppressions != nil {
+			cur = append([]model.Suppression(nil), (*c.CRM.Suppressions)...)
+		}
+		next := edit(cur)
+		c.CRM.Suppressions, c.CRM.EditSuppressions = &next, nil
+	}
+	if len(c.CRM.EditCampaigns) > 0 {
+		ids := make([]string, 0, len(c.CRM.EditCampaigns))
+		for id := range c.CRM.EditCampaigns {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			for _, x := range s.data.CRM.Campaigns {
+				if x.ID == id {
+					c.CRM.Campaigns = append(c.CRM.Campaigns, c.CRM.EditCampaigns[id](x))
+				}
+			}
+		}
+		c.CRM.EditCampaigns = nil
+	}
+}
+
+// writesSales are the file writes of a change's first-version records;
+// newPaths gets the dated records' paths.
+func (s *Store) writesSales(c Change, newPaths map[string]string) ([]gitstore.FileWrite, error) {
+	var writes []gitstore.FileWrite
+	put := func(p string, v any) error {
+		data, err := yaml.Marshal(v)
+		if err != nil {
+			return err
+		}
+		writes = append(writes, gitstore.FileWrite{Path: p, Data: data})
+		return nil
+	}
+	if c.Settings != nil {
+		if err := put(settingsPath, c.Settings); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Companies {
+		if err := put(companyPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.People {
+		if err := put(personPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Touches {
+		p := s.paths[x.ID]
+		if p == "" {
+			p = datedPath(touchesDir, x.ID, x.At)
+		}
+		newPaths[x.ID] = p
+		if err := put(p, x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Signals {
+		p := s.paths[x.ID]
+		if p == "" {
+			p = datedPath(signalsDir, x.ID, x.At)
+		}
+		newPaths[x.ID] = p
+		if err := put(p, x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Events {
+		if err := put(eventPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Content {
+		if err := put(contentPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range c.Feedback {
+		if err := put(feedbackPath(x.ID), x); err != nil {
+			return nil, err
+		}
+	}
+	del := func(p string) { writes = append(writes, gitstore.FileWrite{Path: p}) }
+	for _, id := range c.DeleteCompanies {
+		del(companyPath(id))
+	}
+	for _, id := range c.DeletePeople {
+		del(personPath(id))
+	}
+	for _, id := range append(append([]string(nil), c.DeleteTouches...), c.DeleteSignals...) {
+		if p := s.paths[id]; p != "" {
+			del(p)
+		}
+	}
+	for _, id := range c.DeleteEvents {
+		del(eventPath(id))
+	}
+	for _, id := range c.DeleteContent {
+		del(contentPath(id))
+	}
+	return writes, nil
 }
 
 // applyLocked mirrors a committed change in the cache.

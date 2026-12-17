@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,7 +138,7 @@ func TestUnknownKeysOfTheCRMConfigurationSurvive(t *testing.T) {
 	if len(c.Pipelines) != 1 || !reflect.DeepEqual(c.Lists.LostReasons, []string{"Timing"}) || len(c.Lists.Sources) == 0 {
 		t.Fatalf("a list the file leaves out keeps its default: %+v", c)
 	}
-	ps := append(c.Pipelines, model.Pipeline{ID: "b", Name: "B"})
+	ps := append(slices.Clone(c.Pipelines), model.Pipeline{ID: "b", Name: "B"})
 	if err := f.Store.Apply("tim", "add", store.Change{CRM: store.CRMChange{Pipelines: &ps}}); err != nil {
 		t.Fatal(err)
 	}

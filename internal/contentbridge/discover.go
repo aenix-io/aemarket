@@ -430,17 +430,7 @@ func (src Sources) Discover() ([]Found, []Warning, error) {
 		if e.Hidden {
 			continue
 		}
-		c := &candidate{id: e.ID, project: projectName(e.Project), ru: e.Ru, en: e.En, title: e.Title, note: e.Note, stage: e.Stage,
-			canonical: e.Canonical, hint: e.StatusHint, published: e.Published, edited: e.Edited > 0, added: epoch(e.Added), from: src.Registry}
-		for _, x := range e.Comments {
-			st := x.Status
-			if st != content.CommentDone {
-				st = content.CommentOpen // a comment sent to the dashboard's job is sent again from aemarket
-			}
-			c.comments = append(c.comments, content.Comment{ID: x.ID, Lang: x.Lang, Quote: x.Quote, Before: x.Before, Text: x.Text,
-				Status: st, At: epoch(x.At), Reply: x.Reply, Author: "dashboard"})
-		}
-		add(c)
+		add(src.registryCandidate(e, projectName(e.Project)))
 	}
 	delete(knownFile, "")
 	delete(knownItem, "")
@@ -485,6 +475,22 @@ func (src Sources) Discover() ([]Found, []Warning, error) {
 	return out, warns, nil
 }
 
+// registryCandidate is the article a registry entry describes, with its
+// comments.
+func (src Sources) registryCandidate(e registryEntry, project string) *candidate {
+	c := &candidate{id: e.ID, project: project, ru: e.Ru, en: e.En, title: e.Title, note: e.Note, stage: e.Stage,
+		canonical: e.Canonical, hint: e.StatusHint, published: e.Published, edited: e.Edited > 0, added: epoch(e.Added), from: src.Registry}
+	for _, x := range e.Comments {
+		st := x.Status
+		if st != content.CommentDone {
+			st = content.CommentOpen // a comment sent to the dashboard's job is sent again from aemarket
+		}
+		c.comments = append(c.comments, content.Comment{ID: x.ID, Lang: x.Lang, Quote: x.Quote, Before: x.Before, Text: x.Text,
+			Status: st, At: epoch(x.At), Reply: x.Reply, Author: "dashboard"})
+	}
+	return c
+}
+
 func (src Sources) registry() (map[string]registryEntry, error) {
 	if src.Registry == "" {
 		return nil, nil
@@ -513,7 +519,11 @@ func (src Sources) recentFiles(p Project, roadmap string, known map[string]bool,
 	}
 	var out []*candidate
 	_ = filepath.WalkDir(p.Home, func(dir string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
+		if err != nil {
+			// An unreadable folder holds nothing we can list: pass it by.
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
 			return nil
 		}
 		rel, _ := filepath.Rel(p.Home, dir)

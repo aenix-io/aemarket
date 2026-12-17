@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,7 +214,8 @@ func (h *Handler) script(w http.ResponseWriter, r *http.Request, slug string) {
 	// The script carries a token signed with the render time.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(js)
+	// renderScript escapes what it embeds (the config is JSON-encoded).
+	_, _ = bytes.NewReader(js).WriteTo(w)
 }
 
 // notFoundPage answers for a form that is switched off or unknown: in the
@@ -256,7 +258,8 @@ func writeHTML(w http.ResponseWriter, status int, page []byte) {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	}
 	w.WriteHeader(status)
-	_, _ = w.Write(page)
+	// The page is html/template output: what a visitor sent is escaped.
+	_, _ = bytes.NewReader(page).WriteTo(w)
 }
 
 // origin is the request's own origin, as the visitor's browser sees it.
@@ -347,8 +350,23 @@ func readBody(r *http.Request) (map[string]any, error) {
 			raw = map[string]any{}
 		}
 		return raw, nil
-	case "application/x-www-form-urlencoded", "multipart/form-data", "":
-		if err := r.ParseMultipartForm(maxBody); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	case "multipart/form-data":
+		mr, err := r.MultipartReader()
+		if err != nil {
+			return nil, err
+		}
+		form, err := mr.ReadForm(maxBody)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = form.RemoveAll() }()
+		raw := map[string]any{}
+		for k, v := range form.Value {
+			raw[k] = v
+		}
+		return raw, nil
+	case "application/x-www-form-urlencoded", "":
+		if err := r.ParseForm(); err != nil {
 			return nil, err
 		}
 		raw := map[string]any{}
@@ -481,23 +499,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := h.clientIP(r)
-	ok, wait := h.c.Limiter.Allow(ip, now)
-	if ok {
-		ok, wait = h.c.FormLimiter.Allow(f.Slug, now)
-	}
-	if !ok {
-		secs := int(wait.Seconds() + 0.999)
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		if asJSON {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "too many submissions, try again later"})
-		} else {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(w, "Too many submissions. Please try again later.\n")
-		}
+	if h.limited(w, f, ip, now, asJSON) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -506,58 +508,9 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "cannot read the submission"})
 		return
 	}
-	meta := SubmissionMeta{At: now, IP: ip, UserAgent: clip(r.UserAgent(), 512), Page: clip(str(raw[fieldPage]), 2048),
-		Referrer: clip(str(raw[fieldReferrer]), 2048)}
-	if origin != "" && !strings.EqualFold(origin, h.origin(r)) {
-		meta.Origin = origin
-	}
-	if meta.Page == "" {
-		meta.Page = clip(r.Referer(), 2048)
-	}
-	meta.UTM = sales.UTM{Source: clip(str(raw["_utm_source"]), 200), Medium: clip(str(raw["_utm_medium"]), 200),
-		Campaign: clip(str(raw["_utm_campaign"]), 200), Content: clip(str(raw["_utm_content"]), 200), Term: clip(str(raw["_utm_term"]), 200)}
-	if meta.UTM.Empty() {
-		meta.UTM = utmFromURL(meta.Page)
-	}
-
-	// The guard.
-	formErr := func(msg string) sales.FieldErrors {
-		return sales.FieldErrors{sales.FormErrorKey: sales.FormMessage(f.Language, msg)}
-	}
-	// The guard's signals: a filled honeypot is spam on its own; a form
-	// sent sooner than a person fills it in (or a browser's autofill) is
-	// held for review unless the honeypot agrees (sales.ScreenVerdict).
-	if str(raw[HoneypotField]) != "" {
-		meta.Signals = append(meta.Signals, sales.SignalHoneypot)
-	}
-	token := str(raw[TokenField])
-	err = h.c.Guard.Check(f.Slug, token, now)
-	if err == nil || errors.Is(err, ErrTooFast) {
-		// One rendered form sends a few times at most (a visitor who
-		// corrects an answer); more is a script replaying it.
-		err = errors.Join(err, h.c.Guard.Use(token, now))
-	}
-	switch {
-	case errors.Is(err, ErrTooFast) && !errors.Is(err, ErrUsedUp):
-		meta.Signals = append(meta.Signals, sales.SignalTooFast)
-	case err != nil:
-		h.reject(w, r, f, raw, formErr(sales.MsgExpired), asJSON)
+	meta := h.submissionMeta(r, raw, origin, ip, now)
+	if !h.screen(w, r, f, raw, &meta, asJSON) {
 		return
-	}
-	if sales.ScreenVerdict(meta.Signals) == sales.SubmissionSpam {
-		meta.Spam, meta.SpamReason = true, strings.Join(meta.Signals, ", ")
-	}
-	if !meta.Spam && h.c.Turnstile != nil {
-		switch err := h.c.Turnstile.Verify(r.Context(), str(raw[TurnstileField]), ip); {
-		case errors.Is(err, ErrCaptcha):
-			h.reject(w, r, f, raw, formErr(sales.MsgCaptcha), asJSON)
-			return
-		case err != nil:
-			// Cloudflare is unreachable: a lost lead costs more than a
-			// spam submission the other checks let through.
-			h.c.Logger.Warn("forms: turnstile unavailable", "form", f.Slug, "err", err)
-			meta.Note = "captcha not verified: " + err.Error()
-		}
 	}
 
 	answers, errs := sales.NormalizeSubmission(f, raw)
@@ -582,6 +535,12 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	if sub.EditToken != "" && !meta.Spam {
 		editURL = h.origin(r) + "/f/" + f.Slug + "/edit/" + sub.EditToken
 	}
+	h.accepted(w, r, f, sub, meta, editURL, asJSON)
+}
+
+// accepted answers a stored submission: JSON with the thank-you text (or
+// the redirect) and the edit link, or the thank-you page.
+func (h *Handler) accepted(w http.ResponseWriter, r *http.Request, f sales.Form, sub sales.Submission, meta SubmissionMeta, editURL string, asJSON bool) {
 	if asJSON {
 		out := map[string]any{"ok": true}
 		// A speaker who may edit sees the link instead of leaving for
@@ -611,6 +570,96 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHTML(w, http.StatusOK, page)
+}
+
+// limited answers 429 when the visitor or the form sent too many
+// submissions lately, and says so.
+func (h *Handler) limited(w http.ResponseWriter, f sales.Form, ip string, now time.Time, asJSON bool) bool {
+	ok, wait := h.c.Limiter.Allow(ip, now)
+	if ok {
+		ok, wait = h.c.FormLimiter.Allow(f.Slug, now)
+	}
+	if ok {
+		return false
+	}
+	secs := int(wait.Seconds() + 0.999)
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	if asJSON {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "too many submissions, try again later"})
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, "Too many submissions. Please try again later.\n")
+	}
+	return true
+}
+
+// submissionMeta is what the server knows of a submission besides its
+// answers: when, from where, the page and the campaign tags.
+func (h *Handler) submissionMeta(r *http.Request, raw map[string]any, origin, ip string, now time.Time) SubmissionMeta {
+	meta := SubmissionMeta{At: now, IP: ip, UserAgent: clip(r.UserAgent(), 512), Page: clip(str(raw[fieldPage]), 2048),
+		Referrer: clip(str(raw[fieldReferrer]), 2048)}
+	if origin != "" && !strings.EqualFold(origin, h.origin(r)) {
+		meta.Origin = origin
+	}
+	if meta.Page == "" {
+		meta.Page = clip(r.Referer(), 2048)
+	}
+	meta.UTM = sales.UTM{Source: clip(str(raw["_utm_source"]), 200), Medium: clip(str(raw["_utm_medium"]), 200),
+		Campaign: clip(str(raw["_utm_campaign"]), 200), Content: clip(str(raw["_utm_content"]), 200), Term: clip(str(raw["_utm_term"]), 200)}
+	if meta.UTM.Empty() {
+		meta.UTM = utmFromURL(meta.Page)
+	}
+	return meta
+}
+
+// screen runs the guard: it records the spam signals in meta, and answers
+// (returning false) a submission with an expired token or a failed
+// captcha.
+func (h *Handler) screen(w http.ResponseWriter, r *http.Request, f sales.Form, raw map[string]any, meta *SubmissionMeta, asJSON bool) bool {
+	formErr := func(msg string) sales.FieldErrors {
+		return sales.FieldErrors{sales.FormErrorKey: sales.FormMessage(f.Language, msg)}
+	}
+	now := meta.At
+	// The guard's signals: a filled honeypot is spam on its own; a form
+	// sent sooner than a person fills it in (or a browser's autofill) is
+	// held for review unless the honeypot agrees (sales.ScreenVerdict).
+	if str(raw[HoneypotField]) != "" {
+		meta.Signals = append(meta.Signals, sales.SignalHoneypot)
+	}
+	token := str(raw[TokenField])
+	err := h.c.Guard.Check(f.Slug, token, now)
+	if err == nil || errors.Is(err, ErrTooFast) {
+		// One rendered form sends a few times at most (a visitor who
+		// corrects an answer); more is a script replaying it.
+		err = errors.Join(err, h.c.Guard.Use(token, now))
+	}
+	switch {
+	case errors.Is(err, ErrTooFast) && !errors.Is(err, ErrUsedUp):
+		meta.Signals = append(meta.Signals, sales.SignalTooFast)
+	case err != nil:
+		h.reject(w, r, f, raw, formErr(sales.MsgExpired), asJSON)
+		return false
+	}
+	if sales.ScreenVerdict(meta.Signals) == sales.SubmissionSpam {
+		meta.Spam, meta.SpamReason = true, strings.Join(meta.Signals, ", ")
+	}
+	if !meta.Spam && h.c.Turnstile != nil {
+		switch err := h.c.Turnstile.Verify(r.Context(), str(raw[TurnstileField]), meta.IP); {
+		case errors.Is(err, ErrCaptcha):
+			h.reject(w, r, f, raw, formErr(sales.MsgCaptcha), asJSON)
+			return false
+		case err != nil:
+			// Cloudflare is unreachable: a lost lead costs more than a
+			// spam submission the other checks let through.
+			h.c.Logger.Warn("forms: turnstile unavailable", "form", f.Slug, "err", err)
+			meta.Note = "captcha not verified: " + err.Error()
+		}
+	}
+	return true
 }
 
 // reject answers a submission with errors: 422 with the errors and a fresh

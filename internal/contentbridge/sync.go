@@ -60,6 +60,7 @@ func (st SyncState) Save(p string) error {
 }
 
 func writeAtomic(p string, data []byte, mode os.FileMode) error {
+	p = filepath.Clean(p)
 	tmp := p + ".aemarket-tmp"
 	if err := os.WriteFile(tmp, data, mode); err != nil {
 		return err
@@ -148,113 +149,149 @@ func (s Syncer) version(ctx context.Context, st *SyncState, a Summary, lang stri
 		}
 	}
 	key := a.ID + "/" + lang
-	hs := a.Hash[lang]
-	var local string
-	hl := ""
+	v := versionSync{a: a, lang: lang, file: file, hs: a.Hash[lang], load: load}
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: the article's mirror file
 	switch {
 	case err == nil:
-		local, hl = string(raw), content.Hash(string(raw))
+		v.local, v.hl = string(raw), content.Hash(string(raw))
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
 	seen, known := st.Versions[key]
-	record := func(server, loc string) { st.Versions[key] = Seen{Server: server, Local: loc} }
-	if hs == hl {
-		record(hs, hl)
+	v.record = func(server, loc string) { st.Versions[key] = Seen{Server: server, Local: loc} }
+	if v.hs == v.hl {
+		v.record(v.hs, v.hl)
 		return nil, nil
 	}
-	serverChanged, localChanged := hs != seen.Server, hl != seen.Local
+	serverChanged, localChanged := v.hs != seen.Server, v.hl != seen.Local
 	if !known {
-		serverChanged, localChanged = hs != "", hl != ""
+		serverChanged, localChanged = v.hs != "", v.hl != ""
 	}
-	act := Action{Article: a.ID, Lang: lang, File: file}
 	switch {
 	case serverChanged && !localChanged:
-		if hs == "" {
-			record(hs, hl) // removed in aemarket: the file stays
-			return nil, nil
-		}
-		d, err := load()
-		if err != nil {
-			return nil, err
-		}
-		text := d.Texts[lang].Text
-		if err := s.writeLocal(file, text); err != nil {
-			return nil, err
-		}
-		pics, err := s.pullPictures(ctx, d, file, text)
-		record(d.Texts[lang].Hash, content.Hash(text))
-		act.What = "pulled"
-		return append([]Action{act}, pics...), err
+		return s.pullVersion(ctx, v)
 	case localChanged && !serverChanged:
-		if hl == "" {
-			record(hs, hl) // the file was removed: aemarket keeps its text
-			return nil, nil
-		}
-		d, err := load()
-		if err != nil {
-			return nil, err
-		}
-		pics, err := s.pushPictures(ctx, d, file, local)
-		if err != nil {
-			return pics, err
-		}
-		h, err := s.Client.PutText(ctx, a.ID, lang, local, hs)
-		if IsConflict(err) {
-			return pics, nil // aemarket moved meanwhile; the next round sees both changed
-		}
-		if err != nil {
-			return pics, err
-		}
-		record(h, hl)
-		act.What = "pushed"
-		return append(pics, act), nil
+		return s.pushVersion(ctx, v)
 	}
-	// both changed
-	d, err := load()
+	return s.resolveVersion(ctx, v)
+}
+
+// versionSync is one version of an article being synced: its file, the
+// server's and the file's hashes and texts, and how to record the outcome.
+type versionSync struct {
+	a      Summary
+	lang   string
+	file   string
+	hs, hl string
+	local  string
+	load   func() (*ArticleDoc, error)
+	record func(server, loc string)
+}
+
+func (v versionSync) action() Action { return Action{Article: v.a.ID, Lang: v.lang, File: v.file} }
+
+// pullVersion writes the server's text to the file: only aemarket changed.
+func (s Syncer) pullVersion(ctx context.Context, v versionSync) ([]Action, error) {
+	if v.hs == "" {
+		v.record(v.hs, v.hl) // removed in aemarket: the file stays
+		return nil, nil
+	}
+	d, err := v.load()
 	if err != nil {
 		return nil, err
 	}
-	text := d.Texts[lang].Text
+	text := d.Texts[v.lang].Text
+	if err := s.writeLocal(v.file, text); err != nil {
+		return nil, err
+	}
+	pics, err := s.pullPictures(ctx, d, v.file, text)
+	v.record(d.Texts[v.lang].Hash, content.Hash(text))
+	act := v.action()
+	act.What = "pulled"
+	return append([]Action{act}, pics...), err
+}
+
+// pushVersion sends the file's text to aemarket: only the file changed.
+func (s Syncer) pushVersion(ctx context.Context, v versionSync) ([]Action, error) {
+	if v.hl == "" {
+		v.record(v.hs, v.hl) // the file was removed: aemarket keeps its text
+		return nil, nil
+	}
+	d, err := v.load()
+	if err != nil {
+		return nil, err
+	}
+	pics, err := s.pushPictures(ctx, d, v.file, v.local)
+	if err != nil {
+		return pics, err
+	}
+	h, err := s.Client.PutText(ctx, v.a.ID, v.lang, v.local, v.hs)
+	if IsConflict(err) {
+		return pics, nil // aemarket moved meanwhile; the next round sees both changed
+	}
+	if err != nil {
+		return pics, err
+	}
+	v.record(h, v.hl)
+	act := v.action()
+	act.What = "pushed"
+	return append(pics, act), nil
+}
+
+// resolveVersion handles a version changed on both sides: aemarket wins,
+// the file's text is kept next to it and a comment asks to compare.
+func (s Syncer) resolveVersion(ctx context.Context, v versionSync) ([]Action, error) {
+	d, err := v.load()
+	if err != nil {
+		return nil, err
+	}
+	text := d.Texts[v.lang].Text
 	kept := ""
-	if hl != "" {
-		kept = conflictName(file, s.now())
-		if err := writeAtomic(kept, []byte(local), 0o644); err != nil {
+	if v.hl != "" {
+		kept = conflictName(v.file, s.now())
+		if err := writeAtomic(kept, []byte(v.local), 0o644); err != nil {
 			return nil, err
 		}
 	}
-	if hs == "" {
+	act := v.action()
+	if v.hs == "" {
 		// removed in aemarket, changed in the file: the file's text goes back
-		h, err := s.Client.PutText(ctx, a.ID, lang, local, "")
+		h, err := s.Client.PutText(ctx, v.a.ID, v.lang, v.local, "")
 		if err != nil && !IsConflict(err) {
 			return nil, err
 		}
-		record(h, hl)
+		v.record(h, v.hl)
 		act.What, act.Detail = "pushed", "the version was removed in aemarket and changed in the file"
 		return []Action{act}, nil
 	}
-	if err := s.writeLocal(file, text); err != nil {
+	if err := s.writeLocal(v.file, text); err != nil {
 		return nil, err
 	}
-	pics, perr := s.pullPictures(ctx, d, file, text)
-	record(d.Texts[lang].Hash, content.Hash(text))
+	pics, perr := s.pullPictures(ctx, d, v.file, text)
+	v.record(d.Texts[v.lang].Hash, content.Hash(text))
 	act.What = "conflict"
 	if kept != "" {
 		act.Detail = "the file's version is kept as " + kept
-		quote := content.TitleOf(text)
-		if quote == "" {
-			quote = strings.TrimSpace(strings.SplitN(strings.TrimSpace(text), "\n", 2)[0])
-		}
-		if quote != "" {
-			note := fmt.Sprintf("The local file %s and this text changed at the same time. The text in aemarket was kept and written to the file; "+
-				"the local version is saved as %s. Compare the two and carry over what is missing.", file, kept)
-			if err := s.Client.Comment(ctx, a.ID, lang, quote, note); err != nil {
-				return append([]Action{act}, pics...), err
-			}
+		if err := s.noteConflict(ctx, v, text, kept); err != nil {
+			return append([]Action{act}, pics...), err
 		}
 	}
 	return append([]Action{act}, pics...), perr
+}
+
+// noteConflict leaves a comment on the text that says where the file's
+// version was saved.
+func (s Syncer) noteConflict(ctx context.Context, v versionSync, text, kept string) error {
+	quote := content.TitleOf(text)
+	if quote == "" {
+		quote = strings.TrimSpace(strings.SplitN(strings.TrimSpace(text), "\n", 2)[0])
+	}
+	if quote == "" {
+		return nil
+	}
+	note := fmt.Sprintf("The local file %s and this text changed at the same time. The text in aemarket was kept and written to the file; "+
+		"the local version is saved as %s. Compare the two and carry over what is missing.", v.file, kept)
+	return s.Client.Comment(ctx, v.a.ID, v.lang, quote, note)
 }
 
 func (s Syncer) now() time.Time {

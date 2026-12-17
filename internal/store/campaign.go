@@ -166,13 +166,14 @@ func mergeResults(cur, put []model.RecipientResult) []model.RecipientResult {
 	return out
 }
 
-func (s *Store) cachedCampaign(id string) (model.Campaign, bool) {
+// cachedCampaign is the cached campaign with this id, or the zero campaign.
+func (s *Store) cachedCampaign(id string) model.Campaign {
 	for _, c := range s.data.CRM.Campaigns {
 		if c.ID == id {
-			return c, true
+			return c
 		}
 	}
-	return model.Campaign{}, false
+	return model.Campaign{}
 }
 
 // campaignRecipients is each campaign's recipients after a change: the
@@ -182,7 +183,7 @@ func (s *Store) campaignRecipients(c CRMChange) map[string][]model.RecipientResu
 	for _, cr := range c.CampaignResults {
 		cur, ok := out[cr.CampaignID]
 		if !ok {
-			cached, _ := s.cachedCampaign(cr.CampaignID)
+			cached := s.cachedCampaign(cr.CampaignID)
 			cur = cached.Recipients
 		}
 		cur = mergeResults(cur, cr.Results)
@@ -225,7 +226,7 @@ func (s *Store) writesCampaigns(c CRMChange, put func(string, any) error, del fu
 	for _, x := range c.Campaigns {
 		rs, ok := merged[x.ID]
 		if !ok {
-			cached, _ := s.cachedCampaign(x.ID)
+			cached := s.cachedCampaign(x.ID)
 			rs = cached.Recipients
 		}
 		// The file holds no recipients, only their totals as of the write.
@@ -262,7 +263,7 @@ func (s *Store) writesCampaigns(c CRMChange, put func(string, any) error, del fu
 	}
 	for _, id := range c.DeleteCampaigns {
 		del(campaignPath(id))
-		cached, _ := s.cachedCampaign(id)
+		cached := s.cachedCampaign(id)
 		seen := map[string]bool{}
 		for _, r := range cached.Recipients {
 			if sh := RecipientShard(r.Email); !seen[sh] {
@@ -290,7 +291,7 @@ func (s *Store) applyCampaigns(c CRMChange) {
 	}
 	puts := make([]model.Campaign, 0, len(c.Campaigns))
 	for _, x := range c.Campaigns {
-		cached, _ := s.cachedCampaign(x.ID)
+		cached := s.cachedCampaign(x.ID)
 		x.Recipients = cached.Recipients
 		puts = append(puts, x)
 	}

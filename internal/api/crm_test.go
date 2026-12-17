@@ -185,8 +185,8 @@ func TestFilesOverHTTP(t *testing.T) {
 	if code != http.StatusCreated || !strings.Contains(body, `"type":"text/html"`) {
 		t.Fatalf("upload: %d %s", code, body)
 	}
-	id := body[strings.Index(body, `"id":"`)+6:]
-	id = id[:strings.Index(id, `"`)]
+	_, id, _ := strings.Cut(body, `"id":"`)
+	id, _, _ = strings.Cut(id, `"`)
 	resp, err := http.Get(w.URL + "/api/files/" + id)
 	if err != nil {
 		t.Fatal(err)
@@ -202,15 +202,20 @@ func TestFilesOverHTTP(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("png: %d %s", code, body)
 	}
-	pid := body[strings.Index(body, `"id":"`)+6:]
-	pid = pid[:strings.Index(pid, `"`)]
+	_, pid, _ := strings.Cut(body, `"id":"`)
+	pid, _, _ = strings.Cut(pid, `"`)
 	resp, _ = http.Get(w.URL + "/api/files/" + pid)
 	_ = resp.Body.Close()
 	if resp.Header.Get("Content-Type") != "image/png" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline") {
 		t.Fatalf("an image shows in place: %v", resp.Header)
 	}
 	stranger := serve(t, f, service.Visitor{Login: "x"})
-	if resp, _ := http.Get(stranger.URL + "/api/files/" + pid); resp.StatusCode != http.StatusForbidden {
+	resp, err = http.Get(stranger.URL + "/api/files/" + pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("a visitor without access: %d", resp.StatusCode)
 	}
 	if code, body := upload(t, w.URL, map[string]string{"company_id": co["id"].(string)}, "big.bin", io.LimitReader(zeroes{}, service.MaxFileSize+2<<20)); code != http.StatusRequestEntityTooLarge {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -289,7 +290,7 @@ func (p *Publisher) schedule(ctx context.Context, v Variant) (Result, error) {
 	if strings.TrimSpace(body) == "" {
 		body = blog.ScheduleBody(b.Title, sr.Date, v.SubmitPR)
 	}
-	fs := append(sr.Findings, blog.CheckCommitMessage(v.Submission.CommitMessage)...)
+	fs := append(slices.Clone(sr.Findings), blog.CheckCommitMessage(v.Submission.CommitMessage)...)
 	fs = append(fs, blog.CheckIdentity(v.Submission.Author, v.Submission.CLAEmail)...)
 	if n := len([]rune(title)); n == 0 || n > blog.PRTitleMax {
 		fs = append(fs, blog.Finding{Code: "pr_title", Rule: 34, Level: blog.LevelError, Message: fmt.Sprintf("The PR title needs 1 to %d characters.", blog.PRTitleMax)})

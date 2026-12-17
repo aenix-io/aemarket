@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func newFBFake(t *testing.T, h func(w http.ResponseWriter, r *http.Request) bool
 // Page token in it.
 func fbForm(t *testing.T, r *http.Request) url.Values {
 	t.Helper()
-	if err := r.ParseMultipartForm(32 << 20); err != nil && err != http.ErrNotMultipart {
+	if err := r.ParseMultipartForm(32 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		t.Fatal(err)
 	}
 	if r.PostForm.Get("access_token") != fbTok {

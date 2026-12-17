@@ -173,6 +173,10 @@ const pageCSS = `html{-webkit-text-size-adjust:100%}body{margin:0;background:var
 .aemarket-form__summary ul{margin:0;padding-left:20px}
 .aemarket-form__summary a{color:var(--aemarket-form-error,#c62828)}`
 
+// pageStyle is the style sheet of the form's own pages: a constant, so the
+// template inlines it unescaped with nothing a visitor controls in it.
+const pageStyle template.CSS = fontCSS + FormCSS + "\n" + pageCSS
+
 // pageField is one question as the page template renders it.
 type pageField struct {
 	sales.FormField
@@ -409,7 +413,7 @@ func renderPage(f sales.Form, values map[string][]string, errs sales.FieldErrors
 
 func renderPageWith(f sales.Form, values map[string][]string, errs sales.FieldErrors, hidden map[string]string, siteKey, action, notice string) ([]byte, error) {
 	d := pageData{Form: f, Lang: lang(f), Action: action, Submit: submitLabel(f), Hidden: hidden, Notice: notice,
-		Honeypot: HoneypotField, HoneypotLabel: word(f.Language, "honeypot"), SiteKey: siteKey, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)}
+		Honeypot: HoneypotField, HoneypotLabel: word(f.Language, "honeypot"), SiteKey: siteKey, CSS: pageStyle}
 	d.FormError = errs[sales.FormErrorKey]
 	for _, ff := range f.Fields {
 		pf := pageField{FormField: ff, ID: "aemarket-" + f.Slug + "-" + ff.Key, Error: errs[ff.Key], Values: map[string]bool{}}
@@ -481,18 +485,18 @@ func renderEditPage(f sales.Form, values map[string][]string, errs sales.FieldEr
 // renderSaved writes the page after an edit was saved, with the link.
 func renderSaved(f sales.Form, editURL string) ([]byte, error) {
 	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: word(f.Language, "saved"), EditURL: editURL, EditText: editText(f),
-		CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
+		CSS: pageStyle})
 }
 
 // renderClosed writes the page of a form past its deadline.
 func renderClosed(f sales.Form, msg string) ([]byte, error) {
-	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: msg, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: msg, CSS: pageStyle})
 }
 
 // renderThanks writes the thank-you page of a form, with the private edit
 // link when the form takes edits.
 func renderThanks(f sales.Form, editURL string) ([]byte, error) {
-	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)}
+	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: pageStyle}
 	if editURL != "" {
 		d.EditURL, d.EditText = editURL, editText(f)
 	}
@@ -504,7 +508,7 @@ func renderMessage(language, msg string) ([]byte, error) {
 	if language == "" {
 		language = "en"
 	}
-	return execPage(pageData{Lang: language, Message: msg, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Lang: language, Message: msg, CSS: pageStyle})
 }
 
 func execPage(d pageData) ([]byte, error) {

@@ -37,6 +37,14 @@ type Credentials struct {
 	Values map[string]string `json:"values,omitempty"`
 }
 
+// MarshalJSON writes the credentials in full, tokens included: the only
+// writers are the secret stores (the Secret aemarket-content and the local
+// secrets file), which exist to keep them.
+func (c Credentials) MarshalJSON() ([]byte, error) {
+	type stored Credentials
+	return json.Marshal(stored(c))
+}
+
 // Value reads a pasted field.
 func (c Credentials) Value(k string) string { return strings.TrimSpace(c.Values[k]) }
 

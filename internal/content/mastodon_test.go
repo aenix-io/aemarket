@@ -88,16 +88,16 @@ func TestMastodonThreadWithMediaAndResume(t *testing.T) {
 	var statuses atomic.Int32
 	var polls atomic.Int32
 	f := newFC(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
-		switch {
-		case r.URL.Path == "/api/v2/media":
+		switch r.URL.Path {
+		case "/api/v2/media":
 			fcJSON(w, http.StatusAccepted, map[string]any{"id": "m1", "url": nil})
-		case r.URL.Path == "/api/v1/media/m1":
+		case "/api/v1/media/m1":
 			if polls.Add(1) < 2 {
 				fcJSON(w, http.StatusPartialContent, map[string]any{"id": "m1"})
 				return
 			}
 			fcJSON(w, 200, map[string]any{"id": "m1", "url": "https://m.example/m1.png"})
-		case r.URL.Path == "/api/v1/statuses":
+		case "/api/v1/statuses":
 			n := statuses.Add(1)
 			if n == 2 {
 				// The second part fails once: the retry must not post the first again.

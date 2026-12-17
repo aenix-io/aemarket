@@ -86,7 +86,7 @@ func (r *Repo) open() (*git.Repository, error) {
 	dir := r.dir()
 	repo, err := git.PlainOpen(dir)
 	if errors.Is(err, git.ErrRepositoryNotExists) {
-		if err := os.MkdirAll(r.cfg.CacheDir, 0o755); err != nil {
+		if err := os.MkdirAll(r.cfg.CacheDir, 0o750); err != nil {
 			return nil, err
 		}
 		repo, err = git.PlainInit(dir, true)

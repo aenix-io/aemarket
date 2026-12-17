@@ -26,6 +26,14 @@ func IsContentUpload(r *http.Request) bool {
 }
 
 func (h *Handler) registerContent(mux *http.ServeMux) {
+	h.registerArticleRoutes(mux)
+	h.registerArticleWorkRoutes(mux)
+	h.registerArticleImageRoutes(mux)
+	h.registerTaskQueueRoutes(mux)
+}
+
+// registerArticleRoutes serves the articles and their language versions.
+func (h *Handler) registerArticleRoutes(mux *http.ServeMux) {
 	read, write := h.read, h.write
 	art := Prefix + "/content/articles"
 
@@ -79,6 +87,13 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 		text, err := h.svc.ArticleVersionText(r.PathValue("id"), r.PathValue("lang"), r.PathValue("commit"))
 		reply(w, http.StatusOK, map[string]string{"text": text, "hash": content.Hash(text)}, err)
 	}))
+}
+
+// registerArticleWorkRoutes serves the comments, publications and tasks of
+// an article.
+func (h *Handler) registerArticleWorkRoutes(mux *http.ServeMux) {
+	write := h.write
+	art := Prefix + "/content/articles"
 
 	// comments
 	mux.HandleFunc("POST "+art+"/{id}/comments", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -117,6 +132,12 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 			reply(w, http.StatusCreated, t, err)
 		}
 	}))
+}
+
+// registerArticleImageRoutes serves the pictures of an article.
+func (h *Handler) registerArticleImageRoutes(mux *http.ServeMux) {
+	read, write := h.read, h.write
+	art := Prefix + "/content/articles"
 
 	// pictures
 	mux.HandleFunc("POST "+art+"/{id}/images", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -182,6 +203,11 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PATCH "+art+"/{id}/images/{name...}", setAlt)
 	mux.HandleFunc("PATCH "+art+"/{id}/image", setAlt)
+}
+
+// registerTaskQueueRoutes serves the Claude task queue.
+func (h *Handler) registerTaskQueueRoutes(mux *http.ServeMux) {
+	read, write := h.read, h.write
 
 	// the Claude task queue
 	tasks := Prefix + "/content/tasks"

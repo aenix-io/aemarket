@@ -13,7 +13,13 @@ import (
 // deliverability report for everyone.
 
 func (h *Handler) registerCampaigns(mux *http.ServeMux) {
-	read, write, admin := h.read, h.write, h.admin
+	h.registerCampaignRoutes(mux)
+	h.registerSendingRoutes(mux)
+}
+
+// registerCampaignRoutes serves the campaigns themselves: editing, previews and sending.
+func (h *Handler) registerCampaignRoutes(mux *http.ServeMux) {
+	read, write := h.read, h.write
 	base := Prefix + "/crm/campaigns"
 
 	mux.HandleFunc("GET "+base, read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
@@ -113,6 +119,13 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 		c, err := h.svc.CancelCampaign(v.Login, r.PathValue("id"))
 		reply(w, http.StatusOK, c, err)
 	}))
+}
+
+// registerSendingRoutes serves the senders, the suppression list, the seed
+// tests and the deliverability report.
+func (h *Handler) registerSendingRoutes(mux *http.ServeMux) {
+	read, write, admin := h.read, h.write, h.admin
+	base := Prefix + "/crm/campaigns"
 
 	mux.HandleFunc("GET "+Prefix+"/crm/senders", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.Senders())
