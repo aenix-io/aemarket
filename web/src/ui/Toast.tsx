@@ -2,12 +2,12 @@
 // to three shown, eight seconds each, paused while hovered; ⌘Z undoes the
 // most recent change of the session, with or without its toast.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { Icon } from "./icons";
 import { Kbd } from "./Overlay";
 import { useShortcut } from "./Shortcuts";
-import { EMPTY_QUEUE, toastReducer, UndoStack, visibleToasts, type ToastQueue, type ToastSpec } from "./undo";
+import { dueDeletes, EMPTY_QUEUE, toastReducer, UndoStack, visibleToasts, type PendingDelete, type ToastQueue, type ToastSpec } from "./undo";
 
 export interface ToastApi {
   /** toast shows a message; returns its id. */
@@ -18,9 +18,32 @@ export interface ToastApi {
   change: (label: string, undo: () => void | Promise<void>, opts?: { toast?: boolean; ms?: number }) => void;
   /** undo runs the most recent change. */
   undo: () => void;
+  /** remove is the soft delete every screen uses (crm-ux.md 13.4): hide
+   *  takes the item off the screen at once, the toast offers Undo, and
+   *  commit (the DELETE) runs only when the toast is gone, or as the page
+   *  closes. Undo or ⌘Z before that calls restore and nothing is deleted. */
+  remove: (spec: RemoveSpec) => void;
 }
 
-const noop: ToastApi = { toast: () => 0, dismiss: () => {}, change: () => {}, undo: () => {} };
+export interface RemoveSpec {
+  /** name: what is deleted, as the toast names it ("Q1 newsletter"). */
+  name: string;
+  hide: () => void;
+  restore: () => void;
+  commit: () => Promise<unknown>;
+  /** key: lists that load again meanwhile leave this item out (usePendingDeletes). */
+  key?: string;
+  ms?: number;
+}
+
+const noop: ToastApi = { toast: () => 0, dismiss: () => {}, change: () => {}, undo: () => {}, remove: () => {} };
+const PendingCtx = createContext<ReadonlySet<string>>(new Set());
+
+/** usePendingDeletes: the keys of soft deletes still inside their undo
+ *  window; a list that loads again filters them out. */
+export function usePendingDeletes(): ReadonlySet<string> {
+  return useContext(PendingCtx);
+}
 const Ctx = createContext<ToastApi>(noop);
 
 export function useToast(): ToastApi {
@@ -55,6 +78,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const dismiss = useCallback((id: number) => dispatch({ type: "dismiss", id }), []);
 
+  // Soft deletes: each waits for its toast to leave the queue.
+  const pending = useRef<PendingDelete[]>([]);
+  const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(new Set());
+  const syncKeys = useCallback(() => setPendingKeys(new Set(pending.current.map((p) => p.key).filter((k): k is string => !!k))), []);
+
   const runUndo = useCallback(
     (id?: number) => {
       const e = stack.current.take(id);
@@ -62,14 +90,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         toast({ text: "There is nothing to undo.", ms: 3000 });
         return;
       }
+      // a soft delete is cancelled at once, before its toast leaves
+      const p = pending.current.find((x) => x.undoId === e.id);
+      if (p) {
+        pending.current = pending.current.filter((x) => x !== p);
+        syncKeys();
+        dispatch({ type: "dismiss", id: p.toastId });
+      }
       Promise.resolve()
         .then(() => e.undo())
         .then(
-          () => toast({ text: `Undone: ${e.label}`, ms: 3000 }),
+          () => toast({ text: e.done ?? `Undone: ${e.label}`, ms: 3000 }),
           (err: unknown) => toast({ text: `The change could not be undone: ${err instanceof Error ? err.message : String(err)}`, tone: "error" }),
         );
     },
-    [toast],
+    [toast, syncKeys],
   );
 
   const change = useCallback(
@@ -84,11 +119,51 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   useShortcut("mod+z", () => runUndo(), { label: "Undo the last change", group: "Global", allowInInput: false });
 
-  const api = useMemo<ToastApi>(() => ({ toast, dismiss, change, undo: () => runUndo() }), [toast, dismiss, change, runUndo]);
+  const commit = useCallback(
+    (p: PendingDelete) => {
+      pending.current = pending.current.filter((x) => x !== p);
+      stack.current.drop(p.undoId);
+      syncKeys();
+      p.commit().catch((err: unknown) => {
+        p.restore();
+        toast({ text: `${p.label} could not be deleted: ${err instanceof Error ? err.message : String(err)}`, tone: "error" });
+      });
+    },
+    [syncKeys, toast],
+  );
+  useEffect(() => {
+    for (const p of dueDeletes(pending.current, queue)) {
+      commit(p);
+    }
+  }, [queue, commit]);
+  useEffect(() => {
+    const flush = () => {
+      for (const p of [...pending.current]) {
+        commit(p);
+      }
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [commit]);
+  const remove = useCallback(
+    (spec: RemoveSpec) => {
+      spec.hide();
+      const e = stack.current.push(`${spec.name} deleted`, () => spec.restore(), `${spec.name} restored`);
+      const toastId = toast({ text: `${spec.name} deleted`, undoId: e.id, ms: spec.ms });
+      const entry: PendingDelete = { key: spec.key, toastId, undoId: e.id, commit: spec.commit, restore: spec.restore, label: spec.name };
+      pending.current = [...pending.current, entry];
+      syncKeys();
+    },
+    [toast, syncKeys],
+  );
+
+  const api = useMemo<ToastApi>(() => ({ toast, dismiss, change, undo: () => runUndo(), remove }), [toast, dismiss, change, runUndo, remove]);
   return (
     <Ctx.Provider value={api}>
-      {children}
-      <ToastStack queue={queue} onDismiss={dismiss} onUndo={(id) => runUndo(id)} onPause={(p) => dispatch({ type: p ? "pause" : "resume" })} />
+      <PendingCtx.Provider value={pendingKeys}>
+        {children}
+        <ToastStack queue={queue} onDismiss={dismiss} onUndo={(id) => runUndo(id)} onPause={(p) => dispatch({ type: p ? "pause" : "resume" })} />
+      </PendingCtx.Provider>
     </Ctx.Provider>
   );
 }

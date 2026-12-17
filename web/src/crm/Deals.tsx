@@ -5,7 +5,7 @@
 // sorts, edits in place and acts on a selection; Leads converts. A deal
 // opens in the side panel (?deal=) or as its own page (/crm/deals/<id>).
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { salesApi } from "../api";
 import { useSales } from "../context";
@@ -192,6 +192,14 @@ export function DealsList({ route }: { route: Route }) {
       });
     }
   };
+
+  // "New deal" from the palette or the Create menu arrives as ?new=1
+  useEffect(() => {
+    if (route.query.new && crm.canWrite) {
+      setQuery({ new: undefined });
+      void newDeal();
+    }
+  }, [route.query.new]);
 
   const quickAdd = async (stage: string, input: QuickAddInput): Promise<string> => {
     let companyId = "";

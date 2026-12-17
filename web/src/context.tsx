@@ -42,6 +42,12 @@ export function SalesProvider({ value, children }: { value: SalesCtx; children: 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/** useSalesMaybe: the context, or null outside SalesProvider (kit-level
+ *  parts that also render alone in tests). */
+export function useSalesMaybe(): SalesCtx | null {
+  return useContext(Ctx);
+}
+
 export function useSales(): SalesCtx {
   const c = useContext(Ctx);
   if (!c) {

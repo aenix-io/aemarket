@@ -94,6 +94,11 @@ export async function request<T>(
   timeoutMs?: number,
 ): Promise<T> {
   const init: RequestInit = { method, headers: { Accept: "application/json" }, credentials: "same-origin" };
+  // A delete may be committed as the page closes (the undo window of a
+  // soft delete ends then): keepalive lets it finish after the page is gone.
+  if (method === "DELETE" && body === undefined) {
+    init.keepalive = true;
+  }
   if (body !== undefined) {
     init.body = JSON.stringify(body);
     init.headers = { ...init.headers, "Content-Type": "application/json" };

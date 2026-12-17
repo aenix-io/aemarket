@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { useSales } from "../context";
+import { useSales, useSalesMaybe } from "../context";
 import { companyHref, crmHref, personHref, type Route } from "../routes";
 import {
   Avatar,
@@ -428,6 +428,14 @@ export function TasksInbox(p: TasksInboxProps) {
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [composing, setComposing] = useState(false);
+  const sales = useSalesMaybe();
+  // "New task" from the palette or the Create menu arrives as ?new=1
+  useEffect(() => {
+    if (sales?.route.query.new && p.canWrite) {
+      sales.setQuery({ new: undefined });
+      setComposing(true);
+    }
+  }, [sales?.route.query.new]);
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -578,7 +586,6 @@ export function TasksInbox(p: TasksInboxProps) {
     },
     { label: "Select the task", group: "Tasks", when: free, enabled: p.canWrite },
   );
-  useShortcut("c t", () => setComposing(true), { label: "New task", group: "Tasks", when: free, enabled: p.canWrite });
   useShortcut("escape", () => setSelection(new Set()), { label: "Clear the selection", group: "Tasks", enabled: selection.size > 0, hidden: true });
   useShortcutDocs("Tasks", [{ keys: "mod+z", label: "Undo the last done or snooze" }]);
 

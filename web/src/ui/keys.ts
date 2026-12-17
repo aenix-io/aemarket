@@ -160,6 +160,7 @@ export class ShortcutRegistry {
   private seq = 0;
   private pending: { combo: Combo; at: number } | null = null;
   private listeners = new Set<() => void>();
+  private singles = true;
 
   constructor(
     private mac: boolean,
@@ -174,6 +175,21 @@ export class ShortcutRegistry {
       this.entries = this.entries.filter((e) => e !== entry);
       this.emit();
     };
+  }
+
+  /** setSingleKeys turns the shortcuts without a modifier (single letters,
+   *  "?", "[" and the "G" chords) on or off (WCAG 2.1.4); ⌘ combos and
+   *  Escape keep working. */
+  setSingleKeys(on: boolean) {
+    if (this.singles !== on) {
+      this.singles = on;
+      this.pending = null;
+      this.emit();
+    }
+  }
+
+  singleKeys(): boolean {
+    return this.singles;
   }
 
   subscribe(fn: () => void): () => void {
@@ -214,6 +230,9 @@ export class ShortcutRegistry {
         return false;
       }
       if (en.sc.when && !en.sc.when()) {
+        return false;
+      }
+      if (!this.singles && isSingleKey(en.keys)) {
         return false;
       }
       if (!inText) {
@@ -265,6 +284,17 @@ export class ShortcutRegistry {
     }
     return [...groups.entries()].map(([group, items]) => ({ group, items }));
   }
+}
+
+/** isSingleKey: a shortcut typed without a modifier, which speech input
+ *  can trigger by accident: a letter, a sign or a chord of them. Escape,
+ *  Enter and the arrows are not characters and stay on. */
+export function isSingleKey(keys: Keys): boolean {
+  const k = keys[0];
+  if (!k || k.mod || k.alt) {
+    return false;
+  }
+  return keys.length > 1 || k.key.length === 1;
 }
 
 function sameCombo(a: Combo, b: Combo): boolean {

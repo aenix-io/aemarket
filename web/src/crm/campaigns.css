@@ -110,7 +110,7 @@
 .cm-step-done { color: var(--fg); }
 .cm-step-done::before { content: "✓"; background: var(--success); border-color: var(--success); color: #fff; }
 .cm-step-doing { color: var(--fg); font-weight: 600; }
-.cm-step-doing::before { border-color: var(--accent); color: var(--accent); }
+.cm-step-doing::before { border-color: var(--accent); color: var(--accent-fg); }
 .cm-senders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .cm-senders li { display: flex; align-items: center; gap: var(--s-2); font: var(--t-ui); flex-wrap: wrap; }
 .cm-sender-name { font-weight: 600; }

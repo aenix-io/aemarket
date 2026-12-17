@@ -9,7 +9,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
-import { applyAppearance, readAppearance } from "./theme";
+import { applyAppearance, persistAppearance, readAppearance, type Appearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
@@ -46,8 +46,12 @@ import "./feedback.css";
 import "./signals.css";
 import "./v3.css";
 import "./help.css";
+import { AccountMenu } from "./ui/AccountMenu";
 import { AppProviders, AppShell, type ShellSection } from "./ui/AppShell";
 import { useCommands } from "./ui/CommandPalette";
+import { useShortcut } from "./ui/Shortcuts";
+import { useLeaveGuard } from "./ui/Unsaved";
+import { AppCommands } from "./crm/commands";
 import type { IconName } from "./ui/icons";
 import type { Command } from "./ui/palette";
 import { EmptyState } from "./ui/primitives";
@@ -67,21 +71,33 @@ interface Toast extends ToastInput {
   id: number;
 }
 
-function useAppearance() {
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** useAppearance applies the theme from localStorage (following the OS when
+ *  "system") and returns it with a setter for the account menu. */
+function useAppearance(): [Appearance, (a: Appearance) => void] {
+  const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storage() ?? { getItem: () => null }));
   useEffect(() => {
-    let storage: Storage | null = null;
-    try {
-      storage = window.localStorage;
-    } catch {
-      storage = null;
-    }
-    const appearance = readAppearance(storage ?? { getItem: () => null });
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const apply = () => applyAppearance(document.documentElement, appearance, mq?.matches ?? false);
     apply();
     mq?.addEventListener?.("change", apply);
     return () => mq?.removeEventListener?.("change", apply);
+  }, [appearance]);
+  const set = useCallback((a: Appearance) => {
+    const st = storage();
+    if (st) {
+      persistAppearance(st, a);
+    }
+    setAppearance(a);
   }, []);
+  return [appearance, set];
 }
 
 function Screen({ route }: { route: Route }) {
@@ -127,16 +143,12 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
-function typing(el: Element | null): boolean {
-  if (!el) {
-    return false;
-  }
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable;
-}
+/** G-chords of the Dream 100, Outreach and bottom screens: "g" then this
+ *  key (crm-ux.md 3.3: T today's work, S sequences). */
+const CHORDS: Partial<Record<Tab, string>> = { actions: "t", sequences: "s", help: "h" };
 
-/** G-chords of the Dream 100 screens: "g" then this key. */
-const CHORDS: Partial<Record<Tab, string>> = { actions: "a", map: "m", progress: "g", companies: "c", people: "p", signals: "s", events: "e", sequences: "q", help: "h" };
+/** G-chords of the CRM screens (crm-ux.md 3.3). */
+const CRM_CHORDS: Partial<Record<string, string>> = { deals: "d", accounts: "c", contacts: "p", tasks: "i", dashboards: "a" };
 
 /** Icons of the sidebar's bottom items. */
 const BOTTOM_ICONS: Record<string, IconName> = { mailboxes: "inbox", import: "file", settings: "settings", access: "lock", help: "info" };
@@ -264,7 +276,8 @@ export function SalesApp() {
 }
 
 function SalesShell() {
-  useAppearance();
+  const [appearance, setAppearance] = useAppearance();
+  const leave = useLeaveGuard();
   useEffect(() => {
     const header = document.querySelector<HTMLElement>(".ui-topbar");
     if (!header) return;
@@ -288,20 +301,29 @@ function SalesShell() {
   const toastSeq = useRef(0);
   const [feedbackMode, setFeedbackMode] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.shiftKey && (e.key === "F" || e.key === "f") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(document.activeElement)) {
-        e.preventDefault();
-        setFeedbackMode((on) => !on);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useShortcut("shift+f", () => setFeedbackMode((on) => !on), { label: "Turn feedback mode on or off", group: "Global" });
 
+  // The URL the app shows now: a Back with unsaved changes returns to it
+  // until the person answers the dialog.
+  const shown = useRef(window.location.pathname + window.location.search);
   useEffect(() => {
-    document.title = "aemarket";
-    const onPop = () => setRoute(parseRoute(window.location.pathname, window.location.search));
+    const onPop = () => {
+      const target = window.location.pathname + window.location.search;
+      if (!leave.dirty()) {
+        shown.current = target;
+        setRoute(parseRoute(window.location.pathname, window.location.search));
+        return;
+      }
+      window.history.pushState(null, "", shown.current);
+      void leave.confirmLeave().then((ok) => {
+        if (ok) {
+          window.history.pushState(null, "", target);
+          shown.current = target;
+          const u = new URL(target, window.location.origin);
+          setRoute(parseRoute(u.pathname, u.search));
+        }
+      });
+    };
     // Forms and campaigns moved out of CRM: an old address shows the new one.
     if (isLegacyPath(window.location.pathname)) {
       window.history.replaceState(null, "", routeHref(parseRoute(window.location.pathname, window.location.search)));
@@ -376,19 +398,35 @@ function SalesShell() {
     };
   }, [refresh]);
 
-  const navigate = useCallback((href: string) => {
+  const go = useCallback((href: string) => {
     const raw = new URL(href, window.location.origin);
     const url = isLegacyPath(raw.pathname) ? new URL(routeHref(parseRoute(raw.pathname, raw.search)), window.location.origin) : raw;
     if (url.pathname + url.search !== window.location.pathname + window.location.search) {
       window.history.pushState(null, "", url.pathname + url.search);
     }
+    shown.current = url.pathname + url.search;
     setRoute(parseRoute(url.pathname, url.search));
     window.scrollTo?.(0, 0);
   }, []);
 
+  // navigate asks about unsaved changes when it leaves the screen (a change
+  // of the query alone stays on the screen).
+  const navigate = useCallback(
+    (href: string) => {
+      const next = new URL(href, window.location.origin);
+      if (next.pathname === window.location.pathname || !leave.dirty()) {
+        go(href);
+        return;
+      }
+      void leave.confirmLeave().then((ok) => ok && go(href));
+    },
+    [go, leave],
+  );
+
   const setQuery = useCallback((patch: Record<string, string | undefined>) => {
     const next = withQuery(routeRef.current, patch);
     window.history.replaceState(null, "", routeHref(next));
+    shown.current = window.location.pathname + window.location.search;
     routeRef.current = next;
     setRoute(next);
   }, []);
@@ -440,7 +478,6 @@ function SalesShell() {
             label: "Dream 100",
             icon: "star",
             href: routeHref({ view: "actions", query: {} }),
-            chord: "d",
             tabs: DREAM100_TABS.map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
@@ -448,8 +485,7 @@ function SalesShell() {
             label: "CRM",
             icon: "deal",
             href: crmHref("deals"),
-            chord: "r",
-            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
+            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: CRM_CHORDS[t.tab] })),
           },
           {
             id: "outreach",
@@ -465,7 +501,7 @@ function SalesShell() {
             icon: "send",
             href: sectionHref("campaigns"),
             chord: "n",
-            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab) })),
+            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab), chord: t.tab === "campaigns" ? "m" : undefined })),
           },
           {
             id: "forms",
@@ -495,23 +531,31 @@ function SalesShell() {
         ];
   const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "posts") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
+  const shellSection = sections.find((x) => x.id === section);
+  const shellTab = shellSection?.tabs.find((t) => t.id === activeTab);
+  const pageTitle = view === "ui" ? "UI kit" : shellTab && shellSection ? `${shellTab.label} · ${shellSection.label}` : shellSection?.label;
+  const routeKey = routeHref({ ...route, query: {} });
 
+  const signOut = () => {
+    const f = document.createElement("form");
+    f.method = "post";
+    f.action = "/auth/logout";
+    document.body.appendChild(f);
+    f.submit();
+  };
   const account = (
-    <div className="account sales-account">
-      {state && load.kind === "ok" && state.can_write && (
-        <button
-          type="button"
-          className={`btn sales-fb-toggle${feedbackMode ? " sales-fb-toggle-on" : ""}`}
-          aria-pressed={feedbackMode}
-          title="Comment on any part of the interface (Shift+F)"
-          onClick={() => setFeedbackMode(!feedbackMode)}
-        >
-          {feedbackMode ? "Leave feedback mode" : "Feedback mode"}
-        </button>
-      )}
-      {state?.aeman_url && <a href={state.aeman_url} className="sales-muted">aeman</a>}
-      <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign out</button></form>
-    </div>
+    <AccountMenu
+      login={state?.me}
+      theme={appearance.mode}
+      onTheme={(mode) => setAppearance({ ...appearance, mode })}
+      items={[
+        ...(state && load.kind === "ok" && state.can_write
+          ? [{ id: "feedback", label: "Feedback mode", checked: feedbackMode, shortcut: "shift+f", run: () => setFeedbackMode(!feedbackMode) }]
+          : []),
+        ...(state?.aeman_url ? [{ id: "aeman", label: "Open aeman", icon: "external" as const, run: () => window.location.assign(state.aeman_url as string) }] : []),
+      ]}
+      signOut={signOut}
+    />
   );
   const brand = (
     <a href={`${SALES_BASE}/`} className="sales-brand" aria-label="aemarket" onClick={(e) => { e.preventDefault(); navigate(`${SALES_BASE}/`); }}>
@@ -547,6 +591,8 @@ function SalesShell() {
         }
         account={account}
         mainId={MAIN_ID}
+        pageTitle={pageTitle}
+        routeKey={routeKey}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
           {load.kind === "loading" && !state && (
@@ -573,6 +619,7 @@ function SalesShell() {
           {ctx && state && load.kind === "ok" && (
             <SalesProvider value={ctx}>
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
+              <AppCommands navigate={navigate} canWrite={state.can_write} />
               {view === "crm" ? (
                 <CrmScreen route={route} />
               ) : view === "content" ? (

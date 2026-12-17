@@ -11,14 +11,16 @@ export interface UndoEntry {
   id: number;
   label: string;
   undo: () => void | Promise<void>;
+  /** done: the toast after a successful undo; default "Undone: <label>". */
+  done?: string;
 }
 
 export class UndoStack {
   private items: UndoEntry[] = [];
   private seq = 0;
 
-  push(label: string, undo: () => void | Promise<void>): UndoEntry {
-    const e = { id: ++this.seq, label, undo };
+  push(label: string, undo: () => void | Promise<void>, done?: string): UndoEntry {
+    const e = { id: ++this.seq, label, undo, done };
     this.items = [...this.items, e].slice(-UNDO_LIMIT);
     return e;
   }
@@ -31,6 +33,11 @@ export class UndoStack {
     }
     const [e] = this.items.splice(i, 1);
     return e;
+  }
+
+  /** drop forgets an entry that can no longer be undone. */
+  drop(id: number) {
+    this.items = this.items.filter((e) => e.id !== id);
   }
 
   size(): number {
@@ -99,4 +106,22 @@ export function toastReducer(q: ToastQueue, e: ToastEvent): ToastQueue {
 /** visibleToasts: the three newest; the rest are summarised as "+N more". */
 export function visibleToasts(q: ToastQueue): { shown: ToastItem[]; more: number } {
   return { shown: q.items.slice(0, TOAST_VISIBLE), more: Math.max(0, q.items.length - TOAST_VISIBLE) };
+}
+
+/** PendingDelete: a soft delete waiting for its undo window to close. */
+export interface PendingDelete {
+  /** key: what lists filter out meanwhile ("campaign:<id>"). */
+  key?: string;
+  toastId: number;
+  undoId: number;
+  commit: () => Promise<unknown>;
+  restore: () => void;
+  label: string;
+}
+
+/** dueDeletes: the pending deletes whose toast has left the queue (it ran
+ *  out or was dismissed), which now commit. */
+export function dueDeletes(pending: readonly PendingDelete[], q: ToastQueue): PendingDelete[] {
+  const live = new Set(q.items.map((t) => t.id));
+  return pending.filter((p) => !live.has(p.toastId));
 }

@@ -46,6 +46,7 @@ import {
 } from "./deals";
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
+import { itemName } from "../ui/timeline";
 import { useCrm } from "./store";
 
 /** The fields the card shows but changes elsewhere. */
@@ -286,20 +287,18 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
       icon: "trash",
       danger: true,
       disabled: !crm.canWrite,
-      run: () => {
-        if (!window.confirm(`Delete “${deal.title}”? Its activities, notes, mail and files stay on the company and the people.`)) {
-          return;
-        }
-        guard(
-          crmApi.deleteDeal(deal.id).then(() => {
-            crm.dropDeal(deal.id);
-            toast.toast({ text: `${deal.title} deleted.` });
+      run: () =>
+        toast.remove({
+          name: deal.title,
+          key: `deal:${deal.id}`,
+          hide: () => {
             if (full) {
               navigate(crmHref("deals"));
             }
-          }),
-        );
-      },
+          },
+          restore: () => crm.putDeal(deal),
+          commit: () => crmApi.deleteDeal(deal.id).then(() => crm.dropDeal(deal.id)),
+        }),
     },
   ];
 
@@ -1491,7 +1490,8 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
     }
   };
 
-  /** remove: hidden at once, deleted when the undo time ran out. */
+  /** remove: the kit's soft delete: hidden at once, deleted when the
+   *  Undo toast is gone. */
   const remove = (itemId: string) => {
     const r = refOf(itemId);
     const del = r.kind === "note" ? crmApi.deleteNote : r.kind === "activity" ? crmApi.deleteActivity : r.kind === "file" ? crmApi.deleteFile : null;
@@ -1501,42 +1501,19 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
       });
       return;
     }
-    setHidden((h) => new Set(h).add(itemId));
-    let undone = false;
-    toast.toast({
-      text: "Deleted",
-      ms: 8000,
-      actions: [
-        {
-          label: "Undo",
-          run: () => {
-            undone = true;
-            setHidden((h) => {
-              const n = new Set(h);
-              n.delete(itemId);
-              return n;
-            });
-          },
-        },
-      ],
+    const item = items.find((i) => i.id === itemId);
+    const unhide = () =>
+      setHidden((h) => {
+        const n = new Set(h);
+        n.delete(itemId);
+        return n;
+      });
+    toast.remove({
+      name: item ? itemName(item) : r.kind === "file" ? "The file" : "The entry",
+      hide: () => setHidden((h) => new Set(h).add(itemId)),
+      restore: unhide,
+      commit: () => del(r.id).then(after),
     });
-    window.setTimeout(() => {
-      if (!undone) {
-        void del(r.id)
-          .then(after)
-          .catch((e) => {
-            setHidden((h) => {
-              const n = new Set(h);
-              n.delete(itemId);
-              return n;
-            });
-            toast.toast({
-              text: `It was not deleted: ${errText(e)}`,
-              tone: "error",
-            });
-          });
-      }
-    }, 8200);
   };
 
   const connect =
@@ -1582,6 +1559,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
             mailboxes={boxes.send.map((b) => b.email)}
             defaultTo={defaultTo}
             startKind={composerKind?.kind ?? (tab === "tasks" ? "task" : undefined)}
+            focusOnOpen={!!composerKind}
             kinds={["note", "task", "mail", "call", "meeting"]}
             onSubmit={submit}
             {...connect}

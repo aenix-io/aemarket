@@ -17,7 +17,7 @@ import { formatMoney } from "../ui/money";
 import { Avatar, Chip, ErrorState, Skeleton } from "../ui/primitives";
 import { RecordFields } from "../ui/RecordFields";
 import { Composer, Timeline, type ComposerSubmit } from "../ui/Timeline";
-import type { TimelineItem } from "../ui/timeline";
+import { itemName, type TimelineItem } from "../ui/timeline";
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout, Option, RecordRef } from "../ui/types";
 import { crmApi } from "./accountsApi";
@@ -200,8 +200,8 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
       .then((m) => setMailboxes(m.filter((x) => x.mine && x.can_send)))
       .catch(() => setMailboxes([]));
   }, []);
-  const items: TimelineItem[] = useMemo(() => timelineItems(tl.entries ?? [], target.names, target.tagged), [tl.entries, target.names, target.tagged]);
-  const entries = tl.entries ?? [];
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const items: TimelineItem[] = useMemo(() => timelineItems(tl.entries ?? [], target.names, target.tagged).filter((i) => !hidden.has(i.id)), [tl.entries, target.names, target.tagged, hidden]);
 
   const done = async (text: string) => {
     await tl.reload();
@@ -282,62 +282,34 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
     }
   };
 
-  const remove = async (itemId: string) => {
+  // remove: the kit's soft delete, as on the deal page: hidden at once,
+  // deleted when the Undo toast is gone.
+  const remove = (itemId: string) => {
     const { kind, id } = rawId(itemId);
-    const entry = entries.find((e) => (kind === "n" && e.note?.id === id) || (kind === "a" && e.activity?.id === id) || (kind === "f" && e.file?.id === id));
-    try {
-      if (kind === "n" && entry?.note) {
-        const n = entry.note;
-        await crmApi.deleteNote(id);
-        toast.change("Note deleted", async () => {
-          await crmApi.createNote({
-            body: n.body,
-            pinned: n.pinned,
-            deal_id: n.deal_id,
-            company_id: n.company_id,
-            person_ids: n.person_ids,
-          });
-          await tl.reload();
-        });
-      } else if (kind === "a" && entry?.activity) {
-        const a = entry.activity;
-        await crmApi.deleteActivity(id);
-        toast.change(`${a.kind === "task" ? "Task" : "Activity"} deleted`, async () => {
-          const back = await crmApi.createActivity({
-            kind: a.kind,
-            subject: a.subject,
-            due: a.due,
-            due_time: a.due_time,
-            duration_min: a.duration_min,
-            owner: a.owner,
-            deal_id: a.deal_id,
-            company_id: a.company_id,
-            person_ids: a.person_ids,
-            note: a.note,
-          });
-          if (a.done) {
-            await crmApi.completeActivity(back.id, true);
-          }
-          await tl.reload();
-        });
-      } else if (kind === "f") {
-        await crmApi.deleteFile(id);
-        toast.toast({ text: "File removed from the record.", ms: 3000 });
-      } else {
-        toast.toast({
-          text: "Mail, touches and campaign messages are kept; only notes, tasks, calls and files can be deleted here.",
-          ms: 5000,
-        });
-        return;
-      }
-      await tl.reload();
-      onChanged?.();
-    } catch (e) {
+    const del = kind === "n" ? crmApi.deleteNote : kind === "a" ? crmApi.deleteActivity : kind === "f" ? crmApi.deleteFile : null;
+    if (!del) {
       toast.toast({
-        text: `It was not deleted: ${errorText(e)}`,
-        tone: "error",
+        text: "Mail, touches and campaign messages are kept; only notes, tasks, calls and files can be deleted here.",
+        ms: 5000,
       });
+      return;
     }
+    const item = items.find((i) => i.id === itemId);
+    toast.remove({
+      name: item ? itemName(item) : "The entry",
+      hide: () => setHidden((h) => new Set(h).add(itemId)),
+      restore: () =>
+        setHidden((h) => {
+          const n = new Set(h);
+          n.delete(itemId);
+          return n;
+        }),
+      commit: () =>
+        del(id).then(async () => {
+          await tl.reload();
+          onChanged?.();
+        }),
+    });
   };
 
   const people = useMemo(() => (target.tagged ? [...new Set([...target.names.people.values()])].sort() : undefined), [target]);
@@ -400,7 +372,7 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
                 }
               : undefined
           }
-          onDelete={canWrite ? (itemId) => void remove(itemId) : undefined}
+          onDelete={canWrite ? remove : undefined}
           onCopyLink={(itemId) => {
             void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}#${itemId}`);
             toast.toast({ text: "Link copied.", ms: 2000 });

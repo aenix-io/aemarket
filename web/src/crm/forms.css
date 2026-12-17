@@ -98,7 +98,7 @@
 .fb-handle { position: absolute; left: -26px; top: 50%; transform: translateY(-50%); width: 20px; height: 24px; display: flex; align-items: center; justify-content: center; color: var(--fg-muted); cursor: grab; opacity: 0; touch-action: none; border-radius: var(--r-1); }
 .fb-box:hover .fb-handle, .fb-box-on .fb-handle { opacity: 1; }
 .fb-handle:hover { background: var(--bg-raised); }
-.fb-map { position: absolute; right: 6px; top: -9px; font: var(--t-micro); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 8px; pointer-events: none; }
+.fb-map { position: absolute; right: 6px; top: -9px; font: var(--t-micro); background: var(--accent-soft); color: var(--accent-fg); padding: 1px 6px; border-radius: 8px; pointer-events: none; }
 .fb-bad { position: absolute; left: 6px; top: -9px; font: var(--t-micro); background: var(--danger); color: #fff; padding: 1px 6px; border-radius: 8px; display: inline-flex; gap: 2px; align-items: center; }
 .fb-actions { position: absolute; right: -4px; bottom: -30px; display: flex; gap: 2px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--r-2); padding: 1px; box-shadow: var(--shadow-float); z-index: 2; }
 .fb-drop { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 1px; }

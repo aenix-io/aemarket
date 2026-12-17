@@ -185,3 +185,15 @@ export function parseTaskLine(text: string, today: string): ParsedTask {
   out.subject = subject.replace(/\s+/g, " ").trim();
   return out;
 }
+
+const KIND_NAME: Partial<Record<ItemKind, string>> = { note: "Note", task: "Task", call: "Call", meeting: "Meeting", file: "File", mail: "Mail" };
+
+/** itemName: how a toast names a timeline entry ("Task “f/up”"). */
+export function itemName(i: Pick<TimelineItem, "kind" | "title">): string {
+  const kind = KIND_NAME[i.kind] ?? "Entry";
+  const t = i.title.trim();
+  if (!t) {
+    return kind;
+  }
+  return `${kind} “${t.length > 40 ? `${t.slice(0, 39)}…` : t}”`;
+}

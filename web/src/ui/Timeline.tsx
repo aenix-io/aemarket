@@ -223,6 +223,16 @@ export interface ComposerProps {
    *  mailbox that can send, and its button. */
   connectText?: string;
   connectLabel?: string;
+  /** focusOnOpen: move focus into the text when it opens (default true);
+   *  a tab that only shows the composer passes false, so keys pressed next
+   *  are not typed into it. */
+  focusOnOpen?: boolean;
+}
+
+/** caretToEnd: a saved draft continues where it ended. */
+function caretToEnd(el: HTMLInputElement | HTMLTextAreaElement) {
+  const n = el.value.length;
+  el.setSelectionRange(n, n);
 }
 
 export const OUTCOMES = ["Connected", "No answer", "Left voicemail", "Meeting held", "No-show"];
@@ -249,7 +259,7 @@ const PLACEHOLDER: Record<ComposerKind, string> = {
   file: "",
 };
 
-export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds = ["note", "task", "mail", "call", "meeting"], connectText, connectLabel }: ComposerProps) {
+export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds = ["note", "task", "mail", "call", "meeting"], connectText, connectLabel, focusOnOpen = true }: ComposerProps) {
   const [kind, setKind] = useState<ComposerKind>(startKind ?? kinds[0] ?? "note");
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -495,7 +505,8 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
         ) : kind === "task" ? (
           <input
             className="ui-input ui-composer-line"
-            autoFocus={!startOpen}
+            autoFocus={!startOpen && focusOnOpen}
+            onFocus={(e) => caretToEnd(e.currentTarget)}
             aria-label="Task"
             placeholder={PLACEHOLDER.task}
             value={text}
@@ -508,7 +519,7 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
             }}
           />
         ) : (
-          <textarea ref={area} className="ui-input ui-composer-text" autoFocus={!startOpen} aria-label={KIND_LABEL[kind]} placeholder={PLACEHOLDER[kind]} value={text} onChange={(e) => setText(e.target.value)} rows={3} />
+          <textarea ref={area} className="ui-input ui-composer-text" autoFocus={!startOpen && focusOnOpen} onFocus={(e) => caretToEnd(e.currentTarget)} aria-label={KIND_LABEL[kind]} placeholder={PLACEHOLDER[kind]} value={text} onChange={(e) => setText(e.target.value)} rows={3} />
         )}
         {parsed && parsed.parts.length > 0 && (
           <div className="ui-chips" aria-label="Recognised in the task">

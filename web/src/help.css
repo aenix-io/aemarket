@@ -31,7 +31,7 @@
 
 .help-tip:hover,
 .help-tip-on {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .help-tip:hover::before,

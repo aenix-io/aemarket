@@ -74,7 +74,7 @@
 }
 
 .sales-app a {
-  color: var(--accent);
+  color: var(--accent-fg);
   text-decoration: none;
 }
 
@@ -246,10 +246,11 @@
 
 /* The first stop of the keyboard: hidden until focused, then over the header. */
 .sales-skip {
-  position: absolute;
+  /* above the top bar (700) and the sidebar (800), below dialogs */
+  position: fixed;
   left: 8px;
   top: -48px;
-  z-index: 100;
+  z-index: 900;
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--bg-raised);
@@ -448,7 +449,7 @@
 .sales-link-btn {
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-fg);
   cursor: pointer;
   font-size: 12px;
   padding: 0;
@@ -676,7 +677,7 @@
 }
 
 .sales-li:hover {
-  color: var(--accent) !important;
+  color: var(--accent-fg) !important;
 }
 
 .sales-li-none {
