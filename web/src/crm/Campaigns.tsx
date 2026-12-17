@@ -64,6 +64,7 @@ import { errorText, useLoad } from "./useLoad";
 import "./forms.css";
 import "./campaigns.css";
 import { count, formatDateTime, formatDayLong, formatNumber, fromZoneInput, noun, todayHere, toZoneInput, withZone, zoneName } from "../ui/format";
+import { userName } from "../users";
 
 const SEGMENTS = ["dream100", "integrator", "foundation", "community", "industry", "science", "other"];
 const segLabel = (s: string) => (s === "dream100" ? "Dream 100" : s.charAt(0).toUpperCase() + s.slice(1));
@@ -1216,7 +1217,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
             {testing ? "Sending…" : "Send the test"}
           </button>
         </div>
-        <p className="fm-hint">The test goes from {sender ? `${sender.from_name} <${sender.from_email}>` : "the sender"} with the subject marked [Test]; it does not count towards the warm-up. Signed in as {me}.</p>
+        <p className="fm-hint">The test goes from {sender ? `${sender.from_name} <${sender.from_email}>` : "the sender"} with the subject marked [Test]; it does not count towards the warm-up. You are signed in as {userName(me)}.</p>
         {testRes && (
           <ul className="cm-test-res">
             {testRes.map((r) => (

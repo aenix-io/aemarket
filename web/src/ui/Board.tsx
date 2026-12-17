@@ -18,6 +18,7 @@ import { useShortcutDocs } from "./Shortcuts";
 import { useToast } from "./Toast";
 import { measureTargets, useDrag } from "./useDrag";
 import { count, formatNumber } from "./format";
+import { userName } from "../users";
 
 export const WON = "__won";
 export const LOST = "__lost";
@@ -430,7 +431,7 @@ export function CardView({ card, stage, today, compact, open, source, picked, ta
           {(card.people?.length || card.owner) && (
             <div className="ui-bcard-people">
               {card.people?.length ? <AvatarStack names={card.people} size={22} /> : <span />}
-              {card.owner && <Avatar name={card.owner} size={20} title={`Owner: ${card.owner}`} />}
+              {card.owner && <Avatar name={userName(card.owner)} size={20} title={`Owner: ${userName(card.owner)}`} />}
             </div>
           )}
         </>

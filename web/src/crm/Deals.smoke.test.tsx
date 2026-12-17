@@ -88,7 +88,7 @@ describe("the deal record", () => {
     expect(html).toContain("Beta — support");
     expect(html).toContain('aria-current="step"');
     expect(html).toContain("Proposal for 25 days");
-    expect(html).toContain("Next: Send the order form");
+    expect(html).toContain("Next step: Send the order form");
     expect(html).toContain("Key facts");
     expect(html).toContain(">Money<");
     expect(html).toContain("Add line item");

@@ -166,6 +166,18 @@ const ENTITY_LABEL: Record<string, string> = { person: "Person", company: "Compa
 /** mapsToOptions: the CRM fields a question of this type may fill on a
  *  form of this target; deal fields only when the form creates a deal or
  *  a lead, archived fields never. The current value stays listed. */
+/** mapsToLabel: what a field fills in, as people read it ("Person: First
+ *  name"), the stored key when it is unknown. */
+export function mapsToLabel(value: string, defs: readonly FieldDef[]): string {
+  const b = BUILTIN_TARGETS.find((x) => x.value === value);
+  if (b) {
+    return b.label;
+  }
+  const [entity, key] = value.split(".");
+  const d = defs.find((x) => x.entity === entity && x.key === key);
+  return d ? `${ENTITY_LABEL[d.entity] ?? d.entity}: ${d.label}` : value;
+}
+
 export function mapsToOptions(type: FormFieldType, defs: readonly FieldDef[], target: TargetKind, current?: string): Option[] {
   const out: Option[] = [];
   const deals = target === "deal" || target === "lead";

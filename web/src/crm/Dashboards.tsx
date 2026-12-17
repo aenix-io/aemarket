@@ -39,6 +39,7 @@ import {
 } from "./dashboard";
 import "./crm.css";
 import { formatNumber, formatPercent } from "../ui/format";
+import { ownerOptions, userName } from "../users";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
 
@@ -348,7 +349,7 @@ function filterOptions(d: Dashboard | null, me: string): Record<FilterKey, Optio
   }
   return {
     pipeline: (d?.pipelines ?? []).map((x) => ({ value: x.id, label: x.name })),
-    owner: [...owners].sort().map((o) => ({ value: o, label: o })),
+    owner: ownerOptions(owners),
     segment: SEGMENTS.map((s) => ({ value: s, label: SEGMENT_LABEL[s] ?? s })),
     source: [...sources].sort().map((s) => ({ value: s, label: sourceLabel(s) })),
   };
@@ -1448,7 +1449,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
     const ids = [...new Set(rs.flatMap((w) => w.deal_ids))];
     c.drill({
       title: `Activity in the week of ${cats[i]}`,
-      what: owner ? `done by ${owner}` : "done by everyone",
+      what: owner ? `done by ${userName(owner)}` : "done by everyone",
       ids,
       note: `${plural(acts, "activity", "activities")} done, ${ids.length} ${ids.length === 1 ? "deal" : "deals"} among them.`,
       filter: owner ? { key: "owner", value: owner, label: owner } : undefined,
@@ -1548,7 +1549,7 @@ function ActivityBlock({ c }: { c: BlockCtx }) {
                   {o.subject}
                 </a>
                 <span className="ui-danger-text ui-tnum">{plural(o.days_overdue, "day")} overdue</span>
-                {o.owner && <span className="ui-faint">{o.owner}</span>}
+                {o.owner && <span className="ui-faint">{userName(o.owner)}</span>}
               </li>
             ))}
           </ul>

@@ -25,6 +25,7 @@ import { UNDO_MS } from "../QuickLog";
 import type { ActionGroup, ActionItem, ActionKind, Company, Person } from "../types";
 import { BatchCompany } from "./Today";
 import { DraftRow } from "../DraftRow";
+import { userName } from "../users";
 
 /** What the do-button of a group says it records. */
 const DO_LABEL: Partial<Record<ActionKind, string>> = {
@@ -416,10 +417,10 @@ export function ActionsScreen() {
       <div className="sales-filters" data-fb="actions.filters">
         <HelpTip id="nav.actions" className="help-screen" />
         <select aria-label="Owner" value={owner} onChange={(e) => setQuery({ owner: e.target.value })}>
-          <option value="">Everyone's</option>
+          <option value="">Everyone</option>
           {owners.map((o) => (
             <option key={o} value={o}>
-              {o}
+              {userName(o)}
             </option>
           ))}
         </select>
@@ -431,7 +432,7 @@ export function ActionsScreen() {
             <option value="">Ready for each row's owner</option>
             {prepOwners.map((o) => (
               <option key={o} value={o}>
-                Ready for {o}
+                Ready for {userName(o)}
               </option>
             ))}
           </select>

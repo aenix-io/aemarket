@@ -61,6 +61,8 @@ import {
   type Item,
 } from "./tasks";
 import "./crm.css";
+import { ownerOptions, userName } from "../users";
+import { kindLabel } from "../kinds";
 
 export const KIND_ICON: Record<ActivityKind, IconName> = {
   task: "task",
@@ -840,7 +842,7 @@ export function TasksInbox(p: TasksInboxProps) {
               { id: "reschedule", label: "Reschedule", icon: "calendar", run: () => setOverlay({ kind: "reschedule", items: targets(), anchor: { current: listRef.current } }) },
               ...owners.map((o) => ({
                 id: `owner:${o}`,
-                label: `Assign to ${o}`,
+                label: `Assign to ${userName(o)}`,
                 icon: "person" as IconName,
                 run: () => {
                   p.onReassign(targets(), o);
@@ -1044,7 +1046,7 @@ function TaskRow({
         {t?.snoozed_until && !done && <Icon name="snooze" size={12} label="Snoozed" />}
         {due}
       </span>
-      {everyone && owner && owner !== me ? <Avatar name={owner} size={20} title={owner} /> : <span className="crm-avatar-ph" />}
+      {everyone && owner && owner !== me ? <Avatar name={userName(owner)} size={20} title={userName(owner)} /> : <span className="crm-avatar-ph" />}
       {canWrite && !done && (
         <button
           ref={snoozeRef}
@@ -1327,7 +1329,7 @@ export function NewTask({ today, me, owners, onCancel, onCreate }: { today: stri
           <span className="ui-visually-hidden">Time</span>
           <input className="ui-input-bare ui-tnum" type="time" value={effTime} onChange={(e) => setTime(e.target.value)} />
         </label>
-        <Select label="Owner" value={owner} onChange={(v) => setOwner(v || me)} options={owners.map((o) => ({ value: o, label: o === me ? `${o} (me)` : o }))} />
+        <Select label="Owner" value={owner} onChange={(v) => setOwner(v || me)} options={ownerOptions(owners, me)} />
         <LinkPicker
           links={links}
           onAdd={(l) => setLinks((ls) => (l.kind !== "person" ? [...ls.filter((x) => x.kind !== l.kind), l] : ls.some((x) => x.id === l.id) ? ls : [...ls, l]))}
@@ -1751,7 +1753,7 @@ export function toTimeline(entries: TimelineEntry[]): TimelineItem[] {
     } else if (e.file) {
       out.push({ id: `f:${e.file.id}`, kind: "system", at: e.file.at, title: `File: ${e.file.name}`, by: e.file.by });
     } else if (e.touch) {
-      out.push({ id: `o:${e.touch.id}`, kind: "touch", at: e.touch.at, title: `Touch: ${e.touch.kind}`, body: e.touch.note, by: e.touch.by });
+      out.push({ id: `o:${e.touch.id}`, kind: "touch", at: e.touch.at, title: kindLabel(e.touch.kind), body: e.touch.note, by: userName(e.touch.by) });
     } else if (e.campaign) {
       out.push({ id: `c:${e.campaign.campaign_id ?? e.at}`, kind: "mail", at: e.at, title: `Campaign: ${e.campaign.subject ?? e.campaign.name ?? ""}` });
     }

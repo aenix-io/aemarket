@@ -22,7 +22,7 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormField, type FormFieldType } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { duplicate, filterPalette, insertAt, mapsToOptions, newField, PALETTE, PALETTE_GROUPS, previewDoc, type FormProblems, type PaletteItem } from "./formlogic";
+import { duplicate, filterPalette, insertAt, mapsToLabel, mapsToOptions, newField, PALETTE, PALETTE_GROUPS, previewDoc, type FormProblems, type PaletteItem } from "./formlogic";
 import { errorText } from "./useLoad";
 
 const TYPES: { value: FormFieldType; label: string }[] = [
@@ -324,7 +324,7 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
                         <Icon name="drag" size={14} />
                       </span>
                     )}
-                    {f?.maps_to && <span className="fb-map">{f.maps_to}</span>}
+                    {f?.maps_to && <span className="fb-map">{mapsToLabel(f.maps_to, config?.fields ?? [])}</span>}
                     {n > 0 && (
                       <span className="fb-bad" title={fp[b.key].join(" ")}>
                         <Icon name="alert" size={12} /> {n}

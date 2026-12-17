@@ -18,6 +18,7 @@ import { companyHref, crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { PersonStage } from "../types";
 import { dayOf, formatDay, formatDayLong, formatPartialDay } from "../ui/format";
+import { userName } from "../users";
 
 export function StageStepper({ stage }: { stage: PersonStage }) {
   const at = PERSON_STAGES.indexOf(stage);
@@ -88,7 +89,7 @@ export function PersonDossier({ id }: { id: string }) {
           {person.linkedin && <ExternalLink href={linkedinUrl(person.linkedin)}>LinkedIn</ExternalLink>}
           {person.email && <a href={`mailto:${person.email}`}>{person.email}</a>}
           <Link href={crmHref("contacts", person.id)}>CRM record</Link>
-          {person.owner && <span className="sales-muted">Owner: {person.owner}</span>}
+          {person.owner && <span className="sales-muted">Owner: {userName(person.owner)}</span>}
         </div>
         {person.history && person.history.length > 0 && (
           <div className="sales-dossier-meta">

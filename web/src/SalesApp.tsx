@@ -12,6 +12,7 @@ import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
 import { configureFormat } from "./ui/format";
 import { showTechnical } from "./errors";
+import { setUserNames } from "./users";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
@@ -336,6 +337,7 @@ function SalesShell() {
       if (mine === seq.current) {
         configureFormat({ locale: s.locale ?? s.settings?.locale, timeZone: s.time_zone });
         showTechnical(!!s.can_admin);
+        setUserNames(s.user_names);
         setState(s);
         setLoad({ kind: "ok" });
       }

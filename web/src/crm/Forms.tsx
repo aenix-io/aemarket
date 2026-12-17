@@ -546,7 +546,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
         <Chip hue={f.active ? "green" : "gray"}>{f.active ? "Live" : "Off"}</Chip>
         <span className="ui-toolbar-gap" />
         <span className={`fm-saved${dirty ? " fm-saved-dirty" : ""}`} role="status">
-          {dirty ? "Unpublished changes" : "Published"}
+          {dirty ? "Unpublished changes" : f.active ? "Published" : "Saved; switch the form on to publish it"}
         </span>
         {dirty && admin && (
           <button type="button" className="ui-btn ui-btn-ghost" onClick={discard}>

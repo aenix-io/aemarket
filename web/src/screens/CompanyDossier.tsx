@@ -18,6 +18,7 @@ import { crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { Person } from "../types";
 import { count } from "../ui/format";
+import { userName } from "../users";
 
 type Open = null | "edit" | "person" | "signal" | { move: Person };
 
@@ -57,7 +58,7 @@ export function CompanyDossier({ id }: { id: string }) {
           {company.domain && <ExternalLink href={`https://${company.domain.replace(/^https?:\/\//, "")}`}>{company.domain}</ExternalLink>}
           {company.linkedin && <ExternalLink href={linkedinUrl(company.linkedin)}>LinkedIn</ExternalLink>}
           <Link href={crmHref("accounts", company.id)}>CRM record</Link>
-          {company.owner && <span className="sales-muted">Owner: {company.owner}</span>}
+          {company.owner && <span className="sales-muted">Owner: {userName(company.owner)}</span>}
           {company.employees ? <span className="sales-muted">{count(company.employees, "employee")}</span> : null}
           {company.industry && <span className="sales-muted">{company.industry}</span>}
           {company.country && <span className="sales-muted">{company.country}</span>}

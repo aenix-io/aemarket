@@ -5,6 +5,7 @@
 import type { TimelineItem } from "../ui/timeline";
 import type { Activity, CrmPipeline, Deal, TimelineEntry } from "./dealsApi";
 import { humanize, stageOf, type Names } from "./deals";
+import { userName } from "../users";
 
 /** The id prefixes: which record a timeline item stands for. */
 export type ItemRef = {
@@ -77,7 +78,7 @@ export function timelineItems(entries: TimelineEntry[], deal: Deal, names: Names
         by: a.owner,
         done: a.kind === "task" || a.kind === "deadline" ? !!a.done : a.done,
         tags: who(a.person_ids),
-        meta: [what, a.duration_min ? `${a.duration_min} min` : "", a.due_time && !a.done ? a.due_time : "", a.owner ? `by ${a.owner}` : ""].filter(Boolean).join(" · "),
+        meta: [what, a.duration_min ? `${a.duration_min} min` : "", a.due_time && !a.done ? a.due_time : "", a.owner ? `by ${userName(a.owner)}` : ""].filter(Boolean).join(" · "),
       });
     } else if (e.note) {
       const n = e.note;
