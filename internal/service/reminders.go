@@ -82,6 +82,7 @@ func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
 	defer t.Stop()
 	kick := s.kicker()
 	for {
+		s.drainFormQueueQuietly()
 		if _, err := s.RemindTick(ctx); err != nil {
 			slog.Warn("crm: reminders tick failed; will retry", "err", err)
 		}

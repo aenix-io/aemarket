@@ -358,6 +358,7 @@ func serve(c serveConfig) error {
 	}
 	svc.PipedriveReadOnly = c.PipedriveReadOnly
 	svc.PublicURL = c.PublicURL
+	svc.StateDir = filepath.Join(c.DataDir, "state")
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return err
 	}

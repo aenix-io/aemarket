@@ -79,6 +79,10 @@ type Service struct {
 	// PublicURL is the application's address, for the links in the mail
 	// it sends (reminders, form notifications); empty leaves them out.
 	PublicURL string
+	// StateDir holds the server's own files on the data volume: the queue
+	// of form submissions the store could not take (forms_queue.go) and
+	// the latest backup report (status.go). Empty keeps neither.
+	StateDir string
 	// crm holds the reminders loop's and the form engine's state.
 	crm crmState
 	// Campaigns is what the newsletter service sends with; CRMMail the
