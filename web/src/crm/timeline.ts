@@ -3,7 +3,7 @@
 // history, each with a prefixed id that says what it is. Pure.
 
 import type { TimelineItem } from "../ui/timeline";
-import type { Activity, CrmPipeline, Deal, TimelineEntry } from "./api";
+import type { Activity, CrmPipeline, Deal, TimelineEntry } from "./dealsApi";
 import { humanize, stageOf, type Names } from "./deals";
 
 /** The id prefixes: which record a timeline item stands for. */

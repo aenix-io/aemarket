@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { sortRows } from "../ui/table";
 import type { Column } from "../ui/table";
-import type { TimelineEntry } from "./api";
+import type { TimelineEntry } from "./dealsApi";
 import { bellCount } from "./Bell";
 import { activities, crmData, deals, partners, sales, TODAY } from "./crmfixture";
 import {
@@ -18,20 +18,16 @@ import {
   itemsTotal,
   itemTotal,
   keyFactsOf,
-  mergeViews,
   nextStepOf,
   nextTasks,
   ownersOf,
   pipelineTotals,
-  recordOfView,
   recurringPreview,
   rotState,
   shippedViews,
   stageOf,
   stageOptions,
   stagePath,
-  viewChanges,
-  viewFromRecord,
   type Names,
 } from "./deals";
 import { firstLine, formatSize, refOf, tabCounts, timelineItems } from "./timeline";
@@ -166,35 +162,14 @@ describe("the views", () => {
     expect(shipped.find((v) => v.id === "deals.mine")?.filters[1]).toEqual({ field: "owner", op: "any_of", values: ["tym83"] });
   });
 
-  it("put the server's copies over the shipped ones and add the saved ones", () => {
-    const merged = mergeViews(shipped, [
-      { id: "deals.won", entity: "deal", name: "Won", shared: true, hidden: true, order: 0, state: {} },
-      { id: "deals.open", entity: "deal", name: "Open deals", shared: true, order: 1, state: { filters: [] } },
-      { id: "v1", entity: "deal", name: "Mine big", shared: false, layout: "table", default: true, order: 20, state: { filters: [{ field: "amount", op: "gt", values: ["1000"] }] } },
-    ]);
-    expect(merged.map((v) => v.id)).not.toContain("deals.won");
-    expect(merged.find((v) => v.id === "deals.open")?.name).toBe("Open deals");
-    expect(merged.find((v) => v.id === "deals.open")?.filters).toEqual([]);
-    expect(merged[merged.length - 1].id).toBe("v1");
-    expect(merged.filter((v) => v.isDefault).map((v) => v.id)).toEqual(["v1"]);
-  });
-
-  it("send the changed views, hide a removed shipped one and delete a removed saved one", () => {
-    const saved = viewFromRecord({ id: "v1", entity: "deal", name: "Mine", shared: false, state: {} });
-    const before = [...shipped, saved];
-    const after = [...shipped.filter((v) => v.id !== "deals.won"), { ...saved, name: "Mine, renamed" }];
-    const { put, remove } = viewChanges(before, after, ids, "deal");
-    expect(put.find((r) => r.id === "deals.won")?.hidden).toBe(true);
-    expect(put.find((r) => r.id === "v1")?.name).toBe("Mine, renamed");
-    expect(remove).toEqual([]);
-    const gone = viewChanges(before, shipped, ids, "deal");
-    expect(gone.remove).toEqual(["v1"]);
-  });
-
-  it("keep a view's columns, filters, sorts and totals in its state", () => {
-    const r = recordOfView(shipped[1], "deal", 3);
-    expect(r).toMatchObject({ id: "deals.open", entity: "deal", order: 3, layout: "table" });
-    expect(viewFromRecord(r).filters).toEqual(shipped[1].filters);
+  it("meet the server's rules for a saved view: columns, sorts and one default", () => {
+    for (const v of shipped) {
+      expect(v.columns.length).toBeGreaterThan(0);
+      expect(v.sorts.every((x) => x.dir === "asc" || x.dir === "desc")).toBe(true);
+      expect(v.filters.every((f) => f.field && f.op && Array.isArray(f.values))).toBe(true);
+      expect(ids.has(v.id)).toBe(true);
+    }
+    expect(shipped.filter((v) => v.isDefault)).toHaveLength(1);
   });
 });
 

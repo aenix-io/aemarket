@@ -2,6 +2,7 @@ package sales
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,10 +29,10 @@ func CleanPersonRoles(roles map[string][]string, people []string) (map[string][]
 			if r == "" {
 				continue
 			}
-			if !containsString(DealRoles, r) {
+			if !slices.Contains(DealRoles, r) {
 				return nil, fmt.Errorf("unknown role %q (%s)", r, strings.Join(DealRoles, ", "))
 			}
-			if !containsString(clean, r) {
+			if !slices.Contains(clean, r) {
 				clean = append(clean, r)
 			}
 		}
@@ -54,7 +55,7 @@ func CleanKeyFields(keys []string) ([]string, error) {
 	var out []string
 	for _, k := range keys {
 		k = strings.TrimSpace(k)
-		if k != "" && !containsString(out, k) {
+		if k != "" && !slices.Contains(out, k) {
 			out = append(out, k)
 		}
 	}

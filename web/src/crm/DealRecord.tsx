@@ -25,7 +25,7 @@ import { Composer, Timeline, type ComposerKind, type ComposerSubmit } from "../u
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
-import { crmApi, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./api";
+import { crmApi, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
 import {
   BILLING_LABEL,
   cellChange,
@@ -115,9 +115,9 @@ export function DealPage({ id }: { id: string }) {
   const deal = crm.data.deals.find((d) => d.id === id);
   if (crm.loading) {
     return (
-      <div className="sales-page crm-record" aria-busy="true">
+      <div className="sales-page dl-record" aria-busy="true">
         <Skeleton shape="text" count={3} />
-        <div className="crm-record-cols">
+        <div className="dl-record-cols">
           <Skeleton shape="row" count={8} columns={2} />
           <Skeleton shape="card" count={3} />
         </div>
@@ -139,15 +139,15 @@ export function DealPage({ id }: { id: string }) {
     );
   }
   return (
-    <div className="sales-page crm-record" data-fb="crm.deal">
+    <div className="sales-page dl-record" data-fb="crm.deal">
       <DealHeader deal={deal} dialogs={dialogs} full />
-      <div className="crm-record-cols">
-        <aside className="crm-record-left" aria-label="Fields">
+      <div className="dl-record-cols">
+        <aside className="dl-record-left" aria-label="Fields">
           <DealFields deal={deal} withSections withKeyFacts />
           <CompanyBlock deal={deal} />
         </aside>
-        <div className="crm-record-main">
-          <div className="crm-blocks">
+        <div className="dl-record-main">
+          <div className="dl-blocks">
             <MoneyBlock deal={deal} />
             <PeopleBlock deal={deal} />
             <NextStepBlock deal={deal} />
@@ -169,7 +169,7 @@ export function DealPeek({ id, dialogs }: { id: string; dialogs: Dialogs }) {
     return <EmptyState icon="deal" text="This deal is not on file any more." />;
   }
   return (
-    <div className="crm-peek">
+    <div className="dl-peek">
       <DealHeader deal={deal} dialogs={dialogs} />
       <DealFields deal={deal} withKeyFacts />
       <ActivityArea
@@ -305,12 +305,12 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
 
   const back = route.query.from ? decodeURIComponent(route.query.from) : crmHref("deals");
   return (
-    <header className={`crm-head${full ? " crm-head-full" : ""}`}>
-      <div className="crm-head-row">
+    <header className={`dl-head${full ? " dl-head-full" : ""}`}>
+      <div className="dl-head-row">
         {full && (
           <a
             href={back}
-            className="crm-back"
+            className="dl-back"
             onClick={(e) => {
               e.preventDefault();
               navigate(back);
@@ -323,7 +323,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
         {full &&
           (editing && crm.canWrite ? (
             <input
-              className="ui-input crm-title-input"
+              className="ui-input dl-title-input"
               aria-label="Deal title"
               autoFocus
               value={title}
@@ -338,26 +338,26 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
               }}
             />
           ) : (
-            <h1 className="crm-title" onClick={() => crm.canWrite && setEditing(true)} title={crm.canWrite ? "Click to rename" : undefined}>
+            <h1 className="dl-title" onClick={() => crm.canWrite && setEditing(true)} title={crm.canWrite ? "Click to rename" : undefined}>
               {deal.title}
             </h1>
           ))}
         <span className="ui-toolbar-gap" />
         {!crm.canWrite && (
-          <span className="crm-viewonly">
+          <span className="dl-viewonly">
             <Icon name="lock" size={12} /> View only
           </span>
         )}
         {crm.canWrite && open && (
           <>
             <Tooltip label="Mark won" shortcut="w">
-              <button type="button" className="ui-btn ui-btn-small crm-won-btn" onClick={() => guard(act.win(deal.id))}>
+              <button type="button" className="ui-btn ui-btn-small dl-won-btn" onClick={() => guard(act.win(deal.id))}>
                 <Icon name="trophy" size={14} />
                 Won
               </button>
             </Tooltip>
             <Tooltip label="Mark lost with a reason" shortcut="l">
-              <button type="button" className="ui-btn ui-btn-small crm-lost-btn" onClick={() => guard(act.lose(deal.id))}>
+              <button type="button" className="ui-btn ui-btn-small dl-lost-btn" onClick={() => guard(act.lose(deal.id))}>
                 <Icon name="x" size={14} />
                 Lost
               </button>
@@ -370,7 +370,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
               <Icon name="deal" size={14} />
               Convert to deal
             </button>
-            <button type="button" className="ui-btn ui-btn-small crm-lost-btn" onClick={() => guard(act.lose(deal.id))}>
+            <button type="button" className="ui-btn ui-btn-small dl-lost-btn" onClick={() => guard(act.lose(deal.id))}>
               Lost
             </button>
           </>
@@ -386,7 +386,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
         </button>
         <Menu open={more} onClose={() => setMore(false)} anchor={moreRef} items={moreItems} label="Deal actions" align="end" />
       </div>
-      <div className="crm-facts">
+      <div className="dl-facts">
         {company && deal.company_id && (
           <Chip icon="company" onClick={() => openPanel("company", deal.company_id!)} title="Open the company in the side panel">
             {company.name}
@@ -405,7 +405,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
       </div>
       {pipeline && deal.status !== "lead" && <StagePath deal={deal} steps={stagePath(pipeline, deal)} dialogs={dialogs} compact={!full} pipelineName={pipeline.name} />}
       {deal.status === "open" && stage && (
-        <p className="crm-stage-line">
+        <p className="dl-stage-line">
           <span className={rot === "none" ? undefined : rot === "late" ? "ui-warning-text" : "ui-danger-text"}>
             {stage.name} for {deal.days_in_stage ?? 0} {(deal.days_in_stage ?? 0) === 1 ? "day" : "days"}
             {rot !== "none" && ` (the stage allows ${stage.rotting_days})`}
@@ -455,7 +455,7 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
     }
     void p.catch((e) => !(e instanceof Cancelled) && toast.toast({ text: errText(e), tone: "error" }));
   };
-  useShortcut("s", () => (compact ? setMenu(true) : document.querySelector<HTMLButtonElement>(".crm-path [aria-current='step'], .crm-path button")?.focus()), {
+  useShortcut("s", () => (compact ? setMenu(true) : document.querySelector<HTMLButtonElement>(".dl-path [aria-current='step'], .dl-path button")?.focus()), {
     label: "Change the stage",
     group: "Record",
     enabled: crm.canWrite,
@@ -477,9 +477,9 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
       run: () => go(s),
     }));
     return (
-      <div className="crm-path-compact">
+      <div className="dl-path-compact">
         <span className="ui-faint">{pipelineName}</span>
-        <button ref={ref} type="button" className="crm-stage-chip" aria-haspopup="menu" onClick={() => setMenu(true)}>
+        <button ref={ref} type="button" className="dl-stage-chip" aria-haspopup="menu" onClick={() => setMenu(true)}>
           <Chip hue={cur?.kind === "won" ? "green" : cur?.kind === "lost" ? "red" : "blue"}>{cur?.name ?? "No stage"}</Chip>
           <Icon name="chevron-down" size={12} />
         </button>
@@ -488,10 +488,10 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
     );
   }
   return (
-    <nav className="crm-path" aria-label={`${pipelineName}: stages`}>
+    <nav className="dl-path" aria-label={`${pipelineName}: stages`}>
       <ol>
         {steps.map((s) => (
-          <li key={s.id} className={`crm-step crm-step-${s.state} crm-step-${s.kind}`}>
+          <li key={s.id} className={`dl-step dl-step-${s.state} dl-step-${s.kind}`}>
             <button
               type="button"
               aria-current={s.state === "current" ? "step" : undefined}
@@ -505,7 +505,7 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
           </li>
         ))}
         {deal.status === "open" && !steps.some((s) => s.kind === "lost") && (
-          <li className="crm-step crm-step-todo crm-step-lost">
+          <li className="dl-step dl-step-todo dl-step-lost">
             <button type="button" disabled={!crm.canWrite} onClick={() => go(lostStep)} title="Mark lost with a reason">
               <span>Lost</span>
             </button>
@@ -658,12 +658,12 @@ function KeyFactsChooser({ stageName, defs, current, onSave }: { stageName: stri
         </button>
       </Tooltip>
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref} label={`Key facts of ${stageName}`} width={300} align="end">
-        <div className="crm-keyfacts-pick">
+        <div className="dl-keyfacts-pick">
           <p className="ui-faint">Up to five fields shown on top of every deal in {stageName}.</p>
           <input className="ui-input" placeholder="Search fields" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search fields" />
-          <div className="crm-keyfacts-list">
+          <div className="dl-keyfacts-list">
             {list.map((d) => (
-              <label key={d.key} className="crm-check">
+              <label key={d.key} className="dl-check">
                 <input
                   type="checkbox"
                   checked={keys.includes(d.key)}
@@ -674,7 +674,7 @@ function KeyFactsChooser({ stageName, defs, current, onSave }: { stageName: stri
               </label>
             ))}
           </div>
-          <div className="crm-row-end">
+          <div className="dl-row-end">
             <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => setOpen(false)}>
               Cancel
             </button>
@@ -699,8 +699,8 @@ function KeyFactsChooser({ stageName, defs, current, onSave }: { stageName: stri
 
 function Block({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <section className="crm-block" aria-label={title}>
-      <header className="crm-block-head">
+    <section className="dl-block" aria-label={title}>
+      <header className="dl-block-head">
         <h3 className="ui-micro">{title}</h3>
         {action}
       </header>
@@ -758,8 +758,8 @@ function MoneyBlock({ deal }: { deal: DealView }) {
 
   return (
     <Block title="Money">
-      <div className="crm-money">
-        <div className="crm-kv">
+      <div className="dl-money">
+        <div className="dl-kv">
           <span>Amount</span>
           {items.length > 0 ? (
             <span className="ui-tnum" title="The total of the line items">
@@ -777,8 +777,8 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             />
           )}
         </div>
-        <div className="crm-items-wrap">
-          <table className="crm-items">
+        <div className="dl-items-wrap">
+          <table className="dl-items">
             <caption className="ui-visually-hidden">Line items</caption>
             {items.length > 0 && (
               <thead>
@@ -889,9 +889,9 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             Add line item
           </button>
         )}
-        {!ro && products.length === 0 && items.length > 0 && <p className="ui-faint crm-note">The products list is empty, so any product name is accepted. An admin fills the list in Settings.</p>}
-        <div className="crm-kv-grid">
-          <div className="crm-kv">
+        {!ro && products.length === 0 && items.length > 0 && <p className="ui-faint dl-note">The products list is empty, so any product name is accepted. An admin fills the list in Settings.</p>}
+        <div className="dl-kv-grid">
+          <div className="dl-kv">
             <span>Billing</span>
             <Select
               label="Billing"
@@ -906,9 +906,9 @@ function MoneyBlock({ deal }: { deal: DealView }) {
               onChange={(v) => void patch({ billing: v ?? "" } as never, "The billing")}
             />
           </div>
-          <div className="crm-kv">
+          <div className="dl-kv">
             <span>Contract</span>
-            <span className="crm-inline">
+            <span className="dl-inline">
               <ItemInput
                 label="Contract, months"
                 num
@@ -919,11 +919,11 @@ function MoneyBlock({ deal }: { deal: DealView }) {
               <span className="ui-faint">months</span>
             </span>
           </div>
-          <div className="crm-kv">
+          <div className="dl-kv">
             <span>Probability</span>
-            <span className="crm-inline">
+            <span className="dl-inline">
               <input
-                className="ui-input ui-input-small ui-tnum crm-num"
+                className="ui-input ui-input-small ui-tnum dl-num"
                 inputMode="numeric"
                 aria-label="Probability, percent"
                 placeholder={String(stage?.probability ?? "")}
@@ -948,7 +948,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
               )}
             </span>
           </div>
-          <div className="crm-kv">
+          <div className="dl-kv">
             <span>Forecast</span>
             <Select
               label="Forecast"
@@ -964,7 +964,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
               onChange={(v) => void patch({ forecast: v ?? "" } as never, "The forecast")}
             />
           </div>
-          <div className="crm-kv">
+          <div className="dl-kv">
             <span>Expected close</span>
             <DatePicker
               value={deal.expected_close ?? null}
@@ -976,7 +976,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             />
           </div>
         </div>
-        <dl className="crm-derived ui-tnum">
+        <dl className="dl-derived ui-tnum">
           <div>
             <dt>Weighted</dt>
             <dd title={`${formatMoney(deal.amount_report, rc)} × ${deal.effective_probability}%`}>{formatMoney(deal.weighted, rc)}</dd>
@@ -995,7 +995,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
           </div>
         </dl>
         {deal.fx_missing && (
-          <p className="ui-warning-text crm-note">
+          <p className="ui-warning-text dl-note">
             There is no rate for {deal.currency}, so it counts at par in {rc}. An admin adds the rate in Settings.
           </p>
         )}
@@ -1010,7 +1010,7 @@ function ItemInput({ label, value, onCommit, num, disabled }: { label: string; v
   useEffect(() => setV(value), [value]);
   return (
     <input
-      className={`ui-input ui-input-small${num ? " ui-tnum crm-num" : ""}`}
+      className={`ui-input ui-input-small${num ? " ui-tnum dl-num" : ""}`}
       aria-label={label}
       inputMode={num ? "decimal" : undefined}
       value={v}
@@ -1094,12 +1094,12 @@ function PeopleBlock({ deal }: { deal: DealView }) {
               </button>
             </Tooltip>
             <Popover open={adding} onClose={() => setAdding(false)} anchor={addRef} label="Add a person" width={320} align="end">
-              <div className="crm-person-pick">
+              <div className="dl-person-pick">
                 <input className="ui-input" autoFocus placeholder="Search people by name or email" aria-label="Search people" value={q} onChange={(e) => setQ(e.target.value)} />
-                <div className="crm-person-list" role="listbox" aria-label="People">
+                <div className="dl-person-list" role="listbox" aria-label="People">
                   {candidates.first.length > 0 && <div className="ui-micro">At the company</div>}
                   {candidates.first.map((p) => (
-                    <button key={p.id} type="button" role="option" aria-selected={false} className="crm-person-opt" onClick={() => add(p.id)}>
+                    <button key={p.id} type="button" role="option" aria-selected={false} className="dl-person-opt" onClick={() => add(p.id)}>
                       <Avatar name={p.name} size={20} />
                       <span>{p.name}</span>
                       {p.title && <span className="ui-faint ui-ellipsis">{p.title}</span>}
@@ -1107,7 +1107,7 @@ function PeopleBlock({ deal }: { deal: DealView }) {
                   ))}
                   {candidates.rest.length > 0 && <div className="ui-micro">Everyone else</div>}
                   {candidates.rest.map((p) => (
-                    <button key={p.id} type="button" role="option" aria-selected={false} className="crm-person-opt" onClick={() => add(p.id)}>
+                    <button key={p.id} type="button" role="option" aria-selected={false} className="dl-person-opt" onClick={() => add(p.id)}>
                       <Avatar name={p.name} size={20} />
                       <span>{p.name}</span>
                       <span className="ui-faint ui-ellipsis">{[p.title, p.company_id ? crm.names.company(p.company_id)?.name : ""].filter(Boolean).join(", ")}</span>
@@ -1126,16 +1126,16 @@ function PeopleBlock({ deal }: { deal: DealView }) {
       {ids.length === 0 ? (
         <p className="ui-faint">Nobody is on the deal yet.</p>
       ) : (
-        <ul className="crm-people">
+        <ul className="dl-people">
           {ids.map((pid) => {
             const p = crm.names.person(pid);
             const primary = deal.primary_person_id === pid;
             const name = p?.name ?? pid;
             return (
-              <li key={pid} className="crm-person">
+              <li key={pid} className="dl-person">
                 <Avatar name={name} size={28} />
-                <div className="crm-person-main">
-                  <button type="button" className="crm-link" onClick={() => openPanel("person", pid)}>
+                <div className="dl-person-main">
+                  <button type="button" className="dl-link" onClick={() => openPanel("person", pid)}>
                     {name}
                   </button>
                   {p?.title && <span className="ui-faint ui-ellipsis"> {p.title}</span>}
@@ -1155,7 +1155,7 @@ function PeopleBlock({ deal }: { deal: DealView }) {
                 <Tooltip label={primary ? "The main contact" : "Make the main contact"}>
                   <button
                     type="button"
-                    className={`ui-icon-btn crm-star${primary ? " crm-star-on" : ""}`}
+                    className={`ui-icon-btn dl-star${primary ? " dl-star-on" : ""}`}
                     aria-pressed={primary}
                     aria-label={primary ? `${name} is the main contact` : `Make ${name} the main contact`}
                     disabled={ro || primary}
@@ -1215,9 +1215,9 @@ function NextStepBlock({ deal }: { deal: DealView }) {
   };
   return (
     <Block title="Next step">
-      <div className="crm-next">
+      <div className="dl-next">
         <input
-          className={`ui-input${!deal.next_step && deal.status === "open" ? " crm-missing" : ""}`}
+          className={`ui-input${!deal.next_step && deal.status === "open" ? " dl-missing" : ""}`}
           aria-label="Next step"
           placeholder="What happens next, e.g. send the proposal"
           value={text}
@@ -1251,21 +1251,21 @@ function CompanyBlock({ deal }: { deal: DealView }) {
   const c = crm.names.company(deal.company_id);
   const others = crm.data.deals.filter((d) => d.company_id === deal.company_id && d.id !== deal.id);
   return (
-    <section className="crm-side-block" aria-label="Company">
+    <section className="dl-side-block" aria-label="Company">
       <h3 className="ui-micro">Company</h3>
-      <button type="button" className="crm-link" onClick={() => openPanel("company", deal.company_id!)}>
+      <button type="button" className="dl-link" onClick={() => openPanel("company", deal.company_id!)}>
         <Icon name="company" size={14} /> {c?.name ?? deal.company_id}
       </button>
       {c?.segment && <span className="ui-faint"> · {crm.segmentName(c.segment)}</span>}
       {others.length > 0 && (
         <>
           <h3 className="ui-micro">Other deals ({others.length})</h3>
-          <ul className="crm-other-deals">
+          <ul className="dl-other-deals">
             {others.map((d) => (
               <li key={d.id}>
                 <a
                   href={crmHref("deals", d.id)}
-                  className="crm-link"
+                  className="dl-link"
                   onClick={(e) => {
                     e.preventDefault();
                     setQuery({ deal: d.id });
@@ -1560,7 +1560,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
 
   const filtered = (kinds: string[]) => items.filter((i) => kinds.includes(i.kind));
   return (
-    <section className="crm-activity" aria-label="Activity">
+    <section className="dl-activity" aria-label="Activity">
       <Tabs
         label="Record"
         idBase={idBase}
@@ -1571,7 +1571,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         }}
         items={tabItems}
       />
-      <div {...tabPanelProps(idBase, tab)} className="crm-activity-panel">
+      <div {...tabPanelProps(idBase, tab)} className="dl-activity-panel">
         {tab === "activity" && lead}
         {extra.find((x) => x.id === tab)?.node}
         {!ro && (tab === "activity" || tab === "notes" || tab === "tasks") && (
@@ -1620,13 +1620,13 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
     return <EmptyState icon="mail" text="No mail on this deal yet. Mail with its people appears here once their mailboxes sync." primary={onWrite ? { label: "Write", run: onWrite } : undefined} />;
   }
   return (
-    <ul className="crm-threads">
+    <ul className="dl-threads">
       {threads.map((t) => {
         const last = t.messages[t.messages.length - 1];
         return (
           <li key={t.id}>
-            <button type="button" className="crm-thread" onClick={() => onOpen(t)}>
-              <span className="crm-thread-top">
+            <button type="button" className="dl-thread" onClick={() => onOpen(t)}>
+              <span className="dl-thread-top">
                 <strong className="ui-ellipsis">{t.subject || "(no subject)"}</strong>
                 <span className="ui-faint ui-tnum">{formatDate(t.at.slice(0, 10), crm.today)}</span>
               </span>
@@ -1634,7 +1634,7 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
                 {(t.participants ?? []).join(", ")} · {t.messages.length} {t.messages.length === 1 ? "message" : "messages"}
                 {last?.file_ids?.length ? " · attachments" : ""}
               </span>
-              {last?.body_text && <span className="ui-clamp-2 crm-excerpt">{last.body_text.slice(0, 300)}</span>}
+              {last?.body_text && <span className="ui-clamp-2 dl-excerpt">{last.body_text.slice(0, 300)}</span>}
             </button>
           </li>
         );
@@ -1650,15 +1650,15 @@ function ThreadView({ thread, onBack }: { thread: MailThread; onBack: () => void
   const n = thread.messages.length;
   const [open, setOpen] = useState<Record<number, boolean>>(() => Object.fromEntries(thread.messages.map((_, i) => [i, i >= n - 2])));
   return (
-    <div className="crm-threadview">
-      <button type="button" className="crm-link" onClick={onBack}>
+    <div className="dl-threadview">
+      <button type="button" className="dl-link" onClick={onBack}>
         <Icon name="chevron-left" size={14} /> Threads
       </button>
       <h3>{thread.subject || "(no subject)"}</h3>
-      <ol className="crm-messages">
+      <ol className="dl-messages">
         {thread.messages.map((m, i) => (
-          <li key={i} className="crm-message">
-            <button type="button" className="crm-message-head" aria-expanded={!!open[i]} onClick={() => setOpen((o) => ({ ...o, [i]: !o[i] }))}>
+          <li key={i} className="dl-message">
+            <button type="button" className="dl-message-head" aria-expanded={!!open[i]} onClick={() => setOpen((o) => ({ ...o, [i]: !o[i] }))}>
               <strong>{m.from}</strong>
               <span className="ui-faint"> → {(m.to ?? []).join(", ")}</span>
               <span className="ui-toolbar-gap" />
@@ -1666,11 +1666,11 @@ function ThreadView({ thread, onBack }: { thread: MailThread; onBack: () => void
                 {formatDate(m.at.slice(0, 10), crm.today)} {m.at.slice(11, 16)}
               </span>
             </button>
-            {open[i] ? <pre className="crm-message-body">{m.body_text || "(no text part)"}</pre> : <p className="ui-faint ui-ellipsis">{(m.body_text ?? "").slice(0, 160)}</p>}
+            {open[i] ? <pre className="dl-message-body">{m.body_text || "(no text part)"}</pre> : <p className="ui-faint ui-ellipsis">{(m.body_text ?? "").slice(0, 160)}</p>}
             {open[i] && m.file_ids && m.file_ids.length > 0 && (
               <p>
                 {m.file_ids.map((f) => (
-                  <a key={f} href={crmApi.fileUrl(f, true)} className="crm-link">
+                  <a key={f} href={crmApi.fileUrl(f, true)} className="dl-link">
                     <Icon name="attach" size={12} /> attachment
                   </a>
                 ))}
@@ -1712,7 +1712,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
   };
   return (
     <div
-      className={`crm-files${over ? " crm-files-over" : ""}`}
+      className={`dl-files${over ? " dl-files-over" : ""}`}
       onDragOver={(e) => {
         if (crm.canWrite && e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -1729,7 +1729,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
       }}
     >
       {crm.canWrite && (
-        <div className="crm-files-drop">
+        <div className="dl-files-drop">
           <input ref={input} type="file" multiple hidden onChange={(e) => e.target.files && void upload(e.target.files).then(() => input.current && (input.current.value = ""))} />
           <button type="button" className="ui-btn ui-btn-small" disabled={busy > 0} onClick={() => input.current?.click()}>
             <Icon name={busy ? "spinner" : "attach"} size={14} />
@@ -1741,11 +1741,11 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
       {files.length === 0 ? (
         <p className="ui-faint">No files on this deal.</p>
       ) : (
-        <ul className="crm-file-list">
+        <ul className="dl-file-list">
           {files.map((f) => (
-            <li key={f.id} className="crm-file">
+            <li key={f.id} className="dl-file">
               <Icon name="file" size={16} />
-              <a href={crmApi.fileUrl(f.id, true)} className="crm-link ui-ellipsis" download={f.name} title={`Download ${f.name}`}>
+              <a href={crmApi.fileUrl(f.id, true)} className="dl-link ui-ellipsis" download={f.name} title={`Download ${f.name}`}>
                 {f.name}
               </a>
               <span className="ui-faint ui-tnum">{formatSize(f.size)}</span>
@@ -1754,7 +1754,7 @@ function FilesTab({ deal, entries, onChange, onDelete, hidden }: { deal: DealVie
                 {formatDate(f.at.slice(0, 10), crm.today)}
               </span>
               {f.type?.startsWith("image/") && (
-                <a href={crmApi.fileUrl(f.id)} target="_blank" rel="noreferrer" className="crm-link">
+                <a href={crmApi.fileUrl(f.id)} target="_blank" rel="noreferrer" className="dl-link">
                   View
                 </a>
               )}

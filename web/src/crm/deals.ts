@@ -7,7 +7,7 @@ import type { BoardCard, Stage } from "../ui/board";
 import { addMonths } from "../ui/dates";
 import type { Column, Filter, Row, SavedView, Sort, ViewColumn } from "../ui/table";
 import type { FieldDef, FieldValue, Money, Option } from "../ui/types";
-import type { Activity, CrmData, CrmPipeline, CrmStage, Deal, DealInput, DealView, LineItem, Lists, SavedViewRecord } from "./api";
+import type { Activity, CrmData, CrmPipeline, CrmStage, Deal, DealInput, DealView, LineItem, Lists } from "./dealsApi";
 
 /** Names: how the screens resolve the records a deal points to. */
 export interface Names {
@@ -630,94 +630,6 @@ export function shippedViews(me: string, today: string): SavedView[] {
 
 /** LEADS_VIEW: the shipped view of the leads, whose bulk bar converts. */
 export const LEADS_VIEW = `${DEAL_VIEW_PREFIX}leads`;
-
-export function viewFromRecord(r: SavedViewRecord, base?: SavedView): SavedView {
-  const st = (r.state ?? {}) as Partial<SavedView>;
-  return {
-    id: r.id,
-    name: r.name,
-    shared: r.shared,
-    layout: r.layout ?? base?.layout ?? "table",
-    isDefault: !!r.default,
-    columns: Array.isArray(st.columns) ? st.columns : (base?.columns ?? COLS),
-    filters: Array.isArray(st.filters) ? st.filters : (base?.filters ?? []),
-    sorts: Array.isArray(st.sorts) ? st.sorts : (base?.sorts ?? []),
-    aggregates: st.aggregates && typeof st.aggregates === "object" ? st.aggregates : (base?.aggregates ?? {}),
-  };
-}
-
-export function recordOfView(v: SavedView, entity: string, order: number, hidden = false): SavedViewRecord {
-  return {
-    id: v.id,
-    entity,
-    name: v.name,
-    shared: v.shared,
-    layout: v.layout ?? "table",
-    default: !!v.isDefault,
-    hidden: hidden || undefined,
-    order,
-    state: {
-      columns: v.columns,
-      filters: v.filters,
-      sorts: v.sorts,
-      aggregates: v.aggregates ?? {},
-    },
-  };
-}
-
-/** mergeViews: the shipped views with the server's copies over them (a
- *  hidden copy takes a shipped view off), then the saved ones by order. A
- *  default on the server wins over the shipped default. */
-export function mergeViews(shipped: SavedView[], records: SavedViewRecord[]): SavedView[] {
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const out: { v: SavedView; order: number }[] = [];
-  shipped.forEach((s, i) => {
-    const r = byId.get(s.id);
-    if (r?.hidden) {
-      return;
-    }
-    out.push({ v: r ? viewFromRecord(r, s) : s, order: r?.order ?? i });
-  });
-  const shippedIds = new Set(shipped.map((s) => s.id));
-  for (const r of records) {
-    if (!shippedIds.has(r.id) && !r.hidden) {
-      out.push({ v: viewFromRecord(r), order: r.order ?? shipped.length });
-    }
-  }
-  out.sort((a, b) => a.order - b.order);
-  const views = out.map((x) => x.v);
-  if (records.some((r) => r.default && !r.hidden)) {
-    const def = records.find((r) => r.default && !r.hidden)!.id;
-    return views.map((v) => ({ ...v, isDefault: v.id === def }));
-  }
-  return views;
-}
-
-/** viewChanges: what to send when the list of views changes: the views
- *  added or changed (with their position), and the removed ones: a shipped
- *  view is hidden, a saved one deleted. */
-export function viewChanges(before: SavedView[], after: SavedView[], shippedIds: ReadonlySet<string>, entity: string): { put: SavedViewRecord[]; remove: string[] } {
-  const old = new Map(before.map((v, i) => [v.id, { v, i }]));
-  const put: SavedViewRecord[] = [];
-  after.forEach((v, i) => {
-    const o = old.get(v.id);
-    if (!o || JSON.stringify(o.v) !== JSON.stringify(v) || o.i !== i) {
-      put.push(recordOfView(v, entity, i));
-    }
-  });
-  const remove: string[] = [];
-  const now = new Set(after.map((v) => v.id));
-  for (const v of before) {
-    if (!now.has(v.id)) {
-      if (shippedIds.has(v.id)) {
-        put.push(recordOfView(v, entity, 0, true));
-      } else {
-        remove.push(v.id);
-      }
-    }
-  }
-  return { put, remove };
-}
 
 // ---- the record ----
 

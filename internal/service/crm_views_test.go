@@ -9,48 +9,34 @@ import (
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
-func TestSavedViews(t *testing.T) {
+// The deals' views use the lists' one model: a board layout, shared or
+// personal, and one view taken off by its id.
+func TestDealViews(t *testing.T) {
 	f := salestest.New(t)
-	mine := salestest.Must[model.SavedView](t)(f.Svc.PutView("tim", model.SavedView{ID: "v1", Entity: "deal", Name: "My big deals", Layout: "table",
-		State: map[string]any{"filters": []any{map[string]any{"field": "amount", "op": "gt", "values": []any{"10000"}}}}}))
-	if mine.Owner != "tim" || mine.UpdatedBy != "tim" || mine.Shared {
-		t.Fatalf("view %+v", mine)
+	cols := []model.ViewColumn{{Key: "title", Width: 280}}
+	views := []model.SavedView{
+		{ID: "deals.board", Name: "Board", Shared: true, Layout: "board", Columns: cols, Default: true},
+		{ID: "mine", Name: "My big deals", Columns: cols, Filters: []model.ViewFilter{{Field: "amount", Op: "gt", Values: []string{"10000"}}}},
 	}
-	if vs := salestest.Must[[]model.SavedView](t)(f.Svc.Views("kvaps", "deal")); len(vs) != 0 {
+	got := salestest.Must[[]model.SavedView](t)(f.Svc.PutViews("tim", "deal", views))
+	if len(got) != 2 || got[0].Layout != "board" || got[1].Owner != "tim" {
+		t.Fatalf("views %+v", got)
+	}
+	_, err := f.Svc.PutViews("tim", "deal", []model.SavedView{{ID: "x", Name: "X", Columns: cols, Layout: "gallery"}})
+	code(t, err, "invalid")
+	if vs := salestest.Must[[]model.SavedView](t)(f.Svc.Views("deal", "kvaps")); len(vs) != 1 {
 		t.Fatalf("a personal view is its owner's alone: %+v", vs)
 	}
-	_, err := f.Svc.PutView("kvaps", model.SavedView{ID: "v1", Entity: "deal", Name: "Taken"})
-	code(t, err, "notYourView")
-	code(t, f.Svc.DeleteView("kvaps", "v1"), "viewNotFound")
-
-	// Shared: anyone edits it, the owner stays.
-	salestest.Must[model.SavedView](t)(f.Svc.PutView("tim", model.SavedView{ID: "v1", Entity: "deal", Name: "Big deals", Shared: true, Layout: "table"}))
-	edited := salestest.Must[model.SavedView](t)(f.Svc.PutView("kvaps", model.SavedView{ID: "v1", Entity: "deal", Name: "Big deals", Shared: true, Default: true}))
-	if edited.Owner != "tim" || edited.UpdatedBy != "kvaps" {
-		t.Fatalf("a shared view keeps its owner: %+v", edited)
-	}
-	_, err = f.Svc.PutView("kvaps", model.SavedView{ID: "v1", Entity: "deal", Name: "Mine now"})
-	code(t, err, "notYourView")
-	_, err = f.Svc.PutView("tim", model.SavedView{ID: "v1", Entity: "company", Name: "Moved", Shared: true})
-	code(t, err, "invalid")
-
-	// One default per list.
-	salestest.Must[model.SavedView](t)(f.Svc.PutView("tim", model.SavedView{ID: "v2", Entity: "deal", Name: "Board", Shared: true, Layout: "board", Default: true}))
-	vs := salestest.Must[[]model.SavedView](t)(f.Svc.Views("kvaps", "deal"))
-	if len(vs) != 2 || vs[0].ID != "v1" || vs[0].Default || !vs[1].Default {
-		t.Fatalf("views %+v", vs)
-	}
-	if _, err := f.Svc.Views("tim", "invoice"); err == nil {
-		t.Fatal("an unknown list")
-	}
-	if _, err := f.Svc.PutView("tim", model.SavedView{ID: "bad id", Entity: "deal", Name: "x"}); err == nil {
-		t.Fatal("a bad id")
-	}
-	if err := f.Svc.DeleteView("kvaps", "v2"); err != nil {
+	code(t, f.Svc.DeleteView("kvaps", "deal", "mine"), "viewNotFound")
+	code(t, f.Svc.DeleteView("tim", "planet", "mine"), "invalid")
+	if err := f.Svc.DeleteView("kvaps", "deal", "deals.board"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.Store.Data().CRM.Views; len(got) != 1 || got[0].ID != "v1" {
-		t.Fatalf("after delete %+v", got)
+	if err := f.Svc.DeleteView("tim", "deal", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.Store.Data().CRM.Views); n != 0 {
+		t.Fatalf("%d views left", n)
 	}
 }
 

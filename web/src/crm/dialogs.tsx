@@ -9,7 +9,7 @@ import { Modal } from "../ui/Overlay";
 import { MoneyInput } from "../ui/MoneyInput";
 import { Select } from "../ui/Select";
 import type { Money, Option } from "../ui/types";
-import type { CrmPipeline } from "./api";
+import type { CrmPipeline } from "./dealsApi";
 import { isOpenStage, livePipelines } from "./deals";
 
 export interface LostAnswer {
@@ -139,23 +139,23 @@ export function LostDialog({ title, reasons, onDone }: { title: string; reasons:
   return (
     <Modal open onClose={() => onDone(null)} title={`Mark lost: ${title}`} width={440} footer={<Foot onCancel={() => onDone(null)} onOk={submit} ok="Mark lost" />}>
       <form
-        className="crm-form"
+        className="dl-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <fieldset className={`crm-radios${reasons.length > 6 ? " crm-radios-grid" : ""}`}>
+        <fieldset className={`dl-radios${reasons.length > 6 ? " dl-radios-grid" : ""}`}>
           <legend>Reason</legend>
           {reasons.length === 0 && <p className="ui-faint">The list of lost reasons is empty. An admin fills it in Settings.</p>}
           {reasons.map((r, i) => (
-            <label key={r} className="crm-radio">
+            <label key={r} className="dl-radio">
               <input type="radio" name="lost-reason" value={r} checked={reason === r} data-autofocus={i === 0 ? "" : undefined} onChange={() => setReason(r)} />
               {r}
             </label>
           ))}
         </fieldset>
-        <label className="crm-field">
+        <label className="dl-field">
           <span>Note</span>
           <textarea className="ui-input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What happened, in a sentence" />
         </label>
@@ -220,8 +220,8 @@ export function PlaceDialog({
       width={420}
       footer={<Foot onCancel={() => onDone(null)} onOk={() => onDone({ pipelineId: pid, stageId: stage })} ok={action} disabled={!pid || !stage} />}
     >
-      <div className="crm-form">
-        <div className="crm-field">
+      <div className="dl-form">
+        <div className="dl-field">
           <span>Pipeline</span>
           <Select
             label="Pipeline"
@@ -234,7 +234,7 @@ export function PlaceDialog({
             onChange={(v) => v && setPid(v)}
           />
         </div>
-        <div className="crm-field">
+        <div className="dl-field">
           <span>Stage</span>
           <Select label="Stage" options={stageOptionsOf(p, allStages)} value={stage} onChange={(v) => v && setSid(v)} />
         </div>
@@ -249,12 +249,12 @@ export function OwnerDialog({ title, owners, onDone }: { title: string; owners: 
   const value = typed.trim() || o;
   return (
     <Modal open onClose={() => onDone(null)} title={title} width={400} footer={<Foot onCancel={() => onDone(null)} onOk={() => onDone(value)} ok="Change owner" disabled={!value} />}>
-      <div className="crm-form">
-        <div className="crm-field">
+      <div className="dl-form">
+        <div className="dl-field">
           <span>Owner</span>
           <Select label="Owner" options={owners.map((x) => ({ value: x, label: x, color: "gray" }))} value={typed ? null : o} onChange={(v) => v && (setO(v), setTyped(""))} />
         </div>
-        <label className="crm-field">
+        <label className="dl-field">
           <span>Or another login</span>
           <input className="ui-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="login" />
         </label>
@@ -312,26 +312,26 @@ export function NewDealDialog({
   return (
     <Modal open onClose={() => onDone(null)} title="New deal" width={480} footer={<Foot onCancel={() => onDone(null)} onOk={submit} ok="Create deal" />}>
       <form
-        className="crm-form"
+        className="dl-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <label className="crm-field">
+        <label className="dl-field">
           <span>Title</span>
           <input ref={titleRef} className="ui-input" data-autofocus="" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Acme — Cozystack PoC" />
         </label>
-        <div className="crm-field">
+        <div className="dl-field">
           <span>Company</span>
           <Select label="Company" options={companies} value={companyId} onChange={setCompanyId} placeholder="Search companies…" />
         </div>
-        <label className="crm-check">
+        <label className="dl-check">
           <input type="checkbox" checked={lead} onChange={(e) => setLead(e.target.checked)} />A lead, not qualified yet (outside the pipelines)
         </label>
         {!lead && (
           <>
-            <div className="crm-field">
+            <div className="dl-field">
               <span>Pipeline</span>
               <Select
                 label="Pipeline"
@@ -344,13 +344,13 @@ export function NewDealDialog({
                 onChange={(v) => v && setPid(v)}
               />
             </div>
-            <div className="crm-field">
+            <div className="dl-field">
               <span>Stage</span>
               <Select label="Stage" options={stages} value={stage} onChange={(v) => v && setSid(v)} />
             </div>
           </>
         )}
-        <div className="crm-field">
+        <div className="dl-field">
           <span>Amount</span>
           <MoneyInput label="Amount" value={amount} onChange={setAmount} />
         </div>

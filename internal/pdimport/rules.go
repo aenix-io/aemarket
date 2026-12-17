@@ -1,6 +1,7 @@
 package pdimport
 
 import (
+	"math"
 	"mime"
 	"path"
 	"regexp"
@@ -45,6 +46,35 @@ func StageProbabilities(p PDPipeline, stages []PDStage) bool {
 		}
 	}
 	return false
+}
+
+// DefaultProbabilities gives the stages of a pipeline without meaningful
+// probabilities a ladder by their order: the open stages rise evenly from
+// 10% to 90% in steps of 5, a won stage gets 100 and a lost one 0. A stage
+// already on record keeps the probability set in aemarket; this only
+// fills the stages seen for the first time, so the weighted pipeline is
+// not zero from the start.
+func DefaultProbabilities(stages []PDStage) map[Int]int {
+	out := map[Int]int{}
+	var open []PDStage
+	for _, s := range stages {
+		switch StageKind(s.Name) {
+		case sales.StageWon:
+			out[s.ID] = 100
+		case sales.StageLost:
+			out[s.ID] = 0
+		default:
+			open = append(open, s)
+		}
+	}
+	for i, s := range open {
+		p := 50
+		if len(open) > 1 {
+			p = 10 + int(math.Round(float64(i)*80/float64(len(open)-1)/5))*5
+		}
+		out[s.ID] = p
+	}
+	return out
 }
 
 // PartnerPipeline reports a pipeline of the partner work ("Partner

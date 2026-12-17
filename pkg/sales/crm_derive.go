@@ -121,6 +121,9 @@ func DeriveDeal(d Deal, cfg CRMConfig, st Settings, now time.Time) DealView {
 		}
 	}
 	amount, ok := ToReport(d.Amount, d.Currency, st)
+	if fx := d.ClosedFX; fx != nil && fx.Report == st.Currency && fx.Rate > 0 && (d.Status == DealWon || d.Status == DealLost) {
+		amount, ok = d.Amount*fx.Rate, true
+	}
 	v.AmountReport, v.FXMissing = round2(amount), !ok
 	switch {
 	case d.Probability != nil:

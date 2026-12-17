@@ -6,11 +6,11 @@ import { useState } from "react";
 
 import { useSales } from "../context";
 import { crmHref } from "../routes";
-import "./crm.css";
+import "./deals.css";
 import type { Company } from "../types";
 import { Icon } from "../ui/icons";
 import { Modal } from "../ui/Overlay";
-import { crmApi } from "./api";
+import { crmApi } from "./dealsApi";
 
 export function CompanyDealButton({ company }: { company: Company }) {
   const { state, canWrite, navigate, run } = useSales();
@@ -114,22 +114,22 @@ export function CompanyDealForm({
       }
     >
       <form
-        className="crm-form"
+        className="dl-form"
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
         <p className="ui-faint">The deal opens in the pipeline of the company's category, with the notes and touches so far pinned to it. The company leaves the outreach rotation.</p>
-        <label className="crm-field">
+        <label className="dl-field">
           <span>Title</span>
           <input className="ui-input" data-autofocus="" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`${companyName} — Cozystack`} />
         </label>
         {people.length > 0 && (
-          <fieldset className="crm-radios">
+          <fieldset className="dl-radios">
             <legend>People on the deal</legend>
             {people.map((p) => (
-              <label key={p.id} className="crm-check">
+              <label key={p.id} className="dl-check">
                 <input
                   type="checkbox"
                   checked={picked.has(p.id)}

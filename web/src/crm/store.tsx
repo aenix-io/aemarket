@@ -8,7 +8,7 @@ import { useSales } from "../context";
 import { segmentLabel } from "../kinds";
 import type { FieldEnv } from "../ui/fields";
 import type { FieldDef, RecordRef } from "../ui/types";
-import { crmApi, type CrmData, type CrmMailbox, type DealView } from "./api";
+import { crmApi, type CrmData, type CrmMailbox, type DealView } from "./dealsApi";
 import { dealDefs, EMPTY_CRM, nextTasks, ownersOf, type Names } from "./deals";
 
 export interface CrmCtx {

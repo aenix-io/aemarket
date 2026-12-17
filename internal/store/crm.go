@@ -14,8 +14,7 @@ import (
 
 // The CRM records (docs/design/crm.md, "Storage"):
 //
-//	crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml, crm/lists.yaml,
-//	crm/views.yaml
+//	crm/pipelines.yaml, crm/fields.yaml, crm/layouts.yaml, crm/lists.yaml, crm/views.yaml
 //	deals/<id>.yaml
 //	activities/<yyyy>/<mm>/<id>.yaml
 //	notes/<yyyy>/<mm>/<id>.yaml

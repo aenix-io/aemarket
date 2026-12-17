@@ -5,7 +5,7 @@
 // sorts, edits in place and acts on a selection; Leads converts. A deal
 // opens in the side panel (?deal=) or as its own page (/crm/deals/<id>).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { salesApi } from "../api";
 import { useSales } from "../context";
@@ -17,16 +17,18 @@ import { EmptyState, ErrorState } from "../ui/primitives";
 import { Select } from "../ui/Select";
 import { useShortcut } from "../ui/Shortcuts";
 import { PeekPanel, peekNeighbours } from "../ui/SidePanel";
-import type { Row, SavedView } from "../ui/table";
+import type { Row } from "../ui/table";
 import { useToast } from "../ui/Toast";
 import type { Money } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
-import { crmApi, type CrmData, type SavedViewRecord } from "./api";
-import { boardDeals, boardOrder, boardStages, cellChange, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, mergeViews, pipelineTotals, shippedViews, viewChanges } from "./deals";
+import { crmApi, type CrmData } from "./dealsApi";
+import { useViews } from "./hooks";
+import type { CrmScreenProps } from "./screens";
+import { boardDeals, boardOrder, boardStages, cellChange, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, pipelineTotals, shippedViews } from "./deals";
 import { useDialogs } from "./dialogs";
 import { DealPage, DealPeek } from "./DealRecord";
 import { CrmProvider, useCrm } from "./store";
-import "./crm.css";
+import "./deals.css";
 
 const PIPELINE_KEY = "aemarket.crm.pipeline";
 const BIG_KEY = "aemarket.crm.board.big";
@@ -48,15 +50,16 @@ function store(key: string, v: string) {
   }
 }
 
-export function DealsScreen({ route, initial }: { route: Route; initial?: CrmData }) {
+export function DealsScreen({ route, id, initial }: CrmScreenProps & { initial?: CrmData }) {
+  const r = id && !route.id ? { ...route, id } : route;
   return (
     <CrmProvider initial={initial}>
-      <DealsRoute route={route} initialViews={initial ? [] : undefined} />
+      <DealsRoute route={r} />
     </CrmProvider>
   );
 }
 
-function DealsRoute({ route, initialViews }: { route: Route; initialViews?: SavedViewRecord[] }) {
+function DealsRoute({ route }: { route: Route }) {
   const crm = useCrm();
   if (crm.error && crm.data.deals.length === 0 && !crm.loading) {
     return (
@@ -68,64 +71,19 @@ function DealsRoute({ route, initialViews }: { route: Route; initialViews?: Save
   if (route.id) {
     return <DealPage id={route.id} />;
   }
-  return <DealsList route={route} initialViews={initialViews} />;
+  return <DealsList route={route} />;
 }
 
-export function DealsList({ route, initialViews }: { route: Route; initialViews?: SavedViewRecord[] }) {
+export function DealsList({ route }: { route: Route }) {
   const crm = useCrm();
   const { navigate, setQuery, run, state } = useSales();
   const toast = useToast();
   const dialogs = useDialogs();
   const act = useDealActions(dialogs);
-  const shipped = useMemo(() => shippedViews(crm.me, crm.today), [crm.me, crm.today]);
-  const shippedIds = useMemo(() => new Set(shipped.map((v) => v.id)), [shipped]);
-  const [views, setViews] = useState<SavedView[] | null>(initialViews ? mergeViews(shipped, initialViews) : null);
+  // The deal list's views live with the other lists' (GET and PUT
+  // /api/crm/views/deal); the shipped ones show until someone saves.
+  const { views: all, setViews: changeViews } = useViews("deal", crm.canWrite, () => shippedViews(crm.me, crm.today));
 
-  useEffect(() => {
-    if (initialViews) {
-      return;
-    }
-    let live = true;
-    crmApi
-      .views("deal")
-      .then((rs) => live && setViews(mergeViews(shipped, rs)))
-      .catch((e) => {
-        if (live) {
-          setViews(shipped);
-          toast.toast({
-            text: `The saved views could not be loaded, the shipped ones are shown: ${e instanceof Error ? e.message : String(e)}`,
-            tone: "error",
-          });
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const changeViews = (next: SavedView[]) => {
-    const before = views ?? [];
-    setViews(next);
-    const { put, remove } = viewChanges(before, next, shippedIds, "deal");
-    void (async () => {
-      try {
-        for (const r of put) {
-          await crmApi.putView(r);
-        }
-        for (const id of remove) {
-          await crmApi.deleteView(id);
-        }
-      } catch (e) {
-        setViews(before);
-        toast.toast({
-          text: `The view was not saved: ${e instanceof Error ? e.message : String(e)}`,
-          tone: "error",
-        });
-      }
-    })();
-  };
-
-  const all = views ?? shipped;
   const activeView = all.find((v) => v.id === route.query.view) ?? all.find((v) => v.isDefault) ?? all[0];
   const pipelines = useMemo(() => livePipelines(crm.data.config.pipelines), [crm.data.config.pipelines]);
   const pipelineId = (() => {
@@ -366,7 +324,7 @@ export function DealsList({ route, initialViews }: { route: Route; initialViews?
   ];
 
   const toolbarStart = isBoard ? (
-    <span ref={switcher} className="crm-pipeline-switch" title="Switch the pipeline (⌘⇧P)">
+    <span ref={switcher} className="dl-pipeline-switch" title="Switch the pipeline (⌘⇧P)">
       <Select
         label="Pipeline"
         options={pipelines.map((p) => ({
@@ -386,7 +344,7 @@ export function DealsList({ route, initialViews }: { route: Route; initialViews?
   ) : null;
   const toolbarEnd = isBoard ? (
     <>
-      <span className="crm-seg" role="group" aria-label="Column total shown large">
+      <span className="dl-seg" role="group" aria-label="Column total shown large">
         <button type="button" aria-pressed={big === "weighted"} onClick={() => (setBig("weighted"), store(BIG_KEY, "weighted"))}>
           Weighted
         </button>
@@ -405,7 +363,7 @@ export function DealsList({ route, initialViews }: { route: Route; initialViews?
   const nav = peekDeal ? peekNeighbours(order, peekDeal.id) : null;
 
   return (
-    <div className="sales-page crm-deals" data-fb="crm.deals">
+    <div className="sales-page dl-deals" data-fb="crm.deals">
       <DataTable
         noun={["deal", "deals"]}
         icon="deal"
@@ -422,7 +380,7 @@ export function DealsList({ route, initialViews }: { route: Route; initialViews?
         bulkActions={crm.canWrite ? bulkActions : []}
         onNew={crm.canWrite ? () => void newDeal() : undefined}
         height={Math.max(360, (typeof window === "undefined" ? 800 : window.innerHeight) - 210)}
-        loading={crm.loading || !views}
+        loading={crm.loading}
         pinned="title"
         renderBoard={renderBoard}
         toolbarStart={toolbarStart}

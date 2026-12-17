@@ -6,7 +6,7 @@ import { salesCtx, salesState } from "../fixture";
 import type { Route } from "../routes";
 import { CompanyDossier } from "../screens/CompanyDossier";
 import { AppProviders } from "../ui/AppShell";
-import type { CrmData } from "./api";
+import type { CrmData } from "./dealsApi";
 import { CrmBell } from "./Bell";
 import { CompanyDealForm } from "./CompanyDeal";
 import { crmData, TODAY } from "./crmfixture";

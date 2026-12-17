@@ -1,7 +1,7 @@
 // A made-up CRM for the Deals tests: two pipelines, five deals and a few
 // activities. Invented names only.
 
-import type { Activity, CrmData, CrmPipeline, DealView } from "./api";
+import type { Activity, CrmData, CrmPipeline, DealView } from "./dealsApi";
 
 export const TODAY = "2026-12-03";
 

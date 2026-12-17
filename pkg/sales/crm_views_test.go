@@ -1,90 +1,87 @@
 package sales
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
 
-func TestCheckView(t *testing.T) {
-	big := map[string]any{"x": strings.Repeat("a", MaxViewState)}
-	for _, tc := range []struct {
-		name string
-		v    SavedView
-		err  string
+func TestValidateViews(t *testing.T) {
+	col := []ViewColumn{{Key: "name", Width: 200}}
+	cases := []struct {
+		name   string
+		entity string
+		views  []SavedView
+		want   string
 	}{
-		{"ok", SavedView{ID: "all-open", Entity: "deal", Name: " All open ", Layout: "table"}, ""},
-		{"board", SavedView{ID: "b", Entity: "deal", Name: "Board", Layout: "board", State: map[string]any{"pipeline": "p1"}}, ""},
-		{"bad id", SavedView{ID: "a/b", Entity: "deal", Name: "x"}, "view id"},
-		{"empty id", SavedView{Entity: "deal", Name: "x"}, "view id"},
-		{"unknown list", SavedView{ID: "a", Entity: "invoice", Name: "x"}, "unknown list"},
-		{"no name", SavedView{ID: "a", Entity: "deal", Name: "  "}, "needs a name"},
-		{"long name", SavedView{ID: "a", Entity: "deal", Name: strings.Repeat("n", 81)}, "at most 80"},
-		{"layout", SavedView{ID: "a", Entity: "deal", Name: "x", Layout: "calendar"}, "table or board"},
-		{"big state", SavedView{ID: "a", Entity: "deal", Name: "x", State: big}, "bytes, at most"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			v := tc.v
-			err := CheckView(&v)
-			if tc.err == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if v.Name != strings.TrimSpace(tc.v.Name) {
-					t.Fatalf("name %q", v.Name)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Fatalf("want %q, got %v", tc.err, err)
-			}
-		})
+		{"fine", "company", []SavedView{{ID: "a", Name: "All", Columns: col, Sorts: []ViewSort{{Field: "name", Dir: "desc"}}}}, ""},
+		{"unknown list", "planet", nil, "unknown list"},
+		{"no id", "company", []SavedView{{Name: "All", Columns: col}}, "an id is required"},
+		{"same id", "company", []SavedView{{ID: "a", Name: "x", Columns: col}, {ID: "a", Name: "y", Columns: col}}, "used twice"},
+		{"no name", "person", []SavedView{{ID: "a", Columns: col}}, "a name is required"},
+		{"no columns", "person", []SavedView{{ID: "a", Name: "x"}}, "at least one column"},
+		{"bad sort", "person", []SavedView{{ID: "a", Name: "x", Columns: col, Sorts: []ViewSort{{Field: "name", Dir: "up"}}}}, "asc or desc"},
+		{"bad filter", "person", []SavedView{{ID: "a", Name: "x", Columns: col, Filters: []ViewFilter{{Field: "name"}}}}, "an operator"},
+		{"two defaults", "deal", []SavedView{{ID: "a", Name: "x", Columns: col, Default: true}, {ID: "b", Name: "y", Columns: col, Default: true}}, "only one view"},
+	}
+	for _, c := range cases {
+		got := strings.Join(ValidateViews(c.entity, c.views), "; ")
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
-func TestVisibleViews(t *testing.T) {
+func TestViewsForAndReplace(t *testing.T) {
 	all := []SavedView{
-		{ID: "c", Entity: "deal", Name: "Zeta", Shared: true},
-		{ID: "a", Entity: "deal", Name: "mine", Owner: "tim"},
-		{ID: "b", Entity: "deal", Name: "theirs", Owner: "kvaps"},
-		{ID: "d", Entity: "company", Name: "Other list", Shared: true},
-		{ID: "e", Entity: "deal", Name: "Alpha", Shared: true, Order: 5},
+		{ID: "s", Entity: "company", Name: "Shared", Shared: true},
+		{ID: "t", Entity: "company", Name: "Tim's", Owner: "tim"},
+		{ID: "k", Entity: "company", Name: "Kvaps's", Owner: "kvaps"},
+		{ID: "p", Entity: "person", Name: "People", Shared: true},
 	}
-	got := VisibleViews(all, "deal", "tim")
-	var ids []string
-	for _, v := range got {
-		ids = append(ids, v.ID)
+	ids := func(vs []SavedView) []string {
+		out := []string{}
+		for _, v := range vs {
+			out = append(out, v.ID)
+		}
+		return out
 	}
-	if strings.Join(ids, ",") != "a,c,e" {
-		t.Fatalf("views %v", ids)
+	if got := ids(ViewsFor(all, "company", "tim")); !reflect.DeepEqual(got, []string{"s", "t"}) {
+		t.Fatalf("tim sees: %v", got)
 	}
-	if !CanChangeView(all[0], "kvaps") || CanChangeView(all[1], "kvaps") || !CanChangeView(all[1], "tim") {
-		t.Fatal("a shared view is anyone's, a personal one its owner's")
+	next := ReplaceViews(all, "company", "tim", []SavedView{{ID: "t2", Name: "New mine", Owner: "kvaps"}, {ID: "s", Name: "Shared", Shared: true, Owner: "x"}})
+	if got := ids(next); !reflect.DeepEqual(got, []string{"k", "p", "t2", "s"}) {
+		t.Fatalf("after tim's edit: %v", got)
 	}
-}
-
-func TestCleanPersonRoles(t *testing.T) {
-	people := []string{"anna", "max"}
-	got, err := CleanPersonRoles(map[string][]string{"anna": {"champion", "champion", " technical "}, "max": {}, "gone": {"finance"}}, people)
-	if err != nil {
-		t.Fatal(err)
+	if next[2].Owner != "tim" || next[2].Entity != "company" || next[3].Owner != "" {
+		t.Fatalf("owners: %+v", next)
 	}
-	if len(got) != 1 || strings.Join(got["anna"], ",") != "champion,technical" {
-		t.Fatalf("roles %v", got)
-	}
-	if _, err := CleanPersonRoles(map[string][]string{"anna": {"boss"}}, people); err == nil || !strings.Contains(err.Error(), "unknown role") {
-		t.Fatalf("an unknown role: %v", err)
-	}
-	if got, err := CleanPersonRoles(nil, people); err != nil || got != nil {
-		t.Fatalf("no roles: %v %v", got, err)
+	if got := ids(ViewsFor(next, "company", "kvaps")); !reflect.DeepEqual(got, []string{"k", "s"}) {
+		t.Fatalf("kvaps keeps his own: %v", got)
 	}
 }
 
-func TestCleanKeyFields(t *testing.T) {
-	got, err := CleanKeyFields([]string{" amount ", "", "amount", "expected_close"})
-	if err != nil || strings.Join(got, ",") != "amount,expected_close" {
-		t.Fatalf("keys %v %v", got, err)
+func TestViewLayoutAndRemove(t *testing.T) {
+	cols := []ViewColumn{{Key: "title", Width: 200}}
+	if p := ValidateViews("deal", []SavedView{{ID: "b", Name: "Board", Columns: cols, Layout: "board"}}); len(p) != 0 {
+		t.Fatalf("a board view: %v", p)
 	}
-	if _, err := CleanKeyFields([]string{"a", "b", "c", "d", "e", "f"}); err == nil {
-		t.Fatal("six key fields")
+	if p := ValidateViews("deal", []SavedView{{ID: "b", Name: "Board", Columns: cols, Layout: "gallery"}}); len(p) != 1 {
+		t.Fatalf("an unknown layout: %v", p)
+	}
+	all := []SavedView{
+		{ID: "s", Entity: "deal", Shared: true},
+		{ID: "m", Entity: "deal", Owner: "tim"},
+		{ID: "m", Entity: "company", Owner: "tim"},
+	}
+	if _, ok := RemoveView(all, "deal", "kvaps", "m"); ok {
+		t.Fatal("another person's personal view")
+	}
+	left, ok := RemoveView(all, "deal", "tim", "m")
+	if !ok || len(left) != 2 || left[1].Entity != "company" {
+		t.Fatalf("left %+v", left)
+	}
+	if left, ok = RemoveView(all, "deal", "kvaps", "s"); !ok || len(left) != 2 {
+		t.Fatalf("a shared view: %+v", left)
 	}
 }

@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 
 import { useToast } from "../ui/Toast";
-import { crmApi, type DealView } from "./api";
+import { crmApi, type DealView } from "./dealsApi";
 import { stageOf } from "./deals";
 import type { Dialogs } from "./dialogs";
 import { useCrm } from "./store";

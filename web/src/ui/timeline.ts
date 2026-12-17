@@ -5,7 +5,7 @@
 
 import { addDays, formatDate, parseDate } from "./dates";
 
-export type ItemKind = "note" | "task" | "mail" | "call" | "meeting" | "stage" | "change" | "touch" | "system";
+export type ItemKind = "note" | "task" | "mail" | "call" | "meeting" | "file" | "stage" | "change" | "touch" | "system";
 
 export interface TimelineItem {
   id: string;
@@ -21,11 +21,13 @@ export interface TimelineItem {
   /** tags: the person or deal an item on a company belongs to. */
   tags?: string[];
   meta?: string;
+  /** href: where the title leads (a file's download, a mail thread). */
+  href?: string;
 }
 
-export type TimelineFilter = "all" | "notes" | "mail" | "calls" | "tasks" | "changes" | "touches";
+export type TimelineFilter = "all" | "notes" | "mail" | "calls" | "tasks" | "files" | "changes" | "touches";
 
-export const FILTER_LABEL: Record<TimelineFilter, string> = { all: "All", notes: "Notes", mail: "Mail", calls: "Calls", tasks: "Tasks", changes: "Changes", touches: "Touches" };
+export const FILTER_LABEL: Record<TimelineFilter, string> = { all: "All", notes: "Notes", mail: "Mail", calls: "Calls", tasks: "Tasks", files: "Files", changes: "Changes", touches: "Touches" };
 
 const FILTER_KINDS: Record<TimelineFilter, ItemKind[] | null> = {
   all: null,
@@ -33,6 +35,7 @@ const FILTER_KINDS: Record<TimelineFilter, ItemKind[] | null> = {
   mail: ["mail"],
   calls: ["call", "meeting"],
   tasks: ["task"],
+  files: ["file"],
   changes: ["stage", "change", "system"],
   touches: ["touch"],
 };
@@ -46,6 +49,33 @@ export interface TimelineGroup {
 }
 
 const SYSTEM: ItemKind[] = ["change", "system"];
+
+/** TIMELINE_PAGE: how many items the timeline shows before "Show more". */
+export const TIMELINE_PAGE = 50;
+
+/** limitGroups keeps the groups' first n items (bursts count by their
+ *  items), and says how many were cut. */
+export function limitGroups(groups: TimelineGroup[], n: number): { groups: TimelineGroup[]; hidden: number } {
+  let left = n;
+  let hidden = 0;
+  const out: TimelineGroup[] = [];
+  for (const g of groups) {
+    const entries: Entry[] = [];
+    for (const e of g.entries) {
+      const size = e.type === "item" ? 1 : e.items.length;
+      if (left <= 0) {
+        hidden += size;
+        continue;
+      }
+      entries.push(e);
+      left -= size;
+    }
+    if (entries.length) {
+      out.push({ ...g, entries });
+    }
+  }
+  return { groups: out, hidden };
+}
 
 /** groupTimeline: Upcoming (open tasks, soonest first), Pinned, then one group
  *  per day, newest first; consecutive system events of a day collapse into a

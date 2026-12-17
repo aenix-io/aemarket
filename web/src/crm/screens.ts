@@ -1,10 +1,26 @@
-// The CRM screens by tab, loaded when first opened. SalesApp's CrmScreen
-// draws the one for the current tab, or says the tab is not built yet.
+// The CRM section's screens by tab (routes.ts CRM_TABS). SalesApp's
+// CrmScreen draws the screen of the open tab from here; a tab without an
+// entry shows what it will hold. Each screen loads on first use.
 
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 
 import type { CrmTab, Route } from "../routes";
+import "./crm.css";
 
-export const CRM_SCREENS: Partial<Record<CrmTab, LazyExoticComponent<ComponentType<{ route: Route }>>>> = {
+export interface CrmScreenProps {
+  /** route: the whole route, for screens that read more than the id. */
+  route: Route;
+  /** id: the record of /crm/<tab>/<id>, if any. */
+  id?: string;
+}
+
+export type CrmScreenComponent = LazyExoticComponent<ComponentType<CrmScreenProps>>;
+
+export const CRM_SCREENS: Partial<Record<CrmTab, CrmScreenComponent>> = {
   deals: lazy(() => import("./Deals").then((m) => ({ default: m.DealsScreen }))),
-};
+  tasks: lazy(() => import("./Tasks")),
+  dashboards: lazy(() => import("./Dashboards")),
+  accounts: lazy(() => import("./AccountsScreen").then((m) => ({ default: m.CompaniesScreen }))),
+  contacts: lazy(() => import("./AccountsScreen").then((m) => ({ default: m.PeopleScreen }))),
+  settings: lazy(() => import("./Settings").then((m) => ({ default: m.CrmSettings }))),
+}

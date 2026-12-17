@@ -10,9 +10,9 @@ import { relativeDate } from "../ui/dates";
 import { Icon } from "../ui/icons";
 import { EmptyState } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
-import { crmApi, type Notification, type Reminder } from "./api";
+import { crmApi, type Notification, type Reminder } from "./dealsApi";
 import { crmHref } from "../routes";
-import "./crm.css";
+import "./deals.css";
 
 const POLL_MS = 60_000;
 
@@ -120,11 +120,11 @@ export function CrmBell({ navigate, today, initial }: { navigate: (href: string)
   const count = bellCount(data);
   return (
     <Bell count={count} onOpenChange={onOpen}>
-      <div className="crm-bell">
+      <div className="dl-bell">
         {error && data.reminders.length === 0 && data.notifications.length === 0 ? (
           <p className="ui-danger-text">
             The reminders could not be loaded: {error}{" "}
-            <button type="button" className="crm-link" onClick={() => void load()}>
+            <button type="button" className="dl-link" onClick={() => void load()}>
               Retry
             </button>
           </p>
@@ -135,12 +135,12 @@ export function CrmBell({ navigate, today, initial }: { navigate: (href: string)
             {data.reminders.length > 0 && (
               <section aria-label="Due">
                 <h3 className="ui-micro">Due</h3>
-                <ul className="crm-bell-list">
+                <ul className="dl-bell-list">
                   {data.reminders.map((r, i) => (
-                    <li key={`${r.kind}-${r.activity_id ?? r.deal_id}-${i}`} className={`crm-bell-item${r.seen ? "" : " crm-bell-new"}`}>
+                    <li key={`${r.kind}-${r.activity_id ?? r.deal_id}-${i}`} className={`dl-bell-item${r.seen ? "" : " dl-bell-new"}`}>
                       <Icon name={r.kind === "next_step" ? "arrow-right" : "check"} size={14} />
-                      <div className="crm-bell-main">
-                        <button type="button" className="crm-link" onClick={() => r.deal_id && navigate(crmHref("deals", r.deal_id))} disabled={!r.deal_id}>
+                      <div className="dl-bell-main">
+                        <button type="button" className="dl-link" onClick={() => r.deal_id && navigate(crmHref("deals", r.deal_id))} disabled={!r.deal_id}>
                           {r.subject}
                         </button>
                         <span className="ui-faint ui-ellipsis">{[r.deal_title, r.due ? relativeDate(r.due, today) : "", r.due_time].filter(Boolean).join(" · ")}</span>
@@ -166,12 +166,12 @@ export function CrmBell({ navigate, today, initial }: { navigate: (href: string)
             {data.notifications.length > 0 && (
               <section aria-label="Notifications">
                 <h3 className="ui-micro">Notifications</h3>
-                <ul className="crm-bell-list">
+                <ul className="dl-bell-list">
                   {data.notifications.map((n) => (
-                    <li key={n.id} className={`crm-bell-item${n.seen_at ? "" : " crm-bell-new"}`}>
+                    <li key={n.id} className={`dl-bell-item${n.seen_at ? "" : " dl-bell-new"}`}>
                       <Icon name={n.mail_error ? "alert" : n.form_id ? "inbox" : "bell"} size={14} />
-                      <div className="crm-bell-main">
-                        <button type="button" className="crm-link" disabled={!n.deal_id} onClick={() => n.deal_id && navigate(crmHref("deals", n.deal_id))}>
+                      <div className="dl-bell-main">
+                        <button type="button" className="dl-link" disabled={!n.deal_id} onClick={() => n.deal_id && navigate(crmHref("deals", n.deal_id))}>
                           {n.subject}
                         </button>
                         {(n.body || n.mail_error) && <span className={n.mail_error ? "ui-danger-text" : "ui-faint"}>{n.mail_error ?? n.body}</span>}
