@@ -154,3 +154,50 @@ func TestQueuedSubmissionsAreScreenedAndJoinRepeats(t *testing.T) {
 		t.Fatal("the edit link given while queued works")
 	}
 }
+
+// A double opt-in form's submission that waited in the queue gets its
+// confirmation mail when the queue is applied, as a direct one does.
+func TestQueuedSubmissionIsConfirmedByMail(t *testing.T) {
+	ctx := context.Background()
+	w := newCampaignWorld(t)
+	f := w.f
+	salestest.Must[model.SenderIdentity](t)(f.Svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "news@news.aenix.io",
+		PostalAddress: "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}))
+	form := salestest.Must[service.FormView](t)(f.Svc.CreateForm("tim", model.Form{Slug: "news", Title: "Newsletter", Active: true, Marketing: true,
+		Target: model.FormTarget{Kind: model.TargetLead},
+		Fields: []model.FormField{{Key: "email", Label: "Email", Type: model.FieldEmail, Required: true, MapsTo: "person.email"},
+			{Key: "agree", Label: "Send me the newsletter", Type: model.FieldConsent}}})).Form
+	if err := f.Store.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	st, err := store.Open(ctx, clone, f.Remote, gitstore.Options{Committer: gitstore.Identity{Name: "aeman", Email: "aeman@test"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := salestest.NewService(st, nil)
+	svc.StateDir = filepath.Join(t.TempDir(), "state")
+	svc.Campaigns = f.Svc.Campaigns
+
+	objects := filepath.Join(clone, "objects")
+	chmodTree(t, objects, 0o500)
+	t.Cleanup(func() { chmodTree(t, objects, 0o750) })
+	if _, err := svc.Submit(ctx, form, map[string]any{"email": "hal@example.org", "agree": true}, forms.SubmissionMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if svc.QueuedSubmissions() != 1 {
+		t.Fatal("the submission waits in the queue")
+	}
+	for _, m := range w.relay.Mails() {
+		if strings.EqualFold(m.To, "hal@example.org") {
+			t.Fatal("nothing is mailed before the submission is stored")
+		}
+	}
+	chmodTree(t, objects, 0o750)
+	if n, err := svc.DrainFormQueue(); n != 1 || err != nil {
+		t.Fatalf("drain: %d %v", n, err)
+	}
+	if raw := body(t, mailTo(t, w, "hal@example.org")); !strings.Contains(raw, "https://aemarket.test/confirm?t=") {
+		t.Fatalf("the confirmation is mailed once the queue is applied:\n%s", raw)
+	}
+}

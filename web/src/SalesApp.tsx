@@ -1,19 +1,14 @@
 // The app's shell at /: the UI kit's AppShell (sections in the slide-out
 // sidebar, the section's screens as tabs in the header, the command palette
-// over companies and people), the state from GET /api/state (on load, every
-// minute, on window focus when the last fetch is a minute old, and after
-// every mutation; with a timeout and a retry), the in-module routing through
-// history, and the toasts.
+// over companies and people), the data the screens read (shellData.ts: who
+// the visitor is, the names, and the whole Dream 100 state only on the
+// Dream 100 routes), the in-module routing through history, and the toasts.
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
 import { applyAppearance, persistAppearance, readAppearance, type Appearance } from "./theme";
-import { configureFormat } from "./ui/format";
-import { showTechnical } from "./errors";
-import { setUserNames } from "./users";
-import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
+import { useShellData } from "./shellData";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
 import { OpsBanner } from "./crm/Ops";
@@ -21,25 +16,7 @@ import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
 import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
   OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
-import { CompaniesScreen } from "./screens/Companies";
-import { CompanyDossier } from "./screens/CompanyDossier";
-import { ImportScreen } from "./screens/Import";
-import { MapScreen } from "./screens/Map";
-import { ProgressScreen } from "./screens/Progress";
-import { AlumniScreen, PeopleScreen } from "./screens/People";
-import { PersonDossier } from "./screens/PersonDossier";
-import { PipelineScreen } from "./screens/Pipeline";
-import { SettingsScreen } from "./screens/Settings";
-import { SignalsScreen } from "./screens/Signals";
-import { EventsScreen } from "./screens/Events";
-import { TodayScreen } from "./screens/Today";
-import { ActionsScreen } from "./screens/Actions";
-import { FeedbackScreen } from "./screens/Feedback";
-import { HelpScreen } from "./screens/Help";
-import { MailboxesScreen } from "./screens/Mailboxes";
-import { SequencesScreen } from "./screens/Sequences";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
-import { SidePanel } from "./SidePanel";
 import type { SalesState } from "./types";
 import "./base.css";
 import "./sales.css";
@@ -61,15 +38,35 @@ import type { Command } from "./ui/palette";
 import { EmptyState } from "./ui/primitives";
 import "./ui/ui.css";
 
-const POLL_MS = 60_000;
+/** The Dream 100, Outreach and bottom screens load on demand, each in its
+ *  own chunk, as the CRM's do (crm/screens.ts): the first screen opened
+ *  downloads only its own code. */
+const CompaniesScreen = lazy(() => import("./screens/Companies").then((m) => ({ default: m.CompaniesScreen })));
+const CompanyDossier = lazy(() => import("./screens/CompanyDossier").then((m) => ({ default: m.CompanyDossier })));
+const ImportScreen = lazy(() => import("./screens/Import").then((m) => ({ default: m.ImportScreen })));
+const MapScreen = lazy(() => import("./screens/Map").then((m) => ({ default: m.MapScreen })));
+const ProgressScreen = lazy(() => import("./screens/Progress").then((m) => ({ default: m.ProgressScreen })));
+const PersonDossier = lazy(() => import("./screens/PersonDossier").then((m) => ({ default: m.PersonDossier })));
+const PipelineScreen = lazy(() => import("./screens/Pipeline").then((m) => ({ default: m.PipelineScreen })));
+const SettingsScreen = lazy(() => import("./screens/Settings").then((m) => ({ default: m.SettingsScreen })));
+const SignalsScreen = lazy(() => import("./screens/Signals").then((m) => ({ default: m.SignalsScreen })));
+const EventsScreen = lazy(() => import("./screens/Events").then((m) => ({ default: m.EventsScreen })));
+const TodayScreen = lazy(() => import("./screens/Today").then((m) => ({ default: m.TodayScreen })));
+const ActionsScreen = lazy(() => import("./screens/Actions").then((m) => ({ default: m.ActionsScreen })));
+const FeedbackScreen = lazy(() => import("./screens/Feedback").then((m) => ({ default: m.FeedbackScreen })));
+const HelpScreen = lazy(() => import("./screens/Help").then((m) => ({ default: m.HelpScreen })));
+const MailboxesScreen = lazy(() => import("./screens/Mailboxes").then((m) => ({ default: m.MailboxesScreen })));
+const SequencesScreen = lazy(() => import("./screens/Sequences").then((m) => ({ default: m.SequencesScreen })));
+const AccessScreen = lazy(() => import("./screens/Access").then((m) => ({ default: m.AccessScreen })));
+const PeopleScreen = lazy(() => import("./screens/People").then((m) => ({ default: m.PeopleScreen })));
+const AlumniScreen = lazy(() => import("./screens/People").then((m) => ({ default: m.AlumniScreen })));
+const SidePanel = lazy(() => import("./SidePanel").then((m) => ({ default: m.SidePanel })));
 
 /** The /ui review page loads on demand, outside the main bundle. */
 const UIKitDemo = lazy(() => import("./ui/Demo").then((m) => ({ default: m.UIKitDemo })));
 
 /** MAIN_ID: the id of <main>, where the skip link takes keyboard focus. */
 const MAIN_ID = "sales-main";
-
-type Load = { kind: "loading" } | { kind: "noaccess" } | { kind: "error"; detail: string } | { kind: "ok" };
 
 interface Toast extends ToastInput {
   id: number;
@@ -105,6 +102,14 @@ function useAppearance(): [Appearance, (a: Appearance) => void] {
 }
 
 function Screen({ route }: { route: Route }) {
+  return (
+    <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+      <DreamScreen route={route} />
+    </Suspense>
+  );
+}
+
+function DreamScreen({ route }: { route: Route }) {
   switch (route.view) {
     case "map":
       return <MapScreen />;
@@ -298,10 +303,8 @@ function SalesShell() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const routeRef = useRef(route);
   routeRef.current = route;
-  const [state, setState] = useState<SalesState | null>(null);
-  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const { me, state, load, fullError, retry, afterWrite } = useShellData(route);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const seq = useRef(0);
   const toastSeq = useRef(0);
   const [feedbackMode, setFeedbackMode] = useState(false);
 
@@ -346,65 +349,6 @@ function SalesShell() {
     [dismiss],
   );
 
-  // When the last fetch started and whether one is running: a return to the
-  // window does not download the whole state again within a minute.
-  const lastFetch = useRef<number | null>(null);
-  const inFlight = useRef(false);
-
-  const refresh = useCallback(async () => {
-    const mine = ++seq.current;
-    lastFetch.current = Date.now();
-    inFlight.current = true;
-    try {
-      const s = await salesApi.state();
-      if (mine === seq.current) {
-        configureFormat({ locale: s.locale ?? s.settings?.locale, timeZone: s.time_zone });
-        showTechnical(!!s.can_admin);
-        setUserNames(s.user_names);
-        setState(s);
-        setLoad({ kind: "ok" });
-      }
-    } catch (e) {
-      if (mine !== seq.current) {
-        return;
-      }
-      if (isNoAccess(e)) {
-        setLoad({ kind: "noaccess" });
-        return;
-      }
-      const detail = e instanceof SalesError ? e.detail : "The data could not be loaded.";
-      setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "error", detail }));
-    } finally {
-      if (mine === seq.current) {
-        inFlight.current = false;
-      }
-    }
-  }, []);
-
-  const retry = useCallback(() => {
-    setLoad({ kind: "loading" });
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    void refresh();
-    const onFocus = () => {
-      if (refetchOnFocus(lastFetch.current, inFlight.current, Date.now())) {
-        void refresh();
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") {
-        void refresh();
-      }
-    }, POLL_MS);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.clearInterval(timer);
-    };
-  }, [refresh]);
-
   const go = useCallback((href: string) => {
     const raw = new URL(href, window.location.origin);
     const url = isLegacyPath(raw.pathname) ? new URL(routeHref(parseRoute(raw.pathname, raw.search)), window.location.origin) : raw;
@@ -442,14 +386,14 @@ function SalesShell() {
     async <T,>(fn: () => Promise<T>): Promise<RunResult<T>> => {
       try {
         const value = await fn();
-        await refresh();
+        await afterWrite();
         return { ok: true, value };
       } catch (e) {
         toast({ text: e instanceof Error ? e.message : "The request failed.", tone: "error" });
         return { ok: false };
       }
     },
-    [refresh, toast],
+    [afterWrite, toast],
   );
 
   const ctx: SalesCtx | null = useMemo(() => {
@@ -475,9 +419,9 @@ function SalesShell() {
   const view = route.view;
   const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
-  const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
+  const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!me?.can_write : !!me?.can_admin);
   // A reviewer sees the CFP review of the forms naming them and nothing else.
-  const reviewer = state?.role === "reviewer";
+  const reviewer = me?.role === "reviewer";
   const reviewing = view === "forms" && route.sub === "review" && !route.id;
   useEffect(() => {
     if (reviewer && !reviewing) {
@@ -503,7 +447,7 @@ function SalesShell() {
             label: "CRM",
             icon: "deal",
             href: crmHref("deals"),
-            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: CRM_CHORDS[t.tab] })),
+            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: CRM_CHORDS[t.tab] })),
           },
           {
             id: "outreach",
@@ -511,7 +455,7 @@ function SalesShell() {
             icon: "sequence",
             href: routeHref({ view: "sequences", query: {} }),
             chord: "o",
-            tabs: OUTREACH_TABS.filter((t) => (!t.admin || state?.can_admin) && (!t.write || state?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+            tabs: OUTREACH_TABS.filter((t) => (!t.admin || me?.can_admin) && (!t.write || me?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
             id: "campaigns",
@@ -519,7 +463,7 @@ function SalesShell() {
             icon: "send",
             href: sectionHref("campaigns"),
             chord: "n",
-            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab), chord: t.tab === "campaigns" ? "m" : undefined })),
+            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab), chord: t.tab === "campaigns" ? "m" : undefined })),
           },
           {
             id: "forms",
@@ -535,7 +479,7 @@ function SalesShell() {
             icon: "text",
             href: contentHref("articles"),
             chord: "w",
-            tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
+            tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
           },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
@@ -563,14 +507,14 @@ function SalesShell() {
   };
   const account = (
     <AccountMenu
-      login={state?.me}
+      login={me?.me}
       theme={appearance.mode}
       onTheme={(mode) => setAppearance({ ...appearance, mode })}
       items={[
-        ...(state && load.kind === "ok" && state.can_write
+        ...(me && load.kind === "ok" && me.can_write
           ? [{ id: "feedback", label: "Feedback mode", checked: feedbackMode, shortcut: "shift+f", run: () => setFeedbackMode(!feedbackMode) }]
           : []),
-        ...(state?.aeman_url ? [{ id: "aeman", label: "Open aeman", icon: "external" as const, run: () => window.location.assign(state.aeman_url as string) }] : []),
+        ...(me?.aeman_url ? [{ id: "aeman", label: "Open aeman", icon: "external" as const, run: () => window.location.assign(me.aeman_url as string) }] : []),
       ]}
       signOut={signOut}
     />
@@ -604,17 +548,17 @@ function SalesShell() {
         title={view === "ui" ? "UI kit" : undefined}
         bell={
           load.kind === "ok" && !reviewer ? (
-            <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
+            <CrmBell navigate={navigate} today={state?.today.date ?? me?.today ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
         account={account}
         mainId={MAIN_ID}
         pageTitle={pageTitle}
         routeKey={routeKey}
-        banner={load.kind === "ok" && state?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
+        banner={load.kind === "ok" && me?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
-          {load.kind === "loading" && !state && (
+          {((load.kind === "loading" && !state) || (load.kind === "ok" && !state && !fullError)) && (
             <p className="sales-center-note sales-muted" role="status">
               Loading…
             </p>
@@ -625,9 +569,9 @@ function SalesShell() {
               <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign in with another account</button></form>
             </div>
           )}
-          {load.kind === "error" && !state && (
+          {(load.kind === "error" || (load.kind === "ok" && fullError)) && !state && (
             <div className="sales-center-note" role="alert">
-              <p>The data could not be loaded. {load.detail}</p>
+              <p>The data could not be loaded. {load.kind === "error" ? load.detail : fullError}</p>
               <button type="button" className="btn btn-primary" onClick={retry}>
                 Retry
               </button>
@@ -666,7 +610,11 @@ function SalesShell() {
                   <Screen route={route} />
                 </>
               )}
-              {route.query.panel && <SidePanel value={route.query.panel} />}
+              {route.query.panel && (
+                <Suspense fallback={null}>
+                  <SidePanel value={route.query.panel} />
+                </Suspense>
+              )}
               {feedbackMode && <FeedbackLayer />}
               {route.query.fb && <FeedbackHighlight />}
             </SalesProvider>

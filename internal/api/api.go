@@ -34,6 +34,8 @@ type Handler struct {
 	// sign-in's return address; empty reads it from the request.
 	PublicURL string
 	AemanURL  string
+	// cache keeps the encoded answers of the large reads (state_cache.go).
+	cache encoded
 }
 
 // NewHandler builds the REST surface over the service.
@@ -81,11 +83,36 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	if c, ok := service.AsConflict(err); ok {
+		writeConflict(w, c)
+		return
+	}
 	if e, ok := service.AsError(err); ok {
 		WriteProblemDebug(w, e.Status, e.Code, e.Detail, e.Debug)
 		return
 	}
 	WriteProblemDebug(w, http.StatusInternalServerError, "internal", internalDetail, err.Error())
+}
+
+// conflictProblem is the 409 an edit made on an older version gets: the
+// problem, who changed the record, the fields both changed and the record
+// as it is now, so the client can show it or resend on its version.
+type conflictProblem struct {
+	problem
+	By      string   `json:"by,omitempty"`
+	Fields  []string `json:"fields,omitempty"`
+	Version string   `json:"version"`
+	Current any      `json:"current"`
+}
+
+func writeConflict(w http.ResponseWriter, c *service.ConflictError) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(conflictProblem{
+		problem: problem{Type: "about:blank", Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict, Detail: c.Error(), Code: "recordChanged"},
+		By:      c.By, Fields: c.Fields, Version: c.Version, Current: c.Current,
+	})
 }
 
 // StateResponse is GET /api/state.
@@ -185,15 +212,7 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite, Login: v.Login, Role: v.Role()})
 	})
 
-	mux.HandleFunc("GET "+Prefix+"/state", h.reviewing(false, func(w http.ResponseWriter, _ *http.Request, v Visitor) {
-		if v.OnlyReviewer() {
-			writeJSON(w, http.StatusOK, StateResponse{View: h.svc.ReviewerView(), Me: v.Login, Role: v.Role()})
-			return
-		}
-		ok, url := h.svc.PipedriveInfo()
-		writeJSON(w, http.StatusOK, StateResponse{View: h.svc.View(), Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, AemanURL: h.AemanURL, CanWrite: v.CanWrite, Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly},
-			Connectors: h.svc.Connectors(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames()})
-	}))
+	h.registerCached(mux)
 	mux.HandleFunc("GET "+Prefix+"/progress", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		weeks, _ := strconv.Atoi(r.URL.Query().Get("weeks"))
 		p, err := h.svc.Progress(r.URL.Query().Get("segment"), weeks)
@@ -218,6 +237,7 @@ func (h *Handler) registerCompanies(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/companies/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.CompanyInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			c, err := h.svc.UpdateCompany(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, c, err)
 		}
@@ -260,6 +280,7 @@ func (h *Handler) registerPeople(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/people/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.PersonInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			p, err := h.svc.UpdatePerson(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, p, err)
 		}
@@ -349,6 +370,7 @@ func (h *Handler) registerAdmin(mux *http.ServeMux) {
 	// table given replaces the one on record (a currency left out or set to
 	// null is removed), and fx_dates are the service's to stamp.
 	mux.HandleFunc("PATCH "+Prefix+"/settings", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		before := h.svc.Settings()
 		in := struct {
 			model.Settings
 			FX      map[string]*float64 `json:"fx"`
@@ -365,19 +387,32 @@ func (h *Handler) registerAdmin(mux *http.ServeMux) {
 					}
 				}
 			}
+			// The sending settings (the newsletter's and the sequences') are
+			// compliance settings: only an admin changes them.
+			if !v.CanAdmin && !service.SameSendingSettings(before, st) {
+				WriteProblem(w, http.StatusForbidden, "adminRequired", "Only an admin changes the sending settings of campaigns and mail.")
+				return
+			}
 			out, err := h.svc.UpdateSettings(v.Login, st)
 			reply(w, http.StatusOK, out, err)
 		}
 	}))
 	mux.HandleFunc("POST "+Prefix+"/import", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
-			CSV     string `json:"csv"`
-			Segment string `json:"segment"`
-			Tier    int    `json:"tier"`
-			DryRun  bool   `json:"dry_run"`
+			CSV        string `json:"csv"`
+			Segment    string `json:"segment"`
+			Tier       int    `json:"tier"`
+			DryRun     bool   `json:"dry_run"`
+			LegalBasis string `json:"legal_basis"`
+			LegalNote  string `json:"legal_note"`
 		}
 		if decode(w, r, &in) {
-			plan, err := h.svc.ImportCSV(v.Login, in.CSV, in.Segment, in.Tier, in.DryRun)
+			basis, err := service.ImportBasis(in.LegalBasis, in.LegalNote)
+			if err != nil {
+				reply(w, http.StatusOK, nil, err)
+				return
+			}
+			plan, err := h.svc.ImportCSVWithBasis(v.Login, in.CSV, in.Segment, in.Tier, in.DryRun, basis)
 			reply(w, http.StatusOK, plan, err)
 		}
 	}))

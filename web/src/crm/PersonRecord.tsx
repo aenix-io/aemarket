@@ -20,6 +20,7 @@ import { useToast } from "../ui/Toast";
 import { crmApi } from "./accountsApi";
 import { errorText, useCompanyRefs, useCrmConfig } from "./hooks";
 import { cardDefs, CONSENT_LABEL, CONSENT_OPTIONS, optionsOf, personValues, SEGMENT_OPTIONS, STAGE_OPTIONS, unprefix } from "./records";
+import { DataRequestActions, LegalBasisBlock } from "./PersonCompliance";
 import { ActivityPanel, Block, DealList, FieldsPanel, namesOf, recordEnv, type ActivityTarget } from "./RecordParts";
 import type { CRMConfigView, ContactDetail } from "./types";
 import { dayOf, formatDateTime } from "../ui/format";
@@ -30,6 +31,8 @@ const SUPPRESSION_TEXT: Record<string, string> = {
   unsubscribed: "unsubscribed",
   hard_bounce: "the address bounced",
   complaint: "they marked a message as spam",
+  soft_bounce: "the mailbox was full or unavailable several times in a row",
+  reply_opt_out: "they asked in a reply not to be contacted",
   manual: "suppressed by hand",
 };
 
@@ -134,7 +137,7 @@ function CreatePersonDealDialog({ detail, cfg, onClose }: { detail: ContactDetai
 }
 
 /** Consent: what the person agreed to and what the campaigns did. */
-function ConsentBlock({ d }: { d: ContactDetail }) {
+function ConsentBlock({ d, onSaved }: { d: ContactDetail; onSaved: () => void }) {
   const { today } = useSales();
   const state = d.row.consent;
   const opt = CONSENT_OPTIONS.find((o) => o.value === state);
@@ -156,6 +159,8 @@ function ConsentBlock({ d }: { d: ContactDetail }) {
         </p>
       )}
       {!c && !d.suppression && <p className="ui-faint">Campaigns that require consent leave this person out.</p>}
+      <h4 className="ui-micro crm-subhead">Legal basis</h4>
+      <LegalBasisBlock p={d.person} onSaved={onSaved} />
       {d.campaigns.length > 0 && (
         <ul className="crm-list-plain crm-campaigns">
           {d.campaigns.map((x) => (
@@ -291,10 +296,11 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
           <Icon name="plus" size={14} /> Create deal
         </button>
       )}
+      <DataRequestActions p={p} />
     </div>
   );
 
-  const fields = <FieldsPanel entity="person" id={p.id} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
+  const fields = <FieldsPanel entity="person" id={p.id} version={p.version} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
   const company = d.company ? (
     <div className="crm-company-card">
       <Link href={crmHref("accounts", d.company.id)} className="crm-company-name">
@@ -312,7 +318,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
     <p className="ui-faint crm-empty-line">{p.employer ? `Works at ${p.employer}, which is not tracked as a company.` : "No company on record."}</p>
   );
   const deals = <DealList deals={d.deals} empty="Not on any deal yet." />;
-  const consentBlock = <ConsentBlock d={d} />;
+  const consentBlock = <ConsentBlock d={d} onSaved={saved} />;
   const activity = <ActivityPanel target={target} canWrite={canWrite} onChanged={saved} />;
 
   if (mode === "peek") {

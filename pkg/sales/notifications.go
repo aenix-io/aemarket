@@ -20,6 +20,9 @@ const (
 	// NotifyContent: a publication failed, or a connected account of the
 	// Content section expires or expired (docs/design/content.md).
 	NotifyContent NotificationKind = "content"
+	// NotifyDeliverability: campaign sending was held, or a bounce or
+	// complaint rate passed its warning level.
+	NotifyDeliverability NotificationKind = "deliverability"
 	// NotifySystem: the server's own operations need an admin (a backup
 	// failed).
 	NotifySystem NotificationKind = "system"

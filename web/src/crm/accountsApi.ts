@@ -27,18 +27,16 @@ export function listQuery(p: ListParams): string {
 /** PAGE: rows per request when a screen loads a whole list. */
 export const PAGE = 5000;
 
-/** loadAll reads every page of a list, in order. */
+/** loadAll reads every page of a list, in order: the first page says how
+ *  many there are, and the rest are asked for at once. */
 export async function loadAll<T>(fetchPage: (offset: number, limit: number) => Promise<Page<T>>, limit = PAGE): Promise<T[]> {
   const first = await fetchPage(0, limit);
-  const out = [...first.items];
+  const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) {
-    const next = await fetchPage(offset, limit);
-    out.push(...next.items);
-    if (next.items.length === 0) {
-      break;
-    }
+    offsets.push(offset);
   }
-  return out;
+  const rest = await Promise.all(offsets.map((offset) => fetchPage(offset, limit)));
+  return [...first.items, ...rest.flatMap((p) => p.items)];
 }
 
 export interface StageInput {
@@ -137,6 +135,9 @@ async function upload(file: File, links: { company_id?: string; deal_id?: string
   return JSON.parse(text) as FileRec;
 }
 
+/** ErasureResult: what an erasure removed, by kind. */
+export type ErasureResult = Record<string, number | string>;
+
 export const crmApi = {
   config: () => request<CRMConfigView>("GET", "/api/crm/config"),
   companies: (p: ListParams) => request<Page<AccountRow>>("GET", `/api/crm/companies${listQuery(p)}`),
@@ -149,7 +150,11 @@ export const crmApi = {
   createPerson: (body: Record<string, unknown>) => request<{ id: string }>("POST", "/api/people", body),
   updateCompany: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),
   updatePerson: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/people/${enc(id)}`, body),
-  setValues: (entity: string, id: string, fields: Record<string, unknown>) => request<{ fields: Record<string, unknown> }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, { fields }),
+  /** personExportUrl: the address of a person's data export (a zip). */
+  personExportUrl: (id: string) => `/api/people/${enc(id)}/export`,
+  erasePerson: (id: string, reason: string) => request<ErasureResult>("POST", `/api/people/${enc(id)}/erase`, { reason, confirm: true }),
+  setValues: (entity: string, id: string, fields: Record<string, unknown>, base_version?: string) =>
+    request<{ fields: Record<string, unknown>; version?: string }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, base_version ? { fields, base_version } : { fields }),
 
   views: (entity: string) => request<StoredView[]>("GET", `/api/crm/views/${enc(entity)}`).then((v) => v ?? []),
   putViews: (entity: string, views: StoredView[]) => request<StoredView[]>("PUT", `/api/crm/views/${enc(entity)}`, { views }),

@@ -105,7 +105,11 @@ type PipedriveLink struct {
 
 // Company is one target account.
 type Company struct {
-	ID       string   `yaml:"-" json:"id"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version  string   `yaml:"-" json:"version,omitempty"`
 	Name     string   `yaml:"name" json:"name"`
 	Domain   string   `yaml:"domain,omitempty" json:"domain,omitempty"`
 	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
@@ -170,9 +174,13 @@ type Employment struct {
 
 // Person is one contact.
 type Person struct {
-	ID    string `yaml:"-" json:"id"`
-	Name  string `yaml:"name" json:"name"`
-	Title string `yaml:"title,omitempty" json:"title,omitempty"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version string `yaml:"-" json:"version,omitempty"`
+	Name    string `yaml:"name" json:"name"`
+	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
 	// CompanyID is the tracked company they work at now; Employer names an
 	// untracked current employer instead.
 	CompanyID string `yaml:"company_id,omitempty" json:"company_id,omitempty"`
@@ -222,6 +230,12 @@ type Person struct {
 	// Consent is the person's recorded consent to mail; campaigns that
 	// require consent leave out people without consent for marketing.
 	Consent *Consent `yaml:"consent,omitempty" json:"consent,omitempty"`
+	// PendingConsent is a marketing consent given on a double opt-in form
+	// and not yet confirmed by the link mailed to the person.
+	PendingConsent *Consent `yaml:"pending_consent,omitempty" json:"pending_consent,omitempty"`
+	// LegalBasis is why we may mail the person at all, with where it came
+	// from (import, Pipedrive, a form, by hand) and when.
+	LegalBasis *LegalBasis `yaml:"legal_basis,omitempty" json:"legal_basis,omitempty"`
 	// Fields are the CRM's custom fields' values by key.
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
 	// PipedriveID is the Pipedrive person the person was imported from or

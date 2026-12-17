@@ -266,6 +266,25 @@ func addDays(today time.Time, n int) string {
 
 // Derive computes the view of a dataset on a given day ("YYYY-MM-DD").
 func Derive(d Dataset, today string) View {
+	v, now := deriveCore(d, today)
+	today = now.Format("2006-01-02")
+	v.Signals = deriveSignals(d.Signals, d.Events, now)
+	v.Events = orEmpty(d.Events)
+	v.Content = orEmpty(d.Content)
+	v.Feedback = orEmpty(d.Feedback)
+	v.Today = deriveToday(v.Companies, v.People, v.Settings, now)
+	deriveV3(&v, d, v.Settings, today, now)
+	v.CRM = DeriveCRM(d, v.Settings, now)
+	v.Actions = BuildActions(v, now)
+	v.Segments = SegmentInfos()
+	return v
+}
+
+// deriveCore derives the people and the companies, with the settings,
+// the sorted touches and the excluded people: what the weekly history of
+// Progress and the score lines read, without the lists of the day, the
+// actions and the CRM, which they would only throw away.
+func deriveCore(d Dataset, today string) (View, time.Time) {
 	st := d.Settings.Normalized()
 	now, ok := Day(today)
 	if !ok {
@@ -308,6 +327,9 @@ func Derive(d Dataset, today string) View {
 		}
 	}
 
+	sigs := indexSignals(d.Signals)
+	targets := newTargetSet(d.Content)
+
 	people := make([]PersonView, 0, len(d.People))
 	excluded := []PersonView{}
 	for _, p := range d.People {
@@ -325,7 +347,7 @@ func Derive(d Dataset, today string) View {
 			pv.Quiet = false
 		}
 		if !parked {
-			pv.OfferReasons = offerReasons(pv, co, byPerson[p.ID], d.Signals, events, st, now)
+			pv.OfferReasons = offerReasons(pv, co, byPerson[p.ID], sigs.forPerson(d.Signals, p.ID, co), events, st, now)
 		}
 		pv.NextStep = nextStep(pv, co, st)
 		pv.Attention = personAttention(pv, co, now)
@@ -340,7 +362,7 @@ func Derive(d Dataset, today string) View {
 		pv.Size = SenioritySize(pv.Level)
 		pv.Warmth = PersonWarmth(pv.Stage, pv.OurTouches, pv.TheirReactions, pv.QuietDays, st.StaleDays, co != nil && co.Pipedrive != nil)
 		pv.Interest = Interest(sigByPerson[p.ID], now)
-		pv.SuggestPiece = pv.Warmth >= suggestWarmth && pv.Interest >= suggestInterest && !targeted(d.Content, p.ID)
+		pv.SuggestPiece = pv.Warmth >= suggestWarmth && pv.Interest >= suggestInterest && !targets.any(p.ID)
 		if p.Snoozed.Active(today) {
 			snoozedView(&pv)
 		}
@@ -349,29 +371,25 @@ func Derive(d Dataset, today string) View {
 
 	views := make([]CompanyView, 0, len(d.Companies))
 	customers := customersOf(d.Companies)
+	staff := map[string][]PersonView{}
+	for _, p := range people {
+		if p.CompanyID != "" {
+			staff[p.CompanyID] = append(staff[p.CompanyID], p)
+		}
+	}
 	for _, c := range d.Companies {
-		cv := deriveCompany(c, people, byCompany[c.ID], d.Signals, d.Content, st, now)
+		cv := deriveCompany(c, staff[c.ID], byCompany[c.ID], sigs.forCompany(d.Signals, c.ID, staff[c.ID]), sigs.ofCompany(d.Signals, c.ID), targets, st, now)
 		cv.Customers = customers[c.ID]
 		views = append(views, cv)
 	}
 
-	v := View{
+	return View{
 		Settings:  st,
 		Companies: views,
 		People:    people,
 		Touches:   orEmpty(touches),
-		Signals:   deriveSignals(d.Signals, d.Events, now),
-		Events:    orEmpty(d.Events),
-		Content:   orEmpty(d.Content),
-		Feedback:  orEmpty(d.Feedback),
-		Today:     deriveToday(views, people, st, now),
 		Excluded:  excluded,
-	}
-	deriveV3(&v, d, st, today, now)
-	v.CRM = DeriveCRM(d, st, now)
-	v.Actions = BuildActions(v, now)
-	v.Segments = SegmentInfos()
-	return v
+	}, now
 }
 
 // snoozedView is a snoozed person: their scores stay, as their company's
@@ -410,16 +428,105 @@ const (
 	suggestInterest = 50
 )
 
-// targeted reports a content piece made for one of the ids.
-func targeted(content []Content, ids ...string) bool {
+// targetSet holds every person and company id a content piece was made
+// for, so a check is one lookup rather than a scan of all the content.
+type targetSet map[string]bool
+
+func newTargetSet(content []Content) targetSet {
+	t := targetSet{}
 	for _, c := range content {
-		for _, id := range ids {
-			if c.Targets(id) {
-				return true
-			}
+		for _, id := range c.PersonIDs {
+			t[id] = true
+		}
+		for _, id := range c.CompanyIDs {
+			t[id] = true
+		}
+	}
+	return t
+}
+
+// any reports a content piece made for one of the ids.
+func (t targetSet) any(ids ...string) bool {
+	for _, id := range ids {
+		if t[id] {
+			return true
 		}
 	}
 	return false
+}
+
+// signalIndex groups the signals by whom they are about, as positions in
+// the dataset's list, so each person and company reads only its own
+// signals and keeps their order in the list. Derive was quadratic without
+// it: every company walked every person and every signal.
+type signalIndex struct {
+	// byPerson: every signal about the person.
+	byPerson map[string][]int
+	// byCompany: every signal filed under the company.
+	byCompany map[string][]int
+	// companyNews: a company's signals about no one in particular.
+	companyNews map[string][]int
+	// loose: a person's signals filed under no company.
+	loose map[string][]int
+}
+
+func indexSignals(signals []Signal) signalIndex {
+	ix := signalIndex{byPerson: map[string][]int{}, byCompany: map[string][]int{}, companyNews: map[string][]int{}, loose: map[string][]int{}}
+	for i, s := range signals {
+		if s.PersonID != "" {
+			ix.byPerson[s.PersonID] = append(ix.byPerson[s.PersonID], i)
+		}
+		if s.CompanyID != "" {
+			ix.byCompany[s.CompanyID] = append(ix.byCompany[s.CompanyID], i)
+			if s.PersonID == "" {
+				ix.companyNews[s.CompanyID] = append(ix.companyNews[s.CompanyID], i)
+			}
+		} else if s.PersonID != "" {
+			ix.loose[s.PersonID] = append(ix.loose[s.PersonID], i)
+		}
+	}
+	return ix
+}
+
+// pick returns the signals at the positions, in the list's order.
+func pick(signals []Signal, at ...[]int) []Signal {
+	var all []int
+	for _, a := range at {
+		all = append(all, a...)
+	}
+	sort.Ints(all)
+	out := make([]Signal, 0, len(all))
+	for i, x := range all {
+		if i > 0 && all[i-1] == x {
+			continue
+		}
+		out = append(out, signals[x])
+	}
+	return out
+}
+
+// forPerson is what an offer to the person may build on: their own
+// signals and their company's news.
+func (ix signalIndex) forPerson(signals []Signal, personID string, co *Company) []Signal {
+	if co == nil {
+		return pick(signals, ix.byPerson[personID])
+	}
+	return pick(signals, ix.byPerson[personID], ix.companyNews[co.ID])
+}
+
+// forCompany is every signal that counts for a company: those filed under
+// it and those of its people filed under no company.
+func (ix signalIndex) forCompany(signals []Signal, companyID string, staff []PersonView) []Signal {
+	at := [][]int{ix.byCompany[companyID]}
+	for _, p := range staff {
+		at = append(at, ix.loose[p.ID])
+	}
+	return pick(signals, at...)
+}
+
+// ofCompany is the signals filed under the company.
+func (ix signalIndex) ofCompany(signals []Signal, companyID string) []Signal {
+	return pick(signals, ix.byCompany[companyID])
 }
 
 // derivePerson counts a person's touches and finds their stage.
@@ -567,19 +674,17 @@ func plural(n int, one, many string) string {
 
 // deriveCompany finds a company's stage, its latest touch and signal, and
 // whether it may be pushed.
-func deriveCompany(c Company, people []PersonView, touches []Touch, signals []Signal, content []Content, st Settings, now time.Time) CompanyView {
+//
+// staff are the company's people, signals those that count for it (see
+// signalIndex.forCompany) and own the ones filed under it.
+func deriveCompany(c Company, staff []PersonView, touches []Touch, signals, own []Signal, targets targetSet, st Settings, now time.Time) CompanyView {
 	cv := CompanyView{Company: c, Stage: CompanyResearch, CoverageTarget: st.PeoplePerCompany}
 	best := StageCold
 	var current []PersonView
 	ids := []string{c.ID}
-	in := map[string]bool{}
-	for _, p := range people {
-		if p.CompanyID != c.ID {
-			continue
-		}
+	for _, p := range staff {
 		current = append(current, p)
 		ids = append(ids, p.ID)
-		in[p.ID] = true
 		cv.PeopleCount++
 		if p.Stage.Rank() >= StageWarming.Rank() {
 			cv.EngagedCount++
@@ -627,9 +732,6 @@ func deriveCompany(c Company, people []PersonView, touches []Touch, signals []Si
 	from := addDays(now, -30)
 	var mine []Signal
 	for _, s := range signals {
-		if s.CompanyID != c.ID && (s.CompanyID != "" || !in[s.PersonID]) {
-			continue
-		}
 		mine = append(mine, s)
 		k := dayKey(s.At)
 		if k >= from {
@@ -648,8 +750,8 @@ func deriveCompany(c Company, people []PersonView, touches []Touch, signals []Si
 	cv.Warmth = CompanyWarmth(current, page, c.Pipedrive != nil)
 	cv.Interest = Interest(mine, now)
 	cv.Size = CompanySize(c)
-	cv.SuggestPiece = !c.Parked && c.Pipedrive == nil && cv.Warmth >= suggestWarmth && cv.Interest >= suggestInterest && !targeted(content, ids...)
-	cv.Attention = companyAttention(cv, touches, signals, st, now)
+	cv.SuggestPiece = !c.Parked && c.Pipedrive == nil && cv.Warmth >= suggestWarmth && cv.Interest >= suggestInterest && !targets.any(ids...)
+	cv.Attention = companyAttention(cv, touches, own, st, now)
 	return cv
 }
 

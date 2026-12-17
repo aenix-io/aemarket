@@ -141,7 +141,23 @@
   .cm-frame-phone .ui-sandbox { width: 100%; border-width: 4px; }
   .cm-cols { grid-template-columns: 1fr; }
   .cm-test { flex-direction: column; }
-  .cm-dns { display: block; overflow-x: auto; }
+  /* Each record becomes a block: the name and the value get the full width. */
+  .cm-dns, .cm-dns tbody, .cm-dns tr, .cm-dns td { display: block; width: 100%; max-width: 100%; }
+  .cm-dns thead { display: none; }
+  .cm-dns tr { padding: var(--s-2) 0; border-bottom: 1px solid var(--line); }
+  .cm-dns td { border: 0; padding: 2px 0; }
+  .cm-dns td:last-child { max-width: 100%; }
+  .cm-dns code, .cm-dns .ui-copy-field { overflow-wrap: anywhere; word-break: break-all; }
 }
 .cm-dns .fm-hint { display: block; margin-top: 4px; max-width: 460px; }
 .cm-frame-empty { margin: var(--s-8) 0; font: var(--t-ui); }
+
+/* The sending hold (R7-4) and the sending settings. */
+.cm-banner-hold { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.cm-banner-hold > span { flex: 1 1 320px; }
+.cm-warnline { display: flex; gap: var(--s-2); align-items: center; font: var(--t-ui); margin: 0 0 var(--s-3); }
+.cm-settings { display: grid; gap: var(--s-4); max-width: 880px; }
+.cm-settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s-3); }
+.cm-settings .fm-textarea { min-height: 88px; }
+.cm-settings-actions { display: flex; gap: var(--s-2); align-items: center; position: sticky; bottom: 0; padding: var(--s-2) 0; background: var(--bg); }
+.cm-dsr { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }

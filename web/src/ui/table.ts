@@ -235,12 +235,70 @@ export function matchFilter(col: Column, f: Filter, v: FieldValue, env: FieldEnv
   return true;
 }
 
+export { fold };
+
+// The folded text of every row, kept per column set and environment: a
+// search over 25 000 rows then compares strings instead of formatting
+// every cell again on each key press.
+const searchKeys = new WeakMap<readonly Column[], WeakMap<FieldEnv, WeakMap<Row, string>>>();
+
+/** searchKey: the folded text of a row's cells, the one the search reads. */
+export function searchKey(row: Row, columns: readonly Column[], env: FieldEnv): string {
+  let byEnv = searchKeys.get(columns);
+  if (!byEnv) {
+    byEnv = new WeakMap();
+    searchKeys.set(columns, byEnv);
+  }
+  let byRow = byEnv.get(env);
+  if (!byRow) {
+    byRow = new WeakMap();
+    byEnv.set(env, byRow);
+  }
+  let key = byRow.get(row);
+  if (key === undefined) {
+    key = fold(columns.map((c) => displayText(c, row.values[c.key], env)).join("\u0001"));
+    byRow.set(row, key);
+  }
+  return key;
+}
+
+/** warmSearchKeys: computes the search text of the rows in small slices
+ *  while the page is idle, so the first key press in the search does not
+ *  format 25 000 rows at once. Returns a function that stops it. */
+export function warmSearchKeys(rows: readonly Row[], columns: readonly Column[], env: FieldEnv, slice = 1000): () => void {
+  let i = 0;
+  let stopped = false;
+  let handle: ReturnType<typeof setTimeout> | null = null;
+  const step = () => {
+    if (stopped) {
+      return;
+    }
+    const end = Math.min(rows.length, i + slice);
+    for (; i < end; i++) {
+      searchKey(rows[i], columns, env);
+    }
+    if (i < rows.length) {
+      handle = setTimeout(step, 0);
+    }
+  };
+  handle = setTimeout(step, 0);
+  return () => {
+    stopped = true;
+    if (handle !== null) {
+      clearTimeout(handle);
+    }
+  };
+}
+
 /** filterRows: every filter must pass (AND), plus the free-text search over
- *  every text-like column. */
+ *  every text-like column; the order of the rows is kept. */
 export function filterRows(rows: Row[], columns: Column[], filters: Filter[], search: string, env: FieldEnv): Row[] {
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const active = filters.filter((f) => byKey.has(f.field) && (opArity(f.op) === 0 || f.values.some((v) => v !== "")));
   const q = fold(search.trim());
+  if (active.length === 0 && !q) {
+    return rows;
+  }
   return rows.filter((r) => {
     for (const f of active) {
       const col = byKey.get(f.field) as Column;
@@ -249,7 +307,7 @@ export function filterRows(rows: Row[], columns: Column[], filters: Filter[], se
       }
     }
     if (q) {
-      return columns.some((c) => fold(displayText(c, r.values[c.key], env)).includes(q));
+      return searchKey(r, columns, env).includes(q);
     }
     return true;
   });

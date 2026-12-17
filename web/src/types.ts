@@ -367,6 +367,9 @@ export interface Settings {
   people_batch_size?: number; // people without a company in the day's Start warming
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
+  /** campaigns: the sending rules of campaigns and of sequence email; only
+   *  the sequence footer switch is read outside the Email campaigns section. */
+  campaigns?: { sequence_footer?: boolean | null };
   /** k8s_blog: the owner's details for Kubernetes blog submissions. */
   k8s_blog?: {
     authors?: { name: string; github?: string; affiliation: string }[];
@@ -530,6 +533,31 @@ export interface SalesState {
   credits: { budget: number; spent: number; left: number };
   variants?: VariantStat[]; // the A/B results of the graph playbooks' email steps
   connectors: Connectors;
+}
+
+/** Me is GET /api/me: who the visitor is and what the server has switched
+ *  on, what the shell draws before any screen loads its data. */
+export interface Me {
+  me: string;
+  can_admin: boolean;
+  can_write: boolean;
+  aeman_url?: string;
+  pipedrive: SalesState["pipedrive"];
+  connectors: Connectors;
+  today: string;
+  role?: SalesState["role"];
+  locale?: string;
+  time_zone?: string;
+  user_names?: Record<string, string>;
+  /** settings: the workspace settings, as the state carries them. */
+  settings?: SalesState["settings"];
+}
+
+/** Directory is GET /api/directory: every company and person by name, for
+ *  the screens outside Dream 100 and the command palette. */
+export interface Directory {
+  companies: { id: string; name: string; domain?: string; segment?: Segment }[];
+  people: { id: string; name: string; title?: string; email?: string; company_id?: string; alumni?: boolean; excluded?: boolean }[];
 }
 
 // ---- v3: connectors, mailboxes, sequences (pkg/sales/v3model.go, v3derive.go) ----
@@ -891,6 +919,9 @@ export interface ImportInput {
   segment: Segment;
   tier?: number;
   dry_run: boolean;
+  /** legal_basis: why the imported people may be mailed; required. */
+  legal_basis?: "consent" | "legitimate_interest" | "contract" | "none";
+  legal_note?: string;
 }
 export interface ImportRow {
   action: "create" | "update" | "skip";

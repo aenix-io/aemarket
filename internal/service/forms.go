@@ -148,8 +148,28 @@ func (s *Service) submit(f model.Form, answers map[string]any, meta forms.Submis
 		return sub, writeFailed{err}
 	}
 	s.kickNotifier()
+	s.confirmPending(f, ch)
 	sub.EditToken = token
 	return sub, nil
+}
+
+// confirmPending mails the double opt-in link to the people a processed
+// submission left with a pending marketing consent. It runs after the
+// commit, on every path that processes a submission (at once, from the
+// queue, or when a held one is released), so a held submission sends no
+// confirmation until an editor releases it.
+func (s *Service) confirmPending(f model.Form, ch store.Change) {
+	for _, p := range ch.People {
+		if p.PendingConsent == nil || p.PendingConsent.ConfirmedAt != "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := s.sendConsentConfirmation(ctx, f, p)
+		cancel()
+		if err != nil {
+			slog.Warn("forms: the double opt-in confirmation was not mailed; the consent stays pending", "form", f.Slug, "err", err)
+		}
+	}
 }
 
 func dedupe(xs []string) []string {
@@ -199,10 +219,21 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		fields := m.merge(model.EntityPerson, p.Fields, plan.PersonFields)
 		// A checked consent field records the person's consent; a
 		// marketing consent given once is never withdrawn by a later form.
-		consent := model.MergeConsent(p.Consent, model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.IP))
-		consentChanged := consent != p.Consent
+		given := model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.IP)
+		// On a double opt-in form the marketing part waits for the link
+		// mailed to the person (confirmPending, after the commit); the
+		// consent to be contacted counts now.
+		given, pending := model.SplitForDoubleOptIn(f, given)
+		if pending != nil && p.MarketingConsent() {
+			pending = nil
+		}
+		consent := model.MergeConsent(p.Consent, given)
+		consentChanged := consent != p.Consent || pending != nil
 		if plan.PersonNew || plan.PersonChanged || consentChanged || !sameFields(fields, p.Fields) {
 			p.Fields, p.Consent = fields, consent
+			if pending != nil {
+				p.PendingConsent = pending
+			}
 			ch.People = append(ch.People, *p)
 		}
 		sub.PersonID, who = p.ID, p.Name

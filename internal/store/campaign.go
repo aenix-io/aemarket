@@ -72,6 +72,8 @@ type shardFile struct {
 type CampaignResults struct {
 	CampaignID string
 	Results    []model.RecipientResult
+	// Remove drops the results of these addresses (an erased person's).
+	Remove []string
 }
 
 // loadCampaigns decodes one file of the newsletter service; handled is
@@ -183,7 +185,21 @@ func (s *Store) campaignRecipients(c CRMChange) map[string][]model.RecipientResu
 			cached, _ := s.cachedCampaign(cr.CampaignID)
 			cur = cached.Recipients
 		}
-		out[cr.CampaignID] = mergeResults(cur, cr.Results)
+		cur = mergeResults(cur, cr.Results)
+		if len(cr.Remove) > 0 {
+			drop := map[string]bool{}
+			for _, e := range cr.Remove {
+				drop[strings.ToLower(e)] = true
+			}
+			kept := make([]model.RecipientResult, 0, len(cur))
+			for _, r := range cur {
+				if !drop[strings.ToLower(r.Email)] {
+					kept = append(kept, r)
+				}
+			}
+			cur = kept
+		}
+		out[cr.CampaignID] = cur
 	}
 	return out
 }
@@ -223,6 +239,9 @@ func (s *Store) writesCampaigns(c CRMChange, put func(string, any) error, del fu
 		touched := map[string]bool{}
 		for _, r := range cr.Results {
 			touched[RecipientShard(r.Email)] = true
+		}
+		for _, e := range cr.Remove {
+			touched[RecipientShard(e)] = true
 		}
 		byShard := map[string][]model.RecipientResult{}
 		for _, r := range merged[cr.CampaignID] {
@@ -293,7 +312,7 @@ func copyCampaigns(c *model.CRMData) {
 }
 
 func (c CRMChange) emptyCampaigns() bool {
-	return c.Senders == nil && c.Suppressions == nil && c.MailSync == nil &&
+	return c.Senders == nil && c.Suppressions == nil && c.EditSuppressions == nil && len(c.EditCampaigns) == 0 && c.MailSync == nil &&
 		len(c.Campaigns)+len(c.CampaignResults)+len(c.DeleteCampaigns) == 0
 }
 

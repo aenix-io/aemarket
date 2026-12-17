@@ -14,7 +14,7 @@ import (
 // The fonts are served without a session: public form pages load them.
 func TestFontsArePublic(t *testing.T) {
 	f := salestest.New(t)
-	ui := fstest.MapFS{"index.html": {Data: []byte("app")}, "fonts/Lato-Regular.woff2": {Data: []byte("wOF2")}, "fonts/OFL.txt": {Data: []byte("x")},
+	ui := fstest.MapFS{"index.html": {Data: []byte("app")}, "fonts/Lato-Regular.woff2": {Data: []byte("wOF2")}, "fonts/Lato-Bold-latin.woff2": {Data: []byte("wOF2")}, "fonts/OFL.txt": {Data: []byte("x")},
 		"secret.txt": {Data: []byte("no")}}
 	srv := httptest.NewServer(server.New(server.Config{UI: ui, SessionKey: "a session key"}, f.Svc).Handler())
 	defer srv.Close()
@@ -32,7 +32,10 @@ func TestFontsArePublic(t *testing.T) {
 		resp.Header.Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("the font: %d %v %q", resp.StatusCode, resp.Header, body)
 	}
-	for _, p := range []string{"/fonts/OFL.txt", "/fonts/Lato-Black.woff2", "/fonts/..%2Fsecret.txt"} {
+	if resp, _ := get("/fonts/Lato-Bold-latin.woff2"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the Latin part of the font: %d", resp.StatusCode)
+	}
+	for _, p := range []string{"/fonts/OFL.txt", "/fonts/Lato-Black.woff2", "/fonts/Lato-Bold-greek.woff2", "/fonts/..%2Fsecret.txt"} {
 		if resp, _ := get(p); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}

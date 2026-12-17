@@ -101,76 +101,84 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 	s.crm.remindMu.Lock()
 	defer s.crm.remindMu.Unlock()
 	var res RemindResult
-	d := s.store.Data()
-	now := s.Now().UTC()
-	stamp := now.Format(time.RFC3339)
-	mailOn := d.Settings.CRM.RemindByMail && d.Settings.CRM.ServiceMailbox != ""
-	deals := map[string]model.Deal{}
-	for _, x := range d.CRM.Deals {
-		deals[x.ID] = x
-	}
-	ch := store.Change{}
-	missed := missedReminders{}
-	for _, a := range d.CRM.Activities {
-		if a.Done || a.RemindedAt != "" {
-			continue
+	// One read-modify-write: the activities and deals are read under the
+	// write lock and only their reminder marks change, so an edit made
+	// meanwhile is never written over (R10-2).
+	err := s.store.UpdateTx(RemindActor, "reminders", func(tx *store.Tx) (store.Change, error) {
+		res = RemindResult{}
+		d := *tx.Data
+		now := s.Now().UTC()
+		stamp := now.Format(time.RFC3339)
+		mailOn := d.Settings.CRM.RemindByMail && d.Settings.CRM.ServiceMailbox != ""
+		deals := map[string]model.Deal{}
+		for _, x := range d.CRM.Deals {
+			deals[x.ID] = x
 		}
-		at, err := time.Parse(time.RFC3339, a.RemindAt)
-		if err != nil || at.After(now) {
-			continue
-		}
-		a.RemindedAt = stamp
-		ch.CRM.Activities = append(ch.CRM.Activities, a)
-		owner := a.Owner
-		if owner == "" {
-			owner = a.CreatedBy
-		}
-		if owner == "" || now.Sub(at) > staleReminder {
-			res.Stale++
-			missed.add(owner, activityTitle(a), at)
-			continue
-		}
-		res.Reminded++
-		ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyReminder,
-			At: stamp, Subject: activityTitle(a), Body: s.activityBody(d, a, deals[a.DealID]), ActivityID: a.ID, DealID: a.DealID,
-			CompanyID: a.CompanyID, PersonIDs: a.PersonIDs, Mail: mailOn})
-	}
-	for _, x := range d.CRM.Deals {
-		if x.Status != model.DealOpen || x.NextStepAt == "" || x.NextStepRemindedFor == x.NextStepAt {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339, DefaultRemindAt(x.NextStepAt, "", s.Location))
-		if err != nil || at.After(now) {
-			continue
-		}
-		x.NextStepRemindedFor = x.NextStepAt
-		ch.CRM.Deals = append(ch.CRM.Deals, x)
-		owner := x.Owner
-		if owner == "" {
-			owner = x.CreatedBy
-		}
-		if owner == "" || owner == model.FormBy || now.Sub(at) > staleReminder {
-			res.Stale++
-			if owner != model.FormBy {
-				missed.add(owner, x.NextStep+" — "+x.Title, at)
+		ch := store.Change{}
+		missed := missedReminders{}
+		for _, a := range d.CRM.Activities {
+			if a.Done || a.RemindedAt != "" {
+				continue
 			}
-			continue
+			at, err := time.Parse(time.RFC3339, a.RemindAt)
+			if err != nil || at.After(now) {
+				continue
+			}
+			a.RemindedAt = stamp
+			ch.CRM.Activities = append(ch.CRM.Activities, a)
+			owner := a.Owner
+			if owner == "" {
+				owner = a.CreatedBy
+			}
+			if owner == "" || now.Sub(at) > staleReminder {
+				res.Stale++
+				missed.add(owner, activityTitle(a), at)
+				continue
+			}
+			res.Reminded++
+			ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyReminder,
+				At: stamp, Subject: activityTitle(a), Body: s.activityBody(d, a, deals[a.DealID]), ActivityID: a.ID, DealID: a.DealID,
+				CompanyID: a.CompanyID, PersonIDs: a.PersonIDs, Mail: mailOn})
 		}
-		res.NextSteps++
-		step := x.NextStep
-		if step == "" {
-			step = "Next step"
+		for _, x := range d.CRM.Deals {
+			if x.Status != model.DealOpen || x.NextStepAt == "" || x.NextStepRemindedFor == x.NextStepAt {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, DefaultRemindAt(x.NextStepAt, "", s.Location))
+			if err != nil || at.After(now) {
+				continue
+			}
+			x.NextStepRemindedFor = x.NextStepAt
+			ch.CRM.Deals = append(ch.CRM.Deals, x)
+			owner := x.Owner
+			if owner == "" {
+				owner = x.CreatedBy
+			}
+			if owner == "" || owner == model.FormBy || now.Sub(at) > staleReminder {
+				res.Stale++
+				if owner != model.FormBy {
+					missed.add(owner, x.NextStep+" — "+x.Title, at)
+				}
+				continue
+			}
+			res.NextSteps++
+			step := x.NextStep
+			if step == "" {
+				step = "Next step"
+			}
+			ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyNextStep,
+				At: stamp, Subject: step + " — " + x.Title, Body: s.nextStepBody(d, x), DealID: x.ID, CompanyID: x.CompanyID,
+				PersonIDs: x.PersonIDs, Mail: mailOn})
 		}
-		ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyNextStep,
-			At: stamp, Subject: step + " — " + x.Title, Body: s.nextStepBody(d, x), DealID: x.ID, CompanyID: x.CompanyID,
-			PersonIDs: x.PersonIDs, Mail: mailOn})
-	}
-	ch.CRM.Notifications = append(ch.CRM.Notifications, missed.notifications(now, mailOn, s.PublicURL)...)
-	if len(ch.CRM.Activities)+len(ch.CRM.Deals) > 0 {
-		summary := fmt.Sprintf("reminders: %d activities, %d next steps", len(ch.CRM.Activities), len(ch.CRM.Deals))
-		if err := s.store.Apply(RemindActor, summary, ch); err != nil {
-			return res, err
+		if len(ch.CRM.Activities)+len(ch.CRM.Deals) == 0 {
+			return store.Change{}, nil
 		}
+		ch.CRM.Notifications = append(ch.CRM.Notifications, missed.notifications(now, mailOn, s.PublicURL)...)
+		tx.Summary = fmt.Sprintf("reminders: %d activities, %d next steps", len(ch.CRM.Activities), len(ch.CRM.Deals))
+		return ch, nil
+	})
+	if err != nil {
+		return res, err
 	}
 	mailed, failed, err := s.mailPending(ctx)
 	res.Mailed, res.MailFailed = mailed, failed

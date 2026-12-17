@@ -345,6 +345,7 @@ func Plan(d Dump, existing sales.Dataset, o Options) (Result, error) {
 	pl.threadIDs()
 	pl.files()
 	pl.mail()
+	pl.legalBases()
 	pl.finishShared()
 	pl.duplicates()
 	pl.checks()
@@ -1282,6 +1283,64 @@ func (pl *planner) finishShared() {
 			pl.res.People = append(pl.res.People, pl.people[i])
 		}
 	}
+}
+
+// legalBases records why each imported person may be mailed, when they
+// have no basis yet: a B2B contact with an open or past deal (theirs or
+// their organisation's) has a legitimate interest; anyone else has none
+// and is never mailed until a basis is recorded (a form's consent, an
+// admin's choice).
+func (pl *planner) legalBases() {
+	withDeal := map[string]bool{}
+	orgDeal := map[string]bool{}
+	for _, x := range pl.d.Deals {
+		if id, ok := pl.personMap[int(x.PersonID)]; ok && x.PersonID != 0 {
+			withDeal[id] = true
+		}
+		if id, ok := pl.orgMap[int(x.OrgID)]; ok && x.OrgID != 0 {
+			orgDeal[id] = true
+		}
+	}
+	for i := range pl.people {
+		p := &pl.people[i]
+		if !pl.touchedPe[i] || p.LegalBasis != nil {
+			continue
+		}
+		if withDeal[p.ID] || (p.CompanyID != "" && orgDeal[p.CompanyID]) {
+			p.LegalBasis = &sales.LegalBasis{Basis: sales.BasisLegitimateInterest, Source: "pipedrive", At: pl.o.Now,
+				Note: "a B2B contact with an open or past deal in Pipedrive"}
+		} else {
+			p.LegalBasis = &sales.LegalBasis{Basis: sales.BasisNone, Source: "pipedrive", At: pl.o.Now,
+				Note: "no deal in Pipedrive: no basis to mail until one is recorded"}
+		}
+		// A record kept apart as a possible duplicate of one on file never
+		// gets a wider basis than that record has: when aemarket says the
+		// person is not to be mailed, a second Pipedrive record of them
+		// does not open the way.
+		for _, x := range pl.dups {
+			if x.Kind != "person" || x.ID != p.ID {
+				continue
+			}
+			for _, o := range pl.people {
+				if o.ID == x.OfID && o.LegalBasis != nil && basisRank(o.LegalBasis.Basis) < basisRank(p.LegalBasis.Basis) {
+					p.LegalBasis = &sales.LegalBasis{Basis: o.LegalBasis.Basis, Source: "pipedrive", At: pl.o.Now,
+						Note: "kept apart as a possible duplicate of " + o.Name + ", whose basis it takes"}
+				}
+			}
+		}
+	}
+}
+
+// basisRank orders the legal bases from the narrowest: no basis, a
+// legitimate interest, then a consent or a contract.
+func basisRank(b sales.Basis) int {
+	switch b {
+	case sales.BasisNone:
+		return 0
+	case sales.BasisLegitimateInterest:
+		return 1
+	}
+	return 2
 }
 
 // --- deals and leads --------------------------------------------------

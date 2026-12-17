@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -229,26 +230,47 @@ func (s *Service) newSyncRun(m model.Mailbox, r connectors.MailReader) *syncRun 
 // commit writes what the run changed, with the mailbox's sync state when
 // given.
 func (run *syncRun) commit(state *model.MailboxSync) error {
-	ch := store.CRMChange{Files: run.files}
+	files := run.files
+	dirty := make([]model.MailThread, 0, len(run.dirty))
 	for id := range run.dirty {
-		ch.Mail = append(ch.Mail, *run.threads[id])
+		dirty = append(dirty, *run.threads[id])
 	}
-	sort.Slice(ch.Mail, func(i, j int) bool { return ch.Mail[i].ID < ch.Mail[j].ID })
-	if state != nil {
-		list := []model.MailboxSync{}
-		for _, x := range run.s.store.Data().CRM.MailSync {
-			if x.MailboxID != state.MailboxID {
-				list = append(list, x)
-			}
-		}
-		list = append(list, *state)
-		ch.MailSync = &list
-	}
+	sort.Slice(dirty, func(i, j int) bool { return dirty[i].ID < dirty[j].ID })
 	run.files, run.dirty, run.n = nil, map[string]bool{}, 0
-	if len(ch.Mail) == 0 && len(ch.Files) == 0 && ch.MailSync == nil {
+	if len(dirty) == 0 && len(files) == 0 && state == nil {
 		return nil
 	}
-	return run.s.store.Apply(model.MailboxOwner(run.m), fmt.Sprintf("mail of %s: %d threads", run.m.Email, len(ch.Mail)), store.Change{CRM: ch})
+	// One read-modify-write: a thread the user linked to a deal or to
+	// people while the mailbox was read keeps those links (R10-2).
+	return run.s.store.UpdateTx(model.MailboxOwner(run.m), fmt.Sprintf("mail of %s: %d threads", run.m.Email, len(dirty)), func(tx *store.Tx) (store.Change, error) {
+		cur := map[string]model.MailThread{}
+		for _, t := range tx.Data.CRM.Mail {
+			cur[t.ID] = t
+		}
+		ch := store.CRMChange{Files: files}
+		for _, t := range dirty {
+			if c, ok := cur[t.ID]; ok {
+				if c.DealID != "" {
+					t.DealID = c.DealID
+				}
+				t.PersonIDs = slices.Clone(t.PersonIDs)
+				model.MergeLinks(&t, model.MailLinks{PersonIDs: c.PersonIDs, CompanyID: c.CompanyID})
+				run.threads[t.ID].DealID, run.threads[t.ID].PersonIDs, run.threads[t.ID].CompanyID = t.DealID, t.PersonIDs, t.CompanyID
+			}
+			ch.Mail = append(ch.Mail, t)
+		}
+		if state != nil {
+			list := []model.MailboxSync{}
+			for _, x := range tx.Data.CRM.MailSync {
+				if x.MailboxID != state.MailboxID {
+					list = append(list, x)
+				}
+			}
+			list = append(list, *state)
+			ch.MailSync = &list
+		}
+		return store.Change{CRM: ch}, nil
+	})
 }
 
 // syncMailbox reads what is new in a mailbox: the last 90 days on the first
@@ -508,43 +530,59 @@ func (s *Service) ReadableThread(v Visitor, id string) (model.MailThread, error)
 
 // LinkThread links a thread to the deal the user picked, and to people,
 // or shares it; the visitor must read the thread, and only its owner or
-// an admin changes whether it is shared.
+// an admin changes whether it is shared. The thread is read again under
+// the write lock, so a mail sync that added a message meanwhile is kept.
 func (s *Service) LinkThread(v Visitor, id string, in ThreadLinkInput) (model.MailThread, error) {
-	actor := v.Login
-	d := s.store.Data()
-	t, err := s.ReadableThread(v, id)
-	if err != nil {
-		return t, err
+	if _, err := s.ReadableThread(v, id); err != nil {
+		return model.MailThread{}, err
 	}
-	if in.Shared != nil {
-		owner := model.ThreadOwner(t, d.Mailboxes)
-		if !v.CanAdmin && (owner == "" || owner != v.Login) {
-			return t, errf(http.StatusForbidden, "notYourThread", "only %s or an admin shares this thread", ownerName(owner))
-		}
-		t.Shared = *in.Shared
-		if t.Owner == "" {
-			t.Owner = owner
-		}
-	}
-	if in.DealID != nil {
-		t.DealID = strings.TrimSpace(*in.DealID)
-		if t.DealID != "" {
-			x, err := s.deal(d, t.DealID)
-			if err != nil {
-				return t, err
-			}
-			if t.CompanyID == "" {
-				t.CompanyID = x.CompanyID
+	var out model.MailThread
+	err := s.store.UpdateTx(v.Login, "link thread", func(tx *store.Tx) (store.Change, error) {
+		d := *tx.Data
+		var t model.MailThread
+		found := false
+		for _, x := range d.CRM.Mail {
+			if x.ID == id {
+				t, found = x, true
 			}
 		}
-	}
-	for _, pid := range cleanStrings(in.PersonIDs) {
-		if _, err := s.person(d, pid); err != nil {
-			return t, err
+		if !found {
+			return store.Change{}, NotFound("thread", id)
 		}
-		model.MergeLinks(&t, model.MailLinks{PersonIDs: []string{pid}})
-	}
-	return t, s.store.Apply(actor, "link thread "+t.Subject, store.Change{CRM: store.CRMChange{Mail: []model.MailThread{t}}})
+		if in.Shared != nil {
+			owner := model.ThreadOwner(t, d.Mailboxes)
+			if !v.CanAdmin && (owner == "" || owner != v.Login) {
+				return store.Change{}, errf(http.StatusForbidden, "notYourThread", "only %s or an admin shares this thread", ownerName(owner))
+			}
+			t.Shared = *in.Shared
+			if t.Owner == "" {
+				t.Owner = owner
+			}
+		}
+		if in.DealID != nil {
+			t.DealID = strings.TrimSpace(*in.DealID)
+			if t.DealID != "" {
+				x, err := s.deal(d, t.DealID)
+				if err != nil {
+					return store.Change{}, err
+				}
+				if t.CompanyID == "" {
+					t.CompanyID = x.CompanyID
+				}
+			}
+		}
+		t.PersonIDs = slices.Clone(t.PersonIDs)
+		for _, pid := range cleanStrings(in.PersonIDs) {
+			if _, err := s.person(d, pid); err != nil {
+				return store.Change{}, err
+			}
+			model.MergeLinks(&t, model.MailLinks{PersonIDs: []string{pid}})
+		}
+		tx.Summary = "link thread " + t.Subject
+		out = t
+		return store.Change{CRM: store.CRMChange{Mail: []model.MailThread{t}}}, nil
+	})
+	return out, err
 }
 
 func ownerName(owner string) string {

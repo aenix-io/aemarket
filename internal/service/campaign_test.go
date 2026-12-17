@@ -116,11 +116,11 @@ func newCampaignWorld(t *testing.T) *campaignWorld {
 func (w *campaignWorld) campaign(t *testing.T) model.Campaign {
 	t.Helper()
 	svc := w.f.Svc
-	if _, err := svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "tim@aenix.io", PostalAddress: "Prague"}); err == nil {
+	if _, err := svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "tim@aenix.io", PostalAddress: "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}); err == nil {
 		t.Fatal("a sender off the sending subdomain is refused")
 	}
 	snd := salestest.Must[model.SenderIdentity](t)(svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "News@news.aenix.io",
-		ReplyTo: "tim@aenix.io", PostalAddress: "Ænix s.r.o., Prague"}))
+		ReplyTo: "tim@aenix.io", PostalAddress: "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}))
 	if snd.ID != "news" || snd.FromEmail != "news@news.aenix.io" {
 		t.Fatalf("sender: %+v", snd)
 	}
@@ -390,8 +390,12 @@ func TestCampaignProviderCapAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cur := salestest.Must[service.CampaignBrief](t)(svc.Campaign(c2.ID))
-	if cur.Stats.Queued != 1 || cur.Stats.Failed != 1 || cur.Status != model.CampaignSending {
+	// 550 5.1.1 is an unknown user: a hard bounce, suppressed at once.
+	if cur.Stats.Queued != 1 || cur.Stats.BouncedHard != 1 || cur.Stats.Failed != 0 || cur.Status != model.CampaignSending {
 		t.Fatalf("refusals: %+v", cur.Stats)
+	}
+	if why, ok := model.Suppressed(w.f.Store.Data().CRM.Suppressions, "bob@acme.com"); !ok || why != model.SuppressHardBounce {
+		t.Fatalf("an unknown user is suppressed as a hard bounce: %v %v", why, ok)
 	}
 }
 
@@ -408,8 +412,17 @@ func TestSendersSuppressionsAndDesign(t *testing.T) {
 	if _, err := svc.Suppress("tim", "not-an-address", ""); err == nil {
 		t.Fatal("a bad address is refused")
 	}
-	if err := svc.Unsuppress("tim", "Dora@Contoso.com"); err != nil || len(svc.Suppressions()) != 0 {
+	if err := svc.Unsuppress("tim", "Dora@Contoso.com", service.UnsuppressInput{}); err == nil {
+		t.Fatal("lifting a suppression needs a reason and a confirmation")
+	}
+	if err := svc.Unsuppress("tim", "Dora@Contoso.com", service.UnsuppressInput{Reason: "added by mistake", Confirm: true}); err != nil {
 		t.Fatalf("unsuppress: %v", err)
+	}
+	if list := svc.Suppressions(); len(list) != 1 || list[0].Removed == nil || list[0].Removed.Reason != "added by mistake" || list[0].Removed.By != "tim" {
+		t.Fatalf("the lifted entry stays as history: %+v", list)
+	}
+	if _, ok := model.Suppressed(w.f.Store.Data().CRM.Suppressions, "dora@contoso.com"); ok {
+		t.Fatal("a lifted entry suppresses nothing")
 	}
 	ds := svc.CampaignDesign()
 	if ds.Theme.Primary != "#0971EB" || len(ds.Blocks) != 8 || model.ValidateBlocks(ds.Example) != nil {

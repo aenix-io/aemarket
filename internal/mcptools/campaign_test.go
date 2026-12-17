@@ -15,7 +15,7 @@ import (
 func TestMCPCampaignsAndMail(t *testing.T) {
 	f := salestest.New(t)
 	f.Svc.Campaigns = service.CampaignDeps{UnsubscribeSecret: []byte(strings.Repeat("s", 40)), PublicURL: "https://aemarket.test"}
-	if _, err := f.Svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "news@news.aenix.io", PostalAddress: "Prague"}); err != nil {
+	if _, err := f.Svc.PutSender("tim", model.SenderIdentity{FromName: "Ænix", FromEmail: "news@news.aenix.io", PostalAddress: "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}); err != nil {
 		t.Fatal(err)
 	}
 	co := salestest.Must[model.Company](t)(f.Svc.CreateCompany("tim", service.CompanyInput{Name: salestest.Str("Acme")}))

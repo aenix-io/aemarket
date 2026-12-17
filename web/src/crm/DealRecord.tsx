@@ -29,6 +29,7 @@ import { Composer, Timeline, type ComposerKind, type ComposerSubmit } from "../u
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
+import { useDealSave, useDealVersion } from "./conflict";
 import { crmApi, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
 import {
   BILLING_LABEL,
@@ -124,6 +125,7 @@ export function DealPage({ id }: { id: string }) {
   const { navigate } = useSales();
   const deal = crm.data.deals.find((d) => d.id === id);
   usePageTitle(deal?.title);
+  useDealVersion(id);
   if (crm.loading) {
     return (
       <div className="sales-page dl-record" aria-busy="true">
@@ -177,6 +179,7 @@ export function DealPage({ id }: { id: string }) {
 export function DealPeek({ id, dialogs }: { id: string; dialogs: Dialogs }) {
   const crm = useCrm();
   const deal = crm.data.deals.find((d) => d.id === id);
+  useDealVersion(id);
   if (!deal) {
     return <EmptyState icon="deal" text="This deal was not found. It may have been deleted." />;
   }
@@ -212,6 +215,7 @@ export function DealPeek({ id, dialogs }: { id: string; dialogs: Dialogs }) {
 
 function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs; full?: boolean }) {
   const crm = useCrm();
+  const saver = useDealSave();
   const act = useDealActions(dialogs);
   const toast = useToast();
   const { navigate, route, openPanel } = useSales();
@@ -265,7 +269,9 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
       return;
     }
     try {
-      crm.putDeal(await crmApi.updateDeal(deal.id, { title: t }));
+      if (!(await saver.save(deal, { title: t }))) {
+        return; // a conflict: the toast reloads or keeps the typed title
+      }
       toast.change("Title changed", async () => crm.putDeal(await crmApi.updateDeal(deal.id, { title: deal.title })), { toast: false });
     } catch (e) {
       setTitle(deal.title);
@@ -319,7 +325,16 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
               navigate(crmHref("deals"));
             }
           },
-          restore: () => crm.putDeal(deal),
+          // The page shows the deal at once, then reads it back so it holds
+          // the version the server has now (a revert from the Trash may
+          // write a new one) and the next edit is not taken for a conflict.
+          restore: () => {
+            crm.putDeal(deal);
+            void crmApi
+              .deal(deal.id)
+              .then((d) => crm.putDeal(d))
+              .catch(() => undefined);
+          },
           commit: () => crmApi.deleteDeal(deal.id).then(() => crm.dropDeal(deal.id)),
           serverUndo: () => restoreDeleted("deal", deal.id),
         }),
@@ -561,6 +576,7 @@ function StagePath({ deal, steps, dialogs, compact, pipelineName }: { deal: Deal
 
 function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; withSections?: boolean; withKeyFacts?: boolean }) {
   const crm = useCrm();
+  const saver = useDealSave();
   const toast = useToast();
   const dialogs = useDialogs();
   const act = useDealActions(dialogs);
@@ -597,11 +613,10 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
         }
         return;
       case "values":
-        await crmApi.setValues("deal", deal.id, ch.fields);
-        crm.putDeal(await crmApi.deal(deal.id));
+        await saver.saveValues(deal, ch.fields);
         return;
       case "deal":
-        crm.putDeal(await crmApi.updateDeal(deal.id, ch.body));
+        await saver.save(deal, ch.body);
     }
   };
 
@@ -760,6 +775,7 @@ function Block({ title, children, action }: { title: string; children: ReactNode
 
 function MoneyBlock({ deal }: { deal: DealView }) {
   const crm = useCrm();
+  const saver = useDealSave();
   const toast = useToast();
   const products = crm.data.config.lists.products ?? [];
   const [items, setItems] = useState<LineItem[]>(deal.items ?? []);
@@ -773,7 +789,9 @@ function MoneyBlock({ deal }: { deal: DealView }) {
 
   const patch = async (body: Parameters<typeof crmApi.updateDeal>[1], what: string) => {
     try {
-      crm.putDeal(await crmApi.updateDeal(deal.id, body));
+      if (!(await saver.save(deal, body))) {
+        setItems(deal.items ?? []);
+      }
     } catch (e) {
       toast.toast({
         text: `${what} was not saved: ${errText(e)}`,
@@ -1080,6 +1098,7 @@ function ItemInput({ label, value, onCommit, num, disabled }: { label: string; v
 
 function PeopleBlock({ deal }: { deal: DealView }) {
   const crm = useCrm();
+  const saver = useDealSave();
   const toast = useToast();
   const { openPanel, state } = useSales();
   const addRef = useRef<HTMLButtonElement>(null);
@@ -1103,8 +1122,9 @@ function PeopleBlock({ deal }: { deal: DealView }) {
       person_roles: roles,
     };
     try {
-      crm.putDeal(await crmApi.updateDeal(deal.id, body));
-      toast.change(label, async () => crm.putDeal(await crmApi.updateDeal(deal.id, before)));
+      if (await saver.save(deal, body)) {
+        toast.change(label, async () => crm.putDeal(await crmApi.updateDeal(deal.id, before)));
+      }
     } catch (e) {
       toast.toast({ text: `${label} failed: ${errText(e)}`, tone: "error" });
     }
@@ -1249,13 +1269,15 @@ function PeopleBlock({ deal }: { deal: DealView }) {
 
 function NextStepBlock({ deal }: { deal: DealView }) {
   const crm = useCrm();
+  const saver = useDealSave();
   const toast = useToast();
   const [text, setText] = useState(deal.next_step ?? "");
   useEffect(() => setText(deal.next_step ?? ""), [deal.next_step]);
   const ro = !crm.canWrite;
   const patch = async (body: { next_step?: string; next_step_at?: string }) => {
     try {
-      crm.putDeal(await crmApi.updateDeal(deal.id, body));
+      // On a conflict the typed text stays: the toast reloads or keeps it.
+      await saver.save(deal, body);
     } catch (e) {
       toast.toast({
         text: `The next step was not saved: ${errText(e)}`,

@@ -9,7 +9,22 @@ import { Link, useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { SEGMENTS, segmentLabel } from "../kinds";
 import { routeHref } from "../routes";
-import type { ImportResult, Segment } from "../types";
+import type { ImportInput, ImportResult, Segment } from "../types";
+
+type Basis = NonNullable<ImportInput["legal_basis"]>;
+
+const BASES: { value: Basis; label: string }[] = [
+  { value: "legitimate_interest", label: "Legitimate interest: business contacts in our market" },
+  { value: "consent", label: "Consent: they agreed to hear from us" },
+  { value: "contract", label: "Contract: customers and partners" },
+  { value: "none", label: "None: keep them on record, never mail them" },
+];
+
+/** importReady: an import needs a legal basis and, unless it is none, a
+ *  note on where the basis comes from. */
+export function importReady(basis: Basis | "", note: string): boolean {
+  return basis !== "" && (basis === "none" || note.trim() !== "");
+}
 
 function ResultTable({ result }: { result: ImportResult }) {
   return (
@@ -67,6 +82,8 @@ export function ImportScreen() {
   const { canWrite, run } = useSales();
   const [segment, setSegment] = useState<Segment>("dream100");
   const [tier, setTier] = useState(2);
+  const [basis, setBasis] = useState<Basis | "">("");
+  const [note, setNote] = useState("");
   const [csv, setCsv] = useState("");
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<ImportResult | null>(null);
@@ -85,7 +102,7 @@ export function ImportScreen() {
     setDone(null);
   };
   const go = async (dryRun: boolean) => {
-    const res = await run(() => salesApi.importCsv({ csv, segment, tier, dry_run: dryRun }));
+    const res = await run(() => salesApi.importCsv({ csv, segment, tier, dry_run: dryRun, legal_basis: basis || undefined, legal_note: note.trim() || undefined }));
     if (res.ok) {
       if (dryRun) {
         setPreview(res.value);
@@ -134,6 +151,27 @@ export function ImportScreen() {
             ))}
           </select>
         </Field>
+        <Field label="Legal basis to mail them" wide>
+          <select
+            value={basis}
+            onChange={(e) => {
+              setBasis(e.target.value as Basis | "");
+              reset();
+            }}
+          >
+            <option value="">Choose the legal basis</option>
+            {BASES.map((b) => (
+              <option key={b.value} value={b.value}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {basis && basis !== "none" && (
+          <Field label="Where the basis comes from" wide>
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="KubeCon 2026 booth scans; Apollo search for platform teams" />
+          </Field>
+        )}
         <Field label="Apollo CSV export" help="import.file" wide>
           <input
             type="file"
@@ -164,14 +202,17 @@ export function ImportScreen() {
           />
         </Field>
         <div className="sales-form-actions sales-field-wide">
-          <AsyncButton className="btn" disabled={!csv.trim()} onClick={() => go(true)} pendingText="Checking…">
+          <AsyncButton className="btn" disabled={!csv.trim() || !importReady(basis, note)} onClick={() => go(true)} pendingText="Checking…">
             Preview
           </AsyncButton>
-          <AsyncButton className="btn btn-primary" disabled={!preview} onClick={() => go(false)} pendingText="Importing…">
+          <AsyncButton className="btn btn-primary" disabled={!preview || !importReady(basis, note)} onClick={() => go(false)} pendingText="Importing…">
             Import
           </AsyncButton>
           <HelpTip id="import.preview" />
         </div>
+        {csv.trim() && !importReady(basis, note) && (
+          <p className="sales-muted sales-field-wide">{basis ? "Write where the legal basis comes from to import." : "Choose the legal basis to import: campaigns mail people only with one."}</p>
+        )}
       </div>
 
       {preview && (

@@ -12,7 +12,7 @@ import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { segmentLabel } from "../kinds";
 import { CompanySequence, SequenceButtons, SequenceHistory, SequencePositions } from "../SequenceParts";
-import { conditionWords, isGraph, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
+import { conditionWords, isGraph, templateOptOutMissing, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
 import type { PlanItem, Playbook, PlaybookCheck, SequenceView, Step, Template, VariantStat } from "../types";
 
 type Part = "sequences" | "playbooks" | "templates" | "plan";
@@ -510,7 +510,7 @@ function PlaybooksPart() {
 const PLACEHOLDERS = ["first_name", "name", "title", "company", "domain", "sender_name", "personal"];
 
 function TemplateEditor({ tpl, isNew, onSaved }: { tpl?: Template; isNew: boolean; onSaved: (id: string) => void }) {
-  const { canWrite, run, toast } = useSales();
+  const { canWrite, run, toast, state } = useSales();
   const [id, setId] = useState(tpl?.id ?? "");
   const [subject, setSubject] = useState(tpl?.subject ?? "");
   const [body, setBody] = useState(tpl?.body ?? "Hi {{first_name}},\n\n{{personal}}\n\nBest,\n{{sender_name}}\n");
@@ -535,6 +535,11 @@ function TemplateEditor({ tpl, isNew, onSaved }: { tpl?: Template; isNew: boolea
       <Field label="Body" wide>
         <textarea rows={12} value={body} readOnly={!canWrite} onChange={(e) => setBody(e.target.value)} />
       </Field>
+      {templateOptOutMissing(body, state.settings.campaigns?.sequence_footer) && (
+        <p className="sales-field-wide ui-warning-text" role="status">
+          The sequence footer is off in the sending settings, so this email goes without a way to stop it. Add a line such as “Reply ‘unsubscribe’ and we will not write again”, or {"{{unsubscribe_url}}"}.
+        </p>
+      )}
       <p className="sales-muted sales-field-wide">
         Placeholders: {PLACEHOLDERS.map((p) => `{{${p}}}`).join(", ")}. The {"{{personal}}"} line holds the paragraph written for each person, and is dropped when there is none.
         <HelpTip id="sequences.template.placeholders" />

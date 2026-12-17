@@ -29,7 +29,36 @@ func ConsentFromSubmission(f Form, answers map[string]any, at, ip string) *Conse
 	if len(texts) == 0 {
 		return nil
 	}
-	return &Consent{Source: "form:" + f.Slug, Text: strings.Join(texts, "\n"), At: at, IP: ip, Marketing: marketing}
+	return &Consent{Source: "form:" + f.Slug, Text: strings.Join(texts, "\n"), At: at, IP: ip, Marketing: marketing,
+		FormID: f.ID, FormVersion: FormConsentVersion(f)}
+}
+
+// SplitForDoubleOptIn splits a submission's consent on a double opt-in
+// form: what counts now (the consent to be contacted about the request)
+// and the marketing consent that waits for the confirmation link. A
+// consent that is not marketing, or a form without double opt-in, counts
+// whole at once.
+func SplitForDoubleOptIn(f Form, c *Consent) (now, pending *Consent) {
+	if c == nil || !c.Marketing || !f.DoubleOptInOn() {
+		return c, nil
+	}
+	req := *c
+	req.Marketing = false
+	p := *c
+	return &req, &p
+}
+
+// ConfirmConsent turns a pending marketing consent into the person's
+// consent, stamped with the click's time and address.
+func ConfirmConsent(p Person, at, ip string) (Person, bool) {
+	if p.PendingConsent == nil {
+		return p, false
+	}
+	c := *p.PendingConsent
+	c.ConfirmedAt, c.ConfirmIP = at, ip
+	p.Consent = MergeConsent(p.Consent, &c)
+	p.PendingConsent = nil
+	return p, true
 }
 
 func checked(v any) bool {

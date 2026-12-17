@@ -36,7 +36,7 @@ import {
   usePendingDeletes,
   useToast,
 } from "../ui";
-import { campaignsApi, type Audience, type AudiencePreview, type Block, type BlockType, type Campaign, type CampaignCheck, type CampaignPreview, type Deliverability, type Recipient, type Sender, type SkipReason, type TestSendResult } from "./campaignsApi";
+import { campaignsApi, type Audience, type AudiencePreview, type Block, type BlockType, type Campaign, type CampaignCheck, type CampaignPreview, type Deliverability, type Recipient, type SeedResult, type Sender, type SkipReason, type TestSendResult } from "./campaignsApi";
 import { formsApi } from "./formsApi";
 import {
   BLOCK_KINDS,
@@ -46,22 +46,31 @@ import {
   blockSummary,
   checklist,
   claudePrompt,
+  consentRequired,
   dnsRows,
+  dnsSummary,
   emailDoc,
   filterBlockKinds,
   moveBlock,
   newBlock,
   pct,
   rampPlan,
+  ratePct,
   rates,
   RECIPIENT_LABEL,
+  removable,
   SKIP_LABEL,
   SKIP_ORDER,
   STATUS_LABEL,
   subjectPrompt,
+  SUPPRESSION_REASON,
+  suppressionRows,
   zoneFile,
+  type SuppressionView,
   type ChecklistLine,
 } from "./campaignlogic";
+import { SendingSettings } from "./SendingSettings";
+import type { Suppression } from "./types";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
@@ -98,7 +107,7 @@ export default function Campaigns({ route }: { route: Route }) {
 function CampaignsHome({ route }: { route: Route }) {
   const { state } = useSales();
   const view = route.sub || "campaigns";
-  const title = { campaigns: "Campaigns", deliverability: "Deliverability", suppressions: "Suppressions" }[view] ?? "Campaigns";
+  const title = { campaigns: "Campaigns", deliverability: "Deliverability", sending: "Sending settings", suppressions: "Suppressions" }[view] ?? "Campaigns";
   return (
     <div className="sales-page cm-page" data-fb={`campaigns.${view}`}>
       <header className="fm-head">
@@ -106,11 +115,120 @@ function CampaignsHome({ route }: { route: Route }) {
         <span className="ui-toolbar-gap" />
       </header>
       <div className="cm-body">
+        <HoldBanner />
         {view === "campaigns" && <CampaignList />}
         {view === "deliverability" && <SendingSetup />}
+        {view === "sending" && <SendingSettings />}
         {view === "suppressions" && (state.can_admin ? <Suppressions /> : <EmptyState icon="lock" text="Only admins see and change the suppression list." />)}
       </div>
     </div>
+  );
+}
+
+/** HoldBanner: the sender loop holds every campaign while the bounce or
+ *  complaint rate of the recent sends is over its limit; only an admin's
+ *  explicit resume, with a reason, lets it send again. */
+export function HoldBanner() {
+  const { state } = useSales();
+  const toast = useToast();
+  const dlv = useLoad(() => campaignsApi.deliverability(), []);
+  const [open, setOpen] = useState(false);
+  const h = dlv.data?.hold;
+  if (!h || (!h.held && !h.warn)) {
+    return null;
+  }
+  const w = h.window;
+  const rateLine = w ? `The last ${w.sent} sends: bounce rate ${ratePct(w.bounce_rate)}, complaint rate ${ratePct(w.complaint_rate)}.` : "";
+  if (!h.held) {
+    return (
+      <p className="cm-warnline ui-warning-text" role="status">
+        <Icon name="alert" size={14} /> {h.warn_reason || "The bounce or complaint rate is close to its limit."} {rateLine}
+      </p>
+    );
+  }
+  return (
+    <div className="cm-banner cm-banner-hold" role="alert">
+      <Icon name="alert" size={14} />
+      <span>
+        Sending is on hold{h.held_at ? ` since ${when(h.held_at)}` : ""}: {h.reason || "the bounce or complaint rate passed its limit"}. {rateLine} No campaign is sent until an admin resumes sending.
+      </span>
+      {state.can_admin && (
+        <button type="button" className="ui-btn ui-btn-small" onClick={() => setOpen(true)}>
+          Resume sending
+        </button>
+      )}
+      {open && (
+        <ResumeDialog
+          onClose={() => setOpen(false)}
+          onDone={(d) => {
+            dlv.set(() => d);
+            setOpen(false);
+            toast.toast({ tone: "success", text: "Sending is resumed. Rates count again from now." });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ResumeDialog({ onClose, onDone }: { onClose: () => void; onDone: (d: Deliverability) => void }) {
+  const [reason, setReason] = useState("");
+  const [sure, setSure] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!reason.trim() || !sure) {
+      setErr("Write why sending may go on, and confirm.");
+      return;
+    }
+    setBusy(true);
+    try {
+      onDone(await campaignsApi.resumeSending(reason.trim()));
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Resume sending"
+      footer={
+        <>
+          <button type="button" className="ui-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="ui-btn ui-btn-danger" disabled={busy || !reason.trim() || !sure} onClick={() => void save()}>
+            Resume sending
+          </button>
+        </>
+      }
+    >
+      <form
+        className="fm-dialog"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label className="fm-field">
+          <span className="fm-label">What was fixed</span>
+          <textarea className="ui-input fm-textarea" rows={3} data-autofocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="The bounced list was cleaned; the complaint came from a test address" />
+        </label>
+        <label className="fm-check">
+          <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+          <span>I checked the cause; the rates count again from now</span>
+        </label>
+        {err && (
+          <p className="ui-field-error" role="alert">
+            {err}
+          </p>
+        )}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
   );
 }
 
@@ -903,12 +1021,12 @@ function sentence(m: string): string {
 }
 
 function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; onSave: (a: Audience) => Promise<void> }) {
-  const [a, setA] = useState<Audience>(c.audience ?? {});
+  const [a, setA] = useState<Audience>(() => clean(c.audience ?? {}));
   const [p, setP] = useState<AudiencePreview | null>(null);
   const [err, setErr] = useState("");
   const forms = useLoad(() => formsApi.forms(), []);
   const [showSkipped, setShowSkipped] = useState<string | null>(null);
-  const { navigate } = useSales();
+  const { navigate, state } = useSales();
   const go = (e: React.MouseEvent, href: string) => {
     if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault();
@@ -953,9 +1071,21 @@ function AudienceTab({ c, editable, onSave }: { c: Campaign; editable: boolean; 
           <MultiSelect label="Forms" disabled={!editable} value={a.form_ids ?? []} placeholder="No form" options={(forms.data ?? []).map((f) => ({ value: f.id, label: f.title }))} onChange={(v) => set({ form_ids: v })} />
         </div>
         <label className="fm-check">
-          <input type="checkbox" disabled={!editable} checked={!!a.require_consent} onChange={(e) => set({ require_consent: e.target.checked || undefined })} />
+          <input type="checkbox" disabled={!editable} checked={consentRequired(a)} onChange={(e) => set({ require_consent: e.target.checked })} />
           <span>Only people who agreed to marketing mail through a form</span>
         </label>
+        {!consentRequired(a) && <p className="fm-hint">Without this, the email still goes only to people with a recorded consent or a customer contract, so use it for a service notice and not for marketing.</p>}
+        <label className="fm-check">
+          <input
+            type="checkbox"
+            disabled={!editable || !state.can_admin}
+            checked={!!a.legitimate_interest}
+            onChange={(e) => set({ legitimate_interest: e.target.checked })}
+            title={state.can_admin ? undefined : "Only an admin decides this"}
+          />
+          <span>Also mail people with a legitimate interest (business relationship)</span>
+        </label>
+        {a.legitimate_interest && <p className="fm-hint">Their footer says they get the email because of their business relationship with us, and how to stop it.</p>}
         {(a.person_ids?.length ?? 0) > 0 && <p className="fm-hint">Plus {count(a.person_ids?.length ?? 0, "person")} chosen one by one.</p>}
         <p className="fm-hint">A person in any chosen segment, with any chosen tag or who sent any chosen form gets the email once.</p>
       </section>
@@ -1062,8 +1192,11 @@ function clean(a: Audience): Audience {
   if (a.form_ids?.length) {
     out.form_ids = a.form_ids;
   }
-  if (a.require_consent) {
-    out.require_consent = true;
+  // The server reads an absent require_consent as true: the choice is
+  // always sent as it is.
+  out.require_consent = a.require_consent !== false;
+  if (a.legitimate_interest) {
+    out.legitimate_interest = true;
   }
   return out;
 }
@@ -1191,6 +1324,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   }
   return (
     <div className="cm-send">
+      <HoldBanner />
       <section className="fm-card" aria-labelledby="cm-check-h">
         <div className="fm-card-head">
           <h2 id="cm-check-h" className="fm-h2">
@@ -1247,10 +1381,27 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
           </ul>
         )}
       </section>
+      <SeedSection c={c} reload={reload} seedsSet={(dlv.data?.settings?.seed_addresses?.length ?? 0) > 0} />
       <section className="fm-card" aria-labelledby="cm-send-h">
         <h2 id="cm-send-h" className="fm-h2">
           Send
         </h2>
+        <label className="fm-check">
+          <input
+            type="checkbox"
+            disabled={!canWrite || busy}
+            checked={!!c.click_tracking}
+            onChange={async (e) => {
+              const on = e.target.checked;
+              try {
+                onCampaign(await campaignsApi.updateCampaign(c.id, { click_tracking: on }));
+              } catch (err) {
+                toast.toast({ tone: "error", text: `Click tracking was not changed: ${errorText(err)}` });
+              }
+            }}
+          />
+          <span>Track link clicks: links go through our address, so each recipient's click is recorded</span>
+        </label>
         <div className="fm-row">
           <Segmented label="When" value={mode} onChange={setMode} items={[{ id: "now", label: "Now" }, { id: "later", label: "At a set time" }]} />
           {mode === "later" && (
@@ -1273,6 +1424,101 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
         {stop && <p className="fm-hint ui-danger-text">Sending stays locked until every failed check passes.</p>}
       </section>
     </div>
+  );
+}
+
+const SEED_LABEL: Record<string, string> = {
+  sent: "Sent, no report yet",
+  delivered: "Delivered",
+  bounced_hard: "Bounced",
+  bounced_soft: "Soft bounce",
+  complained: "Marked as spam",
+  failed: "Refused by the relay",
+};
+
+/** SeedSection: the campaign sent to the owner's test inboxes at the big
+ *  providers, with what the relay reported for each. */
+function SeedSection({ c, reload, seedsSet }: { c: Campaign; reload: () => void; seedsSet: boolean }) {
+  const { canWrite, navigate } = useSales();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [seeds, setSeeds] = useState<SeedResult[]>(c.seeds ?? []);
+  useEffect(() => setSeeds(c.seeds ?? []), [c.seeds]);
+  // The relay reports deliveries within a minute or two: the table reads the
+  // campaign again while a seed waits for its report.
+  const waiting = seeds.some((x) => x.status === "sent");
+  useEffect(() => {
+    if (!waiting) {
+      return;
+    }
+    const t = window.setInterval(() => !document.hidden && reload(), 15_000);
+    return () => window.clearInterval(t);
+  }, [waiting, reload]);
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await campaignsApi.seedTest(c.id);
+      setSeeds(r.seeds);
+      reload();
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The seed test was not sent: ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="fm-card" aria-labelledby="cm-seed-h">
+      <div className="fm-card-head">
+        <h2 id="cm-seed-h" className="fm-h2">
+          Seed inboxes
+        </h2>
+        <span className="ui-toolbar-gap" />
+        {seedsSet ? (
+          <button type="button" className="ui-btn ui-btn-small" disabled={busy || !canWrite} onClick={() => void send()}>
+            {busy ? "Sending…" : "Send to seed inboxes"}
+          </button>
+        ) : (
+          <a
+            href={campaignsHref("sending")}
+            className="ui-link"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(campaignsHref("sending"));
+            }}
+          >
+            Add seed inboxes in the sending settings
+          </a>
+        )}
+      </div>
+      <p className="fm-hint">The relay reports delivery, bounces and spam complaints; whether the email landed in the inbox or in spam you see by opening each seed inbox.</p>
+      {seeds.length > 0 && (
+        <table className="fm-table">
+          <thead>
+            <tr>
+              <th className="ui-micro">Seed inbox</th>
+              <th className="ui-micro">Status</th>
+              <th className="ui-micro">Sent</th>
+              <th className="ui-micro">Clicked</th>
+            </tr>
+          </thead>
+          <tbody>
+            {seeds.map((x) => (
+              <tr key={x.email}>
+                <td>{x.email}</td>
+                <td>
+                  <StatusDot
+                    status={x.status === "delivered" ? "ok" : x.status === "sent" ? "pending" : "failed"}
+                    label={`${SEED_LABEL[x.status] ?? x.status}${x.error ? `: ${x.error}` : ""}${x.event_at ? ` · ${when(x.event_at)}` : ""}`}
+                  />
+                </td>
+                <td className="fm-muted">{when(x.sent_at)}</td>
+                <td>{x.clicked ? <Icon name="check" size={14} /> : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 
@@ -1364,7 +1610,7 @@ function ResultsTab({ c }: { c: Campaign }) {
 // ---- the sending setup ----
 
 function SendingSetup() {
-  const { state } = useSales();
+  const { state, navigate } = useSales();
   const admin = !!state.can_admin;
   const toast = useToast();
   const dlv = useLoad(() => campaignsApi.deliverability(), []);
@@ -1415,7 +1661,7 @@ function SendingSetup() {
   }
   const d = dlv.data;
   const rows = dnsRows(d.checks);
-  const okRows = rows.filter((r) => r.state === "ok").length;
+  const dns = dnsSummary(d.checks, d.blocking_checks);
   const records = rows.filter((r) => r.check.record).map((r) => ({ type: r.type, name: r.name, value: r.value }));
   const other = d.checks.filter((c) => !c.record && !c.found);
   const download = () => {
@@ -1432,7 +1678,7 @@ function SendingSetup() {
     <div className="cm-setup">
       <ol className="cm-wizard" aria-label="Steps">
         <li className={`cm-step cm-step-${stepState(senderOK, (senders.data?.length ?? 0) > 0)}`}>Sender</li>
-        <li className={`cm-step cm-step-${stepState(okRows === rows.length && rows.length > 0, okRows > 0)}`}>DNS records</li>
+        <li className={`cm-step cm-step-${stepState(dns.failing === 0 && dns.total > 0, dns.passing > 0)}`}>DNS records</li>
         <li className={`cm-step cm-step-${stepState(d.relay, false)}`}>Relay</li>
         <li className={`cm-step cm-step-${stepState(!d.blocking && (d.history?.length ?? 0) > 0, !d.blocking)}`}>Warm-up</li>
       </ol>
@@ -1483,7 +1729,7 @@ function SendingSetup() {
             2. DNS records of {d.sending_domain}
           </h2>
           <span className="fm-muted ui-tnum">
-            {okRows} of {rows.length} verified · checked {withZone(when(d.checked_at))}
+            {dns.passing} of {dns.total} checks pass{dns.failing ? `, ${dns.failing} ${dns.failing === 1 ? "blocks" : "block"} sending` : ""} · checked {withZone(when(d.checked_at))}
           </span>
           <span className="ui-toolbar-gap" />
           <CopyButton text={records.map((r) => `${r.name}\t${r.type}\t${r.value}`).join("\n")} label="Copy all" />
@@ -1531,6 +1777,18 @@ function SendingSetup() {
               <li key={c.id}>
                 <StatusDot status={c.status === "ok" ? "ok" : c.status === "warn" ? "pending" : "failed"} word={c.status === "ok" ? "Passed" : c.status === "warn" ? "Warning" : "Failed"} label={c.title} />
                 {c.status !== "ok" && <span className="fm-hint">{c.explanation}</span>}
+                {c.id === "dkim" && c.status === "fail" && (
+                  <a
+                    href={campaignsHref("sending")}
+                    className="ui-link"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(campaignsHref("sending"));
+                    }}
+                  >
+                    Enter the DKIM selector
+                  </a>
+                )}
               </li>
             ))}
           </ul>
@@ -1674,19 +1932,16 @@ function SenderDialog({ sender, domain, onClose, onSaved }: { sender: Sender; do
 
 // ---- suppressions ----
 
-const REASON_LABEL: Record<string, string> = {
-  unsubscribed: "Unsubscribed",
-  hard_bounce: "Bounced",
-  complaint: "Complained",
-  manual: "Added by hand",
-};
-
 function Suppressions() {
   const toast = useToast();
+  const { state } = useSales();
+  const admin = !!state.can_admin;
   const list = useLoad(() => campaignsApi.suppressions(), []);
   const [q, setQ] = useState("");
+  const [view, setView] = useState<SuppressionView>("active");
   const [add, setAdd] = useState("");
-  const rows = (list.data ?? []).filter((s) => !q || s.email.includes(q.toLowerCase())).sort((a, b) => (a.at < b.at ? 1 : -1));
+  const [removing, setRemoving] = useState<Suppression | null>(null);
+  const rows = suppressionRows(list.data ?? [], view, q);
   const suppress = async () => {
     const email = add.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
@@ -1694,46 +1949,49 @@ function Suppressions() {
       return;
     }
     try {
-      const s = await campaignsApi.suppress(email);
-      list.set((xs) => [s, ...xs.filter((x) => x.email !== s.email)]);
+      await campaignsApi.suppress(email);
+      await list.reload();
       setAdd("");
-      toast.change(`${email} will get no campaign`, async () => {
-        await campaignsApi.unsuppress(email);
-        await list.reload();
-      });
+      toast.toast({ tone: "success", text: `${email} will get no campaign or sequence email.` });
     } catch (e) {
       toast.toast({ tone: "error", text: `${email} was not added: ${errorText(e)}` });
     }
   };
-  const remove = async (email: string) => {
-    try {
-      await campaignsApi.unsuppress(email);
-      list.set((xs) => xs.filter((x) => x.email !== email));
-      toast.change(`${email} can get campaigns again`, async () => {
-        await campaignsApi.suppress(email);
-        await list.reload();
-      });
-    } catch (e) {
-      toast.toast({ tone: "error", text: `${email} was not removed: ${errorText(e)}` });
-    }
-  };
+  const history = (list.data ?? []).filter((s) => s.removed).length;
   return (
     <div className="cm-supp">
       <div className="cm-toolbar">
+        <Segmented
+          label="Entries"
+          value={view}
+          onChange={setView}
+          items={[
+            { id: "active", label: "Active" },
+            { id: "history", label: history ? `History (${history})` : "History" },
+          ]}
+        />
         <label className="ui-search-inline">
           <Icon name="search" size={14} />
           <input className="ui-input-bare" placeholder="Find an address" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an address" />
         </label>
         <span className="ui-toolbar-gap" />
-        <input className="ui-input cm-supp-add" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="name@example.com" aria-label="Address to suppress" onKeyDown={(e) => e.key === "Enter" && void suppress()} />
-        <button type="button" className="ui-btn" onClick={() => void suppress()}>
-          Suppress
-        </button>
+        {admin && (
+          <>
+            <input className="ui-input cm-supp-add" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="name@example.com" aria-label="Address to suppress" onKeyDown={(e) => e.key === "Enter" && void suppress()} />
+            <button type="button" className="ui-btn" onClick={() => void suppress()}>
+              Suppress
+            </button>
+          </>
+        )}
       </div>
-      <p className="fm-hint">Suppressed addresses get no campaign, whatever the audience says. Unsubscribes, hard bounces and complaints land here by themselves.</p>
+      <p className="fm-hint">
+        {view === "active"
+          ? "Suppressed addresses get no campaign and no sequence email, whatever the audience says. Unsubscribes, bounces, complaints and replies that ask to stop land here by themselves."
+          : "Removed entries stay here as a record of who removed them, when and why."}
+      </p>
       {list.error && <ErrorState text={`The list could not be loaded. ${list.error.detail}`} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Skeleton shape="row" />}
-      {list.data && list.data.length === 0 && <EmptyState icon="mail" text="No address is suppressed." />}
+      {list.data && rows.length === 0 && <EmptyState icon="mail" text={view === "active" ? (q ? "No suppressed address matches." : "No address is suppressed.") : "Nothing was removed from the list."} />}
       {rows.length > 0 && (
         <table className="fm-table">
           <thead>
@@ -1742,26 +2000,114 @@ function Suppressions() {
               <th className="ui-micro">Reason</th>
               <th className="ui-micro">Since</th>
               <th className="ui-micro">Source</th>
-              <th aria-label="Actions" />
+              {view === "history" ? <th className="ui-micro">Removed</th> : <th aria-label="Actions" />}
             </tr>
           </thead>
           <tbody>
             {rows.map((s) => (
-              <tr key={s.email}>
-                <td>{s.email}</td>
-                <td>{REASON_LABEL[s.reason] ?? s.reason}</td>
+              <tr key={`${s.email || s.hash}|${s.at}`}>
+                <td>{s.email || <span className="fm-muted" title={s.hash}>Erased person ({(s.hash ?? "").slice(0, 10)}…)</span>}</td>
+                <td>
+                  {SUPPRESSION_REASON[s.reason] ?? s.reason}
+                  {s.note && <span className="fm-hint">{s.note}</span>}
+                </td>
                 <td className="fm-muted">{when(s.at)}</td>
                 <td className="fm-muted">{s.source}</td>
-                <td>
-                  <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => void remove(s.email)}>
-                    Remove
-                  </button>
-                </td>
+                {view === "history" ? (
+                  <td className="fm-muted">{s.removed && `${when(s.removed.at)} by ${s.removed.by}: ${s.removed.reason}`}</td>
+                ) : (
+                  <td>
+                    {admin && removable(s) && (
+                      <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => setRemoving(s)}>
+                        Remove
+                      </button>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {removing && (
+        <RemoveSuppressionDialog
+          s={removing}
+          onClose={() => setRemoving(null)}
+          onDone={async () => {
+            setRemoving(null);
+            await list.reload();
+            toast.toast({ tone: "success", text: `${removing.email} can get email again; the entry stays in History.` });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function RemoveSuppressionDialog({ s, onClose, onDone }: { s: Suppression; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [sure, setSure] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const personsWord = s.reason === "unsubscribed" || s.reason === "complaint" || s.reason === "reply_opt_out";
+  const save = async () => {
+    if (!reason.trim() || !sure) {
+      setErr("Write why the address may get email again, and confirm.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await campaignsApi.unsuppress(s.email, reason.trim());
+      onDone();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Remove ${s.email} from the list`}
+      footer={
+        <>
+          <button type="button" className="ui-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="ui-btn ui-btn-danger" disabled={busy || !reason.trim() || !sure} onClick={() => void save()}>
+            Remove
+          </button>
+        </>
+      }
+    >
+      <form
+        className="fm-dialog"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <p>
+          {SUPPRESSION_REASON[s.reason] ?? s.reason} on {when(s.at)}
+          {s.source ? `, from ${s.source}` : ""}.
+          {personsWord ? " The person asked not to be mailed: remove the entry only when they subscribed again." : ""}
+        </p>
+        <label className="fm-field">
+          <span className="fm-label">Why the address may get email again</span>
+          <textarea className="ui-input fm-textarea" rows={3} data-autofocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="They subscribed again through the form on 12 December" />
+        </label>
+        <label className="fm-check">
+          <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+          <span>I confirm that this address may get campaign and sequence email again</span>
+        </label>
+        {err && (
+          <p className="ui-field-error" role="alert">
+            {err}
+          </p>
+        )}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
   );
 }

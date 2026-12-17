@@ -2,7 +2,8 @@
 // and refetched after an admin edits it), the saved views of a list, and
 // a whole list loaded page by page.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSales } from "../context";
 
 import { SalesError } from "../api";
 import type { SavedView } from "../ui/table";
@@ -190,37 +191,14 @@ function useList<T extends { id: string }>(load: () => Promise<T[]>): ListState<
   return { rows, error, errorCode: code, reload, patch };
 }
 
-// the companies' names, kept for the record cards' company fields
-let companyRefs: { id: string; name: string }[] | null = null;
-let companyRefsLoading: Promise<AccountRow[]> | null = null;
-const refListeners = new Set<(r: { id: string; name: string }[]) => void>();
+const loadCompanies = () => loadAll<AccountRow>((offset, limit) => crmApi.companies({ offset, limit }));
 
-const loadCompanies = async () => {
-  const p = loadAll<AccountRow>((offset, limit) => crmApi.companies({ offset, limit }));
-  companyRefsLoading = p;
-  try {
-    const rows = await p;
-    companyRefs = rows.map((r) => ({ id: r.id, name: r.name }));
-    refListeners.forEach((f) => f(companyRefs!));
-    return rows;
-  } finally {
-    companyRefsLoading = null;
-  }
-};
-
-/** useCompanyRefs: every company's id and name, loaded once and shared. */
+/** useCompanyRefs: every company's id and name, for the record cards'
+ *  company fields: the names the shell already holds (the directory), so a
+ *  record page does not download every company. */
 export function useCompanyRefs(): { id: string; name: string }[] {
-  const [refs, setRefs] = useState(companyRefs ?? []);
-  useEffect(() => {
-    refListeners.add(setRefs);
-    if (!companyRefs && !companyRefsLoading) {
-      loadCompanies().catch(() => undefined);
-    }
-    return () => {
-      refListeners.delete(setRefs);
-    };
-  }, []);
-  return refs;
+  const { state } = useSales();
+  return useMemo(() => state.companies.map((c) => ({ id: c.id, name: c.name })), [state.companies]);
 }
 const loadPeople = () => loadAll<ContactRow>((offset, limit) => crmApi.people({ offset, limit }));
 

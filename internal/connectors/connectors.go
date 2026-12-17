@@ -107,6 +107,9 @@ type Message struct {
 	Body      string
 	ThreadOf  string
 	InReplyTo string
+	// Headers are extra header fields (List-Unsubscribe and
+	// List-Unsubscribe-Post of a sequence email); values on one line.
+	Headers map[string]string
 }
 
 // Sent is what the provider says of a sent message.

@@ -238,6 +238,10 @@ type Audience struct {
 	// true. Only a campaign that is not marketing (a service notice to the
 	// people of a form) turns it off.
 	RequireConsent *bool `yaml:"require_consent,omitempty" json:"require_consent,omitempty"`
+	// LegitimateInterest also mails the people whose legal basis is a
+	// legitimate interest or a contract (B2B contacts with a deal); only an
+	// admin turns it on, and their footer says why they get the mail.
+	LegitimateInterest bool `yaml:"legitimate_interest,omitempty" json:"legitimate_interest,omitempty"`
 }
 
 // ConsentRequired reports whether marketing consent is required; it is
@@ -387,7 +391,12 @@ type Campaign struct {
 	CreatedAt   string            `yaml:"created_at,omitempty" json:"created_at,omitempty"`
 	CreatedBy   string            `yaml:"created_by,omitempty" json:"created_by,omitempty"`
 	UpdatedAt   string            `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
-	Extra       map[string]any    `yaml:",inline" json:"-"`
+	// ClickTracking sends the links through /c/<token>, so a click is
+	// recorded per recipient; off by default.
+	ClickTracking bool `yaml:"click_tracking,omitempty" json:"click_tracking"`
+	// Seeds are the seed-list test sends and what the relay reported.
+	Seeds []SeedResult   `yaml:"seeds,omitempty" json:"seeds,omitempty"`
+	Extra map[string]any `yaml:",inline" json:"-"`
 }
 
 // SenderIdentity is who a campaign is from; crm/senders.yaml. FromEmail
@@ -431,6 +440,9 @@ func (s SenderIdentity) Validate(sendingDomain string) error {
 	if strings.TrimSpace(s.PostalAddress) == "" {
 		return fmt.Errorf("the sender has no postal address for the footer")
 	}
+	if err := ValidatePostalAddress(s.PostalAddress); err != nil {
+		return fmt.Errorf("the sender's postal address: %v", err)
+	}
 	return nil
 }
 
@@ -443,25 +455,69 @@ const (
 	SuppressHardBounce   SuppressionReason = "hard_bounce"
 	SuppressComplaint    SuppressionReason = "complaint"
 	SuppressManual       SuppressionReason = "manual"
+	// SuppressSoftBounce: the address bounced softly SoftBounceLimit times
+	// in a row.
+	SuppressSoftBounce SuppressionReason = "soft_bounce"
+	// SuppressReplyOptOut: the person asked in a reply not to be mailed.
+	SuppressReplyOptOut SuppressionReason = "reply_opt_out"
+	// SuppressErased: the person was erased on a data subject request; the
+	// entry keeps only the hash of the address.
+	SuppressErased SuppressionReason = "erased"
 )
 
 // Valid reports a known reason.
 func (r SuppressionReason) Valid() bool {
 	switch r {
-	case SuppressUnsubscribed, SuppressHardBounce, SuppressComplaint, SuppressManual:
+	case SuppressUnsubscribed, SuppressHardBounce, SuppressComplaint, SuppressManual, SuppressSoftBounce,
+		SuppressReplyOptOut, SuppressErased:
 		return true
 	}
 	return false
 }
 
+// Protected reports a reason that is the person's own word (an
+// unsubscribe, a complaint, an opt-out reply): only an admin lifts it, with
+// a reason, and the record stays.
+func (r SuppressionReason) Protected() bool {
+	return r == SuppressUnsubscribed || r == SuppressComplaint || r == SuppressReplyOptOut || r == SuppressErased
+}
+
 // Suppression is an address that gets no more campaign or sequence mail;
 // crm/suppressions.yaml. Source names what put it there: a campaign id,
-// "ses", "form:<id>" or the login of who added it.
+// "ses", "seq:<draft id>", "reply:<draft id>", "erase:<person id>" or the
+// login of who added it. Entries are never deleted: lifting one sets
+// Removed, so the list is also the history of opt-outs.
 type Suppression struct {
-	Email  string            `yaml:"email" json:"email"`
+	Email string `yaml:"email,omitempty" json:"email"`
+	// Hash is the SHA-256 of the address (HashEmail) for an erased person,
+	// whose address is not kept; Email is then empty.
+	Hash   string            `yaml:"hash,omitempty" json:"hash,omitempty"`
 	Reason SuppressionReason `yaml:"reason" json:"reason"`
 	At     string            `yaml:"at" json:"at"`
 	Source string            `yaml:"source,omitempty" json:"source,omitempty"`
+	// Note is the evidence in words: the reply that asked to stop, the
+	// relay's diagnostic.
+	Note    string              `yaml:"note,omitempty" json:"note,omitempty"`
+	Removed *SuppressionRemoval `yaml:"removed,omitempty" json:"removed,omitempty"`
+}
+
+// SuppressionRemoval records who lifted a suppression, when and why.
+type SuppressionRemoval struct {
+	By     string `yaml:"by" json:"by"`
+	At     string `yaml:"at" json:"at"`
+	Reason string `yaml:"reason" json:"reason"`
+}
+
+// Active reports an entry that still suppresses.
+func (s Suppression) Active() bool { return s.Removed == nil }
+
+// Matches reports an entry for the normalized address, by the address or
+// by its hash.
+func (s Suppression) Matches(email string) bool {
+	if s.Email != "" {
+		return strings.EqualFold(s.Email, email)
+	}
+	return s.Hash != "" && s.Hash == HashEmail(email)
 }
 
 // SuppressionFor turns a recipient status into the suppression it causes;
@@ -479,20 +535,44 @@ func SuppressionFor(status RecipientStatus) (SuppressionReason, bool) {
 	return "", false
 }
 
-// AddSuppression adds an address to the list once: a second entry for the
-// same address keeps the first. It reports whether the list changed.
+// AddSuppression adds an address to the list once: while an active entry
+// for the same address exists the list keeps it; a lifted entry stays as
+// history and a new one is added. An entry with only a hash is added once
+// per hash. It reports whether the list changed.
 func AddSuppression(list []Suppression, s Suppression) ([]Suppression, bool) {
+	if s.Email == "" && s.Hash != "" {
+		for _, x := range list {
+			if x.Active() && (x.Hash == s.Hash || (x.Email != "" && HashEmail(x.Email) == s.Hash)) && x.Reason == s.Reason {
+				return list, false
+			}
+		}
+		return append(list, s), true
+	}
 	e, ok := NormalizeEmail(s.Email)
 	if !ok {
 		return list, false
 	}
 	for _, x := range list {
-		if strings.EqualFold(x.Email, e) {
+		if x.Active() && x.Matches(e) {
 			return list, false
 		}
 	}
 	s.Email = e
 	return append(list, s), true
+}
+
+// SuppressionAdds is an edit of the suppression list that adds entries
+// to the list as it is when the edit runs (the store applies it under its
+// lock): writers that read the list earlier do not drop each other's
+// entries.
+func SuppressionAdds(xs []Suppression) func([]Suppression) []Suppression {
+	adds := append([]Suppression(nil), xs...)
+	return func(cur []Suppression) []Suppression {
+		for _, x := range adds {
+			cur, _ = AddSuppression(cur, x)
+		}
+		return cur
+	}
 }
 
 // Consent is a person's recorded consent to mail: where and how it was
@@ -504,6 +584,13 @@ type Consent struct {
 	At        string `yaml:"at" json:"at"`
 	IP        string `yaml:"ip,omitempty" json:"ip,omitempty"`
 	Marketing bool   `yaml:"marketing" json:"marketing"`
+	// FormID and FormVersion name the form and the version of its consent
+	// wording the person saw (FormConsentVersion).
+	FormID      string `yaml:"form_id,omitempty" json:"form_id,omitempty"`
+	FormVersion string `yaml:"form_version,omitempty" json:"form_version,omitempty"`
+	// ConfirmedAt and ConfirmIP record the double opt-in click.
+	ConfirmedAt string `yaml:"confirmed_at,omitempty" json:"confirmed_at,omitempty"`
+	ConfirmIP   string `yaml:"confirm_ip,omitempty" json:"confirm_ip,omitempty"`
 }
 
 // MarketingConsent reports a person who agreed to marketing mail.
