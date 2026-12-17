@@ -13,6 +13,7 @@ import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
+import { OpsBanner } from "./crm/Ops";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
 import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
@@ -547,6 +548,7 @@ function SalesShell() {
         }
         account={account}
         mainId={MAIN_ID}
+        banner={load.kind === "ok" && state?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
           {load.kind === "loading" && !state && (
