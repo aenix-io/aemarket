@@ -1,0 +1,41 @@
+{
+  "counters": [
+    {"text": "Hello world", "x": 11, "mastodon": 11, "graphemes": 11, "characters": 11, "bytes": 11},
+    {"text": "Read https://cozystack.io/blog/2026/12/post now.", "x": 33, "mastodon": 33, "graphemes": 48, "characters": 48, "bytes": 48,
+     "urls": ["https://cozystack.io/blog/2026/12/post"]},
+    {"text": "See https://example.com/a), then stop.", "x": 40, "mastodon": 40, "urls": ["https://example.com/a"]},
+    {"text": "Привет, мир", "x": 11, "mastodon": 11, "graphemes": 11, "characters": 11, "bytes": 20},
+    {"text": "日本語", "x": 6, "mastodon": 3, "graphemes": 3, "characters": 3, "bytes": 9},
+    {"text": "Family 👨‍👩‍👧 here", "x": 14, "graphemes": 13, "characters": 17, "bytes": 30},
+    {"text": "Thanks @alice@mastodon.social for this", "mastodon": 22},
+    {"text": "Use (parens) and #hashtag, a_b *x* | {y} @z [w] <v> ~u \\t",
+     "linkedin_escaped": "Use \\(parens\\) and #hashtag, a\\_b \\*x\\* \\| \\{y\\} \\@z \\[w\\] \\<v\\> \\~u \\\\t"},
+    {"text": "Issue # 5 and C# code", "linkedin_escaped": "Issue \\# 5 and C\\# code"},
+    {"text": "Привет @bob.bsky.social смотри https://ex.com/p #CloudNative",
+     "facets": [
+       {"byteStart": 13, "byteEnd": 29, "kind": "mention", "value": "bob.bsky.social"},
+       {"byteStart": 43, "byteEnd": 59, "kind": "link", "value": "https://ex.com/p"},
+       {"byteStart": 60, "byteEnd": 72, "kind": "tag", "value": "CloudNative"}
+     ]},
+    {"text": "Short hook\nSecond line\nThird line\nFourth line", "see_more": {"shown": "Short hook\nSecond line\nThird line", "cut": true}},
+    {"text": "One line only", "see_more": {"shown": "One line only", "cut": false}},
+    {"repeat": "ab ", "times": 80, "see_more_len": 210, "see_more_cut": true},
+    {"text": "First part\nstill first\n\nSecond\n---\nThird\r\n\r\n", "split": ["First part\nstill first", "Second", "Third"]}
+  ],
+  "variants": [
+    {"name": "x part over 280", "destination": "x", "parts": [{"repeat": "a", "times": 281}], "codes": ["too_long"], "x_cost": 0.015},
+    {"name": "x part at 280", "destination": "x", "parts": [{"repeat": "a", "times": 280}], "codes": []},
+    {"name": "x premium long part", "destination": "x", "account": {"premium": true}, "parts": [{"repeat": "a", "times": 1000}], "codes": []},
+    {"name": "x thread with one link", "destination": "x", "parts": [{"text": "First part"}, {"text": "More at https://aenix.io/blog"}], "codes": [], "x_cost": 0.215},
+    {"name": "x reply link counts", "destination": "x", "parts": [{"text": "A post"}], "first_comment": "https://aenix.io", "codes": [], "x_cost": 0.215},
+    {"name": "x link counted as 23", "destination": "x", "parts": [{"repeat": "a", "times": 257, "suffix": " https://example.com/a/very/long/path/that/is/longer/than/twenty-three"}], "codes": ["too_long"]},
+    {"name": "bluesky over 300", "destination": "bluesky", "parts": [{"repeat": "я", "times": 301}], "codes": ["too_long"]},
+    {"name": "bluesky emoji at 300", "destination": "bluesky", "parts": [{"repeat": "👍", "times": 300}], "codes": []},
+    {"name": "mastodon default 500", "destination": "mastodon", "parts": [{"repeat": "a", "times": 501}], "codes": ["too_long"]},
+    {"name": "mastodon instance 1000", "destination": "mastodon", "account": {"max_characters": 1000}, "parts": [{"repeat": "a", "times": 501}], "codes": []},
+    {"name": "linkedin over 3000", "destination": "linkedin_page", "parts": [{"repeat": "a", "times": 3001}], "codes": ["too_long"]},
+    {"name": "telegram caption over 1024", "destination": "telegram", "fields": {"mode": "photo"}, "parts": [{"repeat": "a", "times": 1025}], "codes": ["too_long"]},
+    {"name": "telegram message at 4096", "destination": "telegram", "parts": [{"repeat": "a", "times": 4096}], "codes": []},
+    {"name": "telegram rich", "destination": "telegram", "fields": {"mode": "rich"}, "parts": [{"repeat": "a", "times": 5000}], "codes": []}
+  ]
+}
