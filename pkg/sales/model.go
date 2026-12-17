@@ -638,7 +638,9 @@ type Settings struct {
 	CRM CRMSettings `yaml:"crm,omitempty" json:"crm"`
 	// Campaigns are the sending rules of the newsletter service.
 	Campaigns CampaignSettings `yaml:"campaigns" json:"campaigns"`
-	Extra     map[string]any   `yaml:",inline" json:"-"`
+	// K8sBlog are the owner's details for Kubernetes blog submissions.
+	K8sBlog K8sBlogSettings `yaml:"k8s_blog,omitempty" json:"k8s_blog"`
+	Extra   map[string]any  `yaml:",inline" json:"-"`
 }
 
 // CRMSettings say how the CRM mails its users: ServiceMailbox is the id of
@@ -852,4 +854,29 @@ type Feedback struct {
 	Status  string          `yaml:"status" json:"status"`
 	Replies []FeedbackReply `yaml:"replies,omitempty" json:"replies"`
 	Extra   map[string]any  `yaml:",inline" json:"-"`
+}
+
+// K8sBlogSettings are what a Kubernetes blog submission takes from the
+// owner rather than from the article: the authors' line, the Git identity
+// of the commit (the name and email of the CNCF CLA), and the products the
+// author is tied to, which the checks point out in the text.
+type K8sBlogSettings struct {
+	Authors []K8sBlogAuthor `yaml:"authors,omitempty" json:"authors"`
+	// GitName and GitEmail sign the commit; CLAEmail is the email of the
+	// CNCF CLA signature, which GitEmail must match.
+	GitName  string `yaml:"git_name,omitempty" json:"git_name"`
+	GitEmail string `yaml:"git_email,omitempty" json:"git_email"`
+	CLAEmail string `yaml:"cla_email,omitempty" json:"cla_email"`
+	// Products are the products and companies the author is tied to.
+	Products []string `yaml:"products,omitempty" json:"products"`
+	// Fork is owner/name of the fork of kubernetes/website; empty is the
+	// connected account's login with "website".
+	Fork string `yaml:"fork,omitempty" json:"fork"`
+}
+
+// K8sBlogAuthor is one author of a Kubernetes blog post.
+type K8sBlogAuthor struct {
+	Name        string `yaml:"name" json:"name"`
+	GitHub      string `yaml:"github,omitempty" json:"github"`
+	Affiliation string `yaml:"affiliation" json:"affiliation"`
 }
