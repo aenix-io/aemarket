@@ -141,7 +141,13 @@
   .cm-frame-phone .ui-sandbox { width: 100%; border-width: 4px; }
   .cm-cols { grid-template-columns: 1fr; }
   .cm-test { flex-direction: column; }
-  .cm-dns { display: block; overflow-x: auto; }
+  /* Each record becomes a block: the name and the value get the full width. */
+  .cm-dns, .cm-dns tbody, .cm-dns tr, .cm-dns td { display: block; width: 100%; max-width: 100%; }
+  .cm-dns thead { display: none; }
+  .cm-dns tr { padding: var(--s-2) 0; border-bottom: 1px solid var(--line); }
+  .cm-dns td { border: 0; padding: 2px 0; }
+  .cm-dns td:last-child { max-width: 100%; }
+  .cm-dns code, .cm-dns .ui-copy-field { overflow-wrap: anywhere; word-break: break-all; }
 }
 .cm-dns .fm-hint { display: block; margin-top: 4px; max-width: 460px; }
 .cm-frame-empty { margin: var(--s-8) 0; font: var(--t-ui); }

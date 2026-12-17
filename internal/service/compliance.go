@@ -140,9 +140,10 @@ func (s *Service) ClickRedirect(token string) (string, error) {
 	}
 	for i, x := range c.Seeds {
 		if !x.Clicked && mailsend.AddressKey(secret, strings.ToLower(x.Email)) == key {
-			c.Seeds = append([]model.SeedResult(nil), c.Seeds...)
-			c.Seeds[i].Clicked = true
-			return target, s.store.Apply("click", "a click in a seed of "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}})
+			seeds := append([]model.SeedResult(nil), c.Seeds...)
+			seeds[i].Clicked = true
+			return target, s.store.Apply("click", "a click in a seed of "+c.Name,
+				store.Change{CRM: store.CRMChange{EditCampaigns: map[string]func(model.Campaign) model.Campaign{c.ID: withSeeds(seeds[i : i+1])}}})
 		}
 	}
 	return target, nil
@@ -181,6 +182,8 @@ var errHeld = &Error{Status: http.StatusConflict, Code: "sendingHeld"}
 // warning level it tells the admins once a day. A hold in force refuses
 // until an admin resumes it.
 func (s *Service) checkHold() error {
+	s.campaignSt.hold.Lock()
+	defer s.campaignSt.hold.Unlock()
 	d := s.store.Data()
 	st := campaignSettings(d)
 	if st.State.Held() {
@@ -311,8 +314,13 @@ func (s *Service) SeedTestCampaign(ctx context.Context, actor, id string) (model
 		}
 		seeds[i] = x
 	}
-	c.Seeds = seeds
-	return c, s.store.Apply(actor, "seed test of campaign "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}})
+	// The campaign may have changed while the relay took the messages: the
+	// seeds go onto it as it is then.
+	set := func(cur model.Campaign) model.Campaign { cur.Seeds = seeds; return cur }
+	if err := s.store.Apply(actor, "seed test of campaign "+c.Name, store.Change{CRM: store.CRMChange{EditCampaigns: map[string]func(model.Campaign) model.Campaign{c.ID: set}}}); err != nil {
+		return c, err
+	}
+	return s.campaign(s.store.Data(), c.ID)
 }
 
 // ---- sequence emails ----
@@ -469,4 +477,46 @@ func (s *Service) DevOutbox() ([]mailsend.OutboxMail, error) {
 		return nil, errf(http.StatusNotFound, "unknownRoute", "the outbox exists only in a local demo (--dev-fake-connectors)")
 	}
 	return ob.Outbox(), nil
+}
+
+// MessageRecorded reports a Message-ID the store already holds on a
+// campaign recipient or seed: the local demo's relay waits for it before
+// it reports the message's events, as a real relay's notifications come
+// after the sending round has recorded the message.
+func (s *Service) MessageRecorded(id string) bool {
+	id = bareID(id)
+	for _, c := range s.store.Data().CRM.Campaigns {
+		for _, r := range c.Recipients {
+			if r.MessageID != "" && bareID(r.MessageID) == id {
+				return true
+			}
+		}
+		for _, x := range c.Seeds {
+			if x.MessageID != "" && bareID(x.MessageID) == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// withSeeds is an edit that puts seed results on the campaign as it is
+// when the store writes it, matched by Message-ID; a seed test sent since
+// (other message ids) is left alone.
+func withSeeds(seeds []model.SeedResult) func(model.Campaign) model.Campaign {
+	byID := map[string]model.SeedResult{}
+	for _, x := range seeds {
+		if x.MessageID != "" {
+			byID[x.MessageID] = x
+		}
+	}
+	return func(c model.Campaign) model.Campaign {
+		c.Seeds = append([]model.SeedResult(nil), c.Seeds...)
+		for i, x := range c.Seeds {
+			if y, ok := byID[x.MessageID]; ok && x.MessageID != "" {
+				c.Seeds[i] = y
+			}
+		}
+		return c
+	}
 }

@@ -406,6 +406,29 @@ func (s *Store) apply(actor, summary string, c Change) error {
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if edit := c.CRM.EditSuppressions; edit != nil {
+		cur := append([]model.Suppression(nil), s.data.CRM.Suppressions...)
+		if c.CRM.Suppressions != nil {
+			cur = append([]model.Suppression(nil), (*c.CRM.Suppressions)...)
+		}
+		next := edit(cur)
+		c.CRM.Suppressions, c.CRM.EditSuppressions = &next, nil
+	}
+	if len(c.CRM.EditCampaigns) > 0 {
+		ids := make([]string, 0, len(c.CRM.EditCampaigns))
+		for id := range c.CRM.EditCampaigns {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			for _, x := range s.data.CRM.Campaigns {
+				if x.ID == id {
+					c.CRM.Campaigns = append(c.CRM.Campaigns, c.CRM.EditCampaigns[id](x))
+				}
+			}
+		}
+		c.CRM.EditCampaigns = nil
+	}
 	var writes []gitstore.FileWrite
 	put := func(p string, v any) error {
 		data, err := yaml.Marshal(v)

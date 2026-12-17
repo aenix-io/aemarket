@@ -312,7 +312,7 @@ func copyCampaigns(c *model.CRMData) {
 }
 
 func (c CRMChange) emptyCampaigns() bool {
-	return c.Senders == nil && c.Suppressions == nil && c.MailSync == nil &&
+	return c.Senders == nil && c.Suppressions == nil && c.EditSuppressions == nil && len(c.EditCampaigns) == 0 && c.MailSync == nil &&
 		len(c.Campaigns)+len(c.CampaignResults)+len(c.DeleteCampaigns) == 0
 }
 

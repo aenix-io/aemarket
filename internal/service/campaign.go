@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -64,9 +65,13 @@ type CampaignDeps struct {
 type campaignState struct {
 	mu        sync.Mutex
 	checks    []deliverability.Check
+	checksKey string
 	checkedAt time.Time
 	mx        map[string]mxEntry
 	tick      sync.Mutex
+	// hold serializes checkHold: the sender loop and the relay's events
+	// both measure the rates, and one hold must be recorded once.
+	hold sync.Mutex
 }
 
 type mxEntry struct {
@@ -738,7 +743,7 @@ func (s *Service) Suppress(actor, email string, reason model.SuppressionReason) 
 	if !changed {
 		return x, errf(http.StatusConflict, "alreadySuppressed", "%s is already suppressed", e)
 	}
-	return x, s.store.Apply(actor, "suppress an address by hand", store.Change{CRM: store.CRMChange{Suppressions: &list}})
+	return x, s.store.Apply(actor, "suppress an address by hand", store.Change{CRM: store.CRMChange{EditSuppressions: model.SuppressionAdds(list[len(list)-1:])}})
 }
 
 // UnsuppressInput is why an admin lifts a suppression, confirmed.
@@ -774,7 +779,16 @@ func (s *Service) Unsuppress(actor, email string, in UnsuppressInput) error {
 	if !found {
 		return NotFound("suppression", email)
 	}
-	return s.store.Apply(actor, "lift a suppression: "+reason, store.Change{CRM: store.CRMChange{Suppressions: &list}})
+	removal := &model.SuppressionRemoval{By: actor, At: s.stamp(), Reason: reason}
+	lift := func(cur []model.Suppression) []model.Suppression {
+		for i := range cur {
+			if cur[i].Active() && cur[i].Email != "" && strings.EqualFold(cur[i].Email, e) && cur[i].Reason != model.SuppressErased {
+				cur[i].Removed = removal
+			}
+		}
+		return cur
+	}
+	return s.store.Apply(actor, "lift a suppression: "+reason, store.Change{CRM: store.CRMChange{EditSuppressions: lift}})
 }
 
 // ---- deliverability ----
@@ -782,9 +796,16 @@ func (s *Service) Unsuppress(actor, email string, in UnsuppressInput) error {
 // dnsChecks runs the sending domain's DNS checks, answered from a cache of
 // 10 minutes unless forced.
 func (s *Service) dnsChecks(ctx context.Context, force bool) ([]deliverability.Check, time.Time) {
+	params := deliverability.ParamsFrom(campaignSettings(s.store.Data()))
+	if len(params.DKIMSelectors) == 0 {
+		params.DKIMSelectors = s.Campaigns.DefaultDKIMSelectors
+	}
+	// The cache holds the checks of one set of parameters: a new sending
+	// domain or DKIM selector in the settings is checked at once.
+	key := fmt.Sprintf("%+v", params)
 	st := &s.campaignSt
 	st.mu.Lock()
-	if !force && st.checks != nil && s.Now().Sub(st.checkedAt) < dnsCheckTTL {
+	if !force && st.checks != nil && st.checksKey == key && s.Now().Sub(st.checkedAt) < dnsCheckTTL {
 		checks, at := st.checks, st.checkedAt
 		st.mu.Unlock()
 		return checks, at
@@ -792,14 +813,10 @@ func (s *Service) dnsChecks(ctx context.Context, force bool) ([]deliverability.C
 	st.mu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	params := deliverability.ParamsFrom(campaignSettings(s.store.Data()))
-	if len(params.DKIMSelectors) == 0 {
-		params.DKIMSelectors = s.Campaigns.DefaultDKIMSelectors
-	}
 	checks := deliverability.Run(cctx, s.resolver(), params)
 	now := s.Now()
 	st.mu.Lock()
-	st.checks, st.checkedAt = checks, now
+	st.checks, st.checkedAt, st.checksKey = checks, now, key
 	st.mu.Unlock()
 	return checks, now
 }

@@ -544,6 +544,20 @@ func AddSuppression(list []Suppression, s Suppression) ([]Suppression, bool) {
 	return append(list, s), true
 }
 
+// SuppressionAdds is an edit of the suppression list that adds entries
+// to the list as it is when the edit runs (the store applies it under its
+// lock): writers that read the list earlier do not drop each other's
+// entries.
+func SuppressionAdds(xs []Suppression) func([]Suppression) []Suppression {
+	adds := append([]Suppression(nil), xs...)
+	return func(cur []Suppression) []Suppression {
+		for _, x := range adds {
+			cur, _ = AddSuppression(cur, x)
+		}
+		return cur
+	}
+}
+
 // Consent is a person's recorded consent to mail: where and how it was
 // given, the exact text they agreed to, when and from which address.
 // Marketing false records consent to be contacted about the request only.

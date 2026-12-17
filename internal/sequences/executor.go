@@ -573,7 +573,7 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 		ch.Sequences = append(ch.Sequences, seqs[id])
 	}
 	if listChanged {
-		ch.CRM.Suppressions = &list
+		ch.CRM.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
 	for _, dr := range drafts {
 		ch.Drafts = append(ch.Drafts, dr)

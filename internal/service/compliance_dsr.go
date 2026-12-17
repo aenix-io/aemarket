@@ -340,16 +340,18 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 	}
 	// The suppression list keeps no address of the person: their entries
 	// become hashes, and an erased entry makes sure nothing mails them.
-	list := append([]model.Suppression(nil), d.CRM.Suppressions...)
 	if e != "" {
 		h := model.HashEmail(e)
-		for i := range list {
-			if strings.EqualFold(list[i].Email, e) {
-				list[i].Email, list[i].Hash, list[i].Note = "", h, ""
+		erased := model.Suppression{Hash: h, Reason: model.SuppressErased, At: s.stamp(), Source: "erase:" + p.ID}
+		ch.CRM.EditSuppressions = func(cur []model.Suppression) []model.Suppression {
+			for i := range cur {
+				if strings.EqualFold(cur[i].Email, e) {
+					cur[i].Email, cur[i].Hash, cur[i].Note = "", h, ""
+				}
 			}
+			cur, _ = model.AddSuppression(cur, erased)
+			return cur
 		}
-		list, _ = model.AddSuppression(list, model.Suppression{Hash: h, Reason: model.SuppressErased, At: s.stamp(), Source: "erase:" + p.ID})
-		ch.CRM.Suppressions = &list
 	}
 	if err := s.store.Apply(actor, fmt.Sprintf("erase person %s on a data subject request: %s", p.ID, reason), ch); err != nil {
 		return res, err

@@ -284,6 +284,16 @@ type CRMChange struct {
 	Senders         *[]model.SenderIdentity
 	Suppressions    *[]model.Suppression
 	MailSync        *[]model.MailboxSync
+	// EditSuppressions changes the suppression list as it is when the
+	// write happens (under the store's lock), so writers that read the list
+	// earlier (a sending round, the relay's events, the sequence executor)
+	// never drop each other's entries. It runs after Suppressions, if both
+	// are set.
+	EditSuppressions func([]model.Suppression) []model.Suppression
+	// EditCampaigns change campaigns as they are when the write happens
+	// (the seeds' results, a seed's click), so a relay event does not
+	// undo an edit or a schedule made since it read the campaign.
+	EditCampaigns map[string]func(model.Campaign) model.Campaign
 }
 
 func (c CRMChange) empty() bool {

@@ -196,18 +196,18 @@ func (s *Service) SendCampaigns(ctx context.Context) error {
 	if checks, _ := s.dnsChecks(ctx, false); deliverability.Blocking(checks) {
 		return errors.New("the sending domain's DNS fails a check: nothing is sent until it is fixed")
 	}
-	if err := s.checkHold(); err != nil {
-		return err
-	}
 	d = s.store.Data()
 	sort.SliceStable(due, func(i, j int) bool { return due[i].ScheduledAt < due[j].ScheduledAt })
 	for _, c := range due {
-		if err := s.checkHold(); err != nil {
-			return err
-		}
+		held := s.checkHold()
 		d = s.store.Data()
 		if cur, err := s.campaign(d, c.ID); err == nil {
 			c = cur
+		}
+		// A hold stops every message; a campaign with nothing left to
+		// send is still marked sent.
+		if held != nil && (c.Status == model.CampaignScheduled || hasQueued(c)) {
+			return held
 		}
 		if c.Status == model.CampaignScheduled {
 			started, err := s.startCampaign(d, c)
@@ -365,7 +365,7 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	}
 	ch := store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: results}}}
 	if listChanged {
-		ch.Suppressions = &list
+		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
 	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, len(results)-len(suppressed)), store.Change{CRM: ch})
 }
@@ -524,17 +524,15 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 		ch.CampaignResults = append(ch.CampaignResults, cr)
 	}
 	if suppressionsChanged {
-		ch.Suppressions = &list
+		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
-	seedIdx := make([]int, 0, len(seedCampaigns))
-	for i := range seedCampaigns {
-		seedIdx = append(seedIdx, i)
+	for _, c := range seedCampaigns {
+		if ch.EditCampaigns == nil {
+			ch.EditCampaigns = map[string]func(model.Campaign) model.Campaign{}
+		}
+		ch.EditCampaigns[c.ID] = withSeeds(c.Seeds)
 	}
-	sort.Ints(seedIdx)
-	for _, i := range seedIdx {
-		ch.Campaigns = append(ch.Campaigns, seedCampaigns[i])
-	}
-	if len(ch.CampaignResults) == 0 && ch.Suppressions == nil && len(ch.Campaigns) == 0 {
+	if len(ch.CampaignResults) == 0 && ch.EditSuppressions == nil && len(ch.EditCampaigns) == 0 {
 		return 0, nil
 	}
 	if err := s.store.Apply("ses", fmt.Sprintf("relay events: %d", len(events)), store.Change{CRM: ch}); err != nil {
@@ -695,7 +693,7 @@ func (s *Service) Unsubscribe(token string) (UnsubscribeInfo, error) {
 	list, added := model.AddSuppression(append([]model.Suppression(nil), d.CRM.Suppressions...),
 		model.Suppression{Email: info.Email, Reason: model.SuppressUnsubscribed, At: at, Source: cl.Ref})
 	if added {
-		ch.Suppressions = &list
+		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
 	if c, err := s.campaign(d, cl.Ref); err == nil {
 		for _, r := range c.Recipients {
@@ -707,7 +705,7 @@ func (s *Service) Unsubscribe(token string) (UnsubscribeInfo, error) {
 		}
 	}
 	info.Done = true
-	if ch.Suppressions == nil && ch.CampaignResults == nil {
+	if ch.EditSuppressions == nil && ch.CampaignResults == nil {
 		return info, nil
 	}
 	return info, s.store.Apply("unsubscribe", "unsubscribe "+mailsend.AddressKey(s.Campaigns.UnsubscribeSecret, info.Email), store.Change{CRM: ch})
@@ -727,4 +725,13 @@ func campaignTimeline(d model.Dataset, personIDs map[string]bool, since string) 
 		}
 	}
 	return out
+}
+
+func hasQueued(c model.Campaign) bool {
+	for _, r := range c.Recipients {
+		if r.Status == model.RecipientQueued {
+			return true
+		}
+	}
+	return false
 }

@@ -73,6 +73,11 @@ func wireCampaigns(c serveConfig, svc *service.Service, log *slog.Logger) {
 	}
 	if c.DevFakeConnectors {
 		deps.Mailer = &mailsend.MemoryRelay{OnEvents: func(evs []mailsend.Event) {
+			// Wait (up to a minute) for the sending round to record the
+			// messages, then report their events.
+			for i := 0; i < 120 && len(evs) > 0 && !svc.MessageRecorded(evs[len(evs)-1].MessageID); i++ {
+				time.Sleep(500 * time.Millisecond)
+			}
 			if _, err := svc.CampaignEvents(evs); err != nil {
 				log.Warn("dev relay: events", "err", err)
 			}

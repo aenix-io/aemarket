@@ -127,9 +127,11 @@ func TestSendingHoldAndResume(t *testing.T) {
 	if _, err := svc.ScheduleCampaign(ctx, "tim", c2.ID, ""); err == nil {
 		t.Fatal("a held sender schedules nothing")
 	}
-	err := svc.SendCampaigns(ctx)
-	if e, ok := service.AsError(err); !ok || e.Code != "sendingHeld" || len(w.relay.Mails()) != before {
+	if err := svc.SendCampaigns(ctx); err != nil || len(w.relay.Mails()) != before {
 		t.Fatalf("a hold sends nothing: %v %d", err, len(w.relay.Mails())-before)
+	}
+	if cur := salestest.Must[service.CampaignBrief](t)(svc.Campaign(c.ID)); cur.Status != model.CampaignSent {
+		t.Fatalf("a campaign with nothing left is still finished: %s", cur.Status)
 	}
 	if _, err := svc.SeedTestCampaign(ctx, "tim", c2.ID); err == nil {
 		t.Fatal("a seed test waits for the hold too")
