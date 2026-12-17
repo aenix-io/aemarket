@@ -76,7 +76,7 @@ func (f *fakePipedrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.v1Page(w, q, xs)
 	case strings.HasPrefix(p, "/v1/"):
 		n := map[string]int{"/v1/users": 1, "/v1/pipelines": 2, "/v1/stages": 5, "/v1/dealFields": 7, "/v1/personFields": 3,
-			"/v1/organizationFields": 3, "/v1/activityTypes": 6, "/v1/currencies": 2, "/v1/leadLabels": 1, "/v1/leadSources": 1,
+			"/v1/organizationFields": 3, "/v1/activityFields": 2, "/v1/activityTypes": 6, "/v1/currencies": 2, "/v1/leadLabels": 1, "/v1/leadSources": 1,
 			"/v1/filters": 0, "/v1/notes": 5, "/v1/leads": 3, "/v1/files": 3}[p]
 		var xs []map[string]any
 		for i := 1; i <= n; i++ {
