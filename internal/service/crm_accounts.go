@@ -191,6 +191,7 @@ func (s *Service) Account(id string) (AccountDetail, error) {
 	if err != nil {
 		return AccountDetail{}, err
 	}
+	c.Version = store.Version(c)
 	out := AccountDetail{Company: c, People: []model.ContactRow{}, Alumni: []model.ContactRow{}, Deals: []model.DealView{}, PartnerDeals: []model.DealView{}}
 	for _, r := range model.AccountRows(d) {
 		if r.ID == id {
@@ -232,6 +233,7 @@ func (s *Service) Contact(id string) (ContactDetail, error) {
 	if err != nil {
 		return ContactDetail{}, err
 	}
+	p.Version = store.Version(p)
 	out := ContactDetail{Person: p, Deals: []model.DealView{}, Campaigns: []model.PersonCampaign{}}
 	for _, r := range model.ContactRows(d, s.dayNow()) {
 		if r.ID == id {

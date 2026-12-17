@@ -136,11 +136,12 @@ func (h *Handler) registerCRMConfig(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("PATCH "+Prefix+"/crm/values/{entity}/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
-			Fields map[string]any `json:"fields"`
+			Fields      map[string]any `json:"fields"`
+			BaseVersion string         `json:"base_version"`
 		}
 		if decode(w, r, &in) {
-			vals, err := h.svc.SetFields(v.Login, r.PathValue("entity"), r.PathValue("id"), in.Fields)
-			reply(w, http.StatusOK, map[string]any{"fields": vals}, err)
+			vals, ver, err := h.svc.SetFieldsAt(v.Login, r.PathValue("entity"), r.PathValue("id"), service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion), in.Fields)
+			reply(w, http.StatusOK, map[string]any{"fields": vals, "version": ver}, err)
 		}
 	}))
 }
@@ -170,6 +171,7 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/crm/deals/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.DealInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			x, err := h.svc.UpdateDeal(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, x, err)
 		}
@@ -239,6 +241,7 @@ func (h *Handler) registerActivities(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/crm/activities/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.ActivityInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			a, err := h.svc.UpdateActivity(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, a, err)
 		}
@@ -271,6 +274,7 @@ func (h *Handler) registerActivities(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/crm/notes/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.NoteInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			n, err := h.svc.UpdateNote(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, n, err)
 		}

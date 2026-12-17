@@ -21,6 +21,7 @@ import type { TimelineItem } from "../ui/timeline";
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout, Option, RecordRef } from "../ui/types";
 import { crmApi } from "./accountsApi";
+import { conflictOf, conflictText, withBase } from "./conflict";
 import { errorText, reloadConfig } from "./hooks";
 import { CUSTOM, committee, patchFor, READ_ONLY_FIELDS, STAGE_OPTIONS, timelineItems, type TimelineNames } from "./records";
 import type { CRMConfigView, CRMMailbox, ContactRow, DealView, Entity, TimelineEntry } from "./types";
@@ -36,12 +37,15 @@ export interface FieldsPanelProps {
   env: FieldEnv;
   canEdit: boolean;
   keyFacts?: string[];
+  /** version: the record's version the page shows; an edit is saved on it
+   *  and someone else's change of the same field meanwhile is a conflict. */
+  version?: string;
   /** onSaved: a value was stored; the record reloads. */
   onSaved: () => void;
 }
 
 /** FieldsPanel: the record's fields in the layout everyone shares. */
-export function FieldsPanel({ entity, id, cfg, defs, values, env, canEdit, keyFacts, onSaved }: FieldsPanelProps) {
+export function FieldsPanel({ entity, id, cfg, defs, values, env, canEdit, keyFacts, version, onSaved }: FieldsPanelProps) {
   const toast = useToast();
   const custom = useMemo(() => new Set(cfg.config.fields.filter((f) => f.entity === entity).map((f) => f.key)), [cfg, entity]);
   const [layout, setLayout] = useState<Layout>(cfg.layouts[entity]);
@@ -55,12 +59,35 @@ export function FieldsPanel({ entity, id, cfg, defs, values, env, canEdit, keyFa
     if (p.kind === "none") {
       throw new Error(p.reason || "this value cannot be edited");
     }
-    if (p.kind === "values") {
-      await crmApi.setValues(entity, id, p.fields);
-    } else if (entity === "company") {
-      await crmApi.updateCompany(id, p.body);
-    } else {
-      await crmApi.updatePerson(id, p.body);
+    const put = (base: string | undefined) =>
+      p.kind === "values"
+        ? crmApi.setValues(entity, id, p.fields, base)
+        : entity === "company"
+          ? crmApi.updateCompany(id, withBase(p.body, base))
+          : crmApi.updatePerson(id, withBase(p.body, base));
+    try {
+      await put(version);
+    } catch (e) {
+      const c = conflictOf<unknown>(e);
+      if (!c) {
+        throw e;
+      }
+      toast.toast({
+        text: conflictText(entity, c.by),
+        tone: "error",
+        ms: 0,
+        actions: [
+          { label: "Reload", run: onSaved },
+          {
+            label: "Keep mine",
+            run: () =>
+              void put(c.version)
+                .then(onSaved)
+                .catch((err: unknown) => toast.toast({ text: `Your change was not saved: ${errorText(err)}`, tone: "error" })),
+          },
+        ],
+      });
+      return;
     }
     onSaved();
   };

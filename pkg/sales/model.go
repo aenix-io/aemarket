@@ -104,7 +104,11 @@ type PipedriveLink struct {
 
 // Company is one target account.
 type Company struct {
-	ID       string   `yaml:"-" json:"id"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version  string   `yaml:"-" json:"version,omitempty"`
 	Name     string   `yaml:"name" json:"name"`
 	Domain   string   `yaml:"domain,omitempty" json:"domain,omitempty"`
 	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
@@ -169,9 +173,13 @@ type Employment struct {
 
 // Person is one contact.
 type Person struct {
-	ID    string `yaml:"-" json:"id"`
-	Name  string `yaml:"name" json:"name"`
-	Title string `yaml:"title,omitempty" json:"title,omitempty"`
+	ID string `yaml:"-" json:"id"`
+	// Version is the blob hash of the record's file (store.Version), set
+	// on the answers of the CRM routes; an edit names it to detect a
+	// concurrent change. It is not stored.
+	Version string `yaml:"-" json:"version,omitempty"`
+	Name    string `yaml:"name" json:"name"`
+	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
 	// CompanyID is the tracked company they work at now; Employer names an
 	// untracked current employer instead.
 	CompanyID string `yaml:"company_id,omitempty" json:"company_id,omitempty"`

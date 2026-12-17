@@ -739,40 +739,48 @@ func missingRequired(d model.Dataset, e model.FieldEntity, values map[string]any
 
 // SetFields sets custom field values on a company, a person or a deal.
 func (s *Service) SetFields(actor, entity, id string, values map[string]any) (map[string]any, error) {
+	vals, _, err := s.SetFieldsAt(actor, entity, id, "", values)
+	return vals, err
+}
+
+// SetFieldsAt is SetFields on the version base of the record: a value
+// someone else changed since is a conflict (editRecord). It returns the
+// values and the record's new version.
+func (s *Service) SetFieldsAt(actor, entity, id, base string, values map[string]any) (map[string]any, string, error) {
 	e, err := validEntity(entity)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	d := s.store.Data()
 	switch e {
 	case model.EntityCompany:
-		c, err := s.company(d, id)
-		if err != nil {
-			return nil, err
-		}
-		if c.Fields, err = applyFieldValues(d, e, c.Fields, values); err != nil {
-			return nil, err
-		}
-		return orMap(c.Fields), s.store.Apply(actor, "set fields of "+c.Name, store.Change{Companies: []model.Company{c}})
+		c, _, err := editRecord(s, actor, recordEdit[model.Company]{Kind: store.KindCompany, ID: id, Base: base, Find: s.company,
+			Apply: func(d model.Dataset, c *model.Company) (store.Change, string, error) {
+				var err error
+				if c.Fields, err = applyFieldValues(d, e, c.Fields, values); err != nil {
+					return store.Change{}, "", err
+				}
+				return store.Change{Companies: []model.Company{*c}}, "set fields of " + c.Name, nil
+			}})
+		return orMap(c.Fields), store.Version(c), err
 	case model.EntityPerson:
-		p, err := s.person(d, id)
-		if err != nil {
-			return nil, err
-		}
-		if p.Fields, err = applyFieldValues(d, e, p.Fields, values); err != nil {
-			return nil, err
-		}
-		return orMap(p.Fields), s.store.Apply(actor, "set fields of "+p.Name, store.Change{People: []model.Person{p}})
+		p, _, err := editRecord(s, actor, recordEdit[model.Person]{Kind: store.KindPerson, ID: id, Base: base, Find: s.person,
+			Apply: func(d model.Dataset, p *model.Person) (store.Change, string, error) {
+				var err error
+				if p.Fields, err = applyFieldValues(d, e, p.Fields, values); err != nil {
+					return store.Change{}, "", err
+				}
+				return store.Change{People: []model.Person{*p}}, "set fields of " + p.Name, nil
+			}})
+		return orMap(p.Fields), store.Version(p), err
 	default:
-		x, err := s.deal(d, id)
-		if err != nil {
-			return nil, err
-		}
-		if x.Fields, err = applyFieldValues(d, e, x.Fields, values); err != nil {
-			return nil, err
-		}
-		x.UpdatedAt = s.stamp()
-		return orMap(x.Fields), s.store.Apply(actor, "set fields of deal "+x.Title, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
+		x, err := s.dealEdit(actor, id, base, func(d model.Dataset, x *model.Deal) (string, error) {
+			var err error
+			if x.Fields, err = applyFieldValues(d, e, x.Fields, values); err != nil {
+				return "", err
+			}
+			return "set fields of deal " + x.Title, nil
+		})
+		return orMap(x.Fields), x.Version, err
 	}
 }
 

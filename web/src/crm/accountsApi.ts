@@ -149,7 +149,8 @@ export const crmApi = {
   createPerson: (body: Record<string, unknown>) => request<{ id: string }>("POST", "/api/people", body),
   updateCompany: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),
   updatePerson: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/people/${enc(id)}`, body),
-  setValues: (entity: string, id: string, fields: Record<string, unknown>) => request<{ fields: Record<string, unknown> }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, { fields }),
+  setValues: (entity: string, id: string, fields: Record<string, unknown>, base_version?: string) =>
+    request<{ fields: Record<string, unknown>; version?: string }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, base_version ? { fields, base_version } : { fields }),
 
   views: (entity: string) => request<StoredView[]>("GET", `/api/crm/views/${enc(entity)}`).then((v) => v ?? []),
   putViews: (entity: string, views: StoredView[]) => request<StoredView[]>("PUT", `/api/crm/views/${enc(entity)}`, { views }),

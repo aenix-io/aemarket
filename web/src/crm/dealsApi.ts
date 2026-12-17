@@ -54,6 +54,9 @@ export interface StageEntry {
 /** Deal is pkg/sales Deal; DealView adds what the server derives on read. */
 export interface Deal {
   id: string;
+  /** version is set on the answers about one deal; an edit sends it back
+   *  as base_version (docs/design/crm.md, "Concurrent edits"). */
+  version?: string;
   title: string;
   company_id?: string;
   person_ids?: string[];
@@ -296,10 +299,12 @@ export interface PendingMail {
 
 /** DealInput: the editable fields of a deal; a missing key keeps a value,
  *  an empty string clears it. */
-export type DealInput = Partial<Omit<Deal, "id" | "status" | "stage_history" | "won_at" | "lost_at" | "lost_reason" | "lost_note" | "created_at" | "created_by" | "updated_at" | "probability">> & {
+export type DealInput = Partial<Omit<Deal, "id" | "version" | "status" | "stage_history" | "won_at" | "lost_at" | "lost_reason" | "lost_note" | "created_at" | "created_by" | "updated_at" | "probability">> & {
   status?: "lead" | "open";
   /** probability: the owner's own; -1 clears it (the stage's applies). */
   probability?: number;
+  /** base_version: the deal's version the edit was made on. */
+  base_version?: string;
 };
 
 export interface ActivityInput {
@@ -379,7 +384,8 @@ export const crmApi = {
   reopenDeal: (id: string) => request<DealView>("POST", `/api/crm/deals/${enc(id)}/reopen`),
   convertLead: (id: string, body: { pipeline_id?: string; stage_id?: string }) => request<DealView>("POST", `/api/crm/deals/${enc(id)}/convert`, body),
   companyDeal: (companyId: string, body: { person_ids?: string[]; title?: string; owner?: string }) => request<DealView>("POST", `/api/companies/${enc(companyId)}/deal`, body),
-  setValues: (entity: string, id: string, fields: Record<string, unknown>) => request<{ fields: Record<string, unknown> }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, { fields }),
+  setValues: (entity: string, id: string, fields: Record<string, unknown>, base_version?: string) =>
+    request<{ fields: Record<string, unknown>; version?: string }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, base_version ? { fields, base_version } : { fields }),
   createField: (entity: string, body: Pick<FieldDef, "label" | "type" | "options" | "required" | "help">) => request<FieldDef>("POST", `/api/crm/fields/${enc(entity)}`, body),
   putLayout: (entity: string, layout: Layout) => request<Layout>("PUT", `/api/crm/layouts/${enc(entity)}`, layout),
   timeline: (q: { deal_id?: string; company_id?: string; person_id?: string }) => request<TimelineEntry[]>("GET", `/api/crm/timeline${query(q)}`),

@@ -36,6 +36,9 @@ type ActivityInput struct {
 	// RemindAt overrides the reminder (RFC 3339); "" puts it back to the
 	// morning of the due day.
 	RemindAt *string `json:"remind_at,omitempty" jsonschema:"when to remind, RFC 3339; empty: 09:00 of the due day (earlier when the activity itself is earlier)"`
+	// BaseVersion is the version of the record the edit was made on (the
+	// If-Match header does the same); empty skips the check.
+	BaseVersion string `json:"base_version,omitempty" jsonschema:"the record's version the edit was made on; a field someone else changed since is a conflict"`
 }
 
 var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -165,18 +168,19 @@ func (s *Service) CreateActivity(actor string, in ActivityInput) (model.Activity
 }
 
 // UpdateActivity edits an activity; a new day or time moves its reminder
-// unless one was set by hand.
+// unless one was set by hand. An edit made on an older version
+// (in.BaseVersion) is merged field by field or refused with a conflict.
 func (s *Service) UpdateActivity(actor, id string, in ActivityInput) (model.Activity, error) {
-	d := s.store.Data()
-	a, err := s.activity(d, id)
-	if err != nil {
-		return a, err
-	}
-	if err := s.applyActivity(d, &a, in); err != nil {
-		return a, err
-	}
-	a.UpdatedAt = s.stamp()
-	return a, s.store.Apply(actor, "edit "+string(a.Kind)+" "+a.Subject, store.Change{CRM: store.CRMChange{Activities: []model.Activity{a}}})
+	a, _, err := editRecord(s, actor, recordEdit[model.Activity]{Kind: store.KindActivity, ID: id, Base: in.BaseVersion, Find: s.activity,
+		Apply: func(d model.Dataset, a *model.Activity) (store.Change, string, error) {
+			if err := s.applyActivity(d, a, in); err != nil {
+				return store.Change{}, "", err
+			}
+			a.UpdatedAt = s.stamp()
+			return store.Change{CRM: store.CRMChange{Activities: []model.Activity{*a}}}, "edit " + string(a.Kind) + " " + a.Subject, nil
+		}})
+	a.Version = store.Version(a)
+	return a, err
 }
 
 // metKinds are the activities that, done with people, count as meeting
@@ -187,58 +191,59 @@ var metKinds = []model.ActivityKind{model.ActivityCall, model.ActivityMeeting, m
 // meeting with people logs a met touch with each of them, so their warmth
 // reflects it; opening it again removes those touches.
 func (s *Service) CompleteActivity(actor, id string, done bool, note string) (model.Activity, error) {
-	d := s.store.Data()
-	a, err := s.activity(d, id)
-	if err != nil {
-		return a, err
-	}
-	if a.Done == done {
-		return a, nil
-	}
-	ch := store.Change{}
-	if note = strings.TrimSpace(note); note != "" {
-		if a.Note != "" {
-			a.Note += "\n\n"
-		}
-		a.Note += note
-	}
-	a.Done = done
-	if done {
-		a.DoneAt = s.stamp()
-		if slices.Contains(metKinds, a.Kind) {
-			for _, pid := range a.PersonIDs {
-				p, err := s.person(d, pid)
-				if err != nil {
-					continue
-				}
-				t := model.Touch{ID: newID(s.Now()), At: s.Today(), Kind: model.TouchMet, PersonID: p.ID, CompanyID: p.CompanyID, By: actor,
-					Note: trimTo(string(a.Kind)+": "+a.Subject, 300)}
-				ch.Touches = append(ch.Touches, t)
-				a.TouchIDs = append(a.TouchIDs, t.ID)
-				if p.Snoozed != nil {
-					p.Snoozed = nil
-					ch.People = append(ch.People, p)
-				}
+	a, _, err := editRecord(s, actor, recordEdit[model.Activity]{Kind: store.KindActivity, ID: id, Find: s.activity,
+		Apply: func(d model.Dataset, a *model.Activity) (store.Change, string, error) {
+			if a.Done == done {
+				return store.Change{}, "", nil
 			}
-		}
-	} else {
-		a.DoneAt = ""
-		for _, tid := range a.TouchIDs {
-			for _, t := range d.Touches {
-				if t.ID == tid {
-					ch.DeleteTouches = append(ch.DeleteTouches, tid)
+			ch := store.Change{}
+			if note := strings.TrimSpace(note); note != "" {
+				if a.Note != "" {
+					a.Note += "\n\n"
 				}
+				a.Note += note
 			}
-		}
-		a.TouchIDs = nil
-	}
-	a.UpdatedAt = s.stamp()
-	ch.CRM.Activities = []model.Activity{a}
-	verb := "done: "
-	if !done {
-		verb = "not done: "
-	}
-	return a, s.store.Apply(actor, verb+string(a.Kind)+" "+a.Subject, ch)
+			a.Done = done
+			if done {
+				a.DoneAt = s.stamp()
+				if slices.Contains(metKinds, a.Kind) {
+					a.TouchIDs = slices.Clone(a.TouchIDs)
+					for _, pid := range a.PersonIDs {
+						p, err := s.person(d, pid)
+						if err != nil {
+							continue
+						}
+						t := model.Touch{ID: newID(s.Now()), At: s.Today(), Kind: model.TouchMet, PersonID: p.ID, CompanyID: p.CompanyID, By: actor,
+							Note: trimTo(string(a.Kind)+": "+a.Subject, 300)}
+						ch.Touches = append(ch.Touches, t)
+						a.TouchIDs = append(a.TouchIDs, t.ID)
+						if p.Snoozed != nil {
+							p.Snoozed = nil
+							ch.People = append(ch.People, p)
+						}
+					}
+				}
+			} else {
+				a.DoneAt = ""
+				for _, tid := range a.TouchIDs {
+					for _, t := range d.Touches {
+						if t.ID == tid {
+							ch.DeleteTouches = append(ch.DeleteTouches, tid)
+						}
+					}
+				}
+				a.TouchIDs = nil
+			}
+			a.UpdatedAt = s.stamp()
+			ch.CRM.Activities = []model.Activity{*a}
+			verb := "done: "
+			if !done {
+				verb = "not done: "
+			}
+			return ch, verb + string(a.Kind) + " " + a.Subject, nil
+		}})
+	a.Version = store.Version(a)
+	return a, err
 }
 
 // DeleteActivity removes an activity; the touches its completion logged
@@ -254,12 +259,13 @@ func (s *Service) DeleteActivity(actor, id string) error {
 // MarkReminded records that the owner saw (or was mailed) an activity's
 // reminder, so the bell stops showing it.
 func (s *Service) MarkReminded(actor, id string) (model.Activity, error) {
-	a, err := s.activity(s.store.Data(), id)
-	if err != nil {
-		return a, err
-	}
-	a.RemindedAt = s.stamp()
-	return a, s.store.Apply(actor, "reminded: "+a.Subject, store.Change{CRM: store.CRMChange{Activities: []model.Activity{a}}})
+	a, _, err := editRecord(s, actor, recordEdit[model.Activity]{Kind: store.KindActivity, ID: id, Find: s.activity,
+		Apply: func(_ model.Dataset, a *model.Activity) (store.Change, string, error) {
+			a.RemindedAt = s.stamp()
+			return store.Change{CRM: store.CRMChange{Activities: []model.Activity{*a}}}, "reminded: " + a.Subject, nil
+		}})
+	a.Version = store.Version(a)
+	return a, err
 }
 
 // Reminder is one thing due for a user: an activity or a deal's next step.
@@ -345,6 +351,9 @@ type NoteInput struct {
 	DealID    *string   `json:"deal_id,omitempty"`
 	CompanyID *string   `json:"company_id,omitempty"`
 	PersonIDs *[]string `json:"person_ids,omitempty"`
+	// BaseVersion is the version of the record the edit was made on (the
+	// If-Match header does the same); empty skips the check.
+	BaseVersion string `json:"base_version,omitempty" jsonschema:"the record's version the edit was made on; a field someone else changed since is a conflict"`
 }
 
 func (s *Service) note(d model.Dataset, id string) (model.Note, error) {
@@ -396,17 +405,18 @@ func (s *Service) CreateNote(actor string, in NoteInput) (model.Note, error) {
 	return n, s.store.Apply(actor, "add note", store.Change{CRM: store.CRMChange{Notes: []model.Note{n}}})
 }
 
-// UpdateNote edits a note.
+// UpdateNote edits a note. An edit made on an older version
+// (in.BaseVersion) is merged field by field or refused with a conflict.
 func (s *Service) UpdateNote(actor, id string, in NoteInput) (model.Note, error) {
-	d := s.store.Data()
-	n, err := s.note(d, id)
-	if err != nil {
-		return n, err
-	}
-	if err := s.applyNote(d, &n, in); err != nil {
-		return n, err
-	}
-	return n, s.store.Apply(actor, "edit note", store.Change{CRM: store.CRMChange{Notes: []model.Note{n}}})
+	n, _, err := editRecord(s, actor, recordEdit[model.Note]{Kind: store.KindNote, ID: id, Base: in.BaseVersion, Find: s.note,
+		Apply: func(d model.Dataset, n *model.Note) (store.Change, string, error) {
+			if err := s.applyNote(d, n, in); err != nil {
+				return store.Change{}, "", err
+			}
+			return store.Change{CRM: store.CRMChange{Notes: []model.Note{*n}}}, "edit note", nil
+		}})
+	n.Version = store.Version(n)
+	return n, err
 }
 
 // DeleteNote removes a note.

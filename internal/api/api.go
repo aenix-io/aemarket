@@ -64,11 +64,36 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	if c, ok := service.AsConflict(err); ok {
+		writeConflict(w, c)
+		return
+	}
 	if e, ok := service.AsError(err); ok {
 		WriteProblem(w, e.Status, e.Code, e.Detail)
 		return
 	}
 	WriteProblem(w, http.StatusInternalServerError, "internal", err.Error())
+}
+
+// conflictProblem is the 409 an edit made on an older version gets: the
+// problem, who changed the record, the fields both changed and the record
+// as it is now, so the client can show it or resend on its version.
+type conflictProblem struct {
+	problem
+	By      string   `json:"by,omitempty"`
+	Fields  []string `json:"fields,omitempty"`
+	Version string   `json:"version"`
+	Current any      `json:"current"`
+}
+
+func writeConflict(w http.ResponseWriter, c *service.ConflictError) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(conflictProblem{
+		problem: problem{Type: "about:blank", Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict, Detail: c.Error(), Code: "recordChanged"},
+		By:      c.By, Fields: c.Fields, Version: c.Version, Current: c.Current,
+	})
 }
 
 // StateResponse is GET /api/state.
@@ -164,6 +189,7 @@ func (h *Handler) registerCompanies(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/companies/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.CompanyInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			c, err := h.svc.UpdateCompany(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, c, err)
 		}
@@ -206,6 +232,7 @@ func (h *Handler) registerPeople(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+Prefix+"/people/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.PersonInput
 		if decode(w, r, &in) {
+			in.BaseVersion = service.BaseVersion(r.Header.Get("If-Match"), in.BaseVersion)
 			p, err := h.svc.UpdatePerson(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, p, err)
 		}

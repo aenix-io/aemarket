@@ -259,7 +259,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
     </div>
   );
 
-  const fields = <FieldsPanel entity="company" id={c.id} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
+  const fields = <FieldsPanel entity="company" id={c.id} version={c.version} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
   const committee = <Committee people={d.people} onOpen={(pid) => navigate(crmHref("contacts", pid))} empty="Nobody from this company is on record yet." />;
   const deals = (
     <>

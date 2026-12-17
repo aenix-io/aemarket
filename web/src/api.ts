@@ -43,14 +43,18 @@ export class SalesError extends Error {
   readonly title: string;
   readonly detail: string;
   readonly code: string;
+  /** body is the whole problem object, for codes that carry more (a 409
+   *  recordChanged carries the current record). */
+  readonly body?: Record<string, unknown>;
 
-  constructor(status: number, title: string, detail: string, code: string) {
+  constructor(status: number, title: string, detail: string, code: string, body?: Record<string, unknown>) {
     super(detail || title || `HTTP ${status}`);
     this.name = "SalesError";
     this.status = status;
     this.title = title;
     this.detail = detail;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -63,7 +67,7 @@ export function problemOf(status: number, statusText: string, body: string): Sal
       const title = typeof p.title === "string" ? p.title : statusText;
       const detail = typeof p.detail === "string" && p.detail ? p.detail : title;
       const code = typeof p.code === "string" ? p.code : "";
-      return new SalesError(status, title, detail || `HTTP ${status}`, code);
+      return new SalesError(status, title, detail || `HTTP ${status}`, code, p as Record<string, unknown>);
     }
   } catch {
     // not JSON
