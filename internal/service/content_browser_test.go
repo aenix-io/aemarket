@@ -35,7 +35,7 @@ func browserWorld(t *testing.T) (*salestest.Fixture, *time.Time) {
 		{ID: "x1", Destination: pub.DestX, Name: "X", ConnectedBy: "tim", State: pub.AccountOK},
 	}
 	v := pub.Variant{ID: "v1", ArticleID: "a1", Destination: pub.DestHabr, AccountID: "habr1", Title: "Заголовок",
-		Parts: []pub.Part{{Text: "# Раздел\n\nТекст.", Media: []pub.Media{{SHA: strings.Repeat("a", 64), Name: "img/01.png", Type: "image/png", Alt: "схема"}}}},
+		Parts:  []pub.Part{{Text: "# Раздел\n\nТекст.", Media: []pub.Media{{SHA: strings.Repeat("a", 64), Name: "img/01.png", Type: "image/png", Alt: "схема"}}}},
 		Status: pub.StatusPublishing, CreatedBy: "tim", CreatedAt: now.Format(time.RFC3339)}
 	job, err := service.EnqueueBrowserJob(f.Svc, v, accts[0])
 	if err != nil {
