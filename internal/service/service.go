@@ -96,6 +96,9 @@ type Service struct {
 	Publish   PublishDeps
 	publishSt publishState
 
+	// views keeps the derived view per data version (view_cache.go).
+	views viewCache
+
 	reportMu  sync.Mutex
 	report    *model.Report
 	reportAt  time.Time
@@ -132,11 +135,8 @@ func (s *Service) Progress(segment string, weeks int) (model.Progress, error) {
 	if weeks < 1 || weeks > 52 {
 		weeks = 12
 	}
-	return model.BuildProgress(s.store.Data(), s.Today(), segment, weeks), nil
+	return s.progress(segment, weeks), nil
 }
-
-// View derives today's picture.
-func (s *Service) View() model.View { return model.Derive(s.store.Data(), s.Today()) }
 
 // ---- companies ----
 

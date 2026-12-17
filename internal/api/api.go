@@ -32,6 +32,8 @@ type Handler struct {
 	// sign-in's return address; empty reads it from the request.
 	PublicURL string
 	AemanURL  string
+	// cache keeps the encoded answers of the large reads (state_cache.go).
+	cache encoded
 }
 
 // NewHandler builds the REST surface over the service.
@@ -160,11 +162,7 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite})
 	})
 
-	mux.HandleFunc("GET "+Prefix+"/state", read(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
-		ok, url := h.svc.PipedriveInfo()
-		writeJSON(w, http.StatusOK, StateResponse{View: h.svc.View(), Me: v.Login, CanAdmin: v.CanAdmin, AemanURL: h.AemanURL, CanWrite: v.CanWrite, Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly},
-			Connectors: h.svc.Connectors()})
-	}))
+	h.registerCached(mux)
 	mux.HandleFunc("GET "+Prefix+"/progress", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		weeks, _ := strconv.Atoi(r.URL.Query().Get("weeks"))
 		p, err := h.svc.Progress(r.URL.Query().Get("segment"), weeks)
