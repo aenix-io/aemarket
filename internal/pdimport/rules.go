@@ -7,6 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -306,4 +311,49 @@ func MIMEType(name string) string {
 		return t
 	}
 	return "application/octet-stream"
+}
+
+// LocalDue is an activity's due day and time of day in loc. Pipedrive
+// keeps due_date and due_time in UTC; aemarket keeps the wall-clock day
+// and time of the workspace's zone, so a call at 23:00 UTC in summer is
+// due at 01:00 the next day in Madrid. Without a time of day the date is
+// a calendar day and stays as it is.
+func LocalDue(date, hhmm string, loc *time.Location) (string, string) {
+	day, at := Day(date), clock(hhmm)
+	if day == "" || at == "" || loc == nil {
+		return day, at
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04", day+" "+at, time.UTC)
+	if err != nil {
+		return day, at
+	}
+	t = t.In(loc)
+	return t.Format("2006-01-02"), t.Format("15:04")
+}
+
+var testWord = regexp.MustCompile(`(?i)(^|[^\pL\pN])(test|тест)([^\pL\pN]|$)|delete\s*me|удалить`)
+
+// TestRecordName reports a name that marks a test record ("TEST Claude -
+// delete me", "Test company"): such a company never decides which company
+// a mail thread belongs to, and such a person is never merged into a real
+// one.
+func TestRecordName(name string) bool {
+	return testWord.MatchString(name)
+}
+
+// PersonNameKey is the comparable form of a person's name: lower case,
+// without diacritics and punctuation, words in their order.
+func PersonNameKey(name string) string {
+	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	folded, _, err := transform.String(t, name)
+	if err != nil {
+		folded = name
+	}
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(folded), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		words = append(words, w)
+	}
+	return strings.Join(words, " ")
 }

@@ -7,6 +7,7 @@
 // the mail threads, the tasks, the notes and the files. The full page and
 // the side panel share it; the panel puts the sections into a Fields tab.
 
+import { restoreDeleted } from "./opsApi";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSales } from "../context";
@@ -47,9 +48,11 @@ import {
   STATUS_LABEL,
   type PathStep,
 } from "./deals";
+import { fxText } from "./dashboard";
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
 import { itemName } from "../ui/timeline";
+import { privateThreadTitle } from "./records";
 import { useCrm } from "./store";
 
 /** The fields the card shows but changes elsewhere. */
@@ -315,6 +318,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
           },
           restore: () => crm.putDeal(deal),
           commit: () => crmApi.deleteDeal(deal.id).then(() => crm.dropDeal(deal.id)),
+          serverUndo: () => restoreDeleted("deal", deal.id),
         }),
     },
   ];
@@ -410,7 +414,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
         )}
         <span
           className="ui-tnum"
-          title={deal.fx_missing ? `No rate for ${deal.currency}: counted at par in ${deal.report_currency}` : `${formatMoney(deal.amount_report, deal.report_currency)} in the report currency`}
+          title={deal.fx_missing ? `No rate for ${deal.currency}: counted at par in ${deal.report_currency}` : [`${formatMoney(deal.amount_report, deal.report_currency)} in the report currency.`, fxText(deal.fx, deal.status)].filter(Boolean).join(" ")}
         >
           {deal.amount ? formatMoney(deal.amount, deal.currency || deal.report_currency) : "No amount"}
         </span>
@@ -1033,10 +1037,12 @@ function MoneyBlock({ deal }: { deal: DealView }) {
             <dd>{deal.effective_probability}%</dd>
           </div>
         </dl>
-        {deal.fx_missing && (
+        {deal.fx_missing ? (
           <p className="ui-warning-text dl-note">
             There is no rate for {deal.currency}, so it counts at par in {rc}. An admin adds the rate in Settings.
           </p>
+        ) : (
+          fxText(deal.fx, deal.status) && <p className="ui-faint dl-note">{fxText(deal.fx, deal.status)}</p>
         )}
       </div>
     </Block>
@@ -1563,6 +1569,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
       hide: () => setHidden((h) => new Set(h).add(itemId)),
       restore: unhide,
       commit: () => del(r.id).then(after),
+      serverUndo: () => restoreDeleted(r.kind, r.id).then(after),
     });
   };
 
@@ -1652,6 +1659,20 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
   return (
     <ul className="dl-threads">
       {threads.map((t) => {
+        if (t.private) {
+          return (
+            <li key={t.id}>
+              <span className="dl-thread dl-thread-private">
+                <span className="dl-thread-top">
+                  <span className="ui-ellipsis">
+                    <Icon name="lock" size={12} /> {privateThreadTitle(t.owner)}
+                  </span>
+                  <span className="ui-faint ui-tnum">{formatDate(t.at.slice(0, 10), crm.today)}</span>
+                </span>
+              </span>
+            </li>
+          );
+        }
         const last = t.messages[t.messages.length - 1];
         return (
           <li key={t.id}>

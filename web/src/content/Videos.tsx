@@ -7,11 +7,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { useSales } from "../context";
 import { contentHref } from "../routes";
-import { Badge, EmptyState, ErrorState, Icon, Select, Skeleton, useToast } from "../ui";
+import { Badge, EmptyState, ErrorState, Icon, Select, Skeleton, usePendingDeletes, useToast } from "../ui";
 import { contentApi, mediaUrl, uploadFile } from "./api";
 import { errorText, useAccounts, useLoad } from "./hooks";
 import { chapterProblems, fromLocalInput, parseTags, tagsLength, toLocalInput, YT_CATEGORIES } from "./logic";
-import { Confirm, Uploader } from "./parts";
+import { Uploader } from "./parts";
 import type { ContentScreenProps } from "./screens";
 import type { Caption, Chapter, Video } from "./types";
 
@@ -43,6 +43,7 @@ export function videoState(v: Pick<Video, "result">): { label: string; tone: "ne
 function VideoList() {
   const { navigate, canWrite } = useSales();
   const videos = useLoad(() => contentApi.videos(), []);
+  const gone = usePendingDeletes();
   if (videos.error) {
     return <ErrorState text={`The videos could not be loaded. ${videos.error}`} onRetry={videos.reload} />;
   }
@@ -63,7 +64,8 @@ function VideoList() {
         <EmptyState icon="play" text="No videos yet. Upload one to prepare its YouTube page and announce it in the networks." primary={canWrite ? { label: "New video", run: () => navigate(contentHref("videos", "new")) } : undefined} />
       ) : (
         <ul className="cp-rows">
-          {[...videos.data]
+          {videos.data
+            .filter((v) => !gone.has(`video:${v.id}`))
             .sort((a, b) => b.created_at.localeCompare(a.created_at))
             .map((v) => {
               const st = videoState(v);
@@ -191,7 +193,6 @@ function VideoEditor({ id }: { id: string }) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
   const [tagLine, setTagLine] = useState("");
   useEffect(() => {
     if (loaded.data) {
@@ -392,7 +393,15 @@ function VideoEditor({ id }: { id: string }) {
               <button type="button" className="ui-btn" disabled={busy || !dirty} onClick={() => void save()}>
                 {dirty ? "Save" : "Saved"}
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost cp-danger" onClick={() => setConfirm(true)}>
+              <button type="button" className="ui-btn ui-btn-ghost cp-danger" onClick={() =>
+                toast.remove({
+                  name: `The video “${v.title || v.file.name || "Untitled video"}”`,
+                  key: `video:${v.id}`,
+                  hide: () => navigate(contentHref("videos")),
+                  restore: () => navigate(contentHref("videos", v.id)),
+                  commit: () => contentApi.deleteVideo(v.id),
+                })
+              }>
                 <Icon name="trash" size={14} /> Delete
               </button>
             </div>
@@ -416,20 +425,6 @@ function VideoEditor({ id }: { id: string }) {
           )}
         </div>
       </div>
-      <Confirm
-        open={confirm}
-        title="Delete this video"
-        text="The video and its metadata are deleted from aemarket. A video already on YouTube stays there."
-        confirm="Delete"
-        danger
-        onClose={() => setConfirm(false)}
-        onConfirm={() =>
-          void contentApi.deleteVideo(v.id).then(
-            () => navigate(contentHref("videos")),
-            (e) => toast.toast({ text: errorText(e), tone: "error" }),
-          )
-        }
-      />
     </div>
   );
 }

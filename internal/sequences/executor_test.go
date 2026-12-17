@@ -247,3 +247,50 @@ func TestNoSecretInErrorsOrLogs(t *testing.T) {
 		t.Fatalf("the repository holds the token sealed only:\n%s", raw)
 	}
 }
+
+// crashingMail sends through the fake mailbox and then dies, as a server
+// killed after Gmail took the message and before the commit.
+type crashingMail struct{ fake.Mail }
+
+func (m crashingMail) Open(email, token string) connectors.Mailbox {
+	return crashingBox{m.Mail.Open(email, token)}
+}
+
+type crashingBox struct{ connectors.Mailbox }
+
+func (b crashingBox) Send(ctx context.Context, msg connectors.Message) (connectors.Sent, error) {
+	_, _ = b.Mailbox.Send(ctx, msg)
+	panic("process killed after the mailbox took the email")
+}
+
+// A crash between the mailbox taking an approved draft and the commit
+// that records it never sends the draft again: the restarted executor
+// marks it failed with the reason, and the sequence holds on it.
+func TestCrashMidSendNeverSendsTwice(t *testing.T) {
+	w := setup(t, nil, false)
+	w.tick(t)
+	d := w.draft(t, "p1")
+	w.approve(t, d.ID)
+	crashed := sequences.New(w.f.Store, &connectors.Registry{Mail: crashingMail{fake.Mail{Hub: w.hub}}, SecretKey: true}, w.exec.Box)
+	crashed.Now, crashed.Location, crashed.Log = w.exec.Now, w.exec.Location, w.exec.Log
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = crashed.Tick(context.Background())
+	}()
+	if len(w.hub.Sent) != 1 || w.draft(t, "p1").Status != model.DraftSending {
+		t.Fatalf("before the restart: sent %d, draft %+v", len(w.hub.Sent), w.draft(t, "p1"))
+	}
+	// The restarted server: a fresh executor over the same store.
+	w.tick(t)
+	w.tick(t)
+	if len(w.hub.Sent) != 1 {
+		t.Fatalf("the email went %d times", len(w.hub.Sent))
+	}
+	d = w.draft(t, "p1")
+	if d.Status != model.DraftFailed || !strings.Contains(d.Error, "Sent folder of tim@aenix.io") {
+		t.Fatalf("%+v", d)
+	}
+	if s := w.seq(t); s.Step != "intro" {
+		t.Fatalf("the sequence holds on the interrupted email: %+v", s)
+	}
+}

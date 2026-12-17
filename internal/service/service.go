@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -79,6 +80,13 @@ type Service struct {
 	// PublicURL is the application's address, for the links in the mail
 	// it sends (reminders, form notifications); empty leaves them out.
 	PublicURL string
+	// StateDir holds the server's own files on the data volume: the queue
+	// of form submissions the store could not take (forms_queue.go) and
+	// the latest backup report (status.go). Empty keeps neither.
+	StateDir string
+	// Ops are the operations settings (status.go).
+	Ops OpsDeps
+	ops opsState
 	// crm holds the reminders loop's and the form engine's state.
 	crm crmState
 	// Campaigns is what the newsletter service sends with; CRMMail the
@@ -284,7 +292,7 @@ func (s *Service) DeleteCompany(actor, id string) error {
 			ch.DeleteSignals = append(ch.DeleteSignals, x.ID)
 		}
 	}
-	return s.store.Apply(actor, "delete company "+c.Name, ch)
+	return s.applyUndoable(actor, "delete company "+c.Name, undoMeta{model.UndoDelete, "company", id, c.Name}, d, ch)
 }
 
 // Pass records today's pass over a company: the research (an agent's) or
@@ -459,7 +467,7 @@ func (s *Service) DeletePerson(actor, id string) error {
 			ch.Signals = append(ch.Signals, x)
 		}
 	}
-	return s.store.Apply(actor, "delete person "+p.Name, ch)
+	return s.applyUndoable(actor, "delete person "+p.Name, undoMeta{model.UndoDelete, "person", id, p.Name}, d, ch)
 }
 
 // MoveInput says where a person went.
@@ -777,9 +785,10 @@ func (s *Service) UpdateSignal(actor, id string, in SignalInput) (model.Signal, 
 
 // DeleteSignal removes a signal.
 func (s *Service) DeleteSignal(actor, id string) error {
-	for _, x := range s.store.Data().Signals {
+	d := s.store.Data()
+	for _, x := range d.Signals {
 		if x.ID == id {
-			return s.store.Apply(actor, "delete signal "+x.Title, store.Change{DeleteSignals: []string{id}})
+			return s.applyUndoable(actor, "delete signal "+x.Title, undoMeta{model.UndoDelete, "signal", id, x.Title}, d, store.Change{DeleteSignals: []string{id}})
 		}
 	}
 	return NotFound("signal", id)
@@ -825,14 +834,74 @@ func (s *Service) DeleteEvent(actor, id string) error {
 // ---- settings ----
 
 // UpdateSettings replaces the settings; zero values fall back to defaults.
+// A nil FX keeps the table on record as it is; any other FX (an empty one
+// too) replaces it whole, so a currency left out is removed. Every rate must be above 0. The days the
+// rates were set are the service's: a rate that changes, or a new one,
+// takes today; an unchanged one keeps its day.
 func (s *Service) UpdateSettings(actor string, st model.Settings) (model.Settings, error) {
 	old := s.store.Data().Settings
 	st.Extra = old.Extra
+	if st.WeekStart != "" && st.WeekStart != model.WeekMonday && st.WeekStart != model.WeekSunday {
+		return st, invalid("week_start is monday or sunday, not %q", st.WeekStart)
+	}
 	if st.FX == nil {
-		st.FX = old.FX
+		st.FX, st.FXDates = old.FX, old.FXDates
+	} else {
+		fx, dates, err := s.fxTable(st.FX, old)
+		if err != nil {
+			return st, err
+		}
+		st.FX, st.FXDates = fx, dates
 	}
 	st = st.Normalized()
 	return st, s.store.Apply(actor, "edit settings", store.Change{Settings: &st})
+}
+
+// fxTable checks a new fx table and dates its rates against the old one.
+func (s *Service) fxTable(in map[string]float64, old model.Settings) (map[string]float64, map[string]string, error) {
+	fx := map[string]float64{}
+	dates := map[string]string{}
+	codes := make([]string, 0, len(in))
+	for code := range in {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	for _, raw := range codes {
+		rate := in[raw]
+		code := strings.ToUpper(strings.TrimSpace(raw))
+		if !currencyCode(code) {
+			return nil, nil, invalid("fx: %q is not a three-letter currency code", raw)
+		}
+		if _, dup := fx[code]; dup {
+			return nil, nil, invalid("fx: %s is given twice", code)
+		}
+		if !(rate > 0) || math.IsInf(rate, 0) {
+			return nil, nil, invalid("fx: the rate of %s must be a number above 0; leave the currency out to remove it", code)
+		}
+		fx[code] = rate
+		if was, ok := old.FX[code]; ok && was == rate && old.FXDates[code] != "" {
+			dates[code] = old.FXDates[code]
+		} else {
+			dates[code] = s.Today()
+		}
+	}
+	if len(fx) == 0 {
+		return nil, nil, nil
+	}
+	return fx, dates, nil
+}
+
+// currencyCode is three letters A–Z.
+func currencyCode(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- import ----
@@ -1049,9 +1118,31 @@ func AsError(err error) (*Error, bool) {
 func (s *Service) Settings() model.Settings { return s.store.Data().Settings }
 
 // Visitor is who calls and what they may do with the sales repository.
+// Reviewer is the reviewer role: without CanRead it reaches only the CFP
+// review of the forms that name the visitor as a reviewer.
 type Visitor struct {
 	Login    string
 	CanRead  bool
 	CanWrite bool
 	CanAdmin bool
+	Reviewer bool
 }
+
+// Role names the visitor's strongest access: admin, editor, viewer,
+// reviewer or "".
+func (v Visitor) Role() string {
+	switch {
+	case v.CanAdmin:
+		return "admin"
+	case v.CanWrite:
+		return "editor"
+	case v.CanRead:
+		return "viewer"
+	case v.Reviewer:
+		return "reviewer"
+	}
+	return ""
+}
+
+// OnlyReviewer reports a visitor who reaches nothing but the CFP review.
+func (v Visitor) OnlyReviewer() bool { return v.Reviewer && !v.CanRead }

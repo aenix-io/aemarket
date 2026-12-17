@@ -40,6 +40,12 @@ export class UndoStack {
     this.items = this.items.filter((e) => e.id !== id);
   }
 
+  /** retarget gives an entry a new undo, keeping its place: a soft
+   *  delete whose DELETE went out is undone through the server Trash. */
+  retarget(id: number, undo: () => void | Promise<void>) {
+    this.items = this.items.map((e) => (e.id === id ? { ...e, undo } : e));
+  }
+
   size(): number {
     return this.items.length;
   }
@@ -117,6 +123,9 @@ export interface PendingDelete {
   commit: () => Promise<unknown>;
   restore: () => void;
   label: string;
+  /** serverUndo: puts the record back from the server Trash after the
+   *  commit; without it the entry can no longer be undone then. */
+  serverUndo?: () => Promise<void>;
 }
 
 /** dueDeletes: the pending deletes whose toast has left the queue (it ran

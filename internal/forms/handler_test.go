@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -71,6 +73,7 @@ type harness struct {
 	now     time.Time
 	guard   *Guard
 	limiter *RateLimiter
+	renders int
 }
 
 func newHarness(t *testing.T, mutate func(*Config)) *harness {
@@ -96,11 +99,13 @@ func (hs *harness) do(r *http.Request) *httptest.ResponseRecorder {
 	return w
 }
 
-// validJSON is a good submission made with a token from 10 s ago.
+// validJSON is a good submission made with a token of its own, rendered
+// about 10 s ago.
 func (hs *harness) validJSON(slug string) map[string]any {
+	hs.renders++
 	return map[string]any{
 		"name": "Anna Berg", "email": "anna@acme.com", "size": "l", "topics": []any{"vm", "db"},
-		"message": "Hi", "consent": true, TokenField: hs.guard.Token(slug, hs.now.Add(-10*time.Second)),
+		"message": "Hi", "consent": true, TokenField: hs.guard.Token(slug, hs.now.Add(-10*time.Second-time.Duration(hs.renders)*time.Millisecond)),
 		HoneypotField: "", "_page": "https://aenix.io/demo?utm_source=li&utm_campaign=q1", "_referrer": "https://google.com/",
 	}
 }
@@ -407,25 +412,110 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// ingress is the trusted proxies' network of the tests; jsonPost's peer
+// 203.0.113.7 is in it.
+var ingress = []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("10.244.0.0/16")}
+
 func TestClientIPBehindProxy(t *testing.T) {
-	hs := newHarness(t, func(c *Config) { c.TrustProxy = true })
-	r := jsonPost("demo", hs.validJSON("demo"), "")
-	r.Header.Set("X-Forwarded-For", "6.6.6.6, 192.0.2.10")
-	hs.do(r)
-	if hs.b.got[0].meta.IP != "192.0.2.10" {
-		t.Fatalf("ip %q", hs.b.got[0].meta.IP)
+	for _, tc := range []struct {
+		name    string
+		proxies []netip.Prefix
+		peer    string
+		xff     []string
+		want    string
+	}{
+		{"no proxy is trusted by default", nil, "203.0.113.7:1", []string{"6.6.6.6"}, "203.0.113.7"},
+		{"a peer outside the proxies sends any header", ingress, "198.51.100.1:1", []string{"6.6.6.6"}, "198.51.100.1"},
+		{"the hop our ingress appended", ingress, "203.0.113.7:1", []string{"6.6.6.6, 192.0.2.10"}, "192.0.2.10"},
+		{"our own hops are skipped", ingress, "203.0.113.7:1", []string{"192.0.2.10, 10.244.1.5"}, "192.0.2.10"},
+		{"several headers read as one list", ingress, "203.0.113.7:1", []string{"6.6.6.6", "192.0.2.10"}, "192.0.2.10"},
+		{"garbage stops at the proxy that appended it", ingress, "203.0.113.7:1", []string{"192.0.2.10, nonsense"}, "203.0.113.7"},
+		{"no header behind a proxy", ingress, "203.0.113.7:1", nil, "203.0.113.7"},
+		{"IPv6", ingress, "203.0.113.7:1", []string{"2001:db8::1"}, "2001:db8::1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hs := newHarness(t, func(c *Config) { c.TrustedProxies = tc.proxies })
+			r := jsonPost("demo", hs.validJSON("demo"), "")
+			r.RemoteAddr = tc.peer
+			for _, v := range tc.xff {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			if w := hs.do(r); w.Code != 200 {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if got := hs.b.got[0].meta.IP; got != tc.want {
+				t.Fatalf("ip %q, want %q", got, tc.want)
+			}
+		})
 	}
-	hs = newHarness(t, nil)
-	r = jsonPost("demo", hs.validJSON("demo"), "")
-	r.Header.Set("X-Forwarded-For", "6.6.6.6")
-	hs.do(r)
-	if hs.b.got[0].meta.IP != "203.0.113.7" {
-		t.Fatalf("untrusted proxy header used: %q", hs.b.got[0].meta.IP)
+}
+
+// TestForgedForwardedForIsLimited: rotating X-Forwarded-For from a peer
+// that is not our proxy changes nothing, so the per-IP limit holds.
+func TestForgedForwardedForIsLimited(t *testing.T) {
+	hs := newHarness(t, nil)
+	codes := []int{}
+	for i := 0; i < 8; i++ {
+		r := jsonPost("demo", hs.validJSON("demo"), "")
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("10.8.0.%d", i+1))
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 200 200 429 429 429]" {
+		t.Fatalf("codes %v", codes)
+	}
+}
+
+// TestTokenUses: one rendered form sends at most MaxUses submissions.
+func TestTokenUses(t *testing.T) {
+	hs := newHarness(t, nil)
+	body := hs.validJSON("demo")
+	codes := []int{}
+	for i := 0; i < 5; i++ {
+		r := jsonPost("demo", body, "")
+		r.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", i+1)
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 422 422]" || len(hs.b.got) != 3 {
+		t.Fatalf("codes %v, stored %d", codes, len(hs.b.got))
+	}
+	// A token is forgotten once it has expired.
+	g := NewGuard([]byte("k"))
+	for i := 0; i < 3; i++ {
+		if err := g.Use("t", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Use("t", t0); !errors.Is(err, ErrUsedUp) {
+		t.Fatalf("fourth use: %v", err)
+	}
+	if err := g.Use("t", t0.Add(DefaultMaxAge+time.Hour)); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+}
+
+// TestFormLimit: a form takes a bounded number of submissions from all
+// addresses together.
+func TestFormLimit(t *testing.T) {
+	hs := newHarness(t, func(c *Config) { c.FormLimiter = NewRateLimiter(Rate{Limit: 4, Per: time.Minute}) })
+	codes := []int{}
+	for i := 0; i < 6; i++ {
+		r := jsonPost("demo", hs.validJSON("demo"), "")
+		r.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", i+1)
+		codes = append(codes, hs.do(r).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 200 429 429]" {
+		t.Fatalf("codes %v", codes)
+	}
+	// Another form has its own budget.
+	r := jsonPost("redir", hs.validJSON("redir"), "")
+	r.RemoteAddr = "198.51.100.99:1"
+	if w := hs.do(r); w.Code != 200 {
+		t.Fatalf("another form: %d", w.Code)
 	}
 }
 
 func TestCORS(t *testing.T) {
-	hs := newHarness(t, func(c *Config) { c.TrustProxy = true })
+	hs := newHarness(t, func(c *Config) { c.TrustedProxies = ingress })
 	preflight := func(origin string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodOptions, "http://forms.example/f/demo", nil)
 		if origin != "" {

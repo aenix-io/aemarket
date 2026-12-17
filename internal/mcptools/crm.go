@@ -72,14 +72,15 @@ type dealID struct {
 }
 
 func (t *tools) crmDeal(ctx context.Context, _ *mcp.CallToolRequest, in dealID) (*mcp.CallToolResult, any, error) {
-	if _, err := t.visitor(ctx, false); err != nil {
+	who, err := t.visitor(ctx, false)
+	if err != nil {
 		return nil, nil, err
 	}
 	x, err := t.svc.Deal(in.DealID)
 	if err != nil {
 		return nil, nil, err
 	}
-	tl, err := t.svc.Timeline("", "", in.DealID)
+	tl, err := t.svc.Timeline(who, "", "", in.DealID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -234,10 +235,11 @@ type timelineIn struct {
 }
 
 func (t *tools) crmTimeline(ctx context.Context, _ *mcp.CallToolRequest, in timelineIn) (*mcp.CallToolResult, any, error) {
-	if _, err := t.visitor(ctx, false); err != nil {
+	who, err := t.visitor(ctx, false)
+	if err != nil {
 		return nil, nil, err
 	}
-	tl, err := t.svc.Timeline(in.CompanyID, in.PersonID, in.DealID)
+	tl, err := t.svc.Timeline(who, in.CompanyID, in.PersonID, in.DealID)
 	if err != nil {
 		return nil, nil, err
 	}

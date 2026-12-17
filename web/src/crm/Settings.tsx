@@ -17,9 +17,10 @@ import { TYPE_LABEL } from "../ui/fields";
 import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from "../ui/types";
 import { crmApi, type StageInput } from "./accountsApi";
 import { errorText, reloadConfig, useCrmConfig } from "./hooks";
+import { ActivitySection, StatusSection, TrashSection } from "./Ops";
 import type { Billing, CRMConfigView, CRMMailbox, CRMTarget, Entity, Lists, Pipeline, Product, StageKind } from "./types";
 
-export type Section = "pipelines" | "fields" | "lists" | "targets" | "mail";
+export type Section = "pipelines" | "fields" | "lists" | "targets" | "mail" | "status" | "trash" | "activity";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "pipelines", label: "Pipelines" },
@@ -27,6 +28,9 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "lists", label: "Lists" },
   { id: "targets", label: "Where deals start" },
   { id: "mail", label: "Mail" },
+  { id: "status", label: "Status" },
+  { id: "trash", label: "Trash" },
+  { id: "activity", label: "Activity log" },
 ];
 
 const KIND_LABEL: Record<StageKind, string> = {
@@ -1164,6 +1168,12 @@ export function SettingsSection({ cfg, section }: { cfg: CRMConfigView; section:
       return <ListsSection cfg={cfg} />;
     case "targets":
       return <Targets cfg={cfg} />;
+    case "status":
+      return <StatusSection />;
+    case "trash":
+      return <TrashSection />;
+    case "activity":
+      return <ActivitySection />;
     default:
       return <MailSettings cfg={cfg} />;
   }

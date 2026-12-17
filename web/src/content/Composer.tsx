@@ -524,7 +524,15 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
             )}
             <span className="ui-toolbar-gap" />
             {!readOnly && (
-              <button type="button" className="ui-btn ui-btn-ghost cp-danger" disabled={busy} onClick={() => setConfirm("delete")}>
+              <button type="button" className="ui-btn ui-btn-ghost cp-danger" disabled={busy} onClick={() =>
+                  toast.remove({
+                    name: `The ${dest?.label ?? ""} post`.replace("  ", " "),
+                    key: `variant:${v.id}`,
+                    hide: () => navigate(contentHref("posts", siblings.find((s) => s.id !== v.id)?.id)),
+                    restore: () => navigate(contentHref("posts", v.id)),
+                    commit: () => contentApi.deleteVariant(v.id),
+                  })
+                }>
                 <Icon name="trash" size={14} /> Delete
               </button>
             )}
@@ -554,21 +562,6 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
         confirm="Rewrite"
         onClose={() => setConfirm(null)}
         onConfirm={() => void act("Rewritten from the original.", () => contentApi.reset(v.id))}
-      />
-      <Confirm
-        open={confirm === "delete"}
-        title="Delete this post"
-        text={`The ${dest?.label ?? ""} version will be deleted. The other versions stay.`}
-        confirm="Delete"
-        danger
-        onClose={() => setConfirm(null)}
-        onConfirm={() =>
-          void act(
-            "The post is deleted.",
-            () => contentApi.deleteVariant(v.id),
-            () => navigate(contentHref("posts", siblings.find((s) => s.id !== v.id)?.id)),
-          )
-        }
       />
     </div>
   );

@@ -208,6 +208,10 @@ func TestMailSyncKeepsThreadsWithPeopleAndCompanies(t *testing.T) {
 	if pricing.CompanyID != w.co.ID || pricing.DealID != "d1" || len(pricing.PersonIDs) != 1 || pricing.PersonIDs[0] != w.anna.ID || pricing.MailboxID != "mb1" {
 		t.Fatalf("pricing links: %+v", pricing)
 	}
+	// A synced thread is the mailbox owner's and private by default.
+	if pricing.Owner != "tim" || pricing.Shared {
+		t.Fatalf("pricing owner %q shared %v", pricing.Owner, pricing.Shared)
+	}
 	m := pricing.Messages[0]
 	if strings.Contains(m.BodyHTML, "script") || strings.Contains(m.BodyHTML, "onclick") || !strings.Contains(m.BodyHTML, "<b>offer</b>") || !strings.Contains(m.BodyText, "Our offer") {
 		t.Fatalf("sanitized body: %q / %q", m.BodyHTML, m.BodyText)
@@ -255,7 +259,7 @@ func TestMailSyncKeepsThreadsWithPeopleAndCompanies(t *testing.T) {
 	if err := w.f.Store.Apply("tim", "deal", store.Change{CRM: store.CRMChange{Deals: []model.Deal{d2}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := salestest.Must[model.MailThread](t)(svc.LinkThread("tim", intro.ID, service.ThreadLinkInput{DealID: salestest.Str("d2"), PersonIDs: []string{w.anna.ID}})); got.DealID != "d2" || len(got.PersonIDs) != 1 {
+	if got := salestest.Must[model.MailThread](t)(svc.LinkThread(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, intro.ID, service.ThreadLinkInput{DealID: salestest.Str("d2"), PersonIDs: []string{w.anna.ID}})); got.DealID != "d2" || len(got.PersonIDs) != 1 {
 		t.Fatalf("link: %+v", got)
 	}
 }
@@ -341,11 +345,36 @@ func TestMailSendWithUndo(t *testing.T) {
 		t.Fatalf("dedupe: %+v", th.Messages)
 	}
 
-	ctxDraft := salestest.Must[service.MailDraftContext](t)(svc.MailDraft("tim", service.MailDraftInput{ThreadID: thread.ID, Purpose: "send the price"}))
+	ctxDraft := salestest.Must[service.MailDraftContext](t)(svc.MailDraft(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, service.MailDraftInput{ThreadID: thread.ID, Purpose: "send the price"}))
 	if len(ctxDraft.People) != 1 || ctxDraft.Deal == nil || ctxDraft.Company == nil || len(ctxDraft.Thread) != 2 || len(ctxDraft.Mailboxes) != 1 || ctxDraft.Mailboxes[0].ID != "mb1" {
 		t.Fatalf("draft context: %+v", ctxDraft)
 	}
-	if _, err := svc.MailDraft("tim", service.MailDraftInput{}); err == nil {
+	if _, err := svc.MailDraft(service.Visitor{Login: "tim", CanRead: true, CanWrite: true, CanAdmin: true}, service.MailDraftInput{}); err == nil {
 		t.Fatal("a draft needs someone")
+	}
+}
+
+// TestMailboxSharesThreadsByDefault: a mailbox switched to share its
+// threads gives the threads synced from then on to the team.
+func TestMailboxSharesThreadsByDefault(t *testing.T) {
+	w := newMailWorld(t)
+	svc, ctx := w.f.Svc, context.Background()
+	tim := service.Visitor{Login: "tim", CanRead: true, CanWrite: true}
+	if _, err := svc.UpdateMailboxAs(ctx, service.Visitor{Login: "valera", CanRead: true, CanWrite: true}, "mb1", service.MailboxInput{ShareThreads: new(true)}); err == nil {
+		t.Fatal("another editor changes tim's mailbox")
+	}
+	if _, err := svc.UpdateMailboxAs(ctx, tim, "mb1", service.MailboxInput{ShareThreads: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	w.g.add(gmailMsg{id: "m1", thread: "t1", from: "Anna <anna@acme.com>", to: "tim@aenix.io", subject: "Pricing", msgID: "<a1@acme.com>", html: "<p>Hi</p>", labels: []string{"INBOX"}})
+	if err := svc.SyncMail(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	th := w.f.Store.Data().CRM.Mail
+	if len(th) != 1 || th[0].Owner != "tim" || !th[0].Shared {
+		t.Fatalf("threads: %+v", th)
+	}
+	if views := svc.CRMMailboxes("tim"); !views[0].ShareThreads {
+		t.Fatalf("the mailbox view: %+v", views[0])
 	}
 }

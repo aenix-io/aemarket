@@ -13,6 +13,7 @@ import { applyAppearance, persistAppearance, readAppearance, type Appearance } f
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
+import { OpsBanner } from "./crm/Ops";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
 import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
@@ -223,7 +224,7 @@ function SectionScreen({ route }: { route: Route }) {
 /** ContentScreen: the Content section's screens, drawn as CrmScreen draws
  *  the CRM's; a tab built elsewhere says what it will hold until then. */
 function ContentScreen({ route }: { route: Route }) {
-  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[2];
+  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[0];
   const Built = CONTENT_SCREENS[tab.tab];
   if (Built) {
     return (
@@ -469,10 +470,21 @@ function SalesShell() {
   const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
+  // A reviewer sees the CFP review of the forms naming them and nothing else.
+  const reviewer = state?.role === "reviewer";
+  const reviewing = view === "forms" && route.sub === "review" && !route.id;
+  useEffect(() => {
+    if (reviewer && !reviewing) {
+      window.history.replaceState(null, "", sectionHref("forms", "review"));
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    }
+  }, [reviewer, reviewing]);
   const sections: ShellSection[] =
     load.kind === "noaccess"
       ? []
-      : [
+      : reviewer
+        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }]
+        : [
           {
             id: "dream100",
             label: "Dream 100",
@@ -493,7 +505,7 @@ function SalesShell() {
             icon: "sequence",
             href: routeHref({ view: "sequences", query: {} }),
             chord: "o",
-            tabs: OUTREACH_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+            tabs: OUTREACH_TABS.filter((t) => (!t.admin || state?.can_admin) && (!t.write || state?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
             id: "campaigns",
@@ -515,7 +527,7 @@ function SalesShell() {
             id: "content",
             label: "Content",
             icon: "text",
-            href: contentHref("posts"),
+            href: contentHref("articles"),
             chord: "w",
             tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
           },
@@ -529,7 +541,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "posts") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
   const shellSection = sections.find((x) => x.id === section);
   const shellTab = shellSection?.tabs.find((t) => t.id === activeTab);
@@ -585,7 +597,7 @@ function SalesShell() {
         navigate={navigate}
         title={view === "ui" ? "UI kit" : undefined}
         bell={
-          load.kind === "ok" ? (
+          load.kind === "ok" && !reviewer ? (
             <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
@@ -593,6 +605,7 @@ function SalesShell() {
         mainId={MAIN_ID}
         pageTitle={pageTitle}
         routeKey={routeKey}
+        banner={load.kind === "ok" && state?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
       >
         <div className="sales-main" data-fb={`screen.${route.view}`}>
           {load.kind === "loading" && !state && (
@@ -616,7 +629,10 @@ function SalesShell() {
               </button>
             </div>
           )}
-          {ctx && state && load.kind === "ok" && (
+          {ctx && state && load.kind === "ok" && reviewer && (
+            <SalesProvider value={ctx}>{reviewing && <SectionScreen route={route} />}</SalesProvider>
+          )}
+          {ctx && state && load.kind === "ok" && !reviewer && (
             <SalesProvider value={ctx}>
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               <AppCommands navigate={navigate} canWrite={state.can_write} />

@@ -34,6 +34,10 @@ export interface RemoveSpec {
   /** key: lists that load again meanwhile leave this item out (usePendingDeletes). */
   key?: string;
   ms?: number;
+  /** serverUndo: after the DELETE has gone out, Undo (the toast's or ⌘Z)
+   *  puts the record back with this, from the server Trash, and then
+   *  calls restore. Records the server keeps no Trash for leave it out. */
+  serverUndo?: () => Promise<void>;
 }
 
 const noop: ToastApi = { toast: () => 0, dismiss: () => {}, change: () => {}, undo: () => {}, remove: () => {} };
@@ -122,9 +126,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const commit = useCallback(
     (p: PendingDelete) => {
       pending.current = pending.current.filter((x) => x !== p);
-      stack.current.drop(p.undoId);
       syncKeys();
-      p.commit().catch((err: unknown) => {
+      const done = p.commit();
+      if (p.serverUndo) {
+        // the Undo stays: it now waits for the DELETE and restores the
+        // record from the server Trash
+        const serverUndo = p.serverUndo;
+        stack.current.retarget(p.undoId, async () => {
+          await done;
+          await serverUndo();
+          p.restore();
+        });
+      } else {
+        stack.current.drop(p.undoId);
+      }
+      done.catch((err: unknown) => {
+        stack.current.drop(p.undoId);
         p.restore();
         toast({ text: `${p.label} could not be deleted: ${err instanceof Error ? err.message : String(err)}`, tone: "error" });
       });
@@ -150,7 +167,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       spec.hide();
       const e = stack.current.push(`${spec.name} deleted`, () => spec.restore(), `${spec.name} restored`);
       const toastId = toast({ text: `${spec.name} deleted`, undoId: e.id, ms: spec.ms });
-      const entry: PendingDelete = { key: spec.key, toastId, undoId: e.id, commit: spec.commit, restore: spec.restore, label: spec.name };
+      const entry: PendingDelete = { key: spec.key, toastId, undoId: e.id, commit: spec.commit, restore: spec.restore, label: spec.name, serverUndo: spec.serverUndo };
       pending.current = [...pending.current, entry];
       syncKeys();
     },

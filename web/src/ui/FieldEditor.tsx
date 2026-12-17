@@ -65,8 +65,24 @@ export function FieldView({ def, value, env, relative = true }: { def: Pick<Fiel
         </a>
       );
     case "company":
-    case "person":
-      return <Chip icon={def.type}>{displayText(def, value, env)}</Chip>;
+    case "person": {
+      const kind = def.type;
+      const ids = Array.isArray(value) ? value : [String(value)];
+      const chip = (id: string) => {
+        const ref = env.records.find((r) => r.id === id && r.kind === kind) ?? { id, name: id, kind };
+        const href = env.recordHref?.(ref);
+        return href ? (
+          <a key={id} href={href} className="ui-chip-link" onClick={(e) => e.stopPropagation()}>
+            <Chip icon={kind}>{ref.name}</Chip>
+          </a>
+        ) : (
+          <Chip key={id} icon={kind}>
+            {ref.name}
+          </Chip>
+        );
+      };
+      return ids.length === 1 ? chip(ids[0]) : <span className="ui-chips">{ids.map(chip)}</span>;
+    }
     case "date":
       return (
         <span className="ui-tnum" title={formatLong(String(value))}>

@@ -7,7 +7,7 @@ import { lazy, Suspense, useCallback, useMemo, useRef, useState, type KeyboardEv
 
 import { useSales } from "../context";
 import { contentHref } from "../routes";
-import { Badge, EmptyState, ErrorState, Icon, Select, Skeleton, useDrag, useToast, measureTargets, type Hit } from "../ui";
+import { Badge, EmptyState, ErrorState, Icon, Select, Skeleton, useDrag, usePendingDeletes, useToast, measureTargets, type Hit } from "../ui";
 import { addDays, addMonths } from "../ui/dates";
 import { BROWSER_VIEW_URL, contentApi } from "./api";
 import { destMap, errorText, useAccounts, useDestinations, useLoad } from "./hooks";
@@ -65,7 +65,11 @@ function PostsList({ route }: Pick<ContentScreenProps, "route">) {
   const to = range[range.length - 1][6];
   const cal = useLoad(() => (mode === "queue" ? Promise.resolve(null) : contentApi.calendar(from, to)), [mode, from, to]);
 
-  const shown = useMemo(() => filterVariants(variants.data ?? [], filter), [variants.data, filter.destination, filter.account, filter.status, filter.article, filter.q]);
+  const gone = usePendingDeletes();
+  const shown = useMemo(
+    () => filterVariants((variants.data ?? []).filter((v) => !gone.has(`variant:${v.id}`)), filter),
+    [variants.data, gone, filter.destination, filter.account, filter.status, filter.article, filter.q],
+  );
   const byDest = destMap(dests.data);
   const accountsById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const toast = useToast();

@@ -40,7 +40,7 @@ func TestCRMScreenRoutes(t *testing.T) {
 			PersonIDs: []string{anna["id"].(string)}, DealID: "d1", MailboxID: "m1",
 			Messages: []model.MailMessage{{From: "tim@aenix.io", At: "2026-12-01T10:00:00Z", BodyText: "Hi", Sent: true},
 				{From: "anna@acme.com", At: "2026-12-02T10:00:00Z", BodyText: "Thanks,   we can\nstart on Monday \u034f\u200c\ufeff \u00ad", FileIDs: []string{"f1", "f2"}}}},
-		{ID: "t2", Subject: "Invoice", At: "2026-12-03T10:00:00Z", Participants: []string{"bob@other.org"}, MailboxID: "m2",
+		{ID: "t2", Subject: "Invoice", At: "2026-12-03T10:00:00Z", Participants: []string{"bob@other.org"}, MailboxID: "m2", Shared: true,
 			Messages: []model.MailMessage{{From: "bob@other.org", At: "2026-12-03T10:00:00Z", BodyText: "Please pay"}}},
 	}
 	deal := model.Deal{ID: "d1", Title: "Acme PoC", Status: model.DealOpen, CompanyID: co["id"].(string)}

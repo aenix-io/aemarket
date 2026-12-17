@@ -8,6 +8,7 @@ package mailsend
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"html"
@@ -36,6 +37,10 @@ type Message struct {
 	Text         string
 	// MessageIDDomain is the domain of the Message-ID: the sending domain.
 	MessageIDDomain string
+	// MessageID is the message's Message-ID with angle brackets, recorded
+	// before the message is handed to the relay (StableMessageID); empty
+	// makes a random one on MessageIDDomain.
+	MessageID string
 	// ListUnsubscribeURL is the recipient's signed https one-click link;
 	// ListUnsubscribeMailto an optional mailto: URL for clients without
 	// one-click.
@@ -71,6 +76,15 @@ func NewMessageID(domain string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("<%s.%d@%s>", hex.EncodeToString(b[:]), time.Now().UnixNano(), domain), nil
+}
+
+// StableMessageID is the Message-ID of a campaign's message to an
+// address: the same every time, so the id is recorded before the relay
+// gets the message and a relay event names the message even when the
+// server stopped before it recorded the send.
+func StableMessageID(campaignID, email, domain string) string {
+	sum := sha256.Sum256([]byte(campaignID + "\x00" + strings.ToLower(strings.TrimSpace(email))))
+	return "<" + campaignID + "." + hex.EncodeToString(sum[:12]) + "@" + domain + ">"
 }
 
 // Validate checks a message before it is built: addresses, no header
@@ -120,6 +134,10 @@ func (m Message) Validate() error {
 	if m.MessageIDDomain == "" || strings.ContainsAny(m.MessageIDDomain, " <>@") {
 		return fmt.Errorf("the Message-ID domain %q is not valid", m.MessageIDDomain)
 	}
+	if m.MessageID != "" && (!strings.HasPrefix(m.MessageID, "<") || !strings.HasSuffix(m.MessageID, ">") ||
+		strings.Count(m.MessageID, "@") != 1 || strings.ContainsAny(m.MessageID, " \r\n")) {
+		return fmt.Errorf("the Message-ID %q is not valid", m.MessageID)
+	}
 	for k, v := range m.Headers {
 		if !strings.HasPrefix(k, "X-") || strings.ContainsAny(k, " :\r\n") {
 			return fmt.Errorf("extra header %q must be an X- header", k)
@@ -138,9 +156,12 @@ func Build(m Message) ([]byte, string, error) {
 	if err := m.Validate(); err != nil {
 		return nil, "", err
 	}
-	id, err := NewMessageID(m.MessageIDDomain)
-	if err != nil {
-		return nil, "", err
+	id := m.MessageID
+	if id == "" {
+		var err error
+		if id, err = NewMessageID(m.MessageIDDomain); err != nil {
+			return nil, "", err
+		}
 	}
 	var rb [12]byte
 	if _, err := rand.Read(rb[:]); err != nil {

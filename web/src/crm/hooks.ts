@@ -72,7 +72,7 @@ export function useCrmConfig(): {
 
 // ---- saved views ----
 
-function toKit(v: StoredView): SavedView {
+export function toKit(v: StoredView): SavedView {
   return {
     id: v.id,
     name: v.name,
@@ -86,7 +86,7 @@ function toKit(v: StoredView): SavedView {
   };
 }
 
-function toStored(v: SavedView): StoredView {
+export function toStored(v: SavedView): StoredView {
   return {
     id: v.id,
     name: v.name,

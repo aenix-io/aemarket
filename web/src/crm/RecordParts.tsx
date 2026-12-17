@@ -5,6 +5,7 @@
 // mailbox is connected, and the merged timeline), the deal list and the
 // buying committee.
 
+import { restoreDeleted } from "./opsApi";
 import { useCommands } from "../ui/CommandPalette";
 import type { Command } from "../ui/palette";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -320,6 +321,11 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
         }),
       commit: () =>
         del(id).then(async () => {
+          await tl.reload();
+          onChanged?.();
+        }),
+      serverUndo: () =>
+        restoreDeleted(kind === "n" ? "note" : kind === "a" ? "activity" : "file", id).then(async () => {
           await tl.reload();
           onChanged?.();
         }),

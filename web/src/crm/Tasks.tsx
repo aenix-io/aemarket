@@ -5,6 +5,7 @@
 // call or meeting asks for its outcome first), S snoozes to a visible date,
 // Enter opens the record.
 
+import { restoreDeleted } from "./opsApi";
 import { useCommands } from "../ui/CommandPalette";
 import type { Command } from "../ui/palette";
 import { errorCode } from "./hooks";
@@ -310,6 +311,7 @@ export default function TasksScreen({ route }: { route: Route }) {
       hide: () => {},
       restore: () => {},
       commit: () => crmApi.deleteActivity(t.id).then(load),
+      serverUndo: () => restoreDeleted("activity", t.id).then(load),
     });
 
   const reassign = async (items: Item[], login: string) => {

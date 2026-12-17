@@ -665,6 +665,13 @@
   outline: none;
 }
 
+.dl-thread-private,
+.dl-thread-private:hover {
+  color: var(--fg-muted);
+  background: none;
+  cursor: default;
+}
+
 .dl-thread-top {
   display: flex;
   justify-content: space-between;

@@ -12,6 +12,7 @@ import { Chip, EmptyState, ErrorState, Icon, IconButton, Kbd, Modal, Popover, Sa
 import { formsApi, type DealOption } from "./formsApi";
 import { mailApi, type MailboxView, type ThreadBrief, type ThreadDetail, type ThreadMessage, type ThreadQuery } from "./mailApi";
 import { addressOf, bodyDoc, fileSize, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
+import { clearDraft, loadDraft, NEW_DRAFT_KEY, saveDraft, settleOutcome, threadDraftKey } from "./mailDrafts";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
@@ -145,6 +146,17 @@ export default function Mail({ route }: { route: Route }) {
     }
   };
 
+  const shareByDefault = async (m: MailboxView, share: boolean) => {
+    boxes.set((xs) => (xs ?? []).map((x) => (x.id === m.id ? { ...x, share_threads: share } : x)));
+    try {
+      await mailApi.shareByDefault(m.id, share);
+      toast.toast({ text: share ? `New threads of ${m.email} are shared with the team.` : `New threads of ${m.email} stay private to you.` });
+    } catch (e) {
+      boxes.set((xs) => (xs ?? []).map((x) => (x.id === m.id ? { ...x, share_threads: !share } : x)));
+      toast.toast({ tone: "error", text: `${m.email} was not changed: ${errorText(e)}` });
+    }
+  };
+
   const mine = (boxes.data ?? []).filter((m) => m.mine);
   const own = (boxes.data ?? []).map((m) => m.email);
   const linkItems = [
@@ -174,6 +186,10 @@ export default function Mail({ route }: { route: Route }) {
               <button type="button" className="ml-box" onClick={() => setQuery({ box: q.box === m.id ? undefined : m.id })} aria-pressed={q.box === m.id}>
                 <StatusDot status={m.needs_reconsent || m.sync.error ? "failed" : m.can_read ? "ok" : "pending"} label={m.email} />
               </button>
+              <label className="fm-check ml-box-share">
+                <input type="checkbox" checked={m.share_threads} disabled={!canWrite} onChange={(e) => void shareByDefault(m, e.target.checked)} />
+                <span>Share new threads with the team</span>
+              </label>
               {m.needs_reconsent ? (
                 <button type="button" className="ui-link-btn ml-box-fix" onClick={() => void reconsent(m)}>
                   Reconnect: Google asks for access again
@@ -242,6 +258,7 @@ export default function Mail({ route }: { route: Route }) {
                   <span className="ml-t-who">{t.sent ? `To ${t.participants.filter((p) => !own.includes(addressOf(p))).map(nameOf).slice(0, 2).join(", ") || "yourself"}` : nameOf(t.from ?? t.participants[0] ?? "")}</span>
                   {t.messages > 1 && <span className="ml-t-n ui-tnum">{t.messages}</span>}
                   {t.attachments > 0 && <Icon name="attach" size={12} />}
+                  {!t.shared && <Icon name="lock" size={12} label={t.owner ? `Private to ${t.owner}` : "Private"} />}
                   <span className="ml-t-at ui-tnum">{shortDate(t.at)}</span>
                 </span>
                 <span className="ml-t-subject">{t.subject || "(no subject)"}</span>
@@ -278,7 +295,7 @@ export default function Mail({ route }: { route: Route }) {
             own={own}
             boxes={mine}
             onClose={() => navigate(mailHref(undefined, q as Record<string, string>))}
-            onLinked={(t) => setThreads((xs) => xs.map((x) => (x.id === t.id ? { ...x, deal_id: t.deal_id, deal: t.deal } : x)))}
+            onLinked={(t) => setThreads((xs) => xs.map((x) => (x.id === t.id ? { ...x, deal_id: t.deal_id, deal: t.deal, shared: t.shared ?? x.shared } : x)))}
             onSent={() => void load(0)}
           />
         ) : (
@@ -289,6 +306,43 @@ export default function Mail({ route }: { route: Route }) {
       {composing && <ComposeDialog boxes={mine} onClose={() => setComposing(false)} onSent={() => void load(0)} />}
       {connecting && <ConnectDialog onClose={() => setConnecting(false)} />}
     </div>
+  );
+}
+
+// ---- sharing ----
+
+/** ShareSwitch: a thread is private to its owner unless shared; its owner
+ *  and admins switch that, everyone else sees which it is. */
+function ShareSwitch({ thread, onChange }: { thread: ThreadDetail; onChange: (shared: boolean) => void }) {
+  const { state } = useSales();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const mayChange = !!state.can_admin || (!!thread.owner && thread.owner === state.me);
+  const shared = !!thread.shared;
+  if (!mayChange) {
+    return shared ? null : (
+      <span className="fm-muted ml-share">
+        <Icon name="lock" size={12} /> Private to {thread.owner || "its owner"}
+      </span>
+    );
+  }
+  const flip = async () => {
+    setBusy(true);
+    try {
+      const t = await mailApi.shareThread(thread.id, !shared);
+      onChange(!!t.shared);
+      toast.toast({ text: t.shared ? "The team can read this thread now." : `Only ${thread.owner || "its owner"} and admins can read this thread now.` });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The thread was not changed: ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="fm-check ml-share" title="Shared threads are read by the whole team; a private one only by its owner and admins">
+      <input type="checkbox" checked={shared} disabled={busy} onChange={() => void flip()} />
+      <span>Shared with the team</span>
+    </label>
   );
 }
 
@@ -460,7 +514,7 @@ function LinkPicker({ thread, onLinked }: { thread: ThreadDetail & { deal?: stri
 
 // ---- the reading pane ----
 
-function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: MailboxView[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string }) => void; onSent: () => void }) {
+function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: MailboxView[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string; shared?: boolean }) => void; onSent: () => void }) {
   const { navigate, canWrite } = useSales();
   const th = useLoad(() => mailApi.thread(id), [id]);
   const [dealTitle, setDealTitle] = useState<string>("");
@@ -543,6 +597,13 @@ function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string;
           ))}
           {(t.person_ids?.length ?? 0) > 3 && <span className="fm-muted"> · {(t.person_ids?.length ?? 0) - 3} more</span>}
           <span className="ui-toolbar-gap" />
+          <ShareSwitch
+            thread={t}
+            onChange={(shared) => {
+              th.set(() => ({ ...t, shared }));
+              onLinked({ id: t.id, deal_id: t.deal_id, deal: dealTitle || undefined, shared });
+            }}
+          />
           {canWrite && (
             <LinkPicker
               thread={{ ...t, deal: dealTitle }}
@@ -706,10 +767,14 @@ interface Draft {
   body: string;
 }
 
+/** SEND_CONFIRM_MS: how long the composer waits for the server to say a
+ * held message went, a server restart included. */
+const SEND_CONFIRM_MS = 3 * 60_000;
+
 function useSender() {
   const toast = useToast();
   return useCallback(
-    async (input: Parameters<typeof mailApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void) => {
+    async (input: Parameters<typeof mailApi.sendMail>[0], restore: () => void, done: () => void, delivered?: () => void, draftKey?: string) => {
       try {
         const p = await mailApi.sendMail(input);
         let cancelled = false;
@@ -741,27 +806,43 @@ function useSender() {
           if (cancelled) {
             return;
           }
-          for (let i = 0; i < 6; i++) {
+          // The server may restart while the message is held: it keeps the
+          // message and sends it on time, so the polls go on for a while
+          // before the outcome counts as unknown.
+          const seen: (string | null)[] = [];
+          const started = Date.now();
+          while (Date.now() - started < SEND_CONFIRM_MS) {
+            let s: Awaited<ReturnType<typeof mailApi.pendingMail>> | null = null;
             try {
-              const s = await mailApi.pendingMail(p.pending_id);
-              if (s.status === "sent") {
-                delivered?.();
-                toast.toast({ tone: "success", text: "The email is sent.", ms: 3000 });
-                return;
-              }
-              if (s.status === "failed") {
-                restore();
-                toast.toast({ tone: "error", text: `The email was not sent: ${s.error ?? "the mailbox refused it"}. The draft is back.` });
-                return;
-              }
-              if (s.status === "cancelled") {
-                return;
-              }
+              s = await mailApi.pendingMail(p.pending_id);
             } catch {
-              // the status is checked again below
+              s = null;
             }
-            await new Promise((r) => window.setTimeout(r, 1500));
+            seen.push(s?.status ?? null);
+            const outcome = settleOutcome(seen);
+            if (outcome === "sent") {
+              if (draftKey) {
+                clearDraft(draftKey);
+              }
+              delivered?.();
+              toast.toast({ tone: "success", text: "The email is sent.", ms: 3000 });
+              return;
+            }
+            if (outcome === "failed") {
+              restore();
+              toast.toast({ tone: "error", text: `The email was not sent: ${s?.error ?? "the mailbox refused it"}. The draft is back.` });
+              return;
+            }
+            if (outcome === "cancelled") {
+              return;
+            }
+            await new Promise((r) => window.setTimeout(r, Date.now() - started < 30_000 ? 1500 : 5000));
           }
+          restore();
+          toast.toast({
+            tone: "error",
+            text: "The server did not confirm that the email went out. Check your Sent folder before sending it again; the draft is kept.",
+          });
         }, UNDO_SEND_MS + 500);
       } catch (e) {
         // The draft was put away on send; a refusal brings it back.
@@ -855,15 +936,22 @@ function Composer({
     const fwd = mode === "forward" && last ? `\n\n---------- Forwarded message ----------\nFrom: ${last.from}\nDate: ${longDate(last.at)}\nSubject: ${thread.subject}\n\n${snippetFull(last)}` : "";
     return { from: mb?.id ?? "", to: r.to.join(", "), cc: r.cc.join(", "), subject: mode === "forward" ? `Fwd: ${thread.subject}` : replySubject(thread.subject), body: fwd };
   }, [thread, mode, own, boxes]);
-  const [d, setD] = useState<Draft>(initial ?? init);
+  const key = threadDraftKey(thread.id, mode);
+  const [d, setD] = useState<Draft>(() => initial ?? loadDraft(key) ?? init);
   const [err, setErr] = useState("");
-  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Draft>) =>
+    setD((x) => {
+      const next = { ...x, ...p };
+      saveDraft(key, next);
+      return next;
+    });
   const submit = () => {
     const e = checkDraft(d);
     setErr(e);
     if (e) {
       return;
     }
+    saveDraft(key, d);
     const last = thread.messages[thread.messages.length - 1];
     const keep = d;
     void send(
@@ -882,6 +970,7 @@ function Composer({
       () => onRestore(keep),
       onSent,
       onDelivered,
+      key,
     );
   };
   useShortcut("mod+enter", submit, { label: "Send", group: "Mail", allowInInput: true, id: "mail:send-reply" });
@@ -897,7 +986,14 @@ function Composer({
         <button type="button" className="ui-btn ui-btn-primary" onClick={submit}>
           <Icon name="send" size={14} /> Send <Kbd keys="mod+enter" />
         </button>
-        <button type="button" className="ui-btn ui-btn-ghost" onClick={onClose}>
+        <button
+          type="button"
+          className="ui-btn ui-btn-ghost"
+          onClick={() => {
+            clearDraft(key);
+            onClose();
+          }}
+        >
           Discard
         </button>
         <span className="fm-hint">You have ten seconds to undo after sending.</span>
@@ -912,16 +1008,30 @@ function snippetFull(m: ThreadMessage): string {
 
 function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClose: () => void; onSent: () => void }) {
   const send = useSender();
-  const [d, setD] = useState<Draft>({ from: boxes.find((b) => b.can_send)?.id ?? "", to: "", cc: "", subject: "", body: "" });
+  const [d, setD] = useState<Draft>(() => {
+    const kept = loadDraft(NEW_DRAFT_KEY);
+    const from = boxes.find((b) => b.can_send)?.id ?? "";
+    return kept ? { ...kept, from: boxes.some((b) => b.id === kept.from && b.can_send) ? kept.from : from } : { from, to: "", cc: "", subject: "", body: "" };
+  });
   const [err, setErr] = useState("");
   const [hidden, setHidden] = useState(false);
-  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Draft>) =>
+    setD((x) => {
+      const next = { ...x, ...p };
+      saveDraft(NEW_DRAFT_KEY, next);
+      return next;
+    });
+  const discard = () => {
+    clearDraft(NEW_DRAFT_KEY);
+    onClose();
+  };
   const submit = () => {
     const e = checkDraft(d);
     setErr(e);
     if (e) {
       return;
     }
+    saveDraft(NEW_DRAFT_KEY, d);
     const keep = d;
     setHidden(true);
     void send(
@@ -934,6 +1044,7 @@ function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClo
         window.setTimeout(() => setHidden((h) => (h ? (onClose(), h) : h)), UNDO_SEND_MS + 200);
       },
       onSent,
+      NEW_DRAFT_KEY,
     );
   };
   return (
@@ -945,7 +1056,7 @@ function ComposeDialog({ boxes, onClose, onSent }: { boxes: MailboxView[]; onClo
       footer={
         <>
           <span className="fm-hint ml-footer-hint">Ten seconds to undo after sending.</span>
-          <button type="button" className="ui-btn" onClick={onClose}>
+          <button type="button" className="ui-btn" onClick={discard}>
             Discard
           </button>
           <button type="button" className="ui-btn ui-btn-primary" onClick={submit}>
