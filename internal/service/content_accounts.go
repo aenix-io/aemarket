@@ -373,3 +373,30 @@ func (s *Service) RefreshAccount(ctx context.Context, actor, id string) (Account
 	}
 	return AccountView{}, contentNotFound("account", id)
 }
+
+// Connectable are the destinations this server can connect an account of:
+// a sign-in client, a key form, the browser, or nothing needed.
+func (s *Service) Connectable() []pub.Destination {
+	out := []pub.Destination{}
+	for _, d := range pub.Destinations {
+		switch d.Auth {
+		case pub.AuthBrowser:
+			if s.Publish.BrowserViewURL != "" || s.Publish.BrowserToken != "" {
+				out = append(out, d.ID)
+			}
+			continue
+		case pub.AuthNone:
+			out = append(out, d.ID)
+			continue
+		}
+		if s.Publish.Registry == nil {
+			continue
+		}
+		if _, ok := s.Publish.Registry.OAuth[d.ID]; ok {
+			out = append(out, d.ID)
+		} else if _, ok := s.Publish.Registry.Tokens[d.ID]; ok {
+			out = append(out, d.ID)
+		}
+	}
+	return out
+}

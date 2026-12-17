@@ -216,11 +216,6 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 	if info.Connector == pub.ConnectorBrowser && v.Status == pub.StatusPublishing && v.Result.Steps["job"] != "" {
 		return nil
 	}
-	if bad := pub.Blocking(pub.Run(v, s.checkEnv(p, v))); len(bad) > 0 {
-		res.Failed++
-		n := s.failVariant(&v, "The post no longer passes its checks: "+bad[0].Message, bad[0].Code)
-		return apply("content: a post fails its checks "+v.ID, v, n)
-	}
 	a, hasAcct := findAccount(p.Accounts, v.AccountID)
 	if info.Auth != pub.AuthNone {
 		if !hasAcct {
@@ -233,6 +228,11 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 			// already asked for it.
 			return nil
 		}
+	}
+	if bad := pub.Blocking(pub.Run(v, s.checkEnv(p, v))); len(bad) > 0 {
+		res.Failed++
+		n := s.failVariant(&v, "The post no longer passes its checks: "+bad[0].Message, bad[0].Code)
+		return apply("content: a post fails its checks "+v.ID, v, n)
 	}
 	prev := v.Status
 	if prev == pub.StatusPublishing {
@@ -280,6 +280,11 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 		res.Failed++
 		n := s.failVariant(&v, "The account's credentials could not be read: "+err.Error(), "noCredentials")
 		return apply("content: no credentials for "+v.ID, v, n)
+	}
+	if v.Result.Steps == nil {
+		// One map shared by the request's copies, so the steps a connector
+		// saves reach the record.
+		v.Result.Steps = map[string]string{}
 	}
 	req := content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
 	if v.VideoID != "" {
@@ -401,6 +406,9 @@ func (s *Service) followHandedOff(ctx context.Context, res *ContentTickResult) e
 		cred, err := s.credentials(ctx, a)
 		if err != nil {
 			continue
+		}
+		if v.Result.Steps == nil {
+			v.Result.Steps = map[string]string{}
 		}
 		req := content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
 		fctx, cancel := context.WithTimeout(ctx, publishTimeout)

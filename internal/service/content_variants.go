@@ -642,6 +642,9 @@ func (s *Service) PrepareVariant(ctx context.Context, actor, id string) (Variant
 	if err != nil {
 		return VariantView{}, errf(http.StatusPreconditionFailed, "noCredentials", "%v", err)
 	}
+	if v.Result.Steps == nil {
+		v.Result.Steps = map[string]string{}
+	}
 	req := content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
 	res, err := prep.Prepare(ctx, req)
 	v = req.Variant
