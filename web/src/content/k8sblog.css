@@ -1,0 +1,33 @@
+/* The Kubernetes blog panel of the composer. */
+.k8s-panel { display: flex; flex-direction: column; gap: var(--s-4); font: var(--t-body); color: var(--fg); }
+.k8s-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); }
+.k8s-head h2 { font: var(--t-h2); margin: 0; }
+.k8s-sub { font: var(--t-small); color: var(--fg-muted); margin: var(--s-1) 0 0; }
+.k8s-section { border: 1px solid var(--line); border-radius: var(--r-2); padding: var(--s-3) var(--s-4); background: var(--bg-raised); }
+.k8s-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-2); }
+.k8s-section-head h3 { font: var(--t-h3); margin: 0; }
+.k8s-count { font: var(--t-small); color: var(--fg-muted); }
+.k8s-findings { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.k8s-finding { display: grid; grid-template-columns: 16px 64px 1fr auto; gap: var(--s-2); align-items: baseline; font: var(--t-ui); padding: var(--s-1) var(--s-2); border-radius: var(--r-1); }
+.k8s-error { background: var(--danger-soft); color: var(--fg); }
+.k8s-error > svg, .k8s-error .k8s-finding-level { color: var(--danger); }
+.k8s-warning { background: var(--warning-soft); }
+.k8s-warning > svg, .k8s-warning .k8s-finding-level { color: var(--warning); }
+.k8s-info > svg, .k8s-info .k8s-finding-level { color: var(--fg-muted); }
+.k8s-finding-level { font: var(--t-micro); letter-spacing: var(--t-micro-tracking); text-transform: uppercase; }
+.k8s-finding-where { color: var(--fg-muted); }
+.k8s-finding-rule { font: var(--t-small); color: var(--fg-faint); }
+.k8s-ok { display: flex; align-items: center; gap: var(--s-1); color: var(--success); font: var(--t-ui); margin: 0; }
+.k8s-tree { list-style: none; margin: 0; padding-left: var(--s-4); font: 400 12px/18px var(--font-mono); }
+.k8s-panel > .k8s-section .k8s-tree:first-child { padding-left: 0; }
+.k8s-tree span { display: inline-flex; align-items: center; gap: var(--s-1); }
+.k8s-tree-index { font-weight: 700; }
+.k8s-label { display: block; font: var(--t-micro); letter-spacing: var(--t-micro-tracking); text-transform: uppercase; color: var(--fg-muted); margin: var(--s-3) 0 var(--s-1); }
+.k8s-hint { display: block; font: var(--t-small); color: var(--fg-muted); margin: 0 0 var(--s-2); }
+.k8s-code { font: 400 12px/18px var(--font-mono); background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--r-1); padding: var(--s-2) var(--s-3); margin: 0 0 var(--s-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.k8s-body { max-height: 480px; overflow: auto; }
+.k8s-input { width: 100%; box-sizing: border-box; font: var(--t-ui); color: var(--fg); background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-1); padding: var(--s-1) var(--s-2); min-height: var(--control-h-form); }
+.k8s-input:focus-visible { outline: none; box-shadow: var(--focus); }
+.k8s-input[readonly] { background: var(--bg-subtle); }
+.k8s-commit, .k8s-prbody { font: 400 12px/18px var(--font-mono); resize: vertical; }
+.k8s-steps { margin: 0; padding-left: var(--s-5); font: var(--t-ui); display: flex; flex-direction: column; gap: var(--s-1); }
