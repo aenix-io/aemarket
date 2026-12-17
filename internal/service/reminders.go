@@ -1,0 +1,442 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aenix-io/aemarket/internal/connectors"
+	"github.com/aenix-io/aemarket/internal/store"
+	model "github.com/aenix-io/aemarket/pkg/sales"
+)
+
+// The reminders loop and the bell. Every minute the server records the
+// reminders that went off (an activity's remind_at, an open deal's next
+// step on the morning of its day) as notifications of their owner, marks
+// them reminded (reminded_at, next_step_reminded_for) in the same commit so
+// a restart never reminds twice, and mails the notifications that are to
+// be mailed from the service mailbox (crm.service_mailbox of sales.yaml):
+// the reminders when crm.remind_by_mail is on, the form notifications
+// whenever the mailbox is set. Design: docs/design/crm.md, "Tasks and
+// reminders".
+
+// RemindActor is who the loop's commits are by.
+const RemindActor = "aemarket"
+
+// staleReminder is how late a reminder may go off and still notify: one
+// that went off longer ago (an imported task, a server that was down for
+// days) is marked reminded without a notification or a mail, so a first
+// run never floods the bell. It stays on the reminders list.
+const staleReminder = 72 * time.Hour
+
+// mailAttempts is how often a notification's mail is tried.
+const mailAttempts = 3
+
+// mailTimeout bounds one send.
+const mailTimeout = 30 * time.Second
+
+// crmState is the service's state for the form engine and the loop.
+type crmState struct {
+	// submitMu keeps two submissions from creating the same person.
+	submitMu sync.Mutex
+	// remindMu single-flights a tick.
+	remindMu sync.Mutex
+	kickOnce sync.Once
+	kick     chan struct{}
+}
+
+func (s *Service) kicker() chan struct{} {
+	s.crm.kickOnce.Do(func() { s.crm.kick = make(chan struct{}, 1) })
+	return s.crm.kick
+}
+
+// kickNotifier asks the loop to run now (a submission's mail), without
+// waiting for it.
+func (s *Service) kickNotifier() {
+	select {
+	case s.kicker() <- struct{}{}:
+	default:
+	}
+}
+
+// RemindResult is what one tick did.
+type RemindResult struct {
+	Reminded   int `json:"reminded"`   // activities whose reminder went off
+	NextSteps  int `json:"next_steps"` // deals whose next step came
+	Stale      int `json:"stale"`      // marked reminded without a notification
+	Mailed     int `json:"mailed"`
+	MailFailed int `json:"mail_failed"`
+}
+
+// RunReminders ticks until ctx ends: every interval, and at once when a
+// submission asks for its mail.
+func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	kick := s.kicker()
+	for {
+		if _, err := s.RemindTick(ctx); err != nil {
+			slog.Warn("crm: reminders tick failed; will retry", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-kick:
+		}
+	}
+}
+
+// RemindTick records the reminders due and mails what is to be mailed.
+func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
+	s.crm.remindMu.Lock()
+	defer s.crm.remindMu.Unlock()
+	var res RemindResult
+	d := s.store.Data()
+	now := s.Now().UTC()
+	stamp := now.Format(time.RFC3339)
+	mailOn := d.Settings.CRM.RemindByMail && d.Settings.CRM.ServiceMailbox != ""
+	deals := map[string]model.Deal{}
+	for _, x := range d.CRM.Deals {
+		deals[x.ID] = x
+	}
+	ch := store.Change{}
+	for _, a := range d.CRM.Activities {
+		if a.Done || a.RemindedAt != "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, a.RemindAt)
+		if err != nil || at.After(now) {
+			continue
+		}
+		a.RemindedAt = stamp
+		ch.CRM.Activities = append(ch.CRM.Activities, a)
+		owner := a.Owner
+		if owner == "" {
+			owner = a.CreatedBy
+		}
+		if owner == "" || now.Sub(at) > staleReminder {
+			res.Stale++
+			continue
+		}
+		res.Reminded++
+		ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyReminder,
+			At: stamp, Subject: activityTitle(a), Body: s.activityBody(d, a, deals[a.DealID]), ActivityID: a.ID, DealID: a.DealID,
+			CompanyID: a.CompanyID, PersonIDs: a.PersonIDs, Mail: mailOn})
+	}
+	for _, x := range d.CRM.Deals {
+		if x.Status != model.DealOpen || x.NextStepAt == "" || x.NextStepRemindedFor == x.NextStepAt {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, DefaultRemindAt(x.NextStepAt, "", s.Location))
+		if err != nil || at.After(now) {
+			continue
+		}
+		x.NextStepRemindedFor = x.NextStepAt
+		ch.CRM.Deals = append(ch.CRM.Deals, x)
+		owner := x.Owner
+		if owner == "" {
+			owner = x.CreatedBy
+		}
+		if owner == "" || owner == model.FormBy || now.Sub(at) > staleReminder {
+			res.Stale++
+			continue
+		}
+		res.NextSteps++
+		step := x.NextStep
+		if step == "" {
+			step = "Next step"
+		}
+		ch.CRM.Notifications = append(ch.CRM.Notifications, model.Notification{ID: newID(now), Login: owner, Kind: model.NotifyNextStep,
+			At: stamp, Subject: step + " — " + x.Title, Body: s.nextStepBody(d, x), DealID: x.ID, CompanyID: x.CompanyID,
+			PersonIDs: x.PersonIDs, Mail: mailOn})
+	}
+	if len(ch.CRM.Activities)+len(ch.CRM.Deals) > 0 {
+		summary := fmt.Sprintf("reminders: %d activities, %d next steps", len(ch.CRM.Activities), len(ch.CRM.Deals))
+		if err := s.store.Apply(RemindActor, summary, ch); err != nil {
+			return res, err
+		}
+	}
+	mailed, failed, err := s.mailPending(ctx)
+	res.Mailed, res.MailFailed = mailed, failed
+	return res, err
+}
+
+func activityTitle(a model.Activity) string {
+	k := string(a.Kind)
+	if k == "" {
+		k = "task"
+	}
+	return strings.ToUpper(k[:1]) + k[1:] + ": " + a.Subject
+}
+
+// recordNames are the company's and the people's names, for a mail.
+func recordNames(d model.Dataset, companyID string, personIDs []string) (string, []string) {
+	company := ""
+	for _, c := range d.Companies {
+		if c.ID == companyID {
+			company = c.Name
+		}
+	}
+	var people []string
+	for _, id := range personIDs {
+		for _, p := range d.People {
+			if p.ID == id {
+				people = append(people, p.Name)
+			}
+		}
+	}
+	return company, people
+}
+
+func (s *Service) activityBody(d model.Dataset, a model.Activity, deal model.Deal) string {
+	var b strings.Builder
+	when := a.Due
+	if a.DueTime != "" {
+		when += " " + a.DueTime
+	}
+	if when != "" {
+		fmt.Fprintf(&b, "%s is due %s.\n", activityTitle(a), when)
+	} else {
+		fmt.Fprintf(&b, "%s.\n", activityTitle(a))
+	}
+	company, people := recordNames(d, a.CompanyID, a.PersonIDs)
+	if deal.ID != "" {
+		fmt.Fprintf(&b, "Deal: %s\n", deal.Title)
+	}
+	if company != "" {
+		fmt.Fprintf(&b, "Company: %s %s\n", company, s.link("companies", a.CompanyID))
+	}
+	if len(people) > 0 {
+		fmt.Fprintf(&b, "People: %s\n", strings.Join(people, ", "))
+	}
+	if a.Location != "" {
+		fmt.Fprintf(&b, "Where: %s\n", a.Location)
+	}
+	if a.Note != "" {
+		fmt.Fprintf(&b, "\n%s\n", a.Note)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (s *Service) nextStepBody(d model.Dataset, x model.Deal) string {
+	var b strings.Builder
+	step := x.NextStep
+	if step == "" {
+		step = "The next step"
+	}
+	fmt.Fprintf(&b, "%s of the deal %q is due %s.\n", step, x.Title, x.NextStepAt)
+	company, people := recordNames(d, x.CompanyID, x.PersonIDs)
+	if company != "" {
+		fmt.Fprintf(&b, "Company: %s %s\n", company, s.link("companies", x.CompanyID))
+	}
+	if len(people) > 0 {
+		fmt.Fprintf(&b, "People: %s\n", strings.Join(people, ", "))
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// userEmails are the addresses the system mail reaches each login at: the
+// access policy's first email of the user, else the mailbox they
+// connected, else the login itself when it is an address.
+func (s *Service) userEmail(d model.Dataset, login string) string {
+	if p, err := s.store.Policy(); err == nil {
+		if u, ok := p.Users[login]; ok {
+			for _, e := range u.Emails {
+				if e = strings.TrimSpace(e); strings.Contains(e, "@") {
+					return e
+				}
+			}
+		}
+	}
+	for _, mb := range d.Mailboxes {
+		if mb.ConnectedBy == login && mb.Email != "" {
+			return mb.Email
+		}
+	}
+	if e := strings.TrimPrefix(login, "oidc:"); strings.Contains(e, "@") && !strings.ContainsAny(e, " <>") {
+		return e
+	}
+	return ""
+}
+
+// serviceBox opens the service mailbox; why says what is missing when it
+// cannot be, and retry whether trying again later may help.
+func (s *Service) serviceBox(d model.Dataset) (box connectors.Mailbox, token, why string, retry bool) {
+	id := d.Settings.CRM.ServiceMailbox
+	if id == "" {
+		return nil, "", "no service mailbox is set (crm.service_mailbox)", false
+	}
+	var mb model.Mailbox
+	for _, m := range d.Mailboxes {
+		if m.ID == id {
+			mb = m
+		}
+	}
+	switch {
+	case mb.ID == "":
+		return nil, "", "the service mailbox " + id + " is not connected", false
+	case s.V3.Reg == nil || s.V3.Reg.Mail == nil || s.V3.Box == nil:
+		return nil, "", "mail is not configured on this server", false
+	}
+	tok, err := s.V3.Box.Open(mb.Token)
+	if err != nil {
+		return nil, "", "the service mailbox " + mb.Email + " must be signed in again", true
+	}
+	return s.V3.Reg.Mail.Open(mb.Email, tok), tok, "", true
+}
+
+// mailPending sends the notifications still to be mailed, each recorded in
+// a commit of its own right after it went, so a crash sends none twice.
+func (s *Service) mailPending(ctx context.Context) (mailed, failed int, err error) {
+	d := s.store.Data()
+	var pending []model.Notification
+	for _, n := range d.CRM.Notifications {
+		if n.MailPending(mailAttempts) {
+			pending = append(pending, n)
+		}
+	}
+	if len(pending) == 0 {
+		return 0, 0, nil
+	}
+	sort.SliceStable(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
+	box, token, why, retry := s.serviceBox(d)
+	if box == nil {
+		for i := range pending {
+			if retry {
+				pending[i].MailAttempts++
+			} else {
+				pending[i].Mail = false
+			}
+			pending[i].MailError = why
+		}
+		failed = len(pending)
+		return 0, failed, s.store.Apply(RemindActor, fmt.Sprintf("notifications: %d not mailed", failed),
+			store.Change{CRM: store.CRMChange{Notifications: pending}})
+	}
+	for _, n := range pending {
+		to := s.userEmail(d, n.Login)
+		if to == "" {
+			n.Mail, n.MailError = false, "no address for "+n.Login+": add the user's email to the access policy"
+			failed++
+		} else {
+			body := n.Body
+			if s.PublicURL != "" {
+				body += "\n\n" + strings.TrimRight(s.PublicURL, "/") + "/"
+			}
+			sctx, cancel := context.WithTimeout(ctx, mailTimeout)
+			_, serr := box.Send(sctx, connectors.Message{FromName: "aemarket", To: to, Subject: "[aemarket] " + n.Subject, Body: body})
+			cancel()
+			if serr != nil {
+				n.MailAttempts++
+				n.MailError = connectors.Redact(serr.Error(), token)
+				failed++
+				slog.Warn("crm: a notification was not mailed", "login", n.Login, "attempt", n.MailAttempts, "err", n.MailError)
+			} else {
+				n.MailedAt, n.MailError = s.Now().UTC().Format(time.RFC3339), ""
+				mailed++
+			}
+		}
+		if err := s.store.Apply(RemindActor, "notification mailed to "+n.Login, store.Change{CRM: store.CRMChange{Notifications: []model.Notification{n}}}); err != nil {
+			return mailed, failed, err
+		}
+	}
+	return mailed, failed, nil
+}
+
+// ---- the bell ----
+
+// Bell is a user's notifications, newest first, and how many are unseen.
+type Bell struct {
+	Unseen        int                  `json:"unseen"`
+	Notifications []model.Notification `json:"notifications"`
+}
+
+// maxBell is how many notifications the bell lists.
+const maxBell = 200
+
+// Notifications are the login's notifications: the unseen ones, or with
+// all the latest ones seen or not.
+func (s *Service) Notifications(login string, all bool) Bell {
+	out := Bell{Notifications: []model.Notification{}}
+	for _, n := range s.store.Data().CRM.Notifications {
+		if n.Login != login {
+			continue
+		}
+		if n.SeenAt == "" {
+			out.Unseen++
+		}
+		if all || n.SeenAt == "" {
+			out.Notifications = append(out.Notifications, n)
+		}
+	}
+	sort.SliceStable(out.Notifications, func(i, j int) bool {
+		a, b := out.Notifications[i], out.Notifications[j]
+		if a.At != b.At {
+			return a.At > b.At
+		}
+		return a.ID > b.ID
+	})
+	if len(out.Notifications) > maxBell {
+		out.Notifications = out.Notifications[:maxBell]
+	}
+	return out
+}
+
+// SeeNotifications marks the login's notifications seen: the ids named,
+// or every one when none is named. Another user's id is not found.
+func (s *Service) SeeNotifications(login string, ids []string) (int, error) {
+	d := s.store.Data()
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var put []model.Notification
+	found := map[string]bool{}
+	for _, n := range d.CRM.Notifications {
+		if n.Login != login || (len(ids) > 0 && !want[n.ID]) {
+			continue
+		}
+		found[n.ID] = true
+		if n.SeenAt == "" {
+			n.SeenAt = s.stamp()
+			put = append(put, n)
+		}
+	}
+	for _, id := range ids {
+		if !found[id] {
+			return 0, NotFound("notification", id)
+		}
+	}
+	if len(put) == 0 {
+		return 0, nil
+	}
+	return len(put), s.store.Apply(login, fmt.Sprintf("seen %s", countOf(len(put), "notification", "notifications")),
+		store.Change{CRM: store.CRMChange{Notifications: put}})
+}
+
+// SetCRMSettings sets the CRM's system mail: the service mailbox (one of
+// the connected mailboxes, or "" for none) and whether reminders are
+// mailed (which needs the mailbox).
+func (s *Service) SetCRMSettings(actor string, in model.CRMSettings) (model.Settings, error) {
+	d := s.store.Data()
+	in.ServiceMailbox = strings.TrimSpace(in.ServiceMailbox)
+	if in.ServiceMailbox != "" {
+		if _, err := s.mailbox(d, in.ServiceMailbox); err != nil {
+			return model.Settings{}, err
+		}
+	}
+	if in.RemindByMail && in.ServiceMailbox == "" {
+		return model.Settings{}, invalid("mailing reminders needs a service mailbox")
+	}
+	st := d.Settings
+	st.CRM = in
+	return st, s.store.Apply(actor, "edit the CRM's mail settings", store.Change{Settings: &st})
+}

@@ -176,6 +176,9 @@ type Deal struct {
 	// What happens next.
 	NextStep   string `yaml:"next_step,omitempty" json:"next_step,omitempty"`
 	NextStepAt string `yaml:"next_step_at,omitempty" json:"next_step_at,omitempty"`
+	// NextStepRemindedFor is the next_step_at the owner was last reminded
+	// of; a new day reminds again.
+	NextStepRemindedFor string `yaml:"next_step_reminded_for,omitempty" json:"next_step_reminded_for,omitempty"`
 	// The close.
 	WonAt      string `yaml:"won_at,omitempty" json:"won_at,omitempty"`
 	LostAt     string `yaml:"lost_at,omitempty" json:"lost_at,omitempty"`
@@ -601,7 +604,13 @@ type Submission struct {
 	CompanyID string           `yaml:"company_id,omitempty" json:"company_id,omitempty"`
 	DealID    string           `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
 	Reviews   []Review         `yaml:"reviews,omitempty" json:"reviews,omitempty"`
-	Extra     map[string]any   `yaml:",inline" json:"-"`
+	// Origin is the site that embedded the form; SpamReason why the guard
+	// caught a spam submission; Note a remark for whoever reviews it (a
+	// captcha that could not be checked).
+	Origin     string         `yaml:"origin,omitempty" json:"origin,omitempty"`
+	SpamReason string         `yaml:"spam_reason,omitempty" json:"spam_reason,omitempty"`
+	Note       string         `yaml:"note,omitempty" json:"note,omitempty"`
+	Extra      map[string]any `yaml:",inline" json:"-"`
 }
 
 // AverageScore is the mean review score; ok is false without reviews.
@@ -655,4 +664,6 @@ type CRMData struct {
 	Campaigns    []Campaign
 	Senders      []SenderIdentity
 	Suppressions []Suppression
+	// Notifications are the users' in-app notifications (the bell).
+	Notifications []Notification
 }

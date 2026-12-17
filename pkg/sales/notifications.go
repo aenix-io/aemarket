@@ -1,0 +1,131 @@
+package sales
+
+import (
+	"math"
+	"sort"
+	"strings"
+)
+
+// NotificationKind is what a notification tells.
+type NotificationKind string
+
+// The notification kinds.
+const (
+	// NotifyReminder: an activity's reminder went off.
+	NotifyReminder NotificationKind = "reminder"
+	// NotifyNextStep: an open deal's next step is due.
+	NotifyNextStep NotificationKind = "next_step"
+	// NotifySubmission: a form the user is notified of was submitted.
+	NotifySubmission NotificationKind = "submission"
+)
+
+// Notification is one entry of a user's bell
+// (notifications/<login>/<yyyy>/<mm>/<id>.yaml). The reminders loop writes
+// them for activities and next steps, the form engine for submissions.
+// Mail marks one that also goes out by mail from the service mailbox;
+// MailedAt is when it did, MailError why it did not (yet).
+type Notification struct {
+	ID           string           `yaml:"-" json:"id"`
+	Login        string           `yaml:"login" json:"login"`
+	Kind         NotificationKind `yaml:"kind" json:"kind"`
+	At           string           `yaml:"at" json:"at"`
+	Subject      string           `yaml:"subject" json:"subject"`
+	Body         string           `yaml:"body,omitempty" json:"body,omitempty"`
+	ActivityID   string           `yaml:"activity_id,omitempty" json:"activity_id,omitempty"`
+	DealID       string           `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID    string           `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs    []string         `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	FormID       string           `yaml:"form_id,omitempty" json:"form_id,omitempty"`
+	SubmissionID string           `yaml:"submission_id,omitempty" json:"submission_id,omitempty"`
+	SeenAt       string           `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
+	Mail         bool             `yaml:"mail,omitempty" json:"mail,omitempty"`
+	MailedAt     string           `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError    string           `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	MailAttempts int              `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
+	Extra        map[string]any   `yaml:",inline" json:"-"`
+}
+
+// MailPending reports a notification still to be mailed.
+func (n Notification) MailPending(maxAttempts int) bool {
+	return n.Mail && n.MailedAt == "" && n.MailAttempts < maxAttempts
+}
+
+// ReviewStats are the scores of a submission's reviews: the count, the
+// mean and the population standard deviation, and whether the committee
+// is split (two or more reviews a standard deviation of 1 or more apart).
+// Average and Stdev are nil without reviews.
+type ReviewStats struct {
+	Count   int      `json:"count"`
+	Average *float64 `json:"average"`
+	Stdev   *float64 `json:"stdev"`
+	Split   bool     `json:"split"`
+}
+
+// SplitStdev is the standard deviation from which reviewers disagree.
+const SplitStdev = 1.0
+
+// ReviewStatsOf derives the review statistics, rounded to two decimals. Pure.
+func ReviewStatsOf(rs []Review) ReviewStats {
+	st := ReviewStats{Count: len(rs)}
+	if len(rs) == 0 {
+		return st
+	}
+	sum := 0.0
+	for _, r := range rs {
+		sum += float64(r.Score)
+	}
+	mean := sum / float64(len(rs))
+	v := 0.0
+	for _, r := range rs {
+		d := float64(r.Score) - mean
+		v += d * d
+	}
+	sd := math.Sqrt(v / float64(len(rs)))
+	round := func(x float64) *float64 { y := math.Round(x*100) / 100; return &y }
+	st.Average, st.Stdev = round(mean), round(sd)
+	st.Split = len(rs) >= 2 && sd >= SplitStdev
+	return st
+}
+
+// BlindReviews is what a reviewer may see of a submission's reviews: their
+// own always; the others' and the statistics only once they reviewed
+// themselves, so nobody scores under the influence of the rest. Blind is
+// true while the others are hidden; Stats then carries the count only.
+// Pure.
+func BlindReviews(rs []Review, login string) (mine *Review, others []Review, stats ReviewStats, blind bool) {
+	others = []Review{}
+	for i := range rs {
+		if strings.EqualFold(rs[i].By, login) {
+			r := rs[i]
+			mine = &r
+		} else {
+			others = append(others, rs[i])
+		}
+	}
+	if mine == nil {
+		return nil, []Review{}, ReviewStats{Count: len(rs)}, true
+	}
+	sort.SliceStable(others, func(i, j int) bool { return others[i].At < others[j].At })
+	return mine, others, ReviewStatsOf(rs), false
+}
+
+// UpsertReview puts a reviewer's score: one review per reviewer, a second
+// one replaces the first. Pure.
+func UpsertReview(rs []Review, r Review) []Review {
+	out := make([]Review, 0, len(rs)+1)
+	replaced := false
+	for _, x := range rs {
+		if strings.EqualFold(x.By, r.By) {
+			if !replaced {
+				out = append(out, r)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, x)
+	}
+	if !replaced {
+		out = append(out, r)
+	}
+	return out
+}

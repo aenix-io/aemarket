@@ -47,6 +47,11 @@ type Config struct {
 	// webhook HTTP basic auth); without a password the route is off.
 	HookUser     string
 	HookPassword string
+	// FormsKey signs the public forms' tokens (AEMARKET_FORMS_KEY); empty
+	// derives it from SessionKey. TurnstileSiteKey and TurnstileSecret
+	// switch on Cloudflare Turnstile in every form.
+	FormsKey                          string
+	TurnstileSiteKey, TurnstileSecret string
 }
 
 // Server serves aemarket.
@@ -85,6 +90,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	h.AemanURL = cfg.AemanURL
 	h.Register(mux)
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
+	s.registerForms(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -76,6 +76,12 @@ type Service struct {
 	// upload.
 	Files *blobstore.Store
 
+	// PublicURL is the application's address, for the links in the mail
+	// it sends (reminders, form notifications); empty leaves them out.
+	PublicURL string
+	// crm holds the reminders loop's and the form engine's state.
+	crm crmState
+
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState
 
