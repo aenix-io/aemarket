@@ -98,8 +98,8 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			limit := int64(maxBody)
-			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" {
-				limit = api.MaxUploadBody // a file upload
+			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
+				limit = api.MaxUploadBody // a file or a picture upload
 			} else if r.Method == http.MethodPost && screenshotPath(r.URL.Path) {
 				limit = service.MaxScreenshot + 1 // a browser step's screenshot
 			}

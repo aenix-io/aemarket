@@ -228,7 +228,7 @@ export function parseRoute(pathname: string, search: string): Route {
     return { view: "crm", crm, query: parts.length === 1 || CRM_SET.has(parts[1]) ? query : {} };
   }
   if (parts[0] === "content" && parts.length <= 3) {
-    const content = (parts[1] && CONTENT_SET.has(parts[1]) ? parts[1] : "posts") as ContentTab;
+    const content = (parts[1] && CONTENT_SET.has(parts[1]) ? parts[1] : "articles") as ContentTab;
     if (parts.length === 3 && CONTENT_SET.has(parts[1])) {
       let id = parts[2];
       try {
@@ -301,7 +301,7 @@ export function routeHref(route: Route): string {
       break;
     }
     case "content":
-      path += `/content/${route.content ?? "posts"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
+      path += `/content/${route.content ?? "articles"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
     default:
       path += `/${route.view}`;

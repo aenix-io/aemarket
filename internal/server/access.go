@@ -27,6 +27,9 @@ func (s *Server) visitor(r *http.Request) (service.Visitor, error) {
 	if s.cfg.DevLogin != "" {
 		return service.Visitor{Login: s.cfg.DevLogin, CanRead: true, CanWrite: true, CanAdmin: true}, nil
 	}
+	if contentBearer(r) {
+		return s.bearerVisitor(r)
+	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return service.Visitor{}, errors.New("sign-in required")
@@ -183,7 +186,7 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	write := r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS"
-	if write && s.cfg.DevLogin == "" && !s.sameOrigin(r) {
+	if write && s.cfg.DevLogin == "" && !s.sameOrigin(r) && !contentBearer(r) {
 		api.WriteProblem(w, 403, "originRefused", "origin refused")
 		return false
 	}
@@ -196,4 +199,14 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// contentBearer reports a request to the Content section's routes that
+// carries a bearer token: the projects dashboard and the sync bridge call
+// them with the token they got through aemarket's OAuth, as MCP clients
+// do. A browser never sends that header on its own, so such a request
+// needs no same-origin check.
+func contentBearer(r *http.Request) bool {
+	scheme, _, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(r.URL.Path, api.ContentPrefix)
 }

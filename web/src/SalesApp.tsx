@@ -211,7 +211,7 @@ function SectionScreen({ route }: { route: Route }) {
 /** ContentScreen: the Content section's screens, drawn as CrmScreen draws
  *  the CRM's; a tab built elsewhere says what it will hold until then. */
 function ContentScreen({ route }: { route: Route }) {
-  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[2];
+  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[0];
   const Built = CONTENT_SCREENS[tab.tab];
   if (Built) {
     return (
@@ -479,7 +479,7 @@ function SalesShell() {
             id: "content",
             label: "Content",
             icon: "text",
-            href: contentHref("posts"),
+            href: contentHref("articles"),
             chord: "w",
             tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
           },
@@ -493,7 +493,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "posts") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
 
   const account = (
