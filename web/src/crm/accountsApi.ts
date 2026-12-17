@@ -27,18 +27,16 @@ export function listQuery(p: ListParams): string {
 /** PAGE: rows per request when a screen loads a whole list. */
 export const PAGE = 5000;
 
-/** loadAll reads every page of a list, in order. */
+/** loadAll reads every page of a list, in order: the first page says how
+ *  many there are, and the rest are asked for at once. */
 export async function loadAll<T>(fetchPage: (offset: number, limit: number) => Promise<Page<T>>, limit = PAGE): Promise<T[]> {
   const first = await fetchPage(0, limit);
-  const out = [...first.items];
+  const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) {
-    const next = await fetchPage(offset, limit);
-    out.push(...next.items);
-    if (next.items.length === 0) {
-      break;
-    }
+    offsets.push(offset);
   }
-  return out;
+  const rest = await Promise.all(offsets.map((offset) => fetchPage(offset, limit)));
+  return [...first.items, ...rest.flatMap((p) => p.items)];
 }
 
 export interface StageInput {

@@ -53,7 +53,7 @@ function store(key: string, v: string) {
 export function DealsScreen({ route, id, initial }: CrmScreenProps & { initial?: CrmData }) {
   const r = id && !route.id ? { ...route, id } : route;
   return (
-    <CrmProvider initial={initial}>
+    <CrmProvider initial={initial} focus={r.id}>
       <DealsRoute route={r} />
     </CrmProvider>
   );

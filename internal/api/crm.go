@@ -161,6 +161,10 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 		x, err := h.svc.Deal(r.PathValue("id"))
 		reply(w, http.StatusOK, x, err)
 	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/deals/{id}/record", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+		x, err := h.svc.DealRecord(r.PathValue("id"))
+		reply(w, http.StatusOK, x, err)
+	}))
 	mux.HandleFunc("POST "+Prefix+"/crm/deals", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.DealInput
 		if decode(w, r, &in) {

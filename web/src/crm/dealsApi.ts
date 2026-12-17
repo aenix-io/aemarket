@@ -367,6 +367,9 @@ export const crmApi = {
     } = {},
   ) => request<DealView[]>("GET", `/api/crm/deals${query(q)}`),
   deal: (id: string) => request<DealView>("GET", `/api/crm/deals/${enc(id)}`),
+  /** dealRecord: what a deal's page reads — the deal, its company's other
+   *  deals and its open activities. */
+  dealRecord: (id: string) => request<{ deal: DealView; related: DealView[]; activities: Activity[] }>("GET", `/api/crm/deals/${enc(id)}/record`),
   createDeal: (body: DealInput) => request<DealView>("POST", "/api/crm/deals", body),
   updateDeal: (id: string, body: DealInput) => request<DealView>("PATCH", `/api/crm/deals/${enc(id)}`, body),
   deleteDeal: (id: string) => request<unknown>("DELETE", `/api/crm/deals/${enc(id)}`),
