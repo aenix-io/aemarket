@@ -139,9 +139,7 @@ func (s *Service) checkEnv(p store.PublishData, v pub.Variant) pub.CheckEnv {
 			env.Video = &x
 		}
 	}
-	if v.ArticleID != "" && s.Publish.Articles.HoldK8s != nil && v.Destination != pub.DestK8sBlog {
-		env.HoldK8s = s.Publish.Articles.HoldK8s(v.ArticleID)
-	}
+	env.HoldK8s = s.k8sHoldFor(p, v).Blocked
 	return env
 }
 
@@ -547,13 +545,17 @@ func (s *Service) MarkPublished(actor, id, url string) (VariantView, error) {
 	if !ok {
 		return VariantView{}, contentNotFound("post", id)
 	}
-	switch v.Status {
-	case pub.StatusHandedOff, pub.StatusApproved, pub.StatusScheduled, pub.StatusFailed:
+	switch {
+	case v.Status == pub.StatusHandedOff, v.Status == pub.StatusApproved, v.Status == pub.StatusScheduled, v.Status == pub.StatusFailed:
+	// A Kubernetes blog PR is open until the editors publish the post;
+	// its kubernetes.io address then lifts the article's hold.
+	case v.Status == pub.StatusPublished && v.Destination == pub.DestK8sBlog:
 	default:
 		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "this post is %s; only a post waiting for you is marked published", v.Status)
 	}
 	v.Status = pub.StatusPublished
 	v.Result.URL, v.Result.PublishedAt, v.Result.Error = url, s.stamp(), ""
+	s.setK8sPublished(&v, url)
 	out, err := s.saveVariant(actor, fmt.Sprintf("content: the %s post %s is out", v.Destination, id), p, v)
 	if err == nil {
 		s.recordPublication(actor, v)

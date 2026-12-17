@@ -125,6 +125,12 @@ func wireContent(c serveConfig, svc *service.Service, log *slog.Logger) {
 		Media:        content.BlobMedia{Files: svc.Files, Origin: c.PublicURL, Key: key[:]},
 		BrowserToken: cc.BrowserToken, BrowserViewURL: cc.BrowserViewURL,
 	}
+	svc.Publish.K8s = service.K8sDeps{CacheDir: filepath.Join(c.DataDir, "k8s-fork")}
+	if !c.DevFakeConnectors {
+		// Never faked: the demo would push nowhere real anyway, and a
+		// connect would call GitHub.
+		svc.Publish.Registry.Add(service.NewK8sBlog(svc), pub.DestK8sBlog)
+	}
 	log.Info("content publisher", "credentials", secrets.Where(), "browser_view", cc.BrowserViewURL != "")
 }
 

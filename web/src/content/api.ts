@@ -19,6 +19,14 @@ import type {
   VariantView,
   Video,
 } from "./types";
+import type { K8sPreview } from "./k8sblog";
+
+/** K8sPreviewView: the Kubernetes blog panel of a k8s_blog variant, with
+ *  the article's hold_until_k8s. */
+export interface K8sPreviewView {
+  preview: K8sPreview;
+  hold: { pending: boolean; blog?: string; pr?: string; published_url?: string };
+}
 
 const BASE = "/api/content";
 const enc = encodeURIComponent;
@@ -90,6 +98,7 @@ export const contentApi = {
   retry: (id: string) => request<VariantView>("POST", `${BASE}/variants/${enc(id)}/retry`, {}),
   markPublished: (id: string, url: string) => request<VariantView>("POST", `${BASE}/variants/${enc(id)}/published`, { url }),
   reset: (id: string) => request<VariantView>("POST", `${BASE}/variants/${enc(id)}/reset`, {}),
+  k8sPreview: (id: string) => request<K8sPreviewView>("GET", `${BASE}/variants/${enc(id)}/k8s_preview`),
   prepare: (id: string) => request<VariantView>("POST", `${BASE}/variants/${enc(id)}/prepare`, {}),
   write: (articleId: string, variantIds: string[]) => request<WriteResult>("POST", `${BASE}/variants/write`, { article_id: articleId, variant_ids: variantIds }),
   checks: (variant: Partial<Variant>) => request<{ checks: Check[]; x_cost_usd?: number }>("POST", `${BASE}/checks`, { variant }),

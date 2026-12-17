@@ -16,6 +16,7 @@ import { destMap, errorStatus, errorText, useAccounts, useDestinations, useLoad 
 import { cropsFor, DEST_SHORT, localDay, localTime, rescheduleTo, splitAt, splitParagraphs, STATUS_TONE, usd } from "./logic";
 import { countPart, liveChecks, titleLimit, xCost } from "./measure";
 import { Confirm, CropPreview, Uploader } from "./parts";
+import { K8sBlogPanel } from "./K8sBlogPanel";
 import { Preview } from "./Preview";
 import { STATUS_LABEL, type AccountView, type Check, type DestInfo, type Destination, type Media, type Part, type VariantView } from "./types";
 
@@ -45,7 +46,7 @@ function NewPost() {
   if (!canWrite) {
     return <EmptyState icon="lock" text="This account can read the posts but not write them." />;
   }
-  const choices = (dests.data ?? []).filter((d) => d.group !== "video" && d.id !== "k8s_blog");
+  const choices = (dests.data ?? []).filter((d) => d.group !== "video");
   const accts = (accounts.data ?? []).filter((a) => a.destination === dest);
   const create = async () => {
     if (!dest) {
@@ -286,6 +287,7 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
   const showTitle = !!dest?.long || tl !== null;
   const acctOptions = accounts.filter((a) => a.destination === v.destination).map((a) => ({ value: a.id, label: `${a.name}${a.state_now !== "ok" ? ` (${a.state_now})` : ""}` }));
   const crops = cropsFor(v.destination);
+  const isK8s = v.destination === "k8s_blog";
 
   return (
     <div className="cp-cols">
@@ -374,7 +376,7 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
               <input className="ui-input" value={v.title ?? ""} readOnly={readOnly} onChange={(e) => edit({ title: e.target.value })} />
             </label>
           )}
-          {(dest?.fields ?? []).map((f) => (
+          {(dest?.fields ?? []).filter((f) => !(isK8s && K8S_PANEL_FIELDS.has(f.key))).map((f) => (
             <div key={f.key} className="crm-field">
               <span className="crm-label">{f.label}</span>
               {f.options ? (
@@ -510,7 +512,7 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
                 Retry
               </button>
             )}
-            {dest?.connector === "git" && !readOnly && (
+            {dest?.connector === "git" && !isK8s && !readOnly && (
               <button type="button" className="ui-btn" disabled={busy} onClick={() => void act("The branch is pushed for a preview.", () => contentApi.prepare(v.id))}>
                 <Icon name="branch" size={14} /> Push the branch for a preview
               </button>
@@ -530,10 +532,20 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
         )}
       </section>
 
-      <section className="cp-col cp-preview" aria-label="Preview">
-        <h2 className="cp-h2">Preview</h2>
-        <Preview variant={v} account={account} video={video} />
-      </section>
+      {isK8s ? (
+        <section className="cp-col cp-preview" aria-label="Kubernetes blog">
+          <K8sSection
+            variant={v}
+            readOnly={readOnly}
+            onFields={(patch) => edit({ fields: { ...(v.fields ?? {}), ...patch } })}
+          />
+        </section>
+      ) : (
+        <section className="cp-col cp-preview" aria-label="Preview">
+          <h2 className="cp-h2">Preview</h2>
+          <Preview variant={v} account={account} video={video} />
+        </section>
+      )}
 
       <Confirm
         open={confirm === "reset"}
@@ -559,6 +571,58 @@ function Editor({ initial, siblings, dest, accounts, video, onReload }: EditorPr
         }
       />
     </div>
+  );
+}
+
+// The fields the Kubernetes blog panel edits itself.
+const K8S_PANEL_FIELDS = new Set(["commit_message", "pr_title", "pr_body", "pitch_url"]);
+
+/** K8sSection: the Kubernetes blog panel of a k8s_blog variant, built by
+ *  the server from the saved text, so it shows the checks the publish
+ *  runs. It reloads after each save. */
+function K8sSection({ variant, readOnly, onFields }: { variant: VariantView; readOnly: boolean; onFields: (patch: Record<string, string>) => void }) {
+  const pv = useLoad(() => contentApi.k8sPreview(variant.id), [variant.id, variant.hash]);
+  const f = variant.fields ?? {};
+  if (pv.error) {
+    return <ErrorState text={`The Kubernetes blog panel could not be built. ${pv.error}`} onRetry={pv.reload} />;
+  }
+  if (!pv.data) {
+    return <Skeleton shape="text" />;
+  }
+  const hold = pv.data.hold;
+  // The panel shows the generated PR text until the owner edits it; what
+  // he typed is kept in the variant's fields.
+  const preview = {
+    ...pv.data.preview,
+    commit_message: f.commit_message ?? "",
+    pr_title: f.pr_title || pv.data.preview.pr_title,
+    pr_body: f.pr_body || pv.data.preview.pr_body,
+  };
+  return (
+    <>
+      {hold.pending && !hold.published_url && (
+        <div className="cp-banner" role="status">
+          The article's other full-text posts wait until the Kubernetes blog publishes it{hold.pr ? <>: <a className="ui-link" href={hold.pr} target="_blank" rel="noreferrer">the pull request</a></> : null}.
+        </div>
+      )}
+      {hold.published_url && (
+        <p>
+          The Kubernetes blog published it at{" "}
+          <a className="ui-link" href={hold.published_url} target="_blank" rel="noreferrer">
+            {hold.published_url}
+          </a>
+          ; the other posts link to it as the original.
+        </p>
+      )}
+      <K8sBlogPanel
+        preview={preview}
+        commitMessage={f.commit_message ?? ""}
+        onCommitMessageChange={(m) => !readOnly && onFields({ commit_message: m })}
+        onPRChange={readOnly ? undefined : (title, body) => onFields({ pr_title: title, pr_body: body })}
+        pitchThreadURL={f.pitch_url ?? ""}
+        onPitchURLChange={readOnly ? undefined : (u) => onFields({ pitch_url: u })}
+      />
+    </>
   );
 }
 

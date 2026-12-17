@@ -9,6 +9,7 @@ import (
 	content "github.com/aenix-io/aemarket/internal/content"
 	"github.com/aenix-io/aemarket/internal/store"
 	pub "github.com/aenix-io/aemarket/pkg/content"
+	blog "github.com/aenix-io/aemarket/pkg/content/k8sblog"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -31,6 +32,8 @@ type PublishDeps struct {
 	Media content.MediaSource
 	// Hooks of the articles part, nil until it is wired.
 	Articles ArticleHooks
+	// K8s sets up the Kubernetes blog destination.
+	K8s K8sDeps
 	// BrowserToken is the bearer token of the browser worker.
 	BrowserToken string
 	// BrowserViewURL is the noVNC address the server proxies behind the
@@ -46,8 +49,13 @@ type ArticleHooks struct {
 	Text func(articleID, lang string) (text, hash string, ok bool)
 	// Published records a publication on the article.
 	Published func(actor, articleID string, p ArticlePublication) error
-	// HoldK8s reports an article waiting for the Kubernetes blog.
-	HoldK8s func(articleID string) bool
+	// Hold is the article's hold_until_k8s; ok is false for an article
+	// without one, and the publisher then reads the hold its Kubernetes
+	// blog variants left.
+	Hold func(articleID string) (h blog.Hold, ok bool)
+	// SetHold stores the article's hold_until_k8s after a Kubernetes blog
+	// step.
+	SetHold func(actor, articleID string, h blog.Hold) error
 	// VariantsTask creates the Claude task "variants" for an article and
 	// the variants to write; it returns the task id.
 	VariantsTask func(actor, articleID string, variantIDs []string, lines []string) (string, error)

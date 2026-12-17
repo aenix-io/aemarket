@@ -108,6 +108,9 @@ func (s *Service) ContentTick(ctx context.Context) (ContentTickResult, error) {
 	if err := s.followHandedOff(ctx, &res); err != nil {
 		errs = append(errs, err)
 	}
+	if err := s.tickK8sHolds(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	return res, errors.Join(errs...)
 }
 
@@ -286,6 +289,16 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 		// saves reach the record.
 		v.Result.Steps = map[string]string{}
 	}
+	// Once the Kubernetes blog published the article, its other posts
+	// link to it as the original; the approved text itself stays as is.
+	fields := v.Fields
+	if d := s.k8sHoldFor(p, v); d.CanonicalURL != "" && v.Field("canonical_url") == "" {
+		v.Fields = make(map[string]string, len(fields)+1)
+		for k, x := range fields {
+			v.Fields[k] = x
+		}
+		v.Fields["canonical_url"] = d.CanonicalURL
+	}
 	req := content.Request{Account: a, Credentials: cred, Variant: v, Media: s.Publish.Media}
 	if v.VideoID != "" {
 		if x, ok := findVideo(p.Videos, v.VideoID); ok {
@@ -294,6 +307,7 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 	}
 	req.Checkpoint = func(step, value string) error {
 		cur := req.Variant
+		cur.Fields = fields
 		return s.store.Apply(ContentActor, fmt.Sprintf("content: %s of the post %s done", step, cur.ID),
 			store.Change{Publish: store.PublishChange{Variants: []pub.Variant{cur}}})
 	}
@@ -305,6 +319,7 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 	out, perr := pubr.Publish(pctx, req)
 	cancel()
 	v = req.Variant
+	v.Fields = fields
 	var notes []model.Notification
 	var videos []pub.Video
 	if perr == nil {

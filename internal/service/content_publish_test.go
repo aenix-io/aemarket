@@ -32,6 +32,7 @@ type fakeConn struct {
 	follow    []bool
 	refreshed int
 	refresh   error
+	fields    []map[string]string
 }
 
 func (f *fakeConn) Destination() pub.Destination { return f.dest }
@@ -43,6 +44,7 @@ func (f *fakeConn) Publish(_ context.Context, r content.Request) (content.Publis
 		done[k] = v
 	}
 	f.steps = append(f.steps, done)
+	f.fields = append(f.fields, r.Variant.Fields)
 	for i := range r.Variant.Parts {
 		step := "part:" + strconv.Itoa(i+1)
 		if _, ok := r.Done(step); ok {

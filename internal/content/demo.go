@@ -23,7 +23,9 @@ type Demo struct {
 }
 
 // NewDemo is a demo connector of one destination.
-func NewDemo(d model.Destination, origin string) *Demo { return &Demo{Dest: d, Origin: strings.TrimRight(origin, "/")} }
+func NewDemo(d model.Destination, origin string) *Demo {
+	return &Demo{Dest: d, Origin: strings.TrimRight(origin, "/")}
+}
 
 // Destination is the destination it stands in for.
 func (d *Demo) Destination() model.Destination { return d.Dest }

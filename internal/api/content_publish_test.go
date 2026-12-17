@@ -46,6 +46,9 @@ func TestHTTPPublishing(t *testing.T) {
 	if code, out := call(t, ed, "PATCH", "/api/content/variants/"+id, map[string]any{"fields": map[string]string{"title": "Cozystack on three Raspberry Pis", "url": "https://aenix.io/blog/pi/"}}); code != 200 || out["status"] != "needs_approval" {
 		t.Fatalf("an edit drops the approval %d %v", code, out)
 	}
+	if code, out := call(t, ro, "GET", "/api/content/variants/"+id+"/k8s_preview", nil); code != http.StatusUnprocessableEntity || out["code"] != "notK8sBlog" {
+		t.Fatalf("a Hacker News post has no Kubernetes panel %d %v", code, out)
+	}
 	if code, _ := call(t, ed, "POST", "/api/content/variants/"+id+"/frobnicate", nil); code != http.StatusNotFound {
 		t.Fatalf("unknown action %d", code)
 	}

@@ -56,6 +56,10 @@ func (h *Handler) registerPublish(mux *http.ServeMux) {
 			ArticleID: q.Get("article_id"), VideoID: q.Get("video_id"), Destination: q.Get("destination"), AccountID: q.Get("account_id"),
 			Status: q.Get("status"), From: q.Get("from"), To: q.Get("to")})})
 	}))
+	mux.HandleFunc("GET "+p+"/variants/{id}/k8s_preview", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+		out, err := h.svc.K8sPreview(r.Context(), r.PathValue("id"))
+		reply(w, http.StatusOK, out, err)
+	}))
 	mux.HandleFunc("GET "+p+"/variants/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		v, err := h.svc.Variant(r.PathValue("id"))
 		reply(w, http.StatusOK, v, err)
