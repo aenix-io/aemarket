@@ -64,13 +64,29 @@ func TestImportDryRun(t *testing.T) {
 }
 
 func TestImportWritesThroughTheWriter(t *testing.T) {
-	captureStdout(t)
+	out := captureStdout(t)
 	remote := salestest.BareRemote(t)
 	salestest.OpenAt(t, remote)
-	err := run([]string{"crm", "import-pipedrive", "--dump", fixtureDump(t), "--data", t.TempDir()},
-		envOf(map[string]string{"AEMARKET_REPO": remote.URL}), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "CRM store not available") {
-		t.Errorf("err = %v", err)
+	data := t.TempDir()
+	env := envOf(map[string]string{"AEMARKET_REPO": remote.URL})
+	if err := run([]string{"crm", "import-pipedrive", "--dump", fixtureDump(t), "--data", data}, env, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Written:") {
+		t.Fatalf("report:\n%s", out.String())
+	}
+	// The records are in the repository: a fresh clone reads them, and a
+	// second import against it writes nothing.
+	st := salestest.OpenAt(t, remote)
+	if len(st.Data().CRM.Deals) == 0 || len(st.Data().CRM.Config.Pipelines) == 0 {
+		t.Fatalf("nothing imported: %d deals", len(st.Data().CRM.Deals))
+	}
+	out.Reset()
+	if err := run([]string{"crm", "import-pipedrive", "--dump", fixtureDump(t), "--data", t.TempDir(), "--dry-run"}, env, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "Written:") {
+		t.Fatal("a dry run wrote")
 	}
 }
 
