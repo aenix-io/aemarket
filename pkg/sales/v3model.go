@@ -432,13 +432,19 @@ type Mailbox struct {
 	// Cursor is where reply detection read up to (Gmail's history id).
 	Cursor string `yaml:"cursor,omitempty" json:"-"`
 	// Warm-up: the account at the warm-up service, its state and score.
-	WarmupID    string         `yaml:"warmup_id,omitempty" json:"warmup_id,omitempty"`
-	WarmupState string         `yaml:"warmup_state,omitempty" json:"warmup_state,omitempty"`
-	WarmupScore *float64       `yaml:"warmup_score,omitempty" json:"warmup_score,omitempty"`
-	WarmupAt    string         `yaml:"warmup_at,omitempty" json:"warmup_at,omitempty"`
-	HealthError string         `yaml:"health_error,omitempty" json:"health_error,omitempty"`
-	HealthAt    string         `yaml:"health_at,omitempty" json:"health_at,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	WarmupID    string   `yaml:"warmup_id,omitempty" json:"warmup_id,omitempty"`
+	WarmupState string   `yaml:"warmup_state,omitempty" json:"warmup_state,omitempty"`
+	WarmupScore *float64 `yaml:"warmup_score,omitempty" json:"warmup_score,omitempty"`
+	WarmupAt    string   `yaml:"warmup_at,omitempty" json:"warmup_at,omitempty"`
+	HealthError string   `yaml:"health_error,omitempty" json:"health_error,omitempty"`
+	HealthAt    string   `yaml:"health_at,omitempty" json:"health_at,omitempty"`
+	// Owner is the login whose mailbox it is: only they write from it in
+	// the CRM. Empty on a mailbox connected before owners: ConnectedBy.
+	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Scopes are the OAuth scopes the mailbox granted; empty on a mailbox
+	// connected before they were recorded.
+	Scopes []string       `yaml:"scopes,omitempty" json:"scopes,omitempty"`
+	Extra  map[string]any `yaml:",inline" json:"-"`
 }
 
 // Credit is one spend of enrichment credits (credits/<yyyy>/<mm>/<id>.yaml).

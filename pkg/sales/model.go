@@ -628,7 +628,9 @@ type Settings struct {
 	// budget and the Clay routines.
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
 	Enrichment EnrichmentSettings `yaml:"enrichment" json:"enrichment"`
-	Extra      map[string]any     `yaml:",inline" json:"-"`
+	// Campaigns are the sending rules of the newsletter service.
+	Campaigns CampaignSettings `yaml:"campaigns" json:"campaigns"`
+	Extra     map[string]any   `yaml:",inline" json:"-"`
 }
 
 // WeeklyTargets are a week's goals for the outreach.
@@ -674,6 +676,7 @@ func DefaultSettings() Settings {
 		PeopleBatchSize:       DefaultPeopleBatchSize,
 		Mail:                  MailDefaults(),
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
+		Campaigns:             DefaultCampaignSettings(),
 	}
 }
 
