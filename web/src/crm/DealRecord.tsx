@@ -46,6 +46,7 @@ import {
 } from "./deals";
 import { useDialogs, type Dialogs } from "./dialogs";
 import { formatSize, refOf, tabCounts, timelineItems } from "./timeline";
+import { privateThreadTitle } from "./records";
 import { useCrm } from "./store";
 
 /** The fields the card shows but changes elsewhere. */
@@ -1622,6 +1623,20 @@ function MailList({ entries, onOpen, onWrite }: { entries: TimelineEntry[]; onOp
   return (
     <ul className="dl-threads">
       {threads.map((t) => {
+        if (t.private) {
+          return (
+            <li key={t.id}>
+              <span className="dl-thread dl-thread-private">
+                <span className="dl-thread-top">
+                  <span className="ui-ellipsis">
+                    <Icon name="lock" size={12} /> {privateThreadTitle(t.owner)}
+                  </span>
+                  <span className="ui-faint ui-tnum">{formatDate(t.at.slice(0, 10), crm.today)}</span>
+                </span>
+              </span>
+            </li>
+          );
+        }
         const last = t.messages[t.messages.length - 1];
         return (
           <li key={t.id}>

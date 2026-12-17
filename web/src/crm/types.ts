@@ -314,6 +314,11 @@ export interface MailThread {
   company_id?: string;
   person_ids?: string[];
   messages: MailMessage[];
+  /** owner: whose thread it is; shared: the team reads it. */
+  owner?: string;
+  shared?: boolean;
+  /** private: someone else's private thread, shown without its subject and messages. */
+  private?: boolean;
 }
 
 export interface FileRec {

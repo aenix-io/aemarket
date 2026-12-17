@@ -12,6 +12,7 @@
 .ml-box { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
 .ml-box:focus-visible { outline: none; box-shadow: var(--focus); }
 .ml-box-note { font: var(--t-small); padding-left: 14px; }
+.ml-box-share { font: var(--t-small); padding-left: 14px; color: var(--fg-muted); }
 .ml-box-fix { font: var(--t-small); text-align: left; padding-left: 14px; color: var(--danger); }
 .ml-side-actions { display: flex; gap: var(--s-1); flex-wrap: wrap; }
 .ml-dealfilter { display: flex; flex-direction: column; gap: var(--s-1); align-items: flex-start; }
@@ -42,6 +43,7 @@
 .ml-back { display: none; }
 .ml-subject { font: var(--t-h2); margin: 0; overflow-wrap: anywhere; }
 .ml-pane-links { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; font: var(--t-ui); }
+.ml-share { display: inline-flex; align-items: center; gap: var(--s-1); font: var(--t-small); color: var(--fg-muted); }
 .ml-images { margin: 0; display: flex; gap: var(--s-2); align-items: center; font: var(--t-small); color: var(--fg-muted); flex-wrap: wrap; }
 .ml-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .ml-msg { border-bottom: 1px solid var(--line); }

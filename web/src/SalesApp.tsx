@@ -431,10 +431,21 @@ function SalesShell() {
   const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!state?.can_write : !!state?.can_admin);
+  // A reviewer sees the CFP review of the forms naming them and nothing else.
+  const reviewer = state?.role === "reviewer";
+  const reviewing = view === "forms" && route.sub === "review" && !route.id;
+  useEffect(() => {
+    if (reviewer && !reviewing) {
+      window.history.replaceState(null, "", sectionHref("forms", "review"));
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    }
+  }, [reviewer, reviewing]);
   const sections: ShellSection[] =
     load.kind === "noaccess"
       ? []
-      : [
+      : reviewer
+        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }]
+        : [
           {
             id: "dream100",
             label: "Dream 100",
@@ -457,7 +468,7 @@ function SalesShell() {
             icon: "sequence",
             href: routeHref({ view: "sequences", query: {} }),
             chord: "o",
-            tabs: OUTREACH_TABS.filter((t) => !t.admin || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+            tabs: OUTREACH_TABS.filter((t) => (!t.admin || state?.can_admin) && (!t.write || state?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
           },
           {
             id: "campaigns",
@@ -541,7 +552,7 @@ function SalesShell() {
         navigate={navigate}
         title={view === "ui" ? "UI kit" : undefined}
         bell={
-          load.kind === "ok" ? (
+          load.kind === "ok" && !reviewer ? (
             <CrmBell navigate={navigate} today={state?.today.date ?? new Date().toISOString().slice(0, 10)} />
           ) : undefined
         }
@@ -570,7 +581,10 @@ function SalesShell() {
               </button>
             </div>
           )}
-          {ctx && state && load.kind === "ok" && (
+          {ctx && state && load.kind === "ok" && reviewer && (
+            <SalesProvider value={ctx}>{reviewing && <SectionScreen route={route} />}</SalesProvider>
+          )}
+          {ctx && state && load.kind === "ok" && !reviewer && (
             <SalesProvider value={ctx}>
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
               {view === "crm" ? (
