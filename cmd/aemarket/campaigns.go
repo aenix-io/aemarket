@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,7 +99,10 @@ func wireCampaigns(c serveConfig, svc *service.Service, log *slog.Logger) {
 		deps.SNS = &mailsend.SNSVerifier{TopicARNs: c.Campaigns.SESTopics}
 	}
 	svc.Campaigns = deps
-	svc.CRMMail = service.MailDeps{Log: log}
+	svc.CRMMail = service.MailDeps{Log: log, JournalDir: filepath.Join(c.DataDir, "journal", "mail")}
+	if n, err := svc.RecoverMail(); err != nil {
+		log.Error("mail: the journal of held messages could not be read in full", "err", err, "scheduled", n)
+	}
 }
 
 // runCampaigns starts the sender loop and the mail sync; done closes when
@@ -122,7 +126,8 @@ func runCampaigns(ctx context.Context, c serveConfig, svc *service.Service) <-ch
 	go func() {
 		<-sender
 		<-sync
-		svc.FlushMail()
+		// Held messages stay held: the next instance sends them on time.
+		svc.StopMail(30 * time.Second)
 		close(done)
 	}()
 	return done

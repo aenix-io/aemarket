@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { REFOCUS_MIN_MS, SalesError, isNoAccess, isPipedriveOff, normalizeProgress, normalizeState, problemOf, refetchOnFocus, request } from "./api";
+import { REFOCUS_MIN_MS, SalesError, isNoAccess, normalizeProgress, normalizeState, problemOf, refetchOnFocus, request } from "./api";
 import { salesState } from "./fixture";
 import type { Progress, SalesState } from "./types";
 
@@ -13,17 +13,28 @@ function respond(status: number, body: string, statusText = ""): typeof fetch {
 describe("problemOf", () => {
   it("reads title, detail and code from a problem body", () => {
     const e = problemOf(422, "Unprocessable", JSON.stringify({ title: "Invalid", detail: "name is required", code: "invalid" }));
-    expect(e).toMatchObject({ status: 422, title: "Invalid", detail: "name is required", code: "invalid" });
-    expect(e.message).toBe("name is required");
+    expect(e).toMatchObject({ status: 422, title: "Invalid", detail: "Name is required.", code: "invalid", raw: "name is required" });
+    expect(e.message).toBe("Name is required.");
   });
 
-  it("falls back to the title when the problem has no detail", () => {
-    expect(problemOf(409, "Conflict", JSON.stringify({ title: "Already pushed" })).detail).toBe("Already pushed");
+  it("says what happened in words when the problem has no detail", () => {
+    expect(problemOf(409, "Conflict", JSON.stringify({ title: "Already pushed" })).detail).toBe("Someone changed this at the same time. Reload the page and try again.");
   });
 
-  it("uses a non-JSON body as the detail, and the status line when the body is empty", () => {
-    expect(problemOf(502, "Bad Gateway", "upstream down").detail).toBe("upstream down");
-    expect(problemOf(500, "Internal Server Error", "").detail).toBe("Internal Server Error");
+  it("keeps a non-JSON body for the technical details and says it in words", () => {
+    const e = problemOf(502, "Bad Gateway", "upstream down");
+    expect(e.detail).toBe("Something went wrong on the server. Try again; if it keeps happening, tell an administrator.");
+    expect(e.debug).toBe("upstream down");
+    expect(problemOf(500, "Internal Server Error", "").detail).toBe("Something went wrong on the server. Try again; if it keeps happening, tell an administrator.");
+  });
+
+  it("never shows Go errors or environment variables (R9-9)", () => {
+    const bad = problemOf(400, "Bad Request", JSON.stringify({ code: "badJSON", detail: "the body is not the JSON this route takes: json: cannot unmarshal string into Go struct field DealInput.amount of type float64" }));
+    expect(bad.detail).toBe("Some of the values are not in the form this screen expects. Reload the page and try again.");
+    const env = problemOf(412, "Precondition Failed", JSON.stringify({ code: "invalid", detail: "set AEMARKET_PUBLIC_URL on the server", debug: "AEMARKET_PUBLIC_URL" }));
+    expect(env.detail).not.toContain("AEMARKET_");
+    expect(env.debug).toBe("AEMARKET_PUBLIC_URL");
+    expect(problemOf(412, "x", JSON.stringify({ code: "relayNotConfigured", detail: "No SMTP relay: set AEMARKET_SMTP_HOST" })).detail).toMatch(/^Campaign mail cannot be sent yet/);
   });
 });
 
@@ -46,7 +57,7 @@ describe("request", () => {
   it("throws a SalesError for a failed answer", async () => {
     await expect(request("GET", "/x", undefined, respond(403, '{"title":"Forbidden","detail":"no seat"}'))).rejects.toMatchObject({
       status: 403,
-      detail: "no seat",
+      detail: "No seat.",
     });
   });
 
@@ -108,13 +119,6 @@ describe("the answers that change a screen", () => {
     expect(isNoAccess(new SalesError(403, "", "", ""))).toBe(true);
     expect(isNoAccess(new SalesError(404, "", "", ""))).toBe(true);
     expect(isNoAccess(new SalesError(500, "", "", ""))).toBe(false);
-  });
-
-  it("409/412 with pipedriveNotConfigured mean Pipedrive is not connected; the code is required", () => {
-    expect(isPipedriveOff(new SalesError(412, "", "", "pipedriveNotConfigured"))).toBe(true);
-    expect(isPipedriveOff(new SalesError(409, "", "", "pipedriveNotConfigured"))).toBe(true);
-    expect(isPipedriveOff(new SalesError(409, "", "", "conflict"))).toBe(false);
-    expect(isPipedriveOff(new SalesError(500, "", "", "pipedriveNotConfigured"))).toBe(false);
   });
 });
 

@@ -100,6 +100,13 @@ describe("HelpLegend", () => {
 });
 
 describe("HelpTip", () => {
+  it("shows the English text of a key by default", () => {
+    const html = renderToStaticMarkup(<HelpTip id="nav.help" />);
+    expect(html).toContain(">The full guide to aemarket.</span>");
+    expect(helpText("company.push")).toContain("in the CRM");
+    expect(helpText("nav.actions")).not.toMatch(/[\u0400-\u04FF]/);
+  });
+
   it("draws nothing for a key without text", () => {
     expect(renderToStaticMarkup(<HelpTip id="a.empty" table={TABLE} />)).toBe("");
     expect(renderToStaticMarkup(<HelpTip id="a.missing" table={TABLE} />)).toBe("");

@@ -49,6 +49,8 @@ export interface CRMTarget {
 export interface CRMSettings {
   remind_by_mail: boolean;
   service_mailbox: string;
+  /** form_repeat_hours: a person's second submission of a form within this many hours joins the open deal; 0 is 24, -1 is off. */
+  form_repeat_hours?: number;
 }
 
 export interface CRMConfig {
@@ -336,6 +338,11 @@ export interface MailThread {
   company_id?: string;
   person_ids?: string[];
   messages: MailMessage[];
+  /** owner: whose thread it is; shared: the team reads it. */
+  owner?: string;
+  shared?: boolean;
+  /** private: someone else's private thread, shown without its subject and messages. */
+  private?: boolean;
 }
 
 export interface FileRec {

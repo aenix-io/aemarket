@@ -21,6 +21,7 @@ import { cardDefs, CONSENT_LABEL, CONSENT_OPTIONS, optionsOf, personValues, SEGM
 import { DataRequestActions, LegalBasisBlock } from "./PersonCompliance";
 import { ActivityPanel, Block, DealList, FieldsPanel, namesOf, recordEnv, type ActivityTarget } from "./RecordParts";
 import type { CRMConfigView, ContactDetail } from "./types";
+import { dayOf, formatDateTime } from "../ui/format";
 
 const KEY_FACTS = ["company_id", "title", "role", "email"];
 
@@ -146,12 +147,12 @@ function ConsentBlock({ d, onSaved }: { d: ContactDetail; onSaved: () => void })
       </p>
       {d.suppression && (
         <p className="ui-faint">
-          No campaign or sequence mail goes to {d.suppression.email}: {SUPPRESSION_TEXT[d.suppression.reason] ?? d.suppression.reason} on {formatDate(d.suppression.at.slice(0, 10), today)}.
+          No campaign or sequence mail goes to {d.suppression.email}: {SUPPRESSION_TEXT[d.suppression.reason] ?? d.suppression.reason} on {formatDate(dayOf(d.suppression.at), today)}.
         </p>
       )}
       {c && (
         <p className="ui-faint">
-          {c.marketing ? "Agreed to marketing mail" : "Gave consent without marketing"} through {c.source} on {formatDate(c.at.slice(0, 10), today)}
+          {c.marketing ? "Agreed to marketing mail" : "Gave consent without marketing"} through {c.source} on {formatDate(dayOf(c.at), today)}
           {c.text ? `: “${c.text}”` : "."}
         </p>
       )}
@@ -166,7 +167,7 @@ function ConsentBlock({ d, onSaved }: { d: ContactDetail; onSaved: () => void })
               <span className="ui-faint">
                 {x.status}
                 {x.clicked ? " · clicked" : ""}
-                {x.replied ? " · replied" : ""} · {formatDate(x.at.slice(0, 10), today)}
+                {x.replied ? " · replied" : ""} · {formatDate(dayOf(x.at), today)}
               </span>
             </li>
           ))}
@@ -216,7 +217,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
       return (
         <EmptyState
           icon="person"
-          text="This person is not on record any more: they were deleted or merged."
+          text="This person was not found. They may have been deleted or merged into another record, or the address is wrong."
           primary={{
             label: "Back to people",
             run: () => navigate(crmHref("contacts")),
@@ -259,7 +260,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
       <span title="Owner">
         <Icon name="person" size={12} /> {p.owner || "No owner"}
       </span>
-      {d.row.last_activity && <span title={d.row.last_activity}>active {relativeDate(d.row.last_activity.slice(0, 10), today)}</span>}
+      {d.row.last_activity && <span title={formatDateTime(d.row.last_activity, today)}>active {relativeDate(dayOf(d.row.last_activity), today)}</span>}
       {p.email && (
         <a className="ui-link" href={`mailto:${p.email}`}>
           {p.email}

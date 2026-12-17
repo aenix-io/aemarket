@@ -34,6 +34,10 @@ type MailDeps struct {
 	// 90 days.
 	BackfillQuery string
 	Log           *slog.Logger
+	// JournalDir keeps the held messages on disk (mail_journal.go), so a
+	// restart sends them after their undo window instead of losing them;
+	// empty keeps them in memory only (tests).
+	JournalDir string
 }
 
 // mailState is the sync's and the undo queue's memory.
@@ -41,6 +45,10 @@ type mailState struct {
 	syncMu  sync.Mutex
 	mu      sync.Mutex
 	pending map[string]*pendingMail
+	// inflight counts the messages being handed to Gmail; stopped is set
+	// on shutdown, after which no held message starts going.
+	inflight sync.WaitGroup
+	stopped  bool
 }
 
 // The sync's limits.
@@ -63,7 +71,7 @@ func (s *Service) mailLog() *slog.Logger {
 }
 
 var errNoReader = &Error{Status: http.StatusPreconditionFailed, Code: "mailNotSyncable",
-	Detail: "the mailbox provider on this server cannot read whole threads"}
+	Detail: "This mailbox cannot show whole conversations on this server."}
 
 // reader opens a mailbox for the CRM.
 func (s *Service) reader(m model.Mailbox) (connectors.MailReader, error) {
@@ -71,7 +79,7 @@ func (s *Service) reader(m model.Mailbox) (connectors.MailReader, error) {
 		return nil, errNoMail
 	}
 	if m.Token == "" {
-		return nil, errf(http.StatusConflict, "mailboxSignedOut", "%s is not signed in: connect it again", m.Email)
+		return nil, errf(http.StatusConflict, "mailboxSignedOut", "The mailbox %s is disconnected. Connect it again.", m.Email)
 	}
 	tok, err := s.V3.Box.Open(m.Token)
 	if err != nil {
@@ -96,6 +104,8 @@ type MailboxView struct {
 	CanSend        bool              `json:"can_send"`
 	NeedsReconsent bool              `json:"needs_reconsent"`
 	Sync           model.MailboxSync `json:"sync"`
+	// ShareThreads is the mailbox's default for new threads.
+	ShareThreads bool `json:"share_threads"`
 }
 
 func syncOf(d model.Dataset, id string) model.MailboxSync {
@@ -119,7 +129,7 @@ func (s *Service) CRMMailboxes(login string) []MailboxView {
 			scopes = []string{}
 		}
 		out = append(out, MailboxView{ID: m.ID, Email: m.Email, Name: m.Name, Owner: owner, Mine: owner == login, Scopes: scopes,
-			CanRead: model.MailboxCanRead(m), CanSend: model.MailboxCanSend(m), NeedsReconsent: model.MailboxNeedsReconsent(m), Sync: syncOf(d, m.ID)})
+			CanRead: model.MailboxCanRead(m), CanSend: model.MailboxCanSend(m), NeedsReconsent: model.MailboxNeedsReconsent(m), Sync: syncOf(d, m.ID), ShareThreads: m.ShareThreads})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Mine && !out[j].Mine })
 	return out
@@ -133,7 +143,7 @@ func (s *Service) ReconsentMailbox(actor, id, redirectURI string) (string, error
 		return "", err
 	}
 	if model.MailboxOwner(m) != actor {
-		return "", errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they sign it in", m.Email, model.MailboxOwner(m))
+		return "", errf(http.StatusForbidden, "notYourMailbox", "The mailbox %s belongs to %s; only they can connect it.", m.Email, model.MailboxOwner(m))
 	}
 	return s.ConnectMailbox(actor, m.Email, redirectURI)
 }
@@ -341,7 +351,10 @@ func (run *syncRun) take(ctx context.Context, gmailID string) error {
 		if links.Empty() {
 			return nil
 		}
-		t = &model.MailThread{ID: newID(s.Now()), Subject: msg.Subject, MailboxID: run.m.ID, GmailThreadID: msg.ThreadID, At: msg.At, Messages: []model.MailMessage{}}
+		// A synced thread is the mailbox owner's, private unless the
+		// mailbox shares its threads by default.
+		t = &model.MailThread{ID: newID(s.Now()), Subject: msg.Subject, MailboxID: run.m.ID, GmailThreadID: msg.ThreadID, At: msg.At, Messages: []model.MailMessage{},
+			Owner: model.MailboxOwner(run.m), Shared: run.m.ShareThreads}
 		run.threads[t.ID] = t
 		run.byGmail[msg.ThreadID] = t.ID
 	}
@@ -462,18 +475,56 @@ func (s *Service) MailThread(id string) (model.MailThread, error) {
 }
 
 // ThreadLinkInput moves a thread to another deal (the user picks it when
-// the company has several) or adds people.
+// the company has several) or adds people; Shared opens the thread to the
+// team or makes it private again (its owner or an admin only).
 type ThreadLinkInput struct {
 	DealID    *string  `json:"deal_id,omitempty"`
 	PersonIDs []string `json:"person_ids,omitempty"`
+	Shared    *bool    `json:"shared,omitempty"`
 }
 
-// LinkThread links a thread to the deal the user picked, and to people.
-func (s *Service) LinkThread(actor, id string, in ThreadLinkInput) (model.MailThread, error) {
-	d := s.store.Data()
+// errPrivateThread refuses a thread its reader may not open.
+func errPrivateThread(owner string) error {
+	if owner == "" {
+		return errf(http.StatusForbidden, "privateThread", "this email thread is private: only admins read it")
+	}
+	return errf(http.StatusForbidden, "privateThread", "this email thread is private to %s", owner)
+}
+
+// ReadableThread is a thread the visitor may read in full: theirs, a
+// shared one, or any for an admin. Every surface (REST, MCP, the
+// timeline, drafting and sending) reads threads through it.
+func (s *Service) ReadableThread(v Visitor, id string) (model.MailThread, error) {
 	t, err := s.MailThread(id)
 	if err != nil {
 		return t, err
+	}
+	owner := model.ThreadOwner(t, s.store.Data().Mailboxes)
+	if !model.ThreadVisible(t, owner, v.Login, v.CanAdmin) {
+		return model.MailThread{}, errPrivateThread(owner)
+	}
+	return t, nil
+}
+
+// LinkThread links a thread to the deal the user picked, and to people,
+// or shares it; the visitor must read the thread, and only its owner or
+// an admin changes whether it is shared.
+func (s *Service) LinkThread(v Visitor, id string, in ThreadLinkInput) (model.MailThread, error) {
+	actor := v.Login
+	d := s.store.Data()
+	t, err := s.ReadableThread(v, id)
+	if err != nil {
+		return t, err
+	}
+	if in.Shared != nil {
+		owner := model.ThreadOwner(t, d.Mailboxes)
+		if !v.CanAdmin && (owner == "" || owner != v.Login) {
+			return t, errf(http.StatusForbidden, "notYourThread", "only %s or an admin shares this thread", ownerName(owner))
+		}
+		t.Shared = *in.Shared
+		if t.Owner == "" {
+			t.Owner = owner
+		}
 	}
 	if in.DealID != nil {
 		t.DealID = strings.TrimSpace(*in.DealID)
@@ -494,4 +545,11 @@ func (s *Service) LinkThread(actor, id string, in ThreadLinkInput) (model.MailTh
 		model.MergeLinks(&t, model.MailLinks{PersonIDs: []string{pid}})
 	}
 	return t, s.store.Apply(actor, "link thread "+t.Subject, store.Change{CRM: store.CRMChange{Mail: []model.MailThread{t}}})
+}
+
+func ownerName(owner string) string {
+	if owner == "" {
+		return "its owner"
+	}
+	return owner
 }

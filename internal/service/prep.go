@@ -30,7 +30,7 @@ func (s *Service) ExcludePerson(actor, id string, in ExcludeInput) (model.Person
 	}
 	reason := model.ExclusionReason(strings.TrimSpace(in.Reason))
 	if !reason.Valid() {
-		return p, invalid("unknown reason %q (broken_account, wrong_person, not_relevant, duplicate, other)", in.Reason)
+		return p, invalid("The reason is a broken account, the wrong person, not relevant, a duplicate or other, not \"%s\".", in.Reason)
 	}
 	p.Excluded = &model.Exclusion{Reason: reason, Note: strings.TrimSpace(in.Note), By: actor, At: s.stamp()}
 	p.Prepared = nil
@@ -68,9 +68,9 @@ func (s *Service) SetPost(actor, id string, in PostInput) (model.Person, error) 
 	u, about := strings.TrimSpace(in.URL), strings.TrimSpace(in.About)
 	switch {
 	case !model.ValidPostURL(u):
-		return p, invalid("the post's url is an http or https address")
+		return p, invalid("The post's address must start with http:// or https://.")
 	case !model.ValidPostAbout(about):
-		return p, invalid("about is one line of at most %d characters", model.PostAboutMax)
+		return p, invalid("The note about the post is one line of at most %d characters.", model.PostAboutMax)
 	}
 	p.Post = &model.PostPick{URL: u, About: about, By: actor, At: s.stamp()}
 	return p, s.store.Apply(actor, "post to comment for "+p.Name, store.Change{People: []model.Person{p}})
@@ -120,7 +120,7 @@ func (s *Service) prepare(actor, who string, items []PrepItem, mark bool) (PrepR
 	today := s.Today()
 	res := PrepResult{Date: today, Prepared: []string{}, Skipped: []string{}}
 	if len(items) == 0 {
-		return res, invalid("give the rows: items of kind person or company and an id")
+		return res, invalid("Choose the people or companies.")
 	}
 	people, companies := map[string]int{}, map[string]int{}
 	ch := store.Change{}

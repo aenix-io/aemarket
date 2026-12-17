@@ -21,7 +21,7 @@ func (t *tools) crmMailDraft(ctx context.Context, _ *mcp.CallToolRequest, in ser
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := t.svc.MailDraft(v.Login, in)
+	c, err := t.svc.MailDraft(v, in)
 	if err != nil {
 		return nil, nil, err
 	}

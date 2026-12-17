@@ -121,3 +121,15 @@ export function sparkPoints(values: readonly number[], w: number, h: number, pad
     y: hi === lo ? h / 2 : pad + (h - pad * 2) * (1 - (v - lo) / (hi - lo)),
   }));
 }
+
+/** shortLabel: a label cut to max characters in the middle, so two long
+ *  names that start alike stay apart ("Договор на…равлен" and "Договор
+ *  по…дписан", not "Догово…" twice); the full name goes into a tooltip. */
+export function shortLabel(label: string, max: number): string {
+  if (label.length <= max) {
+    return label;
+  }
+  const tail = Math.max(3, Math.floor((max - 1) * 0.4));
+  const head = max - 1 - tail;
+  return `${label.slice(0, head).trimEnd()}…${label.slice(label.length - tail).trimStart()}`;
+}

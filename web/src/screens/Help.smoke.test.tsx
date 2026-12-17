@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { SalesProvider } from "../context";
 import { salesCtx, salesState } from "../fixture";
-import { HELP_PAGE, type HelpSection } from "../help-page.ru";
+import { HELP_PAGE, type HelpSection } from "../help";
 import { HelpScreen, writtenSections } from "./Help";
 
 function draw(sections?: readonly HelpSection[]) {
@@ -50,5 +50,13 @@ describe("the Help page", () => {
     expect(html).toContain('<h2 class="sales-h2">A day of work</h2>');
     expect(html).toContain("<p>Open Actions first.</p><p>Then the map.</p>");
     expect(html).not.toContain("help-map");
+  });
+
+  it("draws the English guide by default, the CRM sections among the rest", () => {
+    const html = draw();
+    expect(html).toContain('<a href="#help-workflow">A working day in Dream 100</a>');
+    expect(html).toContain('<h2 class="sales-h2">CRM: Deals</h2>');
+    expect(html).toContain('id="help-k8s-blog"');
+    expect(html).not.toMatch(/[\u0400-\u04FF]/);
   });
 });

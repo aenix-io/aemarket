@@ -23,7 +23,7 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 		var in service.CampaignInput
 		if decode(w, r, &in) {
 			if in.Audience != nil && in.Audience.LegitimateInterest && !v.CanAdmin {
-				WriteProblem(w, http.StatusForbidden, "adminRequired", "only an admin sends a campaign to people with a legitimate interest")
+				WriteProblem(w, http.StatusForbidden, "adminRequired", "Only an admin sends a campaign to people with a legitimate interest.")
 				return
 			}
 			c, err := h.svc.CreateCampaign(v.Login, in)
@@ -50,7 +50,7 @@ func (h *Handler) registerCampaigns(mux *http.ServeMux) {
 			if in.Audience != nil && !v.CanAdmin {
 				cur, err := h.svc.Campaign(r.PathValue("id"))
 				if err == nil && in.Audience.LegitimateInterest != cur.Audience.LegitimateInterest {
-					WriteProblem(w, http.StatusForbidden, "adminRequired", "only an admin sends a campaign to people with a legitimate interest")
+					WriteProblem(w, http.StatusForbidden, "adminRequired", "Only an admin sends a campaign to people with a legitimate interest.")
 					return
 				}
 			}

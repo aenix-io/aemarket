@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/quotedprintable"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aenix-io/aemarket/internal/forms"
 	"github.com/aenix-io/aemarket/internal/mailsend"
@@ -40,7 +42,7 @@ func mailTo(t *testing.T, w *campaignWorld, to string) string {
 	return ""
 }
 
-var listUnsubRe = regexp.MustCompile(`<https://aemarket\.test/u\?t=([^>]+)>`)
+var listUnsubRe = regexp.MustCompile(`<https://aemarket\.test/u\?t=([^>&]+)[^>]*>`)
 
 func (w *campaignWorld) settings(t *testing.T, edit func(*model.CampaignSettings)) {
 	t.Helper()
@@ -108,6 +110,8 @@ func TestSendingHoldAndResume(t *testing.T) {
 			bobMsg = r.MessageID
 		}
 	}
+	// An admin named only in AEMARKET_ADMINS hears of the hold as well.
+	svc.Ops.Admins = []string{"root"}
 	// One complaint in two messages is far over the 0.3% hold level.
 	if _, err := svc.CampaignEvents([]mailsend.Event{{Kind: mailsend.EventComplaint, Email: "bob@acme.com", MessageID: bobMsg, At: "2026-12-01T11:00:00Z"}}); err != nil {
 		t.Fatal(err)
@@ -115,6 +119,19 @@ func TestSendingHoldAndResume(t *testing.T) {
 	rep := svc.Deliverability(ctx, false)
 	if !rep.Hold.Held || !strings.Contains(rep.Hold.Reason, "complaints are at 50%") {
 		t.Fatalf("held: %+v", rep.Hold)
+	}
+	if bell := svc.Notifications("root", false); bell.Unseen == 0 || bell.Notifications[0].Kind != model.NotifyDeliverability {
+		t.Fatalf("the bell of an AEMARKET_ADMINS admin: %+v", bell)
+	}
+	var item service.StatusItem
+	status := svc.OpsStatus()
+	for _, it := range status.Items {
+		if it.Key == "sending" {
+			item = it
+		}
+	}
+	if !status.Red || item.State != service.StatusRed || !strings.Contains(item.Detail, "complaints are at 50%") {
+		t.Fatalf("the status names the hold: %+v", item)
 	}
 	erin := "erin@acme.com"
 	p := salestest.Must[model.Person](t)(svc.CreatePerson("tim", service.PersonInput{Name: salestest.Str("Erin"), Email: &erin, CompanyID: &w.co.ID}))
@@ -320,6 +337,22 @@ func TestDoubleOptIn(t *testing.T) {
 	if _, err := svc.ConfirmConsent("forged", ""); err == nil {
 		t.Fatal("a forged confirmation is refused")
 	}
+
+	// A submission the screening holds sends no confirmation; releasing
+	// it does.
+	held, err := svc.Submit(ctx, fv.Form, map[string]any{"email": "gus@example.org", "agree": true}, forms.SubmissionMeta{Signals: []string{model.SignalTooFast}})
+	if err != nil || held.Status != model.SubmissionHeld {
+		t.Fatalf("held: %v %+v", err, held)
+	}
+	for _, m := range w.relay.Mails() {
+		if strings.EqualFold(m.To, "gus@example.org") {
+			t.Fatal("a held submission sends no confirmation")
+		}
+	}
+	salestest.Must[service.SubmissionView](t)(svc.SetSubmissionStatus(service.Visitor{Login: "tim", CanRead: true, CanWrite: true}, held.ID, "new", false))
+	if raw := body(t, mailTo(t, w, "gus@example.org")); !strings.Contains(raw, "https://aemarket.test/confirm?t=") {
+		t.Fatalf("the released submission is confirmed by mail:\n%s", raw)
+	}
 }
 
 func TestExportAndErasePerson(t *testing.T) {
@@ -329,7 +362,24 @@ func TestExportAndErasePerson(t *testing.T) {
 	w.send(t, c)
 	note := salestest.Must[model.Note](t)(svc.CreateNote("tim", service.NoteInput{Body: salestest.Str("Bob (bob@acme.com) asked for a demo"), PersonIDs: &[]string{w.bob.ID}, CompanyID: &w.co.ID}))
 
-	zipped, name, err := svc.ExportPerson(w.bob.ID)
+	// A private thread of another user's mailbox, and a deleted note in
+	// the Trash, both name Bob.
+	if err := w.f.Store.Apply("ann", "a private thread", store.Change{CRM: store.CRMChange{Mail: []model.MailThread{{
+		ID: "01M8PRIV0000000000000000AA", Subject: "Pricing", Owner: "ann", At: "2026-12-01T10:00:00Z", CompanyID: w.co.ID,
+		PersonIDs: []string{w.bob.ID}, Participants: []string{"Bob <bob@acme.com>"},
+		Messages: []model.MailMessage{{From: "Bob <bob@acme.com>", To: []string{"ann@aenix.io"}, Bcc: []string{"bob@acme.com"}, At: "2026-12-01T10:00:00Z",
+			Subject: "Pricing", BodyText: "Write to bob@acme.com please"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	trashed := salestest.Must[model.Note](t)(svc.CreateNote("tim", service.NoteInput{Body: salestest.Str("Call Bob"), PersonIDs: &[]string{w.bob.ID}}))
+	if err := svc.DeleteNote("tim", trashed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.f.Store.Data().CRM.Undo) == 0 {
+		t.Fatal("the deleted note is in the Trash")
+	}
+
+	zipped, name, err := svc.ExportPerson("tim", w.bob.ID)
 	if err != nil || !strings.HasSuffix(name, ".zip") {
 		t.Fatal(err)
 	}
@@ -375,5 +425,67 @@ func TestExportAndErasePerson(t *testing.T) {
 	}
 	if _, err := svc.Suppress("tim", "bob@acme.com", ""); err == nil {
 		t.Fatal("an erased address is suppressed already")
+	}
+	for _, th := range d.CRM.Mail {
+		if th.ID == "01M8PRIV0000000000000000AA" && (len(th.PersonIDs) != 0 || th.Messages[0].From != "[erased]" || !strings.Contains(th.Messages[0].BodyText, "[erased]")) {
+			t.Fatalf("the private thread is scrubbed like any other: %+v", th)
+		}
+	}
+	if res.Threads != 1 || res.Undo == 0 {
+		t.Fatalf("the private thread and the Trash entry count: %+v", res)
+	}
+	for _, u := range d.CRM.Undo {
+		if strings.Contains(fmt.Sprint(u.Before, u.After), w.bob.ID) {
+			t.Fatalf("the Trash keeps nothing of Bob: %+v", u)
+		}
+	}
+	log := salestest.Must[[]model.AuditEvent](t)(svc.AuditLog(service.AuditFilter{}))
+	kinds := map[model.AuditKind]string{}
+	for _, e := range log {
+		kinds[e.Kind] = e.Actor + " " + e.What + " " + e.Detail
+	}
+	if !strings.Contains(kinds[model.AuditExport], "tim person") || !strings.Contains(kinds[model.AuditErase], "DSR-7") ||
+		strings.Contains(kinds[model.AuditErase], "bob@") {
+		t.Fatalf("the export and the erasure are in the audit log: %v", kinds)
+	}
+}
+
+// A recipient of a running campaign who loses their ground (the consent is
+// withdrawn) is skipped before the next batch is marked as being sent, as
+// a suppressed one is; the one already sent keeps its Message-ID.
+func TestRunningCampaignRechecksTheGround(t *testing.T) {
+	w := newCampaignWorld(t)
+	svc, ctx := w.f.Svc, context.Background()
+	st := svc.Settings()
+	st.Campaigns.ProviderPerHour = map[model.Provider]int{model.ProviderGmail: 1}
+	if err := w.f.Store.Apply("tim", "caps", store.Change{Settings: &st}); err != nil {
+		t.Fatal(err)
+	}
+	c := w.campaign(t)
+	if _, err := svc.ScheduleCampaign(ctx, "tim", c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SendCampaigns(ctx); err != nil || len(w.relay.Mails()) != 1 {
+		t.Fatalf("one Gmail message this hour: %v %d", err, len(w.relay.Mails()))
+	}
+	sentTo := w.relay.Mails()[0].To
+	var waiting model.Person
+	for _, p := range w.f.Store.Data().People {
+		if (p.ID == w.anna.ID || p.ID == w.bob.ID) && !strings.EqualFold(p.Email, sentTo) {
+			waiting = p
+		}
+	}
+	waiting.Consent = nil
+	if err := w.f.Store.Apply("tim", "withdraw", store.Change{People: []model.Person{waiting}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Now = func() time.Time { return salestest.Today.Add(2 * time.Hour) }
+	if err := svc.SendCampaigns(ctx); err != nil || len(w.relay.Mails()) != 1 {
+		t.Fatalf("nothing more is sent: %v %d", err, len(w.relay.Mails()))
+	}
+	for _, r := range w.f.Store.Data().CRM.Campaigns[0].Recipients {
+		if strings.EqualFold(r.Email, waiting.Email) && (r.Status != model.RecipientFailed || r.MessageID != "" || !strings.Contains(r.Error, "no longer in the audience")) {
+			t.Fatalf("the recipient without a ground: %+v", r)
+		}
 	}
 }

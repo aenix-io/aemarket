@@ -1,14 +1,13 @@
 // The dialogs that create and edit records: company, person, signal, event,
-// "left the company", and the hand-over to Pipedrive.
+// "left the company" and content pieces.
 
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { salesApi } from "./api";
-import { AsyncButton, Dialog, ExternalLink, Field, StageChip } from "./components";
+import { AsyncButton, Dialog, Field } from "./components";
 import { useSales } from "./context";
-import { HelpTip } from "./HelpTip";
 import { EXCLUSION_REASONS, SNOOZE_LENGTHS, SNOOZE_REASONS, postOwnerGuess, shortDate } from "./prep";
-import { companyHref, dealUrl, personHref } from "./routes";
+import { companyHref, personHref } from "./routes";
 import {
   APPEARANCE_FORMATS,
   CHANNEL_OPTIONS,
@@ -47,7 +46,6 @@ import type {
   Person,
   Presence,
   PersonInput,
-  PushResult,
   Role,
   SalesEvent,
   Segment,
@@ -831,83 +829,6 @@ export function ExcludeForm({ person, people, onClose }: { person?: Person; peop
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you found" />
       </Field>
     </FormDialog>
-  );
-}
-
-export function PushForm({ company, onClose }: { company: Company; onClose: () => void }) {
-  const { run, state } = useSales();
-  const people = state.people.filter((p) => p.company_id === company.id && !p.alumni);
-  const [picked, setPicked] = useState<Set<string>>(
-    () => new Set(people.filter((p) => p.stage === "replied" || p.stage === "commercial").map((p) => p.id)),
-  );
-  const [result, setResult] = useState<PushResult | null>(null);
-  const toggle = (id: string) =>
-    setPicked((s) => {
-      const n = new Set(s);
-      if (n.has(id)) {
-        n.delete(id);
-      } else {
-        n.add(id);
-      }
-      return n;
-    });
-  const push = async () => {
-    const res = await run(() => salesApi.push(company.id, { person_ids: [...picked] }));
-    if (res.ok) {
-      setResult(res.value);
-    }
-  };
-  if (result) {
-    const url = result.deal_url ?? dealUrl(state.pipedrive.url, result.deal_id);
-    return (
-      <Dialog
-        title="Pushed to Pipedrive"
-        onClose={onClose}
-        footer={
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            Done
-          </button>
-        }
-      >
-        <p>
-          {company.name} is now a deal in Pipedrive.{" "}
-          {url && <ExternalLink href={url}>Open the deal</ExternalLink>}
-        </p>
-      </Dialog>
-    );
-  }
-  return (
-    <Dialog
-      title={`Push ${company.name} to Pipedrive`}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <AsyncButton className="btn btn-primary" onClick={push} pendingText="Pushing…">
-            Push
-          </AsyncButton>
-        </>
-      }
-    >
-      <p className="sales-muted">
-        People to create in Pipedrive with the deal:
-        <HelpTip id="push.people" />
-      </p>
-      <ul className="sales-checklist">
-        {people.map((p) => (
-          <li key={p.id}>
-            <label>
-              <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
-              <span>{p.name}</span>
-              <span className="sales-muted">{p.title}</span>
-              <StageChip stage={p.stage} />
-            </label>
-          </li>
-        ))}
-      </ul>
-    </Dialog>
   );
 }
 

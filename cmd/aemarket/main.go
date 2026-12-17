@@ -45,6 +45,7 @@ Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
   aemarket crm <command>    import Pipedrive, load forms: the CRM tools
   aemarket gdpr purge       rewrite the data history without erased people
+  aemarket content <command>  import the articles, sync them with the project folders
   aemarket version          print the version
 
 Run "aemarket serve -h" for the flags and the environment.
@@ -70,6 +71,8 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 		return runCRM(args[1:], env, stderr)
 	case "gdpr":
 		return runGDPR(args[1:], stderr)
+	case "content":
+		return runContentCmd(args[1:], env, stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stderr, version)
 		return nil
@@ -88,7 +91,11 @@ type serveConfig struct {
 	RepoURL string
 	DataDir string
 	// FilesDir holds the CRM's file bytes, addressed by SHA-256.
-	FilesDir  string
+	FilesDir string
+	// TmpDir is where uploads larger than the memory limit are spooled
+	// while they are read: a writable volume, since the root file system
+	// of the container is read-only.
+	TmpDir    string
 	DevLogin  string
 	GitToken  string
 	Auth      server.Config
@@ -119,6 +126,8 @@ type serveConfig struct {
 	Campaigns campaignConfig
 	// Content: the publisher's OAuth clients and the browser worker.
 	Content contentConfig
+	// OpsToken authenticates the backup job's reports to POST /hooks/backup.
+	OpsToken string
 }
 
 // parseServe reads the flags, falling back to the environment; the
@@ -154,10 +163,14 @@ Environment (secrets are read from the environment only):
   AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
   AEMARKET_TURNSTILE_SITE_KEY, AEMARKET_TURNSTILE_SECRET
                             Cloudflare Turnstile in every public form (optional)
+  AEMARKET_TRUSTED_PROXIES     the networks of our own proxies (the ingress), comma-separated CIDRs; only
+                            behind them the forms read X-Forwarded-For (default: trust no proxy)
   AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT (default 587), AEMARKET_SMTP_USER, AEMARKET_SMTP_PASSWORD
                             the relay campaigns are sent through, e.g. Amazon SES (optional)
   AEMARKET_UNSUBSCRIBE_SECRET  signs the unsubscribe links, 32 characters or more
                             (default: derived from AEMARKET_SECRET_KEY)
+  AEMARKET_OPS_TOKEN           the backup job's bearer token for POST /hooks/backup (optional)
+  AEMARKET_TMP                 where uploads are spooled while read; default <files-dir>/tmp
   AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
                             switches POST /hooks/ses on
 ` + contentUsage + `
@@ -200,6 +213,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	}
 	if c.FilesDir = strings.TrimSpace(c.FilesDir); c.FilesDir == "" {
 		c.FilesDir = filepath.Join(c.DataDir, "files")
+	}
+	if c.TmpDir = strings.TrimSpace(env("AEMARKET_TMP")); c.TmpDir == "" {
+		c.TmpDir = filepath.Join(c.FilesDir, "tmp")
 	}
 	var err error
 	if c.Committer, err = parseCommitter(*committer); err != nil {
@@ -249,11 +265,17 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	}
 	c.HookUser, c.HookPassword = env("AEMARKET_PIPEDRIVE_WEBHOOK_USER"), env("AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD")
+	c.OpsToken = strings.TrimSpace(env("AEMARKET_OPS_TOKEN"))
 	c.Auth.FormsKey = env("AEMARKET_FORMS_KEY")
 	c.Auth.TurnstileSiteKey, c.Auth.TurnstileSecret = strings.TrimSpace(env("AEMARKET_TURNSTILE_SITE_KEY")), env("AEMARKET_TURNSTILE_SECRET")
 	if (c.Auth.TurnstileSiteKey == "") != (c.Auth.TurnstileSecret == "") {
 		return c, errors.New("set both AEMARKET_TURNSTILE_SITE_KEY and AEMARKET_TURNSTILE_SECRET, or neither")
 	}
+	proxies, err := server.ParseTrustedProxies(env("AEMARKET_TRUSTED_PROXIES"))
+	if err != nil {
+		return c, err
+	}
+	c.Auth.TrustedProxies = proxies
 	if c.SecretKey != "" {
 		if _, err := secretbox.New(c.SecretKey); err != nil {
 			return c, err
@@ -307,8 +329,29 @@ func gitAuth(repoURL, token string) *gitstore.Remote {
 	return r
 }
 
+// useTmpDir makes dir the process's temporary directory: Go's multipart
+// parser spools large parts to os.TempDir, which reads TMPDIR. The
+// directory must be writable, checked by a file written and removed.
+func useTmpDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("AEMARKET_TMP: %w", err)
+	}
+	f, err := os.CreateTemp(dir, "probe-*")
+	if err != nil {
+		return fmt.Errorf("AEMARKET_TMP %s is not writable: %w", dir, err)
+	}
+	_ = f.Close()
+	_ = os.Remove(f.Name())
+	return os.Setenv("TMPDIR", dir)
+}
+
 func serve(c serveConfig) error {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// The store's reports of files that do not decode reach the status.
+	log := slog.New(service.WatchLog(slog.NewTextHandler(os.Stderr, nil)))
+	slog.SetDefault(log)
+	if err := useTmpDir(c.TmpDir); err != nil {
+		return err
+	}
 	opts := gitstore.Options{Committer: c.Committer}
 	if c.AuthorEmail != "" {
 		tpl := c.AuthorEmail
@@ -331,6 +374,8 @@ func serve(c serveConfig) error {
 	}
 	svc.PipedriveReadOnly = c.PipedriveReadOnly
 	svc.PublicURL = c.PublicURL
+	svc.StateDir = filepath.Join(c.DataDir, "state")
+	svc.Ops = service.OpsDeps{Token: c.OpsToken, Admins: c.Auth.Admins}
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return err
 	}
@@ -360,6 +405,11 @@ func serve(c serveConfig) error {
 	campaignsDone := runCampaigns(ctx, c, svc)
 	contentDone := runContent(ctx, svc)
 
+	statusDone := make(chan struct{})
+	go func() {
+		defer close(statusDone)
+		svc.RunStatus(ctx, 15*time.Second)
+	}()
 	remindDone := make(chan struct{})
 	go func() {
 		defer close(remindDone)
@@ -385,9 +435,11 @@ func serve(c serveConfig) error {
 		return err
 	case <-ctx.Done():
 	}
+	srv.SetDraining()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = hs.Shutdown(shutCtx)
+	<-statusDone
 	<-syncDone
 	<-seqDone
 	<-remindDone

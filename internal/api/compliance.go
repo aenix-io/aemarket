@@ -11,9 +11,9 @@ import (
 // local demo's outbox of the fake relay.
 
 func (h *Handler) registerCompliance(mux *http.ServeMux) {
-	admin, read := h.admin, h.read
-	mux.HandleFunc("GET "+Prefix+"/people/{id}/export", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		b, name, err := h.svc.ExportPerson(r.PathValue("id"))
+	admin := h.admin
+	mux.HandleFunc("GET "+Prefix+"/people/{id}/export", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		b, name, err := h.svc.ExportPerson(v.Login, r.PathValue("id"))
 		if err != nil {
 			reply(w, http.StatusOK, nil, err)
 			return
@@ -31,7 +31,7 @@ func (h *Handler) registerCompliance(mux *http.ServeMux) {
 			reply(w, http.StatusOK, res, err)
 		}
 	}))
-	mux.HandleFunc("GET "+Prefix+"/dev/outbox", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
+	mux.HandleFunc("GET "+Prefix+"/dev/outbox", admin(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		out, err := h.svc.DevOutbox()
 		reply(w, http.StatusOK, out, err)
 	}))

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,9 +89,11 @@ const (
 
 var (
 	errNoRelay = &Error{Status: http.StatusPreconditionFailed, Code: "relayNotConfigured",
-		Detail: "no SMTP relay is configured for campaigns: set AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT, AEMARKET_SMTP_USER and AEMARKET_SMTP_PASSWORD on the server"}
+		Detail: "Campaign mail cannot be sent yet: the server has no outgoing mail server set up. An administrator needs to configure it.",
+		Debug:  "set AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT, AEMARKET_SMTP_USER and AEMARKET_SMTP_PASSWORD on the server"}
 	errNoUnsubscribeSecret = &Error{Status: http.StatusPreconditionFailed, Code: "unsubscribeNotConfigured",
-		Detail: "unsubscribe links cannot be signed: set AEMARKET_SECRET_KEY (or AEMARKET_UNSUBSCRIBE_SECRET) on the server"}
+		Detail: "Unsubscribe links cannot be made yet: the server has no secret key to sign them. An administrator needs to set one.",
+		Debug:  "set AEMARKET_SECRET_KEY (or AEMARKET_UNSUBSCRIBE_SECRET) on the server"}
 )
 
 func (s *Service) campaignLog() *slog.Logger {
@@ -113,6 +116,10 @@ func (s *Service) theme() mailrender.Theme {
 	}
 	return mailrender.DefaultTheme()
 }
+
+// campaignLanguages are the languages a campaign is written in; empty
+// reads English.
+var campaignLanguages = []string{"", "en", "de", "ru"}
 
 // campaignSettings are the sending rules with their defaults.
 func campaignSettings(d model.Dataset) model.CampaignSettings {
@@ -145,6 +152,7 @@ type CampaignInput struct {
 	SenderID  *string         `json:"sender_id,omitempty" jsonschema:"the sender identity (crm/senders.yaml)"`
 	Subject   *string         `json:"subject,omitempty"`
 	Preheader *string         `json:"preheader,omitempty" jsonschema:"the line inboxes show after the subject"`
+	Language  *string         `json:"language,omitempty" jsonschema:"the campaign's language: en, de or ru (empty is en); the footer and the unsubscribe page speak it"`
 	Blocks    *[]model.Block  `json:"blocks,omitempty"`
 	Audience  *model.Audience `json:"audience,omitempty"`
 	// ClickTracking sends the links through /c/<token> and records clicks.
@@ -161,6 +169,9 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 	set(&c.SenderID, in.SenderID)
 	set(&c.Subject, in.Subject)
 	set(&c.Preheader, in.Preheader)
+	if in.Language != nil {
+		c.Language = strings.ToLower(strings.TrimSpace(*in.Language))
+	}
 	if in.Blocks != nil {
 		c.Blocks = *in.Blocks
 	}
@@ -173,8 +184,10 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 	switch {
 	case c.Name == "":
 		return invalid("a campaign needs a name")
+	case !slices.Contains(campaignLanguages, c.Language):
+		return invalid("A campaign is written in English, German or Russian.")
 	case strings.ContainsAny(c.Subject, "\r\n") || strings.ContainsAny(c.Preheader, "\r\n"):
-		return invalid("the subject and the preheader are one line each")
+		return invalid("The subject and the preview text must each fit on one line.")
 	}
 	if c.SenderID != "" {
 		if _, ok := sender(d, c.SenderID); !ok {
@@ -188,7 +201,7 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 	}
 	for _, sg := range c.Audience.Segments {
 		if !sg.Valid() {
-			return invalid("unknown segment %q", sg)
+			return invalid("unknown segment \"%s\"", sg)
 		}
 	}
 	for _, id := range c.Audience.PersonIDs {
@@ -234,13 +247,13 @@ func (s *Service) UpdateCampaign(actor, id string, in CampaignInput) (model.Camp
 		return c, err
 	}
 	if !c.Status.Editable() {
-		return c, errf(http.StatusConflict, "campaignLocked", "the campaign is %s: it can no longer change", c.Status)
+		return c, errf(http.StatusConflict, "campaignLocked", "The campaign can no longer be changed: it is %s.", words(c.Status))
 	}
 	if err := in.apply(d, &c); err != nil {
 		return c, err
 	}
 	c.UpdatedAt = s.stamp()
-	return c, s.store.Apply(actor, "edit campaign "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}})
+	return c, s.store.Apply(actor, "edit campaign "+c.Name, store.Change{CRM: campaignWrite(c)})
 }
 
 // DeleteCampaign removes a campaign nobody got mail from.
@@ -250,7 +263,7 @@ func (s *Service) DeleteCampaign(actor, id string) error {
 		return err
 	}
 	if c.Stats.Sent > 0 || c.Status == model.CampaignSending {
-		return errf(http.StatusConflict, "campaignSent", "the campaign went to %s: its results stay; cancel it instead", countOf(c.Stats.Sent, "person", "people"))
+		return errf(http.StatusConflict, "campaignSent", "The campaign has already gone to %s, so its results stay on record. Cancel it instead.", countOf(c.Stats.Sent, "person", "people"))
 	}
 	return s.store.Apply(actor, "delete campaign "+c.Name, store.Change{CRM: store.CRMChange{DeleteCampaigns: []string{id}}})
 }
@@ -392,17 +405,16 @@ func (s *Service) render(d model.Dataset, c model.Campaign) (mailrender.Rendered
 	return s.renderFor(d, c, model.GroundConsent)
 }
 
-// footerNote says why a recipient gets the campaign, by the ground they
-// are mailed on; a legitimate interest never claims an agreement.
-func (s *Service) footerNote(ground string) string {
-	co := s.theme().CompanyName
+// footerGround is the footer note's ground for the ground a recipient
+// is mailed on: a legitimate interest never claims an agreement.
+func footerGround(ground string) string {
 	switch ground {
 	case model.GroundLegitimateInterest:
-		return "You get this because of your business relationship with " + co + ". If you would rather not get these emails, unsubscribe below and we will not send you any more."
+		return mailrender.GroundRelationship
 	case model.GroundService:
-		return "You get this because you contacted " + co + " about a request."
+		return mailrender.GroundRequest
 	}
-	return "You get this because you agreed to hear from " + co + "."
+	return mailrender.GroundConsent
 }
 
 // renderFor renders a campaign with its sender's footer for recipients
@@ -410,10 +422,12 @@ func (s *Service) footerNote(ground string) string {
 func (s *Service) renderFor(d model.Dataset, c model.Campaign, ground string) (mailrender.Rendered, model.SenderIdentity, error) {
 	snd, ok := sender(d, c.SenderID)
 	if !ok {
-		return mailrender.Rendered{}, snd, invalid("the campaign has no sender: pick one of the sender identities")
+		return mailrender.Rendered{}, snd, invalid("The campaign has no sender yet. Pick one of the sender identities.")
 	}
-	r, err := mailrender.Render(mailrender.Message{Subject: c.Subject, Preheader: c.Preheader, Blocks: c.Blocks,
-		PostalAddress: snd.PostalAddress, FooterNote: s.footerNote(ground), PrivacyURL: campaignSettings(d).PrivacyURL}, s.theme())
+	lang := mailrender.BaseLanguage(c.Language)
+	r, err := mailrender.Render(mailrender.Message{Subject: c.Subject, Preheader: c.Preheader, Blocks: c.Blocks, Lang: lang,
+		PostalAddress: snd.PostalAddress, FooterNote: mailrender.ReasonNoteFor(lang, s.theme().CompanyName, footerGround(ground)),
+		PrivacyURL: campaignSettings(d).PrivacyURL}, s.theme())
 	if err != nil {
 		return r, snd, invalid("%v", err)
 	}
@@ -499,22 +513,31 @@ func (s *Service) lint(ctx context.Context, d model.Dataset, c model.Campaign) C
 		add("empty_audience", model.LintError, "Nobody in the audience can get the campaign (no address, no consent or suppressed).")
 	}
 	if c.Audience.LegitimateInterest {
-		add("legitimate_interest", model.LintWarning, "The campaign also goes to people with a legitimate interest; their footer says why they get it and how to stop it.")
+		add("legitimate_interest", model.LintWarning, "The campaign also goes to people with a legitimate interest. Their footer says why they get it and how to stop it.")
 	}
 	if strings.TrimSpace(st.PrivacyURL) == "" {
-		add("no_privacy_url", model.LintWarning, "No privacy notice is linked in the footer: set its address in Sending settings.")
+		add("no_privacy_url", model.LintWarning, "The footer links no privacy notice. An admin sets its address in Sending settings.")
 	}
 	if held := st.State; held.Held() {
-		add("sending_held", model.LintError, "Sending is on hold: "+held.HeldReason+". An admin resumes it on the Deliverability screen.")
+		add("sending_held", model.LintError, "Sending is on hold because "+held.HeldReason+". An admin resumes it on the Deliverability screen.")
+	}
+	// What only an administrator can fix goes with a hint for them: the
+	// settings to make, which people do not read.
+	addFix := func(code string, e *Error) {
+		issues = append(issues, model.LintIssue{Code: code, Severity: model.LintError, Message: e.Detail, Hint: e.Debug})
 	}
 	if s.Campaigns.Mailer == nil {
-		add("no_relay", model.LintError, errNoRelay.Detail+".")
+		addFix("no_relay", errNoRelay)
 	}
 	if len(s.Campaigns.UnsubscribeSecret) < mailsend.MinSecretLen {
-		add("no_unsubscribe_secret", model.LintError, errNoUnsubscribeSecret.Detail+".")
+		addFix("no_unsubscribe_secret", errNoUnsubscribeSecret)
 	}
 	if _, err := s.unsubscribeBase(d); err != nil {
-		add("no_unsubscribe_url", model.LintError, err.Error())
+		if e, ok := AsError(err); ok {
+			addFix("no_unsubscribe_url", e)
+		} else {
+			add("no_unsubscribe_url", model.LintError, err.Error())
+		}
 	}
 	if checks, _ := s.dnsChecks(ctx, false); deliverability.Blocking(checks) {
 		var failed []string
@@ -548,13 +571,13 @@ func (s *Service) TestSendCampaign(ctx context.Context, actor, id string, to []s
 		return nil, err
 	}
 	if len(to) == 0 || len(to) > 5 {
-		return nil, invalid("a test goes to one to five addresses")
+		return nil, invalid("A test goes to one to five addresses.")
 	}
 	var addrs []string
 	for _, a := range to {
 		e, ok := model.NormalizeEmail(a)
 		if !ok {
-			return nil, invalid("%q is not an email address", a)
+			return nil, invalid("\"%s\" is not an email address.", a)
 		}
 		addrs = append(addrs, e)
 	}
@@ -584,7 +607,7 @@ func (s *Service) TestSendCampaign(ctx context.Context, actor, id string, to []s
 	}
 	if c.Status == model.CampaignDraft {
 		c.Status, c.UpdatedAt = model.CampaignTest, s.stamp()
-		if err := s.store.Apply(actor, "test campaign "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}}); err != nil {
+		if err := s.store.Apply(actor, "test campaign "+c.Name, store.Change{CRM: campaignWrite(c)}); err != nil {
 			return out, err
 		}
 	}
@@ -600,13 +623,13 @@ func (s *Service) ScheduleCampaign(ctx context.Context, actor, id, at string) (m
 		return c, err
 	}
 	if !c.Status.Editable() {
-		return c, errf(http.StatusConflict, "campaignLocked", "the campaign is %s", c.Status)
+		return c, errf(http.StatusConflict, "campaignLocked", "The campaign can no longer be changed: it is %s.", words(c.Status))
 	}
 	when := s.Now().UTC()
 	if at = strings.TrimSpace(at); at != "" {
 		t, err := time.Parse(time.RFC3339, at)
 		if err != nil {
-			return c, invalid("at is a moment, RFC 3339 (2026-12-20T09:00:00+01:00)")
+			return c, invalid("The sending time is not a date and time. Pick it again.")
 		}
 		when = t.UTC()
 	}
@@ -620,7 +643,7 @@ func (s *Service) ScheduleCampaign(ctx context.Context, actor, id, at string) (m
 		return c, errf(http.StatusConflict, "campaignNotReady", "the campaign cannot be sent yet: %s", strings.Join(msgs, " "))
 	}
 	c.Status, c.ScheduledAt, c.UpdatedAt = model.CampaignScheduled, when.Format(time.RFC3339), s.stamp()
-	return c, s.store.Apply(actor, "schedule campaign "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}})
+	return c, s.store.Apply(actor, "schedule campaign "+c.Name, store.Change{CRM: campaignWrite(c)})
 }
 
 // CancelCampaign stops a scheduled or sending campaign; what was sent
@@ -631,10 +654,10 @@ func (s *Service) CancelCampaign(actor, id string) (model.Campaign, error) {
 		return c, err
 	}
 	if c.Status != model.CampaignScheduled && c.Status != model.CampaignSending {
-		return c, errf(http.StatusConflict, "campaignNotRunning", "only a scheduled or sending campaign is cancelled; this one is %s", c.Status)
+		return c, errf(http.StatusConflict, "campaignNotRunning", "Only a scheduled campaign or one that is being sent can be cancelled; this one is %s.", words(c.Status))
 	}
 	c.Status, c.UpdatedAt = model.CampaignCancelled, s.stamp()
-	return c, s.store.Apply(actor, "cancel campaign "+c.Name, store.Change{CRM: store.CRMChange{Campaigns: []model.Campaign{c}}})
+	return c, s.store.Apply(actor, "cancel campaign "+c.Name, store.Change{CRM: campaignWrite(c)})
 }
 
 // ---- senders and suppressions ----
@@ -676,7 +699,7 @@ func (s *Service) PutSender(actor string, x model.SenderIdentity) (model.SenderI
 		}
 	}
 	if !model.ValidSlug(strings.ReplaceAll(x.ID, "_", "-")) {
-		return x, invalid("a sender id is lower-case letters, digits, dashes and underscores")
+		return x, invalid("A sender's short name may contain only lower-case letters, digits, dashes and underscores.")
 	}
 	if err := x.Validate(campaignSettings(d).SendingDomain); err != nil {
 		return x, invalid("%v", err)
@@ -707,7 +730,7 @@ func (s *Service) DeleteSender(actor, id string) error {
 		}
 	}
 	if n > 0 {
-		return errf(http.StatusConflict, "senderInUse", "%s use the sender", countOf(n, "campaign", "campaigns"))
+		return errf(http.StatusConflict, "senderInUse", "%s use this sender, so it cannot be deleted.", countOf(n, "campaign", "campaigns"))
 	}
 	var list []model.SenderIdentity
 	for _, x := range d.CRM.Senders {
@@ -732,16 +755,16 @@ func (s *Service) Suppress(actor, email string, reason model.SuppressionReason) 
 		reason = model.SuppressManual
 	}
 	if !reason.Valid() || reason == model.SuppressErased {
-		return model.Suppression{}, invalid("unknown reason %q (unsubscribed, hard_bounce, soft_bounce, complaint, reply_opt_out, manual)", reason)
+		return model.Suppression{}, invalid("Choose a reason: unsubscribed, hard bounce, soft bounce, complaint, opt-out reply or added by hand (\"%s\" is not one of them).", reason)
 	}
 	e, ok := model.NormalizeEmail(email)
 	if !ok {
-		return model.Suppression{}, invalid("%q is not an email address", email)
+		return model.Suppression{}, invalid("\"%s\" is not an email address.", email)
 	}
 	x := model.Suppression{Email: e, Reason: reason, At: s.stamp(), Source: actor}
 	list, changed := model.AddSuppression(append([]model.Suppression(nil), s.store.Data().CRM.Suppressions...), x)
 	if !changed {
-		return x, errf(http.StatusConflict, "alreadySuppressed", "%s is already suppressed", e)
+		return x, errf(http.StatusConflict, "alreadySuppressed", "%s is already on the suppression list.", e)
 	}
 	return x, s.store.Apply(actor, "suppress an address by hand", store.Change{CRM: store.CRMChange{EditSuppressions: model.SuppressionAdds(list[len(list)-1:])}})
 }
@@ -761,7 +784,7 @@ func (s *Service) Unsuppress(actor, email string, in UnsuppressInput) error {
 	e, _ := model.NormalizeEmail(email)
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" || !in.Confirm {
-		return invalid("say why the address may get mail again, and confirm: the entry stays as history")
+		return invalid("Say why the address may get mail again and confirm it. The entry stays on the list as history.")
 	}
 	list := append([]model.Suppression(nil), s.store.Data().CRM.Suppressions...)
 	found := false
@@ -771,7 +794,7 @@ func (s *Service) Unsuppress(actor, email string, in UnsuppressInput) error {
 			continue
 		}
 		if x.Reason == model.SuppressErased {
-			return errf(http.StatusConflict, "erased", "an erased person's suppression cannot be lifted")
+			return errf(http.StatusConflict, "erased", "The suppression of an erased person cannot be lifted.")
 		}
 		list[i].Removed = &model.SuppressionRemoval{By: actor, At: s.stamp(), Reason: reason}
 		found = true
@@ -962,7 +985,7 @@ func (s *Service) SetCampaignBlocks(actor, id string, blocks []model.Block, subj
 			return CampaignPreview{}, invalid("%v", err)
 		}
 		if err := mailrender.Validate(r.HTML); err != nil {
-			return CampaignPreview{}, invalid("the rendered HTML is not safe: %v", err)
+			return CampaignPreview{}, invalid("The email's layout contains something that is not safe to send: %v", err)
 		}
 	}
 	if _, err := s.UpdateCampaign(actor, id, CampaignInput{Blocks: &blocks, Subject: subject, Preheader: preheader}); err != nil {

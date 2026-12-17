@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -43,7 +44,7 @@ func (s *Service) unsubscribeBase(d model.Dataset) (string, error) {
 		base = strings.TrimRight(s.Campaigns.PublicURL, "/") + "/u"
 	}
 	if !strings.HasPrefix(base, "https://") && !(s.Campaigns.AllowLoopbackLinks && loopbackURL(base)) {
-		return "", errors.New("unsubscribe links need an https address: set AEMARKET_PUBLIC_URL or campaigns.unsubscribe_base_url in sales.yaml")
+		return "", errNoPublicURL
 	}
 	return base, nil
 }
@@ -57,6 +58,7 @@ func (s *Service) message(d model.Dataset, c model.Campaign, r mailrender.Render
 	if err != nil {
 		return mailsend.Message{}, err
 	}
+	link = withLanguage(link, c.Language)
 	st := campaignSettings(d)
 	html, text := r.HTML, r.Text
 	if c.ClickTracking && !strings.HasPrefix(tokenCampaign, "test:") {
@@ -160,7 +162,11 @@ func (s *Service) RunCampaigns(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if err := s.SendCampaigns(ctx); err != nil && ctx.Err() == nil {
+		err := s.SendCampaigns(ctx)
+		if ctx.Err() == nil {
+			s.noteCampaignRound(err)
+		}
+		if err != nil && ctx.Err() == nil {
 			s.campaignLog().Warn("campaigns: a sending round failed", "err", err)
 		}
 		select {
@@ -176,6 +182,9 @@ func (s *Service) RunCampaigns(ctx context.Context, interval time.Duration) {
 func (s *Service) SendCampaigns(ctx context.Context) error {
 	s.campaignSt.tick.Lock()
 	defer s.campaignSt.tick.Unlock()
+	if err := s.reconcileSending(s.store.Data()); err != nil {
+		return err
+	}
 	d := s.store.Data()
 	now := s.Now().UTC()
 	var due []model.Campaign
@@ -242,7 +251,7 @@ func (s *Service) startCampaign(d model.Dataset, c model.Campaign) (model.Campai
 	if len(results) == 0 {
 		c.Status, c.SentAt = model.CampaignSent, s.stamp()
 	}
-	ch := store.CRMChange{Campaigns: []model.Campaign{c}}
+	ch := campaignWrite(c)
 	if len(results) > 0 {
 		ch.CampaignResults = []store.CampaignResults{{CampaignID: c.ID, Results: results}}
 	}
@@ -262,6 +271,19 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	for _, p := range d.People {
 		people[p.ID] = p
 	}
+	// The ground each recipient is mailed on decides their footer. Like a
+	// suppression, a ground lost since the campaign started (consent
+	// withdrawn, the basis set to none, the person erased) holds at
+	// sending: the recipient is skipped before the batch is marked. Other
+	// changes (a segment, a tag) do not move the frozen list.
+	grounds := map[string]string{}
+	for _, r := range c.Recipients {
+		if p, ok := people[r.PersonID]; ok && r.Status == model.RecipientQueued {
+			if g, _ := model.MailGround(p, c.Audience); g != "" {
+				grounds[strings.ToLower(r.Email)] = g
+			}
+		}
+	}
 	var suppressed []model.RecipientResult
 	for _, r := range c.Recipients {
 		if r.Status != model.RecipientQueued {
@@ -272,11 +294,16 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 			suppressed = append(suppressed, r)
 			continue
 		}
+		if _, ok := grounds[strings.ToLower(r.Email)]; !ok {
+			r.Status, r.At, r.Error = model.RecipientFailed, now.Format(time.RFC3339), "no longer in the audience: no consent or legal basis to mail"
+			suppressed = append(suppressed, r)
+			continue
+		}
 		queued = append(queued, model.AudienceMember{PersonID: r.PersonID, Email: r.Email, Name: people[r.PersonID].Name, CompanyID: people[r.PersonID].CompanyID})
 	}
 	if len(queued) == 0 {
 		c.Status, c.SentAt, c.UpdatedAt = model.CampaignSent, s.stamp(), s.stamp()
-		ch := store.CRMChange{Campaigns: []model.Campaign{c}}
+		ch := campaignWrite(c)
 		if len(suppressed) > 0 {
 			ch.CampaignResults = []store.CampaignResults{{CampaignID: c.ID, Results: suppressed}}
 		}
@@ -307,15 +334,13 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	var list []model.Suppression
 	listChanged := false
 	if len(batch) > 0 {
-		grounds := map[string]string{}
-		for _, m := range model.BuildAudience(c, d).Recipients {
-			grounds[m.Email] = m.Basis
-		}
 		renders := map[string]mailrender.Rendered{}
 		var snd model.SenderIdentity
 		msgs := make([]mailsend.Message, 0, len(batch))
+		sending := make([]model.RecipientResult, 0, len(batch))
+		at := s.Now().UTC().Format(time.RFC3339)
 		for _, b := range batch {
-			g := grounds[b.Email]
+			g := grounds[strings.ToLower(b.Email)]
 			r, ok := renders[g]
 			if !ok {
 				var err error
@@ -328,34 +353,50 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 			if err != nil {
 				return true, err
 			}
+			m.MessageID = mailsend.StableMessageID(c.ID, b.Email, st.SendingDomain)
 			msgs = append(msgs, m)
+			sending = append(sending, model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at, Status: model.RecipientSending,
+				MessageID: m.MessageID, Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])})
 		}
+		// The batch is recorded as being sent, with its Message-IDs, before
+		// the relay gets it: a crash after this commit leaves the recipients
+		// "sending", and the next round marks them unknown instead of
+		// mailing them again. The suppressed ones go in the same commit.
+		mark := append(append([]model.RecipientResult(nil), suppressed...), sending...)
+		if err := s.store.Apply("campaigns", fmt.Sprintf("campaign %s: sending %d", c.Name, len(sending)),
+			store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: mark}}}}); err != nil {
+			return true, err
+		}
+		results = nil
 		sent := s.Campaigns.Mailer.SendBatch(ctx, msgs)
-		at := s.Now().UTC().Format(time.RFC3339)
-		for i, b := range batch {
-			res := model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at,
-				Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])}
+		at = s.Now().UTC().Format(time.RFC3339)
+		for i := range batch {
+			res := sending[i]
+			res.At = at
 			switch err := sent[i].Err; {
 			case err == nil:
-				res.Status, res.MessageID = model.RecipientSent, sent[i].MessageID
+				res.Status = model.RecipientSent
+				if sent[i].MessageID != "" {
+					res.MessageID = sent[i].MessageID
+				}
 			case mailsend.Permanent(err) && model.HardRefusal(err.Error()):
 				// The receiver says the address does not exist or is
-				// disabled: a hard bounce, suppressed at once and counted in
-				// the bounce rate.
+				// disabled: a hard bounce, recorded against the "sending"
+				// entry, suppressed at once and counted in the bounce rate.
 				res.Status, res.Error = model.RecipientBouncedHard, err.Error()
 				if list == nil {
 					list = append([]model.Suppression(nil), d.CRM.Suppressions...)
 				}
 				var added bool
-				list, added = model.AddSuppression(list, model.Suppression{Email: b.Email, Reason: model.SuppressHardBounce, At: at,
+				list, added = model.AddSuppression(list, model.Suppression{Email: res.Email, Reason: model.SuppressHardBounce, At: at,
 					Source: c.ID, Note: err.Error()})
 				listChanged = listChanged || added
 			case mailsend.Permanent(err):
 				res.Status, res.Error = model.RecipientFailed, err.Error()
 			default:
-				// A temporary refusal: the recipient stays queued for the next
-				// round.
-				continue
+				// A temporary refusal: the recipient goes back to the queue
+				// for the next round.
+				res.Status, res.MessageID, res.Provider = model.RecipientQueued, "", ""
 			}
 			results = append(results, res)
 		}
@@ -363,11 +404,48 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	if len(results) == 0 {
 		return true, nil
 	}
+	sentN := 0
+	for _, r := range results {
+		if r.Status == model.RecipientSent {
+			sentN++
+		}
+	}
 	ch := store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: results}}}
 	if listChanged {
 		ch.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
 	}
-	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, len(results)-len(suppressed)), store.Change{CRM: ch})
+	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, sentN), store.Change{CRM: ch})
+}
+
+// reconcileSending settles the recipients a stopped server left "sending":
+// the relay may or may not have taken their messages, so they are marked
+// unknown and never sent again; a relay event matched by the Message-ID
+// recorded with them still moves them on. Called at the start of a round,
+// under the round's lock, when no batch of this process is in flight.
+func (s *Service) reconcileSending(d model.Dataset) error {
+	at := s.stamp()
+	var ch store.CRMChange
+	n := 0
+	for _, c := range d.CRM.Campaigns {
+		var stuck []model.RecipientResult
+		for _, r := range c.Recipients {
+			if r.Status != model.RecipientSending {
+				continue
+			}
+			r.Status, r.EventAt = model.RecipientUnknown, at
+			r.Error = "the server stopped while this message was being handed to the relay; it may have gone and is not sent again"
+			stuck = append(stuck, r)
+		}
+		if len(stuck) > 0 {
+			ch.CampaignResults = append(ch.CampaignResults, store.CampaignResults{CampaignID: c.ID, Results: stuck})
+			n += len(stuck)
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	s.campaignLog().Warn("campaigns: messages were being sent when the server stopped; marked unknown, not sent again", "count", n)
+	return s.store.Apply("campaigns", fmt.Sprintf("campaigns: %d messages of an interrupted batch marked unknown", n), store.Change{CRM: ch})
 }
 
 // ---- the relay's events ----
@@ -545,7 +623,14 @@ func (s *Service) CampaignEvents(events []mailsend.Event) (int, error) {
 }
 
 // ErrSESOff answers the SNS route when no topic is configured.
-var ErrSESOff = &Error{Status: http.StatusNotFound, Code: "unknownRoute", Detail: "the relay's notifications are not switched on (AEMARKET_SES_TOPIC_ARNS)"}
+var ErrSESOff = &Error{Status: http.StatusNotFound, Code: "unknownRoute", Detail: "This address does not lead anywhere.",
+	Debug: "the relay's notifications are not switched on: set AEMARKET_SES_TOPIC_ARNS"}
+
+// errNoPublicURL refuses unsubscribe links when the server does not know
+// its public https address.
+var errNoPublicURL = &Error{Status: http.StatusPreconditionFailed, Code: "publicURLMissing",
+	Detail: "Unsubscribe links cannot be made yet: the server does not know its public address. An administrator needs to set it.",
+	Debug:  "unsubscribe links need an https address: set AEMARKET_PUBLIC_URL or campaigns.unsubscribe_base_url in sales.yaml"}
 
 // HandleSNS reads a POST of Amazon SNS: a subscription confirmation is
 // confirmed by opening its address once; a notification's bounces,
@@ -556,7 +641,12 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 	}
 	n, err := s.Campaigns.SNS.Parse(ctx, body)
 	if err != nil {
-		return "", errf(http.StatusBadRequest, "badNotification", "%v", err)
+		// The reason goes to our log only: the answer to an
+		// unauthenticated caller is the same for every failure and
+		// carries nothing of our network (a resolver's address, a
+		// topic's existence).
+		s.campaignLog().Warn("campaigns: SNS notification refused", "err", err, "reason", errors.Unwrap(err))
+		return "", errf(http.StatusBadRequest, "badNotification", "%s", mailsend.ErrNotVerified.Error())
 	}
 	if n.SubscribeURL != "" {
 		if n.Type != mailsend.SNSSubscriptionConfirmation {
@@ -572,7 +662,8 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			return "", errf(http.StatusBadGateway, "snsConfirm", "confirming the subscription failed: %v", err)
+			s.campaignLog().Warn("campaigns: SNS subscription confirmation failed", "err", err)
+			return "", errf(http.StatusBadGateway, "snsConfirm", "confirming the subscription failed")
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		_ = resp.Body.Close()
@@ -591,11 +682,23 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 
 // ---- unsubscribe ----
 
+// withLanguage adds the page's language to an unsubscribe link, so the
+// page answers in the campaign's language.
+func withLanguage(link, lang string) string {
+	sep := "?"
+	if strings.Contains(link, "?") {
+		sep = "&"
+	}
+	return link + sep + "lang=" + url.QueryEscape(mailrender.BaseLanguage(lang))
+}
+
 // UnsubscribeInfo is what the unsubscribe page shows.
 type UnsubscribeInfo struct {
 	Email    string `json:"email"`
 	Campaign string `json:"campaign,omitempty"`
 	Company  string `json:"company"`
+	// Language is the campaign's language (en, de or ru), for the page.
+	Language string `json:"language,omitempty"`
 	Test     bool   `json:"test,omitempty"`
 	Done     bool   `json:"done"`
 }
@@ -615,14 +718,20 @@ func (s *Service) unsubscribeClaim(token string) (UnsubscribeInfo, mailsend.Unsu
 	}
 	cl, err := mailsend.ParseUnsubscribeToken(s.Campaigns.UnsubscribeSecret, token)
 	if err != nil {
-		return UnsubscribeInfo{}, cl, errf(http.StatusBadRequest, "badToken", "%v", err)
+		return UnsubscribeInfo{}, cl, failed(http.StatusBadRequest, "badToken", "The unsubscribe link is not valid.", err)
 	}
 	d := s.store.Data()
-	info := UnsubscribeInfo{Company: s.theme().CompanyName, Test: strings.HasPrefix(cl.Ref, "test:")}
+	info := UnsubscribeInfo{Company: strings.TrimSpace(s.theme().CompanyName), Test: strings.HasPrefix(cl.Ref, "test:")}
+	if info.Company == "" {
+		info.Company = strings.TrimSpace(campaignSettings(d).CompanyName)
+	}
 	info.Email = s.addressOf(d, cl)
 	cid := strings.TrimPrefix(strings.TrimPrefix(cl.Ref, "test:"), "seed:")
 	if c, err := s.campaign(d, cid); err == nil {
 		info.Campaign = c.Name
+		if c.Language != "" {
+			info.Language = mailrender.BaseLanguage(c.Language)
+		}
 	}
 	if info.Email == "" {
 		// The address is no longer held (the person was erased): there is

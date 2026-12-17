@@ -276,10 +276,10 @@ func (r *renderer) footer(m Message) {
 	r.w(`<p class="dm-muted" style="`, style, `padding-bottom:8px;">`, esc(t.CompanyName), "<br />", addr, "</p>\n")
 	privacy := ""
 	if u := strings.TrimSpace(m.PrivacyURL); u != "" && sales.ValidURL(u) {
-		privacy = ` <a class="dm-link" href="` + esc(u) + `" style="color:` + t.Muted + `;text-decoration:underline;">Privacy notice</a>.`
+		privacy = ` · <a class="dm-link" href="` + esc(u) + `" style="color:` + t.Muted + `;text-decoration:underline;">` + esc(footerOf(m.Lang).Privacy) + `</a>`
 	}
 	r.w(`<p class="dm-muted" style="`, style, `"><a class="dm-link" href="`, sales.UnsubscribePlaceholder, `" style="color:`, t.Muted,
-		`;text-decoration:underline;">Unsubscribe</a> from these emails.`, privacy, `</p>`, "\n")
+		`;text-decoration:underline;">`, esc(footerOf(m.Lang).Unsubscribe), `</a>`, privacy, `</p>`, "\n")
 	r.w("</td></tr>\n")
 }
 

@@ -136,7 +136,7 @@ func TestPlainText(t *testing.T) {
 		"Webinar\n-------",
 		"> Cozystack let us launch a cloud in a month.\n> -- A provider",
 		"Ænix\nNa Poříčí 1\n110 00 Praha, Czech Republic",
-		"Unsubscribe: {{unsubscribe_url}}",
+		"Unsubscribe from these emails: {{unsubscribe_url}}",
 	} {
 		if !strings.Contains(r.Text, want) {
 			t.Errorf("missing %q in\n%s", want, r.Text)
@@ -229,5 +229,48 @@ func TestValidate(t *testing.T) {
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v, want %q", in, err, want)
 		}
+	}
+}
+
+func TestFooterSpeaksTheMessageLanguage(t *testing.T) {
+	for _, c := range []struct{ lang, link, text, reason string }{
+		{"", "Unsubscribe from these emails.", "Unsubscribe from these emails: {{unsubscribe_url}}", "You get this email because you agreed to hear from Ænix."},
+		{"en-GB", "Unsubscribe from these emails.", "Unsubscribe from these emails: {{unsubscribe_url}}", "You get this email because you agreed to hear from Ænix."},
+		{"de", "Von diesen E-Mails abmelden.", "Von diesen E-Mails abmelden: {{unsubscribe_url}}", "Sie erhalten diese E-Mail, weil Sie zugestimmt haben, Nachrichten von Ænix zu bekommen."},
+		{"ru", "Отписаться от этих писем.", "Отписаться от этих писем: {{unsubscribe_url}}", "Вы получили это письмо, потому что согласились получать новости от Ænix."},
+		{"fr", "Se désabonner de ces e-mails.", "Se désabonner de ces e-mails: {{unsubscribe_url}}", "Vous recevez cet e-mail parce que vous avez accepté de recevoir des nouvelles de Ænix."},
+		{"pt", "Unsubscribe from these emails.", "Unsubscribe from these emails: {{unsubscribe_url}}", "You get this email because you agreed to hear from Ænix."},
+	} {
+		m := newsletter()
+		m.Lang = c.lang
+		m.FooterNote = ReasonNote(c.lang, "Ænix")
+		r, err := Render(m, DefaultTheme())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(r.HTML, ">"+c.link+"</a>") || !strings.Contains(r.Text, c.text) || !strings.Contains(r.HTML, c.reason) {
+			t.Errorf("%q: the footer is not in the language:\n%s", c.lang, r.Text)
+		}
+	}
+}
+
+func TestFooterReasonFollowsTheGround(t *testing.T) {
+	for _, lang := range []string{"en", "de", "ru", "fr"} {
+		consent := ReasonNoteFor(lang, "Ænix", GroundConsent)
+		rel := ReasonNoteFor(lang, "Ænix", GroundRelationship)
+		req := ReasonNoteFor(lang, "Ænix", GroundRequest)
+		if consent != ReasonNote(lang, "Ænix") || rel == consent || req == consent || rel == req ||
+			!strings.Contains(rel, "Ænix") || !strings.Contains(req, "Ænix") {
+			t.Errorf("%s: %q / %q / %q", lang, consent, rel, req)
+		}
+	}
+	m := newsletter()
+	m.Lang, m.PrivacyURL = "de", "https://aenix.io/privacy"
+	r, err := Render(m, DefaultTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.HTML, ">Datenschutzhinweis</a>") || !strings.Contains(r.Text, "Datenschutzhinweis: https://aenix.io/privacy") {
+		t.Errorf("the privacy link is not in the language:\n%s", r.Text)
 	}
 }

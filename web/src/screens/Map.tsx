@@ -45,6 +45,7 @@ import { buildMapNodes, type MapNode } from "../mapnodes";
 import { byAttention } from "../tables";
 import type { Attention, Person } from "../types";
 import { Toggle } from "./Companies";
+import { count, formatNumber } from "../ui/format";
 
 const DEFAULT_W = 1000;
 /** The right column holds the zoom buttons and the overview, off the plane. */
@@ -221,7 +222,7 @@ export function MapScreen() {
         <HelpTip id="map.filter.owner" />
         <Toggle label="Needs attention only" help="map.filter.attention_only" on={attentionOnly} onChange={(on) => setQuery({ attn: on ? "any" : "" })} />
         <span className="sales-filters-end sales-muted">
-          {shown} {personCentred ? (shown === 1 ? "node" : "nodes") : shown === 1 ? "company" : "companies"} · {wanting} need attention
+          {personCentred ? count(shown, "node") : count(shown, "company", "companies")} · {formatNumber(wanting)} {wanting === 1 ? "needs" : "need"} attention
         </span>
       </div>
       <div className="sales-filters sales-map-facets" data-fb="map.facets">
@@ -623,7 +624,7 @@ function MapPlane({
             const code = n.attention[0];
             const of = n.kind === "company" ? "company" : "person";
             const open = () => onOpen(n);
-            const label = `${n.name}${n.subtitle ? `, ${n.subtitle}` : ""}: ${stageLabel(n.stage)}; our relationship ${Math.round(n.warmth)}, their interest ${Math.round(n.interest)}; ${attnWords(n.attention, of)}${n.target ? `; ${n.covered} of ${n.target} people engaged` : ""}`;
+            const label = `${n.name}${n.subtitle ? `, ${n.subtitle}` : ""}: ${stageLabel(n.stage)}; our relationship ${Math.round(n.warmth)}, their interest ${Math.round(n.interest)}; ${attnWords(n.attention, of)}${n.target ? `; ${formatNumber(n.covered)} of ${count(n.target, "person", "people")} engaged` : ""}`;
             return (
               <g
                 key={n.key}

@@ -92,7 +92,7 @@ export function ImportScreen() {
   if (!canWrite) {
     return (
       <div className="sales-page" data-fb="import">
-        <Empty>This account can read the sales list but not change it.</Empty>
+        <Empty>This account can view the lists but not change them, so it cannot import. Ask an administrator for edit access.</Empty>
       </div>
     );
   }

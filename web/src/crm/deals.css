@@ -665,6 +665,13 @@
   outline: none;
 }
 
+.dl-thread-private,
+.dl-thread-private:hover {
+  color: var(--fg-muted);
+  background: none;
+  cursor: default;
+}
+
 .dl-thread-top {
   display: flex;
   justify-content: space-between;
@@ -822,4 +829,29 @@
   flex-direction: column;
   gap: 2px;
   font: var(--t-ui);
+}
+
+/* Stage names are shown in full (R9-21): a long name wraps onto a second
+   line instead of being cut into a look-alike ("Договор направлен" and
+   "Договор подписан" both read "Догово…" when truncated); with many stages
+   the path scrolls sideways. */
+.dl-step {
+  flex: 1 0 auto;
+  max-width: 180px;
+}
+
+.dl-step button {
+  height: auto;
+  min-height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.dl-step .ui-ellipsis {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: normal;
 }

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { HelpTip } from "./HelpTip";
-import { bandLayout, columnPath, countTicks, hbarPath, labelEvery, linePath, sparkPoints, stack, ticks } from "./chartgeom";
+import { bandLayout, columnPath, countTicks, hbarPath, labelEvery, linePath, shortLabel, sparkPoints, stack, ticks } from "./chartgeom";
 
 function useWidth(fallback: number): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
@@ -373,7 +373,8 @@ export function BarChart({
             return (
               <g key={r.key} className={active !== null && active !== i ? "sales-mark-dim" : undefined}>
                 <text className="sales-tick sales-bar-label" x={labelW - 8} y={yTop + BAR_H / 2} dy="0.32em" textAnchor="end">
-                  {r.label.length > 22 ? `${r.label.slice(0, 21)}…` : r.label}
+                  {shortLabel(r.label, 22)}
+                  {r.label.length > 22 && <title>{r.label}</title>}
                 </text>
                 <path className="sales-fill-1" d={hbarPath(labelW, yTop, w, BAR_H)} />
                 <text className="sales-value-label" x={labelW + w + 6} y={yTop + BAR_H / 2} dy="0.32em">
@@ -876,7 +877,7 @@ export function FunnelBars({
             return (
               <g key={r.key} className={active !== null && active !== i ? "sales-mark-dim" : undefined}>
                 <text className="sales-tick sales-bar-label" x={labelW - 8} y={yTop + F_BAR / 2} dy="0.32em" textAnchor="end">
-                  {r.label.length > maxChars ? `${r.label.slice(0, maxChars - 1)}…` : r.label}
+                  {shortLabel(r.label, maxChars)}
                   {r.label.length > maxChars && <title>{r.label}</title>}
                 </text>
                 {innerLabel ? <path className="sales-fill-1 sales-outer" d={hbarPath(labelW, yTop, w, F_BAR)} /> : <path className="sales-fill-1" d={hbarPath(labelW, yTop, w, F_BAR)} />}

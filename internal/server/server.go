@@ -3,6 +3,8 @@ package server
 
 import (
 	"context"
+	"net/netip"
+	"sync/atomic"
 
 	"encoding/json"
 	"errors"
@@ -52,15 +54,21 @@ type Config struct {
 	// switch on Cloudflare Turnstile in every form.
 	FormsKey                          string
 	TurnstileSiteKey, TurnstileSecret string
+	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
+	// only behind them do the forms read X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 // Server serves aemarket.
 type Server struct {
-	cfg     Config
-	svc     *service.Service
-	handler http.Handler
-	auth    *authManager
-	oauth   *oauthServer
+	// draining is set when the server stops taking traffic (SIGTERM):
+	// /readyz then answers 503 so the load balancer moves on.
+	draining atomic.Bool
+	cfg      Config
+	svc      *service.Service
+	handler  http.Handler
+	auth     *authManager
+	oauth    *oauthServer
 }
 
 // New builds the server over the service.
@@ -84,6 +92,8 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerOAuth(mux)
 	s.registerAccess(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("POST /hooks/backup", s.backupHook)
 	mux.HandleFunc("GET /.well-known/", http.NotFound)
 	h := api.NewHandler(svc, s.visitor)
 	h.PublicURL = cfg.PublicURL
@@ -92,14 +102,16 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	s.registerForms(mux)
 	s.registerCampaigns(mux)
+	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r)
 		if r.Body != nil {
 			limit := int64(maxBody)
-			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" {
-				limit = api.MaxUploadBody // a file upload
+			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
+				limit = api.MaxUploadBody // a file or a picture upload
 			} else if r.Method == http.MethodPost && screenshotPath(r.URL.Path) {
 				limit = service.MaxScreenshot + 1 // a browser step's screenshot
 			}
@@ -132,6 +144,21 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// SetDraining marks the server as stopping: /readyz answers 503.
+func (s *Server) SetDraining() { s.draining.Store(true) }
+
+// readyz is the readiness probe: the store is open and the journals were
+// read before the server listens, so it is ready until it drains. The
+// operations status (what an admin must act on) is /api/status; nothing
+// in it takes the only instance out of service.
+func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
+	if s.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 // mcpHandler serves stateless tools to an authenticated bearer principal.

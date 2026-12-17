@@ -1,6 +1,8 @@
 package service
 
 import (
+	"gopkg.in/yaml.v3"
+
 	"archive/zip"
 	"bytes"
 	"encoding/json"
@@ -140,13 +142,18 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // ExportPerson is a person's data as a zip: person.json with every record
 // that names them, and their files under files/.
-func (s *Service) ExportPerson(id string) ([]byte, string, error) {
+func (s *Service) ExportPerson(actor, id string) ([]byte, string, error) {
 	d := s.store.Data()
 	p, err := s.person(d, id)
 	if err != nil {
 		return nil, "", err
 	}
 	x := s.personExport(d, p)
+	// The export is recorded in the audit log before the file is built;
+	// it names the person's id, not their name or address.
+	if _, err := s.RecordAudit(actor, model.AuditExport, "person", 1, "data subject request: the data of person "+p.ID); err != nil {
+		return nil, "", err
+	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	w, err := zw.Create("person.json")
@@ -200,6 +207,21 @@ type EraseResult struct {
 	Threads     int    `json:"threads"`
 	Drafts      int    `json:"drafts"`
 	Files       int    `json:"files"`
+	Undo        int    `json:"undo"`
+}
+
+// undoHolds reports a reversible change whose records name the person:
+// their id or their address anywhere in what it would restore.
+func undoHolds(u model.UndoEntry, personID, email string) bool {
+	b, err := yaml.Marshal(struct {
+		Before model.RecordSet `yaml:"before"`
+		After  model.RecordSet `yaml:"after"`
+	}{u.Before, u.After})
+	if err != nil {
+		return true
+	}
+	text := strings.ToLower(string(b))
+	return u.RecordID == personID || strings.Contains(text, strings.ToLower(personID)) || (email != "" && strings.Contains(text, strings.ToLower(email)))
 }
 
 const erasedMark = "[erased]"
@@ -209,7 +231,7 @@ const erasedMark = "[erased]"
 func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, error) {
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" || !in.Confirm {
-		return EraseResult{}, invalid("give the request's reference as the reason, and confirm: erasing cannot be undone")
+		return EraseResult{}, invalid("Give the request's reference as the reason and confirm the erasure, because it cannot be undone.")
 	}
 	d := s.store.Data()
 	p, err := s.person(d, id)
@@ -303,6 +325,8 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 		}
 		ch.CRM.Deals = append(ch.CRM.Deals, dl)
 	}
+	// Every thread is read here, the private ones included: the erasure
+	// works on the stored data, not on what the admin may see.
 	for _, t := range d.CRM.Mail {
 		if !threadOf(t, p.ID, e) {
 			continue
@@ -321,7 +345,8 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 			if strings.EqualFold(strings.TrimSpace(m.From), e) || strings.Contains(strings.ToLower(m.From), "<"+e+">") {
 				m.From = erasedMark
 			}
-			m.To, m.Cc = scrubList(m.To, e), scrubList(m.Cc, e)
+			m.To, m.Cc, m.Bcc = scrubList(m.To, e), scrubList(m.Cc, e), scrubList(m.Bcc, e)
+			m.Subject, m.BodyText, m.BodyHTML = scrub(m.Subject), scrub(m.BodyText), scrub(m.BodyHTML)
 		}
 		t.Messages = msgs
 		ch.CRM.Mail = append(ch.CRM.Mail, t)
@@ -353,6 +378,17 @@ func (s *Service) ErasePerson(actor, id string, in EraseInput) (EraseResult, err
 			return cur
 		}
 	}
+	// Reversible changes that hold the person (the Trash, the undo list)
+	// go: an erased person cannot be restored.
+	for _, u := range d.CRM.Undo {
+		if undoHolds(u, p.ID, e) {
+			ch.CRM.DeleteUndo = append(ch.CRM.DeleteUndo, u.ID)
+			res.Undo++
+		}
+	}
+	// The erasure goes into the audit log in the same commit.
+	ch.CRM.Audit = append(ch.CRM.Audit, model.AuditEvent{ID: newID(s.Now()), At: s.stamp(), Actor: actor, Kind: model.AuditErase,
+		What: "person", Count: 1, Detail: trimTo(fmt.Sprintf("data subject request: person %s erased (%s)", p.ID, reason), 500)})
 	if err := s.store.Apply(actor, fmt.Sprintf("erase person %s on a data subject request: %s", p.ID, reason), ch); err != nil {
 		return res, err
 	}

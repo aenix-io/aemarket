@@ -122,7 +122,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it. One conversion serves the deal card, the lists, the dashboards and MCP: a closed deal at its fixed rate, the rest at the table's; a currency without a positive rate counts at par and sets `fx_missing`, never 0. The view's `fx` says which rate was used and since when (`set_on`: the day the table's rate was set, kept in `fx_dates` of `sales.yaml`, or the close day for a fixed rate). A table saved over the API replaces the one on record, so a currency left out is removed, and every rate must be above 0.
 
 ### Activity
 
@@ -170,7 +170,8 @@ A form has `slug`, `title`, `language`, `fields`, `target` and delivery
 settings:
 
 - `fields`: each with a `key`, `label`, `type` (as custom fields, plus
-  `consent` and `hidden`), `required`, `options`, `placeholder`, `help`, and
+  `consent`, `hidden` and `speakers`, the structured co-speakers of a call
+  for papers: up to four with a name, an email and a bio), `required`, `options`, `placeholder`, `help`, and
   `maps_to`: `person.name`, `person.first_name`, `person.last_name`,
   `person.email`, `person.title`, `person.linkedin`, `person.phone`,
   `company.name`, `company.website`, `company.country`, `deal.title`,
@@ -179,13 +180,64 @@ settings:
 - `target`: `lead` or `deal` with `pipeline_id` and `stage_id`, the `source`,
   the deal title template (`{company} — {form}`) and the `owner`;
 - `redirect_url` or a thank-you message, `notify` (logins mailed on each
-  submission), `allowed_origins` for embedding, `active`.
+  submission), `allowed_origins` for embedding, `active`;
+- `deadline` (RFC 3339; a call for papers states it in AoE, UTC−12) and
+  `closed_message`: after the deadline the page shows the message and a
+  submission is refused with 410; before it, each sender gets a private edit
+  link (`/f/{slug}/edit/{token}`, only the token's SHA-256 is stored) that
+  changes the answers, the deal's title and fields and the co-speakers and
+  notes what changed;
+- for a call for papers (`review: true`), `review_closed_at` and
+  `review_closed_by` (set by closing the review) and `decision_mail`, the
+  subject and text of the accept, reject and waiting-list mails with
+  `{name}`, `{talk}` and `{form}` (empty parts use the standard text).
+
+A choice of the form that the target select field lacks is reported as a
+warning (`FormView.warnings`); a submission with it adds the option to the
+field and says so in its notification. A ticked checkbox or consent fills a
+select field of a single option (a code of conduct's "Yes"). Numbers accept
+thousand separators: "50,000" and, on a German form, "50.000" are 50000; the
+decimal mark follows the form's language.
 
 A submission keeps every answer, the UTM parameters and the page it came from,
 the visitor's IP and user agent, and what it created: `person_id`,
-`company_id`, `deal_id`. Its `status` is `new`, `processed` or `spam`. For a
-CFP, submissions also hold `reviews`: `by`, `score` (1–5), `comment`; the
-review screen shows the average and lets the program committee sort by it.
+`company_id`, `deal_id`, with `created` recording which of them it made and
+a print of each as it was made. Its `status` is `new`, `processed`, `held`
+(waiting for a person to look at it) or `spam`. For a CFP, submissions also
+hold `reviews` (`by`, `score` 1–5, `comment`, or `abstain`), the reviewers'
+declared `conflicts`, and the admins' `decision` (`accepted`, `rejected`,
+`waitlisted`) with `decision_sent` once its mail went.
+
+Screening scores the signals of a submission: the honeypot weighs 3, a fill
+sooner than 3 seconds 1, a disposable email domain 1. A score of 3 is spam;
+anything less than that but above 0 is held. Neither spam nor a held submission creates records;
+releasing either (status `new` or `processed`) runs the normal processing
+once. Marking a processed submission spam may undo it (`undo: true`): the
+deal or lead, the person and the company it created are removed when
+nothing changed them since and nothing else refers to them (other
+submissions, activities, notes, mail, files, touches); its own touch and
+note always go. Spam can be deleted.
+
+A second submission by the same person to the same form within
+`form_repeat_hours` (a CRM setting, 24 by default, -1 off) joins the open
+deal or lead of the first as a note and a touch, with one notification that
+says so; a call for papers takes each talk as a deal of its own. Free mail
+and disposable domains never create or match a company by domain, and
+placeholder company names ("-", "n/a", "freelance", "self-employed",
+"none", "private") create no company.
+
+The review of a call for papers is blind: while it is open, nobody sees the
+answers that tell who sent a talk (mapped to the person or company, email,
+phone, co-speakers, or keyed like name, bio, links), nor the person, the
+company and where it came from, in the screen, REST and MCP alike. A
+reviewer may abstain (counted apart from the scores) or declare a conflict
+of interest; a conflict is also found when the reviewer's email domain
+(not free mail) is a speaker's. A conflicted reviewer neither sees nor
+scores the talk, and their score leaves the statistics. Closing the review
+locks the scores and shows the speakers and the conflicts to the admins;
+the admins then decide on each talk, preview and send the decision mails
+from the service mailbox (to the speaker and the co-speakers), and promote
+the best scored talk from the waiting list.
 
 Public endpoints, without sign-in, CORS limited to the form's origins:
 
@@ -230,6 +282,17 @@ segment and source, every number linking to the deals behind it:
 - outreach to revenue: for Dream 100 and integrators, the companies with a
   deal, the pipeline and won value per segment, next to the outreach funnel.
 
+Days, months and weeks are read in the workspace's time zone (the server's
+`AEMARKET_TZ`), and weeks start on `week_start` of `sales.yaml` (`monday` by
+default, or `sunday`). The screen names the rates it converted at with their
+days and the currencies without a rate. The source and segment filters take
+`none` for the deals without one. Conversion and days in stage count only
+deals whose stage history was recorded in the application: a deal imported
+from Pipedrive has a history rebuilt from two dates, so it is left out and
+the block says how many were. A drill-down lists exactly the deals its number
+counts (a forecast bucket lists the deals left out of the forecast apart),
+and every block and drill-down list exports to CSV.
+
 ## aemarket integration
 
 - The Pipedrive hand-over becomes "Create deal": the same rule and button, a
@@ -237,7 +300,13 @@ segment and source, every number linking to the deals behind it:
   category, without leaving the application. A graph sequence's
   `create_deal` on a meeting does the same through the executor's hook,
   with the person of the meeting; a company that already has its deal is
-  left as it is.
+  left as it is. Every Dream 100 screen offers "Create deal" in place of the
+  push (the dossier, the side panel, Actions → Hand over); a company with a
+  deal shows "In CRM" and links the deal (`/crm/deals/<id>`), the map's
+  stage and filter say "In CRM" and "Ready for a deal", and Progress counts
+  "In CRM". Dream 100 Settings no longer carries Pipedrive pipeline and stage
+  ids; it points to CRM Settings → Where deals start. Pipedrive stays only as
+  the source of the read-only import until it is switched off.
 - The company dossier shows its deals, activities, notes, mail and files;
   the person dossier the same for the person.
 - Actions gets two groups: "Deals: next steps due" (overdue tasks and next
@@ -245,19 +314,45 @@ segment and source, every number linking to the deals behind it:
   close).
 - The Pipeline screen is replaced by Deals: a board per pipeline (drag a card
   to move the stage), a table with column choice and filters, and the deal
-  card.
-- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`, `crm_update_deal`,
+  card. The Dream 100 Pipeline tab (`GET /api/pipeline`, MCP
+  `sales_pipeline`) keeps its shape and reads the CRM's own deals instead of
+  Pipedrive: open and weighted pipeline, won and lost, forecast by close
+  month and deals by stage, in the report currency.
+- MCP: `crm_deals`, `crm_deal`, `crm_create_deal`,
+  `crm_create_deal_from_company` (the hand-over: `company_id`, `person_ids`;
+  the same as `crm_create_deal` with `handover` true; the old
+  `sales_push_to_pipedrive` is its deprecated alias and creates nothing in
+  Pipedrive), `crm_update_deal`,
   `crm_move_deal`, `crm_add_activity`, `crm_complete_activity`, `crm_add_note`,
   `crm_timeline`, `crm_dashboard`, `crm_forms`, `crm_submissions` (with
-  `set_status`) and `crm_review`.
+  `set_status` and `undo`), `crm_review` (with `abstain`) and `crm_cfp`
+  (conflicts for reviewers; closing the review, decisions, their mails and
+  the waiting list for admins).
 
 ## Migration from Pipedrive
 
 `aemarket crm import-pipedrive --dump <dir>` reads a dump made by
 `aemarket crm dump-pipedrive` (the API token from the environment) and writes
-one commit per object kind. It is idempotent by `pipedrive_id`: run again, it
-updates what changed and adds what is new, so the switch can be rehearsed and
-then repeated on the day.
+one commit per object kind, each naming the run
+(`import from Pipedrive (run 20261217T101500Z): 398 deals and leads`). It is
+idempotent by `pipedrive_id`: run again, it updates what changed in Pipedrive
+and adds what is new, so the switch can be rehearsed and then repeated on the
+day.
+
+A re-run never overwrites a change made in aemarket. Every record the import
+writes (pipelines, deals, leads, activities, notes, mail threads, files)
+carries `pipedrive_sync`: the hash of the record as written and the hash of
+the Pipedrive object it came from. A re-run updates the record only while it
+still hashes to what the import wrote; otherwise aemarket's version stays,
+counted as "kept", and when Pipedrive changed the object as well the report
+lists it as "changed in both aemarket and Pipedrive, kept aemarket's". For
+records an earlier import wrote without the hash, the hash of the file at the
+last import commit stands in.
+
+`--undo` puts back every file the latest run changed (or `--run <run>`), as it
+was before the run, in one commit, and deletes the copied file bytes no record
+points at any more. It refuses when a later commit changed a file of the run
+and lists those files; `--partial` undoes the rest and lists what it kept.
 
 - Pipelines and stages are kept as they are, with Pipedrive ids remembered.
 - Where "Create deal" opens a category's deal (`crm_targets`) is written for
@@ -265,15 +360,36 @@ then repeated on the day.
   99 "Meeting scheduled" of pipeline 17 "Dream 100", integrators' at stage 62
   "Demo scheduled" of pipeline 11 "Integrators" (their imported ids `pd-17`,
   `pd-99`, `pd-11`, `pd-62`); a target an admin set stays.
-- Organizations match existing companies by domain, then by normalized name;
-  unmatched ones are created with segment `other`. People match by email, then
-  LinkedIn, then name within the company.
-- Custom fields with at least one value, and every field a live web form fills,
-  become field definitions with their labels and options; empty leftovers
-  ("unused select — safe to delete") are skipped.
-- Leads become deals with status `lead`.
-- Activities, notes (HTML to Markdown), mail threads and real attachments come
-  over with their links; inline mail images are stored for the mail bodies.
+- Organizations merge into an existing company only by an exact domain with
+  the same normalized name; people only by an email address with the same name
+  (case and diacritics aside), never a test record ("TEST", "delete me") into a
+  real one. Every other likeness (the domain under another name, the name
+  alone, the address under another name, the LinkedIn profile, the name within
+  the company) gives a separate record, listed in `crm/duplicates.yaml` and in
+  the report for a person to merge or dismiss. Unmatched companies are created
+  with segment `other`.
+- A person's first address is `email` and the others `emails`; the first phone
+  is `phone` and the others `phones`. A matched person gets the addresses and
+  numbers they lack.
+- Every custom field becomes a field definition with its label and options,
+  also one without a value yet (a form or an automation may fill it); only a
+  field its own label calls a leftover ("unused select — safe to delete") is
+  skipped when it has no value.
+- Leads become deals with status `lead`. A won or lost deal gets `closed_fx`
+  from the settings' rate table at the import.
+- Activities, notes (HTML to Markdown, with the edit time), mail threads (with
+  Bcc) and real attachments come over with their links; inline mail images are
+  stored for the mail bodies. Pipedrive's due dates and times are UTC and
+  become the day and wall-clock time in `AEMARKET_TZ` (`--tz`). An activity's
+  outcome and priority keep their Pipedrive labels. A thread whose messages
+  are all unsent drafts is skipped.
+- A mail thread's company is the company of the deal Pipedrive links it to,
+  else the other side's organisation, else the company of a person or tracked
+  domain among the other side's addresses; its people are the ones the other
+  side is linked to and the ones on record under any of those addresses. Our
+  own side (the Pipedrive users, the mailboxes, the access policy's users, the
+  campaign domains, `--own-domain`) and companies named like test records
+  decide nothing.
 - The single Pipedrive user maps to `tym83`.
 
 The switch: import, compare counts and sums with Pipedrive on a report, move
@@ -329,6 +445,24 @@ every `GET`; a writer may call the rest, except the routes marked admin,
 which change the pipelines, the managed lists and the hand-over targets for
 everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
 key leaves a field as it is and an empty string clears it.
+
+The interface and the help call calls, meetings and to-dos "tasks"; the
+REST routes and the MCP tools keep their original name "activity"
+(`/api/crm/activities`, `crm_add_activity`, `crm_complete_activity`), so
+existing clients keep working. A task in the interface is one activity in
+the API, whatever its kind. In the same way the Companies and People
+screens read the routes `/api/crm/accounts` and `/api/crm/contacts`.
+
+A problem carries a stable `code`, a `detail` written for people and, when
+the cause is technical (a decoder error, a missing server setting), a
+`debug` part with the specifics. The interface maps codes to sentences that
+say what to do and shows `debug` only to administrators, under "Technical
+details"; environment variable names never reach the `detail`.
+
+Dates, times, numbers and money in the interface are written in the
+workspace's locale (`settings.locale`, en-GB by default; the interface text
+stays English) and the server's time zone (`AEMARKET_TZ`); `GET /api/state`
+returns both as `locale` and `time_zone`.
 
 `GET /api/state` carries the CRM in `crm`: `config` (the pipelines with their
 stages, the field definitions, the stored layouts and the lists), `layouts`
@@ -394,16 +528,24 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/activities/{id}/reminded` | write | the reminder was seen: the bell stops showing it |
 | `GET /api/crm/notifications` | read | the signed-in user's bell: `unseen` and the unseen `notifications`, newest first; `?all=1` the latest 200 seen or not |
 | `POST /api/crm/notifications/seen` | write | `{"ids": […]}` marks the caller's notifications seen, every one without ids; another user's id is not found |
-| `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox) |
-| `GET /api/crm/forms` | read | the forms by title, each with `path` (`/f/{slug}`) and the counts `submissions`, `new` and `spam` |
+| `PUT /api/crm/settings` | admin | the CRM's system mail: `service_mailbox` (a connected mailbox's id, or empty) and `remind_by_mail` (needs the mailbox); `form_repeat_hours` (0 is 24, -1 off, at most 720) |
+| `GET /api/crm/forms` | read, review | the forms by title, each with `path` (`/f/{slug}`), the counts `submissions`, `new`, `spam` and `held`, `warnings`, and `closed` after the deadline; a reviewer gets only the calls for papers that list them in `reviewers`, without the target, notifications, spam and held counts and warnings |
 | `GET /api/crm/forms/{id}` | read | one form, by id or slug |
 | `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
-| `GET /api/crm/submissions` | read | `?form=` (id or slug), `status=` (new, processed, spam; every one but spam by default), `q=` (in the answers), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews |
-| `GET /api/crm/submissions/{id}` | read | one submission; reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`); before that `stats` has the count only |
-| `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam"}`; spam removes nothing it created |
-| `POST /api/crm/submissions/{id}/review` | write | `{"score": 1–5, "comment": "…"}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart |
+| `GET /api/crm/submissions` | read, review | `?form=` (id or slug), `status=` (new, processed, held, spam; every one but spam by default), `q=` (in the answers the caller may see), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews. A reviewer gets only the submissions of their forms that are neither spam nor held. While a form's review is blind every caller (an admin until it is closed) gets the talk without its speakers (`BlindSubmission`, `speakers_hidden: true`), and a talk the caller has a conflict with is left out |
+| `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: `404` outside their forms; a conflict `403 conflictOfInterest`); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`) or the review is closed; before that `stats` has the count only |
+| `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam", "undo": false}`; releasing a held or spam submission that never went through processes it; spam with `undo: true` removes what it created and nobody changed |
+| `GET /api/crm/submissions/{id}/undo` | read | what marking it spam would remove: `items` of `kind`, `id`, `name`, `remove` and `why` it stays |
+| `DELETE /api/crm/submissions/{id}` | write | delete a spam submission; any other is `409 notSpam` |
+| `POST /api/crm/submissions/{id}/review` | write, review | `{"score": 1–5, "comment": "…"}` or `{"abstain": true}` on a form with `review: true`: one review per reviewer, again replaces it; the answer shows the others. `split` is two or more reviews a standard deviation of 1 or more apart. A closed review is `409 reviewClosed`, a conflict `403 conflictOfInterest`; a reviewer scores only the forms naming them |
+| `POST /api/crm/submissions/{id}/conflict` | write, review | `{"reason": "…"}` declares the caller's conflict of interest; `DELETE` withdraws it |
+| `POST /api/crm/submissions/{id}/decision` | admin | `{"decision": "accepted" \| "rejected" \| "waitlisted" \| ""}` once the review is closed |
+| `POST /api/crm/forms/{id}/review` | admin | `{"closed": true}` closes the review (locks the scores, shows the speakers to the admins); `false` reopens it |
+| `GET /api/crm/forms/{id}/decisions` | admin | the decision mails not sent yet, as they will go: `to`, `subject`, `body`, or the `problem` that stops one |
+| `POST /api/crm/forms/{id}/decisions/send` | admin | `{}` or `{"ids": […]}` sends them from the service mailbox, each recorded right after it went |
+| `POST /api/crm/forms/{id}/waitlist/promote` | admin | accept the best scored talk on the waiting list |
 | `GET /api/crm/dashboard` | read | the Dashboards screen: `from`, `to` (days), `pipeline_id`, `owner`, `segment`, `source` (repeated or comma-separated) |
 | `POST /api/crm/notes` | write | a note: `body` (Markdown), `pinned`, `deal_id`, `company_id`, `person_ids` |
 | `PATCH /api/crm/notes/{id}` | write | edit it |
@@ -436,8 +578,11 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state |
 | `POST /api/crm/mail/mailboxes/{id}/reconsent` | write | the Google consent address to widen the caller's own mailbox's scopes |
 | `POST /api/crm/mail/sync` | write | read the caller's mailboxes now |
-| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages |
-| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add |
+| `GET /api/crm/mail/threads` | read | the threads the caller may read (see "Private threads") |
+| `GET /api/crm/mail/threads/{id}` | read | a thread with its messages; someone else's private thread is `403 privateThread` |
+| `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add; `shared` (true or false) only by the thread's owner or an admin |
+| `POST /api/crm/exports` | write | record an export before the browser writes the CSV: `{"entity": "people", "count": 120, "view": "…"}`; the entity is people, companies, deals, submissions, recipients, accounts, tasks or dashboard (a dashboard block; its drill-down list is deals). Every export goes through it: the record lists and the dashboards, built by `web/src/crm/csv.ts`, which neutralizes formulas, starts the file with a UTF-8 byte order mark and takes a comma, semicolon or tab as the separator |
+| `GET /api/crm/audit` | admin | the audit log, newest first, at most 1000: `?month=2026-12`, `kind=` (`sign_in`, `sign_out`, `export`), `actor=` |
 | `POST /api/crm/mail/draft` | read | the context to write a message: `person_id`, `company_id`, `deal_id` or `thread_id`, `purpose` |
 | `POST /api/crm/mail/send` | write | `mailbox_id` (the caller's own), `to`, `cc`, `subject`, `body_html` or `body_text`, `thread_id`, `in_reply_to`, `deal_id`; `202` with a `pending_id`, sent ten seconds later |
 | `GET /api/crm/mail/{pending_id}` | write | what became of a held message: `pending`, `sent`, `failed`, `cancelled` |
@@ -465,6 +610,20 @@ whose participants include a person on record (or whose address domain belongs
 to a tracked company), and links each thread to the people, the company and
 the company's single open deal (or the deal the user picks). Mail stays in the
 user's Gmail; aemarket stores the copy it shows.
+
+**Private threads.** A thread belongs to the owner of the mailbox it came from
+(`owner`), and a thread imported from Pipedrive to its Pipedrive user, with
+Pipedrive's `shared_flag`. A thread is private unless `shared`: the mailbox's
+`share_threads` setting gives the default for the threads synced from it, and
+the thread's owner or an admin switches each thread in the reading pane. The
+owner and admins read a private thread; everyone else sees on a timeline only
+"A private email thread of <owner>" with its date, without the subject, the
+participants, the messages and the attachments, and the thread is missing
+from their mail list, search, files, drafts and replies. The service layer
+(`ReadableThread`, `pkg/sales` `ThreadVisible` and `RedactThread`) enforces
+this for REST, MCP and the timelines alike. A thread stored before owners
+were recorded has no owner and is read by admins only until the next
+Pipedrive import fills it.
 
 From any person, company or deal card, "Write" opens a composer: from one of
 the user's mailboxes, to the people of the record, with templates, the
@@ -624,13 +783,18 @@ constant time, and `UnsubscribeURL` puts it in the `t` parameter of the
 unsubscribe endpoint.
 
 `SNSVerifier.Parse` reads what SNS posts: it accepts only the configured
-topics, fetches the signing certificate only from an https host under
-amazonaws.com (the fetcher is injectable and the certificate cached),
+topics, fetches the signing certificate only over https from SNS's own hosts
+(`sns.<region>.amazonaws.com`, or `.amazonaws.com.cn`) with a path ending in
+`.pem`, so an S3 bucket under amazonaws.com cannot serve a forged one (the
+fetcher is injectable and the certificate cached),
 checks the signature (versions 1 and 2), returns the `SubscribeURL` of a
 subscription confirmation for the caller to open once, and turns SES
 bounce, complaint and delivery notifications into events with the
 recipient's address, the SES message id and our Message-ID; a permanent
-bounce is hard, the others soft.
+bounce is hard, the others soft. Every refusal (an unknown topic, a certificate
+from another host, a bad signature) is the same `ErrNotVerified`, so a caller
+cannot tell which check failed; the server logs the reason and answers
+without internal addresses.
 
 ### Deliverability (`internal/deliverability`)
 
@@ -705,11 +869,15 @@ sequence that involves the person.
 
 Campaign sending holds itself when the latest sends (`campaigns.hold`,
 500 by default) cross a hold level: 0.3% complaints or 5% hard bounces
-(warnings at 0.1% and 2%). The admins get a bell entry, the
-Deliverability screen shows a banner, and nothing is sent until an admin
-resumes with a reason; the window then starts again. An SMTP refusal of an
-unknown user (5.1.1, 5.1.10, 5.2.1) is a hard bounce and suppresses the
-address in the same commit; soft bounces suppress after three in a row
+(warnings at 0.1% and 2%). The admins (the policy's and those of
+`AEMARKET_ADMINS`) get a bell entry, the Deliverability screen shows a
+banner, the status page (`/api/status`) shows the sending item red, and
+nothing is sent until an admin resumes with a reason; the window then
+starts again. The hold and the suppression list are checked before a batch
+is recorded as `sending`, so a held or suppressed recipient never gets a
+Message-ID. An SMTP refusal of an unknown user (5.1.1, 5.1.10, 5.2.1) after
+that point is recorded against the `sending` entry as a hard bounce and
+suppresses the address in the same commit; soft bounces suppress after three in a row
 (`campaigns.soft_bounce_limit`). Lifting an unsubscribe or complaint
 suppression needs an admin, a reason and a confirmation, and the entry
 stays in the list as history. DKIM keys under 2048 bits are a warning.
@@ -717,14 +885,26 @@ stays in the list as history. DKIM keys under 2048 bits are a warning.
 People carry a legal basis (`consent`, `legitimate_interest`, `contract`,
 `none`) with its source and date. Imports must name one; the Pipedrive
 import marks contacts with an open or past deal as legitimate interest and
-the others as none. Campaigns mail people with marketing consent; an admin
+the others as none, never replaces a basis recorded in aemarket on a
+re-run, and gives a record kept apart as a possible duplicate no wider
+basis than the record on file it may duplicate. Campaigns mail people with marketing consent; an admin
 may open a campaign to legitimate interest, and those recipients get a
 footer that names the business relationship instead of consent. People
 with the basis `none` are never mailed. Forms with marketing consent use
 double opt-in unless the form switches it off: the marketing consent waits
 on the person until they confirm by the link mailed to them
 (`/confirm`), and the consent records the form id and a hash of the
-consent wording.
+consent wording. The confirmation is mailed after the submission is stored,
+on every path that stores one: at once, from the queue of submissions that
+arrived while the store could not write, or when an editor releases a
+submission the screening held; a held submission sends nothing. The mail
+and the confirmation page speak the form's language (English, German,
+Russian or French).
+
+The footer of campaign mail is one footer in the campaign's language: the
+note on why the reader gets the mail (consent, a business relationship or
+their request), the company and its postal address, the unsubscribe link
+and the privacy notice link.
 
 Click tracking is a campaign option: the links go through `/c?t=<token>`,
 which records the click on the recipient and redirects only to targets the
@@ -740,9 +920,13 @@ An admin exports a person (`GET /api/people/{id}/export`: a zip with
 person, their touches, submissions and drafts; removes them from notes,
 activities, deals, mail threads and files that belong to others, replacing
 their address in text with `[erased]`; replaces their campaign recipient
-entries with a placeholder so the counts stay; and turns their
-suppressions into hashes with an `erased` entry, so no later import or form
-makes the address mailable.
+entries with a placeholder so the counts stay; deletes the entries of the
+Trash and the undo list that hold them; and turns their suppressions into
+hashes with an `erased` entry, so no later import or form makes the address
+mailable. Private mail threads are treated like any other, whoever owns
+them. Both the export and the erasure are recorded in the audit log
+(`export` and `erase`, naming the person's id and, for an erasure, the
+reason).
 
 The git history of the data repository still holds the old versions.
 `aemarket gdpr purge --repo <mirror>` rewrites every commit without the
@@ -759,7 +943,7 @@ address: an in-memory relay accepts the mail and reports deliveries
 (addresses starting with `bounce` are refused as unknown users,
 `softbounce` and `complain` report those events), the DNS checks pass, and
 the links point at the local server. `GET /api/dev/outbox` lists what the
-relay accepted.
+relay accepted (admins only).
 
 ### Mail sync and sending (`internal/service/mail*.go`)
 
@@ -951,21 +1135,33 @@ page.
 
 ### Spam protection
 
-- **Honeypot.** A filled `_website` marks the submission as spam.
+- **Honeypot.** A filled `_website` is a strong spam signal.
 - **Fill time.** The token is an HMAC of the form's slug and the render time.
-  A submission sooner than 3 seconds after rendering is spam; a token older
+  A submission sooner than 3 seconds after rendering is a weak signal: alone
+  it is held for review, with the honeypot it is spam; a token older
   than 24 hours, made for another form or forged is refused with a fresh
   token, so a visitor who left the tab open just sends again.
 - **Rate limit.** At most 5 submissions a minute and 30 an hour from one IP
-  address (token buckets in memory; behind the ingress the address is the last
-  `X-Forwarded-For` entry).
+  address, and at most 20 a minute and 200 an hour to one form whatever the
+  address (token buckets in memory, per replica). The address is the direct
+  peer; `X-Forwarded-For` counts only on a request from a proxy in
+  `AEMARKET_TRUSTED_PROXIES`, and then the rightmost entry that is not a
+  trusted proxy is the client.
+- **Token uses.** One rendered token carries at most 3 submissions; the
+  fourth is refused with a fresh token.
 - **Turnstile.** With a site key and a secret configured, the widget is added
   to every form and its response is verified with Cloudflare; when Cloudflare
   cannot be reached, the submission is accepted with a note, because a lost
   lead costs more than one spam submission.
 
 Spam is answered like a success, so a bot learns nothing, and is stored with
-status `spam` without creating a person, a company or a deal.
+status `spam` without creating a person, a company or a deal. A held
+submission is answered normally and waits under "Needs review".
+
+On a site that is not among the allowed origins, the embed script sends
+nothing: it writes to the browser console which origin to add (Forms →
+the form → Settings → Allowed sites) and shows "This form is not set up for
+this site" in place of the form.
 
 ### What the service implements
 
@@ -979,7 +1175,8 @@ type Backend interface {
 ```
 
 `Submit` receives answers already checked by `sales.NormalizeSubmission`,
-stores the submission (status `spam` when `meta.Spam`), and for a real one
+stores the submission (status `spam` when `meta.Spam`, `held` when the
+screening score says so), and for a real one
 applies `sales.PlanSubmission`: it gives the new records ids with
 `SubmissionPlan.Link`, writes the person, the company, the lead or deal and
 the `engaged` touch, merges `PersonFields` and `CompanyFields` into their

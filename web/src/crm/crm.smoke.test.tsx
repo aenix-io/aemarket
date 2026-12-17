@@ -114,7 +114,14 @@ const DASH: Dashboard = {
   currency: "EUR",
   from: "2026-10-01",
   to: TODAY,
-  unconverted_currencies: [],
+  time_zone: "Europe/Prague",
+  week_start: "monday",
+  unconverted_currencies: ["GBP"],
+  fx_missing: [{ currency: "GBP", deals: 2, deal_ids: ["d1", "d2"] }],
+  rates: [
+    { currency: "USD", rate: 0.926, set_on: "2026-04-09", table_deals: 3, fixed_deals: 2 },
+    { currency: "GBP", rate: 0, table_deals: 0, fixed_deals: 0 },
+  ],
   pipelines: [
     {
       id: "pl1",
@@ -130,8 +137,8 @@ const DASH: Dashboard = {
     },
   ],
   forecast: [
-    { bucket: "2026-12", count: 1, amount: 50000, weighted: 25000, pipeline: 0, best_case: 50000, commit: 0, omitted: 0, deal_ids: ["d3"] },
-    { bucket: "undated", count: 2, amount: 40000, weighted: 8000, pipeline: 40000, best_case: 0, commit: 0, omitted: 0, deal_ids: ["d1", "d2"] },
+    { bucket: "2026-12", count: 1, amount: 50000, weighted: 25000, pipeline: 0, best_case: 50000, commit: 0, omitted: 0, deal_ids: ["d3"], omitted_ids: [] },
+    { bucket: "undated", count: 2, amount: 40000, weighted: 8000, pipeline: 40000, best_case: 0, commit: 0, omitted: 1000, deal_ids: ["d1", "d2"], omitted_ids: ["d4"] },
   ],
   bookings: { months: [BK({ month: "2026-10" }), BK({ month: "2026-11", count: 1, won: 12000, new_business: 12000, new_arr: 12000, deal_ids: ["d9"] })], total: BK({ month: "", count: 1, won: 12000, new_business: 12000, new_arr: 12000, deal_ids: ["d9"] }) },
   win_rate: {
@@ -140,7 +147,7 @@ const DASH: Dashboard = {
     by_source: [WG({ key: "inbound", won: 1, lost: 1, rate: 0.5, deal_ids: ["d9", "d8"] })],
     by_segment: [WG({ key: "dream100", won: 1, lost: 3, rate: 0.25, deal_ids: ["d9"] })],
   },
-  conversion: [{ pipeline_id: "pl1", name: "Enterprise", stages: [{ stage_id: "s1", name: "Qualified", entered: 4, advanced: 1, rate: 0.25, median_days: 12, deal_ids: ["d1"] }] }],
+  conversion: [{ pipeline_id: "pl1", name: "Enterprise", stages: [{ stage_id: "s1", name: "Qualified", entered: 4, advanced: 1, rate: 0.25, median_days: 12, deal_ids: ["d1"] }], excluded: 3, excluded_ids: ["d4", "d5", "d6"] }],
   lost_reasons: [
     { reason: "No budget", count: 2, amount: 30000, deal_ids: ["d7", "d8"] },
     { reason: "Timing", count: 1, amount: 5000, deal_ids: ["d6"] },
@@ -184,7 +191,7 @@ describe("the dashboards", () => {
   it("draws the overview with its period, comparison and filters", () => {
     const html = dash();
     expect(html).toContain("1 Oct – 2 Dec 2026");
-    expect(html).toContain("compared with 1 Jul – 2 Sep 2026");
+    expect(html).toMatch(/compared with 1 Jul – 2 Sept? 2026/);
     expect(html).toContain("Pipeline:");
     expect(html).toContain("Segment:");
     expect(html).toContain("Open pipeline by stage");
@@ -205,7 +212,7 @@ describe("the dashboards", () => {
       bookings: "Bookings per month by deal type",
       conversion: "Win rate per month",
       sources: "Where deals come from",
-      activity: "Activities done per week",
+      activity: "Tasks done per week",
       forms: "Contact us",
       outreach: "Outreach to revenue by segment",
       hygiene: "Without a next step",
@@ -217,6 +224,30 @@ describe("the dashboards", () => {
 
   it("makes the marks pickable so each number opens its deals", () => {
     expect(dash()).toContain("sales-hit-pick");
+  });
+
+  it("names the currencies without a rate with a way to Settings, and the rates used with their days", () => {
+    const html = dash();
+    expect(html).toContain("2 deals in GBP have no rate, so their amounts count at par with EUR.");
+    expect(html).toContain("Set the rate in Settings");
+    expect(html).toContain("Open deals are converted to EUR at the rates of the settings: USD at 0.926, set on 9 April 2026.");
+    expect(html).toContain("2 closed deals are converted at the rate fixed when each closed.");
+  });
+
+  it("says how many imported deals the conversion leaves out and why", () => {
+    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out, because Pipedrive kept only two dates of their stage history.");
+  });
+
+  it("offers a CSV export of every block", () => {
+    for (const board of ["overview", "forecast", "bookings", "conversion", "sources", "activity", "forms", "outreach", "hygiene"] as const) {
+      const html = dash({ board });
+      const blocks = (html.match(/class="crm-widget crm-w-/g) ?? []).length + (html.match(/class="crm-kpis"/g) ?? []).length;
+      expect((html.match(/Download CSV/g) ?? []).length, board).toBe(blocks);
+    }
+  });
+
+  it("opens the deals left out of the forecast apart from those it counts", () => {
+    expect(dash({ board: "forecast" })).toContain("left out of the forecast by their owners</button>");
   });
 
   it("says what to do when the dashboard could not be loaded", () => {

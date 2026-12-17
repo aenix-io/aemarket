@@ -2,9 +2,11 @@ package server
 
 import (
 	"html/template"
-	"net"
-	"net/http"
 
+	"net/http"
+	"strings"
+
+	"github.com/aenix-io/aemarket/internal/forms"
 	"github.com/aenix-io/aemarket/internal/service"
 )
 
@@ -36,60 +38,73 @@ func (s *Server) click(w http.ResponseWriter, r *http.Request) {
 }
 
 var confirmTmpl = template.Must(template.New("k").Parse(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>{{if .Done}}Subscription confirmed{{else}}Confirm your subscription{{end}} — {{.Company}}</title>
+<html lang="{{.Lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>{{.Title}}</title>
 <style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1d2433;background:#f4f6fa;margin:0}
 main{max-width:480px;margin:12vh auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 h1{font-size:22px;margin:0 0 12px}p{margin:0 0 16px;color:#4a5468}
 button{font:inherit;font-weight:600;color:#fff;background:#0971EB;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}
 @media (prefers-color-scheme:dark){body{background:#12151c;color:#e8ecf3}main{background:#1b2029}p{color:#b6bfcf}}</style></head>
-<body><main>{{if .Error}}<h1>This link does not work</h1><p>{{.Error}}</p>
-{{else if .Done}}<h1>Your subscription is confirmed</h1><p>You will get email from {{.Company}}. Every message has a link to unsubscribe.</p>
-{{else}}<h1>Confirm your subscription</h1><p>Press the button to start getting email from {{.Company}}.</p>
-<form method="post"><button type="submit">Confirm my subscription</button></form>{{end}}</main></body></html>`))
+<body><main><h1>{{.Heading}}</h1><p>{{.Body}}</p>
+{{if .Button}}<form method="post"><button type="submit">{{.Button}}</button></form>{{end}}</main></body></html>`))
 
 type confirmView struct {
-	service.ConsentInfo
-	Error string
+	Lang, Title, Heading, Body, Button string
 }
 
-func (s *Server) renderConfirm(w http.ResponseWriter, status int, v confirmView) {
-	if v.Company == "" {
-		v.Company = "us"
+// renderConfirm writes the page in the form's language, else the link's,
+// else the browser's.
+func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, status int, info service.ConsentInfo, failed bool) {
+	lang := info.Language
+	if lang == "" {
+		lang = pageLanguage(r, "")
+	}
+	t := service.ConsentWordsOf(lang)
+	co := info.Company
+	if co == "" {
+		co = t.Us
+	}
+	fill := strings.NewReplacer("%[1]s", co)
+	v := confirmView{Lang: t.Lang}
+	switch {
+	case failed:
+		v.Title, v.Heading, v.Body = t.ErrorHeading, t.ErrorHeading, t.ErrorBody
+	case info.Done:
+		v.Title, v.Heading, v.Body = t.DoneTitle+" — "+co, t.DoneHeading, fill.Replace(t.DoneBody)
+	default:
+		v.Title, v.Heading, v.Body, v.Button = t.Title+" — "+co, t.Heading, fill.Replace(t.Body), t.Button
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Language", t.Lang)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	_ = confirmTmpl.Execute(w, v)
 }
 
-const confirmBroken = "The link is broken, expired or was not made by us. Fill in the form again and we will send a new one."
-
 // confirmPage shows the button: opening the link changes nothing, because
 // mail scanners open every link.
 func (s *Server) confirmPage(w http.ResponseWriter, r *http.Request) {
 	info, err := s.svc.ConsentLookup(r.URL.Query().Get("t"))
 	if err != nil {
-		s.renderConfirm(w, http.StatusBadRequest, confirmView{Error: confirmBroken})
+		s.renderConfirm(w, r, http.StatusBadRequest, info, true)
 		return
 	}
-	s.renderConfirm(w, http.StatusOK, confirmView{ConsentInfo: info})
+	s.renderConfirm(w, r, http.StatusOK, info, false)
 }
 
 // confirm records the click of the button.
 func (s *Server) confirm(w http.ResponseWriter, r *http.Request) {
-	ip := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		ip = h
-	}
+	// The address goes into the consent record: behind our proxies it is
+	// read from X-Forwarded-For, as the forms read it.
+	ip := forms.ClientIP(r, s.cfg.TrustedProxies)
 	info, err := s.svc.ConfirmConsent(r.URL.Query().Get("t"), ip)
 	if err != nil {
 		if _, ok := service.AsError(err); !ok {
 			s.cfg.Logger.Warn("confirm consent", "err", err)
 		}
-		s.renderConfirm(w, http.StatusBadRequest, confirmView{Error: confirmBroken})
+		s.renderConfirm(w, r, http.StatusBadRequest, info, true)
 		return
 	}
-	s.renderConfirm(w, http.StatusOK, confirmView{ConsentInfo: info})
+	s.renderConfirm(w, r, http.StatusOK, info, false)
 }

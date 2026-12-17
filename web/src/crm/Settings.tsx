@@ -16,9 +16,10 @@ import { TYPE_LABEL } from "../ui/fields";
 import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from "../ui/types";
 import { crmApi, type StageInput } from "./accountsApi";
 import { errorText, reloadConfig, useCrmConfig } from "./hooks";
+import { ActivitySection, StatusSection, TrashSection } from "./Ops";
 import type { Billing, CRMConfigView, CRMMailbox, CRMTarget, Entity, Lists, Pipeline, Product, StageKind } from "./types";
 
-export type Section = "pipelines" | "fields" | "lists" | "targets" | "mail";
+export type Section = "pipelines" | "fields" | "lists" | "targets" | "mail" | "status" | "trash" | "activity";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "pipelines", label: "Pipelines" },
@@ -26,6 +27,9 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "lists", label: "Lists" },
   { id: "targets", label: "Where deals start" },
   { id: "mail", label: "Mail" },
+  { id: "status", label: "Status" },
+  { id: "trash", label: "Trash" },
+  { id: "activity", label: "Activity log" },
 ];
 
 const KIND_LABEL: Record<StageKind, string> = {
@@ -1050,9 +1054,12 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
   const [error, setError] = useState<string | null>(null);
   const [mailbox, setMailbox] = useState<string | null>(cfg.settings.service_mailbox || null);
   const [remind, setRemind] = useState(cfg.settings.remind_by_mail);
+  const repeatOf = (h?: number) => (h === -1 ? "" : String(h || 24));
+  const [repeat, setRepeat] = useState(repeatOf(cfg.settings.form_repeat_hours));
   useEffect(() => {
     setMailbox(cfg.settings.service_mailbox || null);
     setRemind(cfg.settings.remind_by_mail);
+    setRepeat(repeatOf(cfg.settings.form_repeat_hours));
   }, [cfg]);
   useEffect(() => {
     crmApi
@@ -1060,7 +1067,10 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
       .then(setBoxes)
       .catch((e) => setError(errorText(e)));
   }, []);
-  const dirty = (mailbox ?? "") !== (cfg.settings.service_mailbox ?? "") || remind !== cfg.settings.remind_by_mail;
+  const repeatHours = repeat.trim() === "" || repeat.trim() === "0" ? -1 : Number(repeat);
+  const repeatBad = !Number.isInteger(repeatHours) || repeatHours < -1 || repeatHours > 720;
+  const dirty =
+    (mailbox ?? "") !== (cfg.settings.service_mailbox ?? "") || remind !== cfg.settings.remind_by_mail || repeat !== repeatOf(cfg.settings.form_repeat_hours);
   if (error) {
     return <ErrorState text={`The mailboxes could not be loaded: ${error}`} />;
   }
@@ -1104,17 +1114,31 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
             <input type="checkbox" checked={remind} disabled={!mailbox} onChange={(e) => setRemind(e.target.checked)} />
             Mail each owner a morning reminder of their tasks due today and overdue
           </label>
+        </>
+      )}
+          <div className="ui-form-row">
+            <label htmlFor="crm-repeat">Repeat form submissions</label>
+            <span>
+              <input id="crm-repeat" className={`ui-input${repeatBad ? " ui-invalid" : ""}`} inputMode="numeric" value={repeat} placeholder="Off" onChange={(e) => setRepeat(e.target.value)} style={{ width: 90 }} /> hours
+            </span>
+          </div>
+          <p className={repeatBad ? "ui-field-error" : "ui-faint"}>
+            {repeatBad
+              ? "Write a whole number of hours from 1 to 720, or leave it empty to turn it off."
+              : "When the same person sends the same form again within this time, the answers go to the open deal or lead as a note instead of a new one. Empty turns it off."}
+          </p>
           <div className="crm-set-actions">
             <span className="ui-toolbar-gap" />
             <button
               type="button"
               className="ui-btn ui-btn-small ui-btn-primary"
-              disabled={!dirty || saver.busy}
+              disabled={!dirty || saver.busy || repeatBad}
               onClick={() =>
                 void saver.run("Mail settings", () =>
                   crmApi.putSettings({
                     service_mailbox: mailbox ?? "",
                     remind_by_mail: remind,
+                    form_repeat_hours: repeatHours === 24 ? 0 : repeatHours,
                   }),
                 )
               }
@@ -1122,8 +1146,6 @@ function MailSettings({ cfg }: { cfg: CRMConfigView }) {
               Save
             </button>
           </div>
-        </>
-      )}
     </div>
   );
 }
@@ -1139,6 +1161,12 @@ export function SettingsSection({ cfg, section }: { cfg: CRMConfigView; section:
       return <ListsSection cfg={cfg} />;
     case "targets":
       return <Targets cfg={cfg} />;
+    case "status":
+      return <StatusSection />;
+    case "trash":
+      return <TrashSection />;
+    case "activity":
+      return <ActivitySection />;
     default:
       return <MailSettings cfg={cfg} />;
   }

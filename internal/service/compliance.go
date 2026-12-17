@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"html"
 	"net/http"
 	"net/mail"
@@ -78,7 +77,7 @@ func (s *Service) trackLinks(d model.Dataset, campaignID, email, htmlBody, text 
 	st := campaignSettings(d)
 	base, err := s.publicBase(st.ClickTrackingHost)
 	if err != nil {
-		return "", "", invalid("click tracking: %v", err)
+		return "", "", invalid("A link in the campaign cannot be tracked: %v.", err)
 	}
 	key := mailsend.AddressKey(s.Campaigns.UnsubscribeSecret, email)
 	cache := map[string]string{}
@@ -118,11 +117,11 @@ func (s *Service) ClickRedirect(token string) (string, error) {
 	}
 	f, err := mailsend.OpenFields(s.Campaigns.UnsubscribeSecret, "c1", 3, token)
 	if err != nil {
-		return "", errf(http.StatusBadRequest, "badToken", "the link is not valid")
+		return "", errf(http.StatusBadRequest, "badToken", "The link is not valid.")
 	}
 	cid, key, target := f[0], f[1], f[2]
 	if !model.ValidURL(target) || strings.HasPrefix(strings.ToLower(target), "mailto:") {
-		return "", errf(http.StatusBadRequest, "badToken", "the link is not valid")
+		return "", errf(http.StatusBadRequest, "badToken", "The link is not valid.")
 	}
 	d := s.store.Data()
 	c, err := s.campaign(d, cid)
@@ -188,7 +187,7 @@ func (s *Service) checkHold() error {
 	st := campaignSettings(d)
 	if st.State.Held() {
 		e := *errHeld
-		e.Detail = "sending is on hold: " + st.State.HeldReason + "; an admin resumes it on the Deliverability screen"
+		e.Detail = "Sending is on hold because " + st.State.HeldReason + ". An admin resumes it on the Deliverability screen."
 		return &e
 	}
 	w := model.LatestSends(d.CRM.Campaigns, st.State.ResumedAt, st.Hold.WindowSends)
@@ -224,17 +223,10 @@ func (s *Service) checkHold() error {
 
 // adminNotices is one bell entry for each admin of the access policy.
 func (s *Service) adminNotices(now time.Time, subject, body string) []model.Notification {
-	p, err := s.store.Policy()
-	if err != nil {
-		return nil
-	}
 	var out []model.Notification
-	seen := map[string]bool{}
-	for _, login := range p.Admins {
-		if login == "" || seen[login] {
-			continue
-		}
-		seen[login] = true
+	// The admins named in AEMARKET_ADMINS hear of it as well as the
+	// policy's.
+	for _, login := range s.adminLogins() {
 		out = append(out, model.Notification{ID: newID(now), Login: login, Kind: model.NotifyDeliverability,
 			At: now.Format(time.RFC3339), Subject: subject, Body: body})
 	}
@@ -247,11 +239,11 @@ func (s *Service) adminNotices(now time.Time, subject, body string) []model.Noti
 func (s *Service) ResumeSending(ctx context.Context, actor, reason string) (DeliverabilityReport, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return DeliverabilityReport{}, invalid("say what was done about the bounces or complaints before sending resumes")
+		return DeliverabilityReport{}, invalid("Say what was done about the bounces or complaints before sending resumes.")
 	}
 	d := s.store.Data()
 	if !d.Settings.Campaigns.State.Held() {
-		return DeliverabilityReport{}, errf(http.StatusConflict, "notHeld", "sending is not on hold")
+		return DeliverabilityReport{}, errf(http.StatusConflict, "notHeld", "Sending is not on hold.")
 	}
 	next := d.Settings
 	next.Campaigns.State = model.SendingState{ResumedAt: s.stamp(), ResumedBy: actor, ResumeReason: reason}
@@ -276,13 +268,13 @@ func (s *Service) SeedTestCampaign(ctx context.Context, actor, id string) (model
 	}
 	st := campaignSettings(d)
 	if len(st.SeedAddresses) == 0 {
-		return c, errf(http.StatusBadRequest, "noSeeds", "no seed addresses are set: add your test inboxes in Sending settings")
+		return c, errf(http.StatusBadRequest, "noSeeds", "No seed inboxes are set. An admin adds the test inboxes in Sending settings.")
 	}
 	if s.Campaigns.Mailer == nil {
 		return c, errNoRelay
 	}
 	if st.State.Held() {
-		return c, errf(http.StatusConflict, "sendingHeld", "sending is on hold: %s", st.State.HeldReason)
+		return c, errf(http.StatusConflict, "sendingHeld", "Sending is on hold because %s. An admin resumes it on the Deliverability screen.", st.State.HeldReason)
 	}
 	r, snd, err := s.render(d, c)
 	if err != nil {
@@ -392,19 +384,27 @@ func (s *Service) sendConsentConfirmation(ctx context.Context, f model.Form, p m
 	if err != nil {
 		return err
 	}
-	link := base + "/confirm?t=" + url.QueryEscape(tok)
-	co := s.theme().CompanyName
+	w := ConsentWordsOf(f.Language)
+	link := base + "/confirm?t=" + url.QueryEscape(tok) + "&lang=" + w.Lang
+	co := s.companyName(d)
+	if co == "" {
+		co = w.Us
+	}
 	title := f.Title
 	if title == "" {
 		title = co
 	}
-	text := fmt.Sprintf("Hello,\n\nPlease confirm that you want to get email from %s. You asked for it on the form %q.\n\nConfirm: %s\n\nIf it was not you, ignore this message: without the confirmation we will not send you any newsletter.\n\n--\n%s\n%s\n",
-		co, title, link, co, strings.TrimSpace(snd.PostalAddress))
-	body := fmt.Sprintf(`<p>Hello,</p><p>Please confirm that you want to get email from %s. You asked for it on the form “%s”.</p><p><a href="%s">Confirm my subscription</a></p><p>If it was not you, ignore this message: without the confirmation we will not send you any newsletter.</p><p style="color:#6b7280">%s<br>%s</p>`,
-		html.EscapeString(co), html.EscapeString(title), html.EscapeString(link), html.EscapeString(co), strings.ReplaceAll(html.EscapeString(strings.TrimSpace(snd.PostalAddress)), "\n", "<br>"))
+	fill := strings.NewReplacer("%[1]s", co, "%[2]s", title)
+	ask, ignore := fill.Replace(w.MailAsk), w.MailIgnore
+	addr := strings.TrimSpace(snd.PostalAddress)
+	text := w.MailHello + "\n\n" + ask + "\n\n" + w.Button + ": " + link + "\n\n" + ignore + "\n\n--\n" + co + "\n" + addr + "\n"
+	body := `<p>` + html.EscapeString(w.MailHello) + `</p><p>` + html.EscapeString(ask) + `</p><p><a href="` + html.EscapeString(link) + `">` +
+		html.EscapeString(w.Button) + `</a></p><p>` + html.EscapeString(ignore) + `</p><p style="color:#6b7280">` + html.EscapeString(co) + `<br>` +
+		strings.ReplaceAll(html.EscapeString(addr), "\n", "<br>") + `</p>`
 	m := mailsend.Message{From: mail.Address{Name: snd.FromName, Address: snd.FromEmail}, To: mail.Address{Name: p.Name, Address: p.Email},
-		ReplyTo: snd.ReplyTo, Subject: "Confirm your subscription to " + co, HTML: body, Text: text,
-		MessageIDDomain: campaignSettings(d).SendingDomain, Date: s.Now(), Headers: map[string]string{"X-Consent-Confirmation": f.Slug}, Transactional: true}
+		ReplyTo: snd.ReplyTo, Subject: fill.Replace(w.MailSubject), HTML: body, Text: text,
+		MessageIDDomain: campaignSettings(d).SendingDomain, Date: s.Now(), Headers: map[string]string{"X-Consent-Confirmation": f.Slug},
+		Transactional: true}
 	res := s.Campaigns.Mailer.SendBatch(ctx, []mailsend.Message{m})
 	if len(res) > 0 && res[0].Err != nil {
 		return res[0].Err
@@ -412,10 +412,81 @@ func (s *Service) sendConsentConfirmation(ctx context.Context, f model.Form, p m
 	return nil
 }
 
+// companyName is who the mail and the public pages name: the mail
+// theme's company, else campaigns.company_name.
+func (s *Service) companyName(d model.Dataset) string {
+	if co := strings.TrimSpace(s.theme().CompanyName); co != "" {
+		return co
+	}
+	return strings.TrimSpace(campaignSettings(d).CompanyName)
+}
+
+// ConsentWords are the double opt-in confirmation's mail and page in one
+// language. In the sentences %[1]s is the company and %[2]s the form.
+type ConsentWords struct {
+	Lang                             string
+	Us                               string
+	MailSubject, MailHello, MailAsk  string
+	MailIgnore, Button               string
+	Title, Heading, Body             string
+	DoneTitle, DoneHeading, DoneBody string
+	ErrorHeading, ErrorBody          string
+}
+
+var consentWords = map[string]ConsentWords{
+	"en": {Lang: "en", Us: "us",
+		MailSubject: "Confirm your subscription to %[1]s", MailHello: "Hello,",
+		MailAsk:    "Please confirm that you want to get email from %[1]s. You asked for it on the form “%[2]s”.",
+		MailIgnore: "If it was not you, ignore this message: without the confirmation we will not send you any newsletter.",
+		Button:     "Confirm my subscription",
+		Title:      "Confirm your subscription", Heading: "Confirm your subscription", Body: "Press the button to start getting email from %[1]s.",
+		DoneTitle: "Subscription confirmed", DoneHeading: "Your subscription is confirmed", DoneBody: "You will get email from %[1]s. Every message has a link to unsubscribe.",
+		ErrorHeading: "This link does not work", ErrorBody: "The link is broken, expired or was not made by us. Fill in the form again and we will send a new one."},
+	"de": {Lang: "de", Us: "uns",
+		MailSubject: "Bestätigen Sie Ihr Abonnement bei %[1]s", MailHello: "Hallo,",
+		MailAsk:    "Bitte bestätigen Sie, dass Sie E-Mails von %[1]s erhalten möchten. Sie haben sie über das Formular „%[2]s“ angefordert.",
+		MailIgnore: "Wenn Sie das nicht waren, ignorieren Sie diese Nachricht: Ohne Bestätigung schicken wir Ihnen keinen Newsletter.",
+		Button:     "Abonnement bestätigen",
+		Title:      "Abonnement bestätigen", Heading: "Bestätigen Sie Ihr Abonnement", Body: "Klicken Sie auf die Schaltfläche, um E-Mails von %[1]s zu erhalten.",
+		DoneTitle: "Abonnement bestätigt", DoneHeading: "Ihr Abonnement ist bestätigt", DoneBody: "Sie erhalten E-Mails von %[1]s. Jede Nachricht enthält einen Link zum Abmelden.",
+		ErrorHeading: "Dieser Link funktioniert nicht", ErrorBody: "Der Link ist beschädigt, abgelaufen oder stammt nicht von uns. Füllen Sie das Formular erneut aus, und wir schicken Ihnen einen neuen."},
+	"ru": {Lang: "ru", Us: "нас",
+		MailSubject: "Подтвердите подписку на письма %[1]s", MailHello: "Здравствуйте!",
+		MailAsk:    "Подтвердите, пожалуйста, что хотите получать письма от %[1]s. Вы подписались через форму «%[2]s».",
+		MailIgnore: "Если вы не подписывались, просто не отвечайте на это письмо: без подтверждения мы не будем присылать вам рассылку.",
+		Button:     "Подтвердить подписку",
+		Title:      "Подтверждение подписки", Heading: "Подтвердите подписку", Body: "Нажмите кнопку, чтобы получать письма от %[1]s.",
+		DoneTitle: "Подписка подтверждена", DoneHeading: "Подписка подтверждена", DoneBody: "Вы будете получать письма от %[1]s. В каждом письме есть ссылка, чтобы отписаться.",
+		ErrorHeading: "Ссылка не работает", ErrorBody: "Ссылка повреждена, устарела или создана не нами. Заполните форму ещё раз, и мы пришлём новую."},
+	"fr": {Lang: "fr", Us: "nous",
+		MailSubject: "Confirmez votre abonnement à %[1]s", MailHello: "Bonjour,",
+		MailAsk:    "Merci de confirmer que vous souhaitez recevoir des e-mails de %[1]s. Vous l'avez demandé via le formulaire « %[2]s ».",
+		MailIgnore: "Si ce n'était pas vous, ignorez ce message : sans confirmation, nous ne vous enverrons aucune lettre d'information.",
+		Button:     "Confirmer mon abonnement",
+		Title:      "Confirmez votre abonnement", Heading: "Confirmez votre abonnement", Body: "Cliquez sur le bouton pour recevoir les e-mails de %[1]s.",
+		DoneTitle: "Abonnement confirmé", DoneHeading: "Votre abonnement est confirmé", DoneBody: "Vous recevrez les e-mails de %[1]s. Chaque message contient un lien de désabonnement.",
+		ErrorHeading: "Ce lien ne fonctionne pas", ErrorBody: "Le lien est endommagé, expiré ou ne vient pas de nous. Remplissez à nouveau le formulaire et nous vous en enverrons un nouveau."},
+}
+
+// ConsentWordsOf is the confirmation in a language tag's base language,
+// English when it has none.
+func ConsentWordsOf(tag string) ConsentWords {
+	base := strings.ToLower(strings.TrimSpace(tag))
+	if i := strings.IndexAny(base, "-_"); i >= 0 {
+		base = base[:i]
+	}
+	if w, ok := consentWords[base]; ok {
+		return w
+	}
+	return consentWords["en"]
+}
+
 // ConsentInfo is what the confirmation page shows.
 type ConsentInfo struct {
 	Company string `json:"company"`
 	Done    bool   `json:"done"`
+	// Language is the form's, which the page speaks.
+	Language string `json:"language,omitempty"`
 }
 
 func (s *Service) consentClaim(token string) (string, string, error) {
@@ -424,7 +495,7 @@ func (s *Service) consentClaim(token string) (string, string, error) {
 	}
 	f, err := mailsend.OpenFields(s.Campaigns.UnsubscribeSecret, "k1", 2, token)
 	if err != nil {
-		return "", "", errf(http.StatusBadRequest, "badToken", "the confirmation link is not valid")
+		return "", "", errf(http.StatusBadRequest, "badToken", "The confirmation link is not valid.")
 	}
 	return f[0], f[1], nil
 }
@@ -436,14 +507,24 @@ func (s *Service) ConsentLookup(token string) (ConsentInfo, error) {
 	if err != nil {
 		return ConsentInfo{}, err
 	}
-	info := ConsentInfo{Company: s.theme().CompanyName}
-	p, err := s.person(s.store.Data(), pid)
+	d := s.store.Data()
+	info := ConsentInfo{Company: s.companyName(d)}
+	p, err := s.person(d, pid)
 	if err != nil {
-		return info, errf(http.StatusBadRequest, "badToken", "the confirmation link is no longer valid")
+		return info, errf(http.StatusBadRequest, "badToken", "The confirmation link is no longer valid.")
+	}
+	formID := ""
+	if p.PendingConsent != nil {
+		formID = p.PendingConsent.FormID
+	} else if p.Consent != nil {
+		formID = p.Consent.FormID
+	}
+	if f, ok := formByRef(d, formID); ok && formID != "" {
+		info.Language = ConsentWordsOf(f.Language).Lang
 	}
 	info.Done = p.PendingConsent == nil && p.Consent != nil && p.Consent.Marketing && p.Consent.At == at
 	if !info.Done && (p.PendingConsent == nil || p.PendingConsent.At != at) {
-		return info, errf(http.StatusBadRequest, "badToken", "the confirmation link is no longer valid")
+		return info, errf(http.StatusBadRequest, "badToken", "The confirmation link is no longer valid.")
 	}
 	return info, nil
 }
@@ -474,7 +555,7 @@ func (s *Service) ConfirmConsent(token, ip string) (ConsentInfo, error) {
 func (s *Service) DevOutbox() ([]mailsend.OutboxMail, error) {
 	ob, ok := s.Campaigns.Mailer.(interface{ Outbox() []mailsend.OutboxMail })
 	if !ok {
-		return nil, errf(http.StatusNotFound, "unknownRoute", "the outbox exists only in a local demo (--dev-fake-connectors)")
+		return nil, errf(http.StatusNotFound, "unknownRoute", "The outbox exists only in a local demo started with --dev-fake-connectors.")
 	}
 	return ob.Outbox(), nil
 }
@@ -498,6 +579,17 @@ func (s *Service) MessageRecorded(id string) bool {
 		}
 	}
 	return false
+}
+
+// campaignWrite is the change that stores a campaign read and changed by
+// the caller. It is an edit on the campaign as the store holds it when it
+// writes: the seed results stay as they are there, since the relay's
+// events update them from another goroutine.
+func campaignWrite(c model.Campaign) store.CRMChange {
+	return store.CRMChange{EditCampaigns: map[string]func(model.Campaign) model.Campaign{c.ID: func(cur model.Campaign) model.Campaign {
+		c.Seeds = cur.Seeds
+		return c
+	}}}
 }
 
 // withSeeds is an edit that puts seed results on the campaign as it is

@@ -75,7 +75,7 @@ func (in VariantInput) apply(v *pub.Variant) error {
 	if in.Destination != nil {
 		d := pub.Destination(trimPtr(in.Destination))
 		if !d.Valid() {
-			return invalid("unknown destination %q", d)
+			return invalid("Posts cannot be published to \"%s\".", d)
 		}
 		v.Destination = d
 	}
@@ -113,7 +113,7 @@ func (in VariantInput) apply(v *pub.Variant) error {
 		if at != "" {
 			t, err := time.Parse(time.RFC3339, at)
 			if err != nil {
-				return invalid("scheduled_at %q: give a time as 2026-12-18T09:00:00Z", at)
+				return invalid("The publishing time \"%s\" is not a date and time. Pick it again.", at)
 			}
 			at = t.UTC().Format(time.RFC3339)
 		}
@@ -254,10 +254,10 @@ func validAccount(p store.PublishData, v pub.Variant) error {
 	}
 	a, ok := findAccount(p.Accounts, v.AccountID)
 	if !ok {
-		return invalid("no connected account %q", v.AccountID)
+		return invalid("The account \"%s\" is not connected. Choose another account or connect it in Channels.", v.AccountID)
 	}
 	if a.Destination != v.Destination {
-		return invalid("the account %s is a %s account, not %s", a.Name, a.Destination, v.Destination)
+		return invalid("The account %s publishes to %s, not to %s.", a.Name, a.Destination, v.Destination)
 	}
 	return nil
 }
@@ -279,7 +279,7 @@ func defaultAccount(p store.PublishData, d pub.Destination, now time.Time) strin
 // CreateVariant files a new post in draft.
 func (s *Service) CreateVariant(actor string, in VariantInput) (VariantView, error) {
 	if in.Destination == nil {
-		return VariantView{}, invalid("a post needs a destination")
+		return VariantView{}, invalid("Choose where the post goes.")
 	}
 	p := s.store.Publishing()
 	v := s.newVariant(actor)
@@ -322,7 +322,7 @@ type BatchInput struct {
 // CreateVariants files one draft per destination in one commit.
 func (s *Service) CreateVariants(actor string, in BatchInput) ([]VariantView, error) {
 	if len(in.Targets) == 0 {
-		return nil, invalid("choose at least one destination")
+		return nil, invalid("Choose at least one place to publish to.")
 	}
 	p := s.store.Publishing()
 	if in.ArticleID != "" && in.Original == "" && s.Publish.Articles.Text != nil {
@@ -335,7 +335,7 @@ func (s *Service) CreateVariants(actor string, in BatchInput) ([]VariantView, er
 	for i, t := range in.Targets {
 		d := pub.Destination(strings.TrimSpace(t.Destination))
 		if !d.Valid() {
-			return nil, invalid("unknown destination %q", t.Destination)
+			return nil, invalid("Posts cannot be published to \"%s\".", t.Destination)
 		}
 		v := s.newVariant(actor)
 		// Ids made in one instant differ by their position.
@@ -392,10 +392,10 @@ func (s *Service) UpdateVariant(actor, id string, in VariantInput) (VariantView,
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if !v.Editable() {
-		return VariantView{}, errf(http.StatusConflict, "postLocked", "this post is %s and can no longer be edited", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "postLocked", "This post is %s and can no longer be edited.", words(v.Status))
 	}
 	if in.Destination != nil && pub.Destination(trimPtr(in.Destination)) != v.Destination {
-		return VariantView{}, invalid("a post's destination does not change: make a new post for %s", trimPtr(in.Destination))
+		return VariantView{}, invalid("A post cannot move to another site. Make a new post for %s.", trimPtr(in.Destination))
 	}
 	before := v.Hash()
 	if err := in.apply(&v); err != nil {
@@ -422,7 +422,7 @@ func (s *Service) DeleteVariant(actor, id string) error {
 		return contentNotFound("post", id)
 	}
 	if v.Status == pub.StatusPublishing || v.Status == pub.StatusPublished {
-		return errf(http.StatusConflict, "postLocked", "this post is %s; it stays on record", v.Status)
+		return errf(http.StatusConflict, "postLocked", "This post is %s, so it stays on record.", words(v.Status))
 	}
 	return s.store.Apply(actor, fmt.Sprintf("content: delete the %s post %s", v.Destination, id), store.Change{Publish: store.PublishChange{DeleteVariants: []string{id}}})
 }
@@ -435,7 +435,7 @@ func (s *Service) SubmitVariant(actor, id string) (VariantView, error) {
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if v.Status != pub.StatusDraft && v.Status != pub.StatusFailed {
-		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "only a draft or a failed post goes for approval; this one is %s", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "Only a draft or a post that failed can go for approval; this one is %s.", words(v.Status))
 	}
 	v.Status = pub.StatusNeedsApproval
 	return s.saveVariant(actor, "content: ask to approve the post "+id, p, v)
@@ -452,18 +452,18 @@ func (s *Service) ApproveVariant(actor, id, hash string) (VariantView, error) {
 	switch v.Status {
 	case pub.StatusDraft, pub.StatusNeedsApproval, pub.StatusFailed, pub.StatusApproved, pub.StatusScheduled:
 	default:
-		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "this post is %s and cannot be approved", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "This post is %s and cannot be approved.", words(v.Status))
 	}
 	if hash == "" || hash != v.Hash() {
-		return VariantView{}, errf(http.StatusConflict, "hashChanged", "the text changed since you read it: read the post again and approve what you see")
+		return VariantView{}, errf(http.StatusConflict, "hashChanged", "The text has changed since you opened it. Read the post again and approve what you see.")
 	}
 	if v.AccountID == "" {
 		if info, _ := pub.Info(v.Destination); info.Auth != pub.AuthNone {
-			return VariantView{}, errf(http.StatusUnprocessableEntity, "noAccount", "choose the account to publish with before approving")
+			return VariantView{}, errf(http.StatusUnprocessableEntity, "noAccount", "Choose the account to publish with before you approve the post.")
 		}
 	}
 	if bad := pub.Blocking(s.runChecks(p, v)); len(bad) > 0 {
-		return VariantView{}, errf(http.StatusUnprocessableEntity, "checksFailed", "fix this first: %s", bad[0].Message)
+		return VariantView{}, errf(http.StatusUnprocessableEntity, "checksFailed", "Fix this first: %s", bad[0].Message)
 	}
 	v.Approve(actor, s.Now())
 	v.Result.Error, v.Result.ErrorCode, v.Result.NextAttemptAt, v.Notified = "", "", "", ""
@@ -485,7 +485,7 @@ func (s *Service) UnapproveVariant(actor, id string) (VariantView, error) {
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if v.Status != pub.StatusApproved && v.Status != pub.StatusScheduled {
-		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "this post is %s, not approved", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "This post is %s, not approved.", words(v.Status))
 	}
 	v.Revoke()
 	return s.saveVariant(actor, "content: take back the approval of "+id, p, v)
@@ -500,7 +500,7 @@ func (s *Service) ScheduleVariant(actor, id, at string) (VariantView, error) {
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if !v.Editable() {
-		return VariantView{}, errf(http.StatusConflict, "postLocked", "this post is %s and can no longer be moved", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "postLocked", "This post is %s and can no longer be moved.", words(v.Status))
 	}
 	in := VariantInput{ScheduledAt: &at}
 	if err := in.apply(&v); err != nil {
@@ -518,7 +518,7 @@ func (s *Service) RetryVariant(actor, id string) (VariantView, error) {
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if v.Status != pub.StatusFailed {
-		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "only a failed post is retried; this one is %s", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "Only a post that failed can be tried again; this one is %s.", words(v.Status))
 	}
 	if !v.Approved() {
 		v.Status = pub.StatusNeedsApproval
@@ -538,7 +538,7 @@ func (s *Service) RetryVariant(actor, id string) (VariantView, error) {
 func (s *Service) MarkPublished(actor, id, url string) (VariantView, error) {
 	url = strings.TrimSpace(url)
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return VariantView{}, invalid("paste the address of the published post, starting with https://")
+		return VariantView{}, invalid("Paste the address of the published post; it starts with https://.")
 	}
 	p := s.store.Publishing()
 	v, ok := findVariant(p.Variants, id)
@@ -551,7 +551,7 @@ func (s *Service) MarkPublished(actor, id, url string) (VariantView, error) {
 	// its kubernetes.io address then lifts the article's hold.
 	case v.Status == pub.StatusPublished && v.Destination == pub.DestK8sBlog:
 	default:
-		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "this post is %s; only a post waiting for you is marked published", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "wrongStatus", "Only a post waiting for you can be marked published; this one is %s.", words(v.Status))
 	}
 	v.Status = pub.StatusPublished
 	v.Result.URL, v.Result.PublishedAt, v.Result.Error = url, s.stamp(), ""
@@ -572,7 +572,7 @@ func (s *Service) ResetVariant(actor, id string) (VariantView, error) {
 		return VariantView{}, contentNotFound("post", id)
 	}
 	if !v.Editable() {
-		return VariantView{}, errf(http.StatusConflict, "postLocked", "this post is %s and can no longer be edited", v.Status)
+		return VariantView{}, errf(http.StatusConflict, "postLocked", "This post is %s and can no longer be edited.", words(v.Status))
 	}
 	if v.ArticleID != "" && s.Publish.Articles.Text != nil {
 		if text, hash, ok := s.Publish.Articles.Text(v.ArticleID, v.Lang); ok {
@@ -580,7 +580,7 @@ func (s *Service) ResetVariant(actor, id string) (VariantView, error) {
 		}
 	}
 	if strings.TrimSpace(v.Original) == "" {
-		return VariantView{}, invalid("this post has no original to reset from")
+		return VariantView{}, invalid("This post has no original text to go back to.")
 	}
 	v.Parts = partsFrom(v.Destination, v.Original)
 	v.Edited = false
@@ -596,7 +596,7 @@ func (s *Service) CheckVariant(v pub.Variant) VariantView {
 // the rules of each destination in the task text.
 func (s *Service) WriteVariants(actor, articleID string, ids []string) (string, error) {
 	if s.Publish.Articles.VariantsTask == nil {
-		return "", errf(http.StatusPreconditionFailed, "tasksOff", "the Claude task queue is not connected on this server yet: write the posts in the composer")
+		return "", errf(http.StatusPreconditionFailed, "tasksOff", "Claude cannot write posts on this server yet. Write them in the editor.")
 	}
 	p := s.store.Publishing()
 	var lines []string
@@ -606,7 +606,7 @@ func (s *Service) WriteVariants(actor, articleID string, ids []string) (string, 
 			return "", contentNotFound("post", id)
 		}
 		if v.ArticleID != articleID {
-			return "", invalid("the post %s is not of the article %s", id, articleID)
+			return "", invalid("The post %s does not belong to the article %s.", id, articleID)
 		}
 		info, _ := pub.Info(v.Destination)
 		acct := ""
@@ -616,7 +616,7 @@ func (s *Service) WriteVariants(actor, articleID string, ids []string) (string, 
 		lines = append(lines, fmt.Sprintf("Write the %s post %s%s in its native format. %s", info.Label, v.ID, acct, pub.TaskRules(v.Destination)))
 	}
 	if len(lines) == 0 {
-		return "", invalid("choose the posts to write")
+		return "", invalid("Choose the posts to write.")
 	}
 	return s.Publish.Articles.VariantsTask(actor, articleID, ids, lines)
 }
@@ -634,11 +634,11 @@ func (s *Service) PrepareVariant(ctx context.Context, actor, id string) (Variant
 	}
 	prep, ok := reg.Preparers[v.Destination]
 	if !ok {
-		return VariantView{}, invalid("%s posts have nothing to prepare before approval", v.Destination)
+		return VariantView{}, invalid("Posts for %s need no preparation before approval.", v.Destination)
 	}
 	a, ok := findAccount(p.Accounts, v.AccountID)
 	if !ok {
-		return VariantView{}, errf(http.StatusUnprocessableEntity, "noAccount", "choose the account to publish with first")
+		return VariantView{}, errf(http.StatusUnprocessableEntity, "noAccount", "Choose the account to publish with first.")
 	}
 	cred, err := s.credentials(ctx, a)
 	if err != nil {
@@ -663,7 +663,7 @@ func (s *Service) PrepareVariant(ctx context.Context, actor, id string) (Variant
 		return out, serr
 	}
 	if err != nil {
-		return out, errf(http.StatusBadGateway, "prepareFailed", "%v", err)
+		return out, failed(http.StatusBadGateway, "prepareFailed", "The post could not be prepared. Try again; if it keeps failing, tell an administrator.", err)
 	}
 	return out, nil
 }
@@ -701,14 +701,14 @@ type Calendar struct {
 func (s *Service) Calendar(from, to string) (Calendar, error) {
 	f, err := time.ParseInLocation("2006-01-02", from, s.Location)
 	if err != nil {
-		return Calendar{}, invalid("from %q: give a day as 2026-12-18", from)
+		return Calendar{}, invalid("The start date \"%s\" is not a date. Pick it again.", from)
 	}
 	t, err := time.ParseInLocation("2006-01-02", to, s.Location)
 	if err != nil || t.Before(f) {
-		return Calendar{}, invalid("to %q: give a day on or after from", to)
+		return Calendar{}, invalid("The end date \"%s\" must be a date on or after the start date.", to)
 	}
 	if t.Sub(f) > 62*24*time.Hour {
-		return Calendar{}, invalid("the calendar shows at most two months at once")
+		return Calendar{}, invalid("The calendar shows at most two months at once.")
 	}
 	byDay := map[string][]VariantView{}
 	for _, v := range s.Variants(VariantFilter{From: from, To: to}) {

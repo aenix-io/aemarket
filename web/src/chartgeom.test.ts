@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bandLayout, columnPath, hbarPath, labelEvery, linePath, sparkPoints, ticks } from "./chartgeom";
+import { bandLayout, columnPath, hbarPath, labelEvery, linePath, shortLabel, sparkPoints, ticks } from "./chartgeom";
 
 // The chart marks: bars grow from one baseline, square there and rounded
 // (4px) at the data end; a bar never exceeds 24px across, the rest of the band
@@ -91,5 +91,15 @@ describe("sparkPoints", () => {
 
   it("lays a flat series in the middle", () => {
     expect(sparkPoints([3, 3], 40, 20).map((p) => p.y)).toEqual([10, 10]);
+  });
+});
+
+describe("shortLabel (R9-21)", () => {
+  it("keeps two long names that start alike apart", () => {
+    const a = shortLabel("Договор направлен клиенту", 14);
+    const b = shortLabel("Договор подписан клиентом", 14);
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(14);
+    expect(shortLabel("Short", 14)).toBe("Short");
   });
 });

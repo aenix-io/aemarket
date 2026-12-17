@@ -326,6 +326,7 @@ func (d *Dumper) Run(ctx context.Context) (DumpStats, error) {
 	v1 := []struct{ file, path string }{
 		{FileUsers, "/users"}, {FilePipelines, "/pipelines"}, {FileStages, "/stages"},
 		{FileDealFields, "/dealFields"}, {FilePersonFields, "/personFields"}, {FileOrgFields, "/organizationFields"},
+		{FileActivityFields, "/activityFields"},
 		{FileActivityTypes, "/activityTypes"}, {FileCurrencies, "/currencies"}, {FileLeadLabels, "/leadLabels"},
 		{FileLeadSources, "/leadSources"}, {FileFilters, "/filters"}, {FileNotes, "/notes"}, {FileLeads, "/leads"},
 		{FileFiles, "/files"},

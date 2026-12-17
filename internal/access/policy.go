@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // User maps provider identities to one stable author id.
 type User struct {
+	// Name is how the interface shows the person ("Timur Tukaev"); empty
+	// shows the sign-in name. Plain text of at most MaxNameLen characters.
+	Name   string   `json:"name,omitempty" yaml:"name,omitempty"`
 	GitHub string   `json:"github,omitempty" yaml:"github,omitempty"`
 	Emails []string `json:"emails,omitempty" yaml:"emails,omitempty"`
 }
@@ -34,14 +39,36 @@ type Policy struct {
 	Roles    map[string]Role `json:"roles" yaml:"roles"`
 }
 
-// Grant is the current effective access for a principal.
+// Grant is the current effective access for a principal. Review is the
+// reviewer role's verb: the CFP review of the forms that name the user as
+// a reviewer, and nothing else of the CRM.
 type Grant struct {
 	User     string `json:"user"`
 	Admitted bool   `json:"admitted"`
 	View     bool   `json:"view"`
 	Edit     bool   `json:"edit"`
 	Admin    bool   `json:"admin"`
+	Review   bool   `json:"review"`
 }
+
+// Role is the name of the strongest access a grant gives: admin, editor,
+// viewer, reviewer, or "" for none.
+func (g Grant) Role() string {
+	switch {
+	case g.Admin:
+		return "admin"
+	case g.Edit:
+		return "editor"
+	case g.View:
+		return "viewer"
+	case g.Review:
+		return "reviewer"
+	}
+	return ""
+}
+
+// The verbs a role may hold.
+var verbs = []string{"view", "edit", "admin", "review"}
 
 func (p Policy) role(name string) (Role, bool) {
 	switch name {
@@ -49,6 +76,8 @@ func (p Policy) role(name string) (Role, bool) {
 		return Role{[]string{"view"}}, true
 	case "editor":
 		return Role{[]string{"view", "edit"}}, true
+	case "reviewer":
+		return Role{[]string{"review"}}, true
 	}
 	r, ok := p.Roles[name]
 	return r, ok
@@ -116,6 +145,8 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 				g.Edit = true
 			case "admin":
 				g.Admin = true
+			case "review":
+				g.Review = true
 			}
 		}
 	}
@@ -132,12 +163,44 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 	return g
 }
 
+// MaxNameLen is the longest display name a user may have, in characters.
+const MaxNameLen = 80
+
+// DisplayNames maps each user id to its display name, for the users that
+// have one.
+func (p Policy) DisplayNames() map[string]string {
+	out := map[string]string{}
+	for id, u := range p.Users {
+		if n := strings.TrimSpace(u.Name); n != "" {
+			out[id] = n
+		}
+	}
+	return out
+}
+
+// validName says whether a display name is plain text of a sensible length:
+// no control characters, no markup brackets.
+func validName(s string) bool {
+	if utf8.RuneCountInString(s) > MaxNameLen {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '<' || r == '>' {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate rejects unknown references, ambiguous identities and admin lockout.
 func (p Policy) Validate(bootstrap []string) error {
 	identities := map[string]bool{}
 	for id, u := range p.Users {
 		if id == "" || strings.ContainsAny(id, " /\\\n\r") {
-			return problem("users/"+id, "invalid user id")
+			return problem("users/"+id, "A sign-in name cannot be empty or contain spaces or slashes.")
+		}
+		if !validName(u.Name) {
+			return problem("users/"+id, fmt.Sprintf("A name is plain text of at most %d characters.", MaxNameLen))
 		}
 		ids := []string{}
 		if u.GitHub != "" {
@@ -145,54 +208,57 @@ func (p Policy) Validate(bootstrap []string) error {
 		}
 		for _, email := range u.Emails {
 			if !strings.Contains(email, "@") {
-				return problem("users/"+id, "invalid email identity")
+				return problem("users/"+id, "This email address is not valid.")
 			}
 			ids = append(ids, "email:"+strings.ToLower(email))
 		}
 		if len(ids) == 0 {
-			return problem("users/"+id, "user needs an identity")
+			return problem("users/"+id, "Add a GitHub login or an email address the person signs in with.")
 		}
 		for _, identity := range ids {
 			if identities[identity] {
-				return problem("users/"+id, "duplicate identity")
+				return problem("users/"+id, "Another person already signs in with this GitHub login or email address.")
 			}
 			identities[identity] = true
 		}
 	}
 	for _, id := range p.Admins {
 		if _, ok := p.Users[id]; !ok {
-			return problem("users/"+id, "unknown admin")
+			return problem("users/"+id, "This administrator is not in the list of people.")
 		}
 	}
 	if len(p.Admins) == 0 && len(bootstrap) == 0 {
-		return problem("", "Keep at least one administrator: give a user the admin role before saving")
+		return problem("", "Keep at least one administrator: make someone an administrator before saving.")
 	}
 	for name, r := range p.Roles {
 		for _, v := range r.Verbs {
-			if v != "view" && v != "edit" && v != "admin" {
-				return problem("roles/"+name, "unknown verb")
+			if !slices.Contains(verbs, v) {
+				return problem("roles/"+name, "A role can only allow viewing, editing, administering and reviewing.")
 			}
 		}
 		if name == "viewer" && !slices.Equal(r.Verbs, []string{"view"}) {
-			return problem("roles/"+name, "cannot redefine viewer")
+			return problem("roles/"+name, "The viewer role is built in and cannot be changed.")
 		}
 		if name == "editor" && !slices.Equal(r.Verbs, []string{"view", "edit"}) {
-			return problem("roles/"+name, "cannot redefine editor")
+			return problem("roles/"+name, "The editor role is built in and cannot be changed.")
+		}
+		if name == "reviewer" && !slices.Equal(r.Verbs, []string{"review"}) {
+			return problem("roles/"+name, "cannot redefine reviewer")
 		}
 	}
 	for i, b := range p.Bindings {
 		if _, ok := p.role(b.Role); !ok {
-			return problem(fmt.Sprintf("bindings/%d", i), "unknown role")
+			return problem(fmt.Sprintf("bindings/%d", i), "This role does not exist.")
 		}
 		for _, id := range b.Users {
 			if _, ok := p.Users[id]; !ok {
-				return problem(fmt.Sprintf("bindings/%d", i), "unknown user")
+				return problem(fmt.Sprintf("bindings/%d", i), "This person is not in the list of people.")
 			}
 		}
 		for _, g := range b.Groups {
 			prefix, value, ok := strings.Cut(g, ":")
 			if !ok || value == "" || (prefix != "domain" && prefix != "github-org") {
-				return problem(fmt.Sprintf("bindings/%d", i), "invalid group")
+				return problem(fmt.Sprintf("bindings/%d", i), "A group is an email domain or a GitHub organization.")
 			}
 		}
 	}

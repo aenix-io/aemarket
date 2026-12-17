@@ -66,4 +66,19 @@ func TestClickAndConfirmRoutes(t *testing.T) {
 	if resp, _ := do("POST", "/confirm?t=forged"); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("forged: %d", resp.StatusCode)
 	}
+	// The page speaks the form's language; a broken link the link's.
+	fr := model.Form{ID: "f2", Slug: "lettre", Title: "Lettre", Language: "fr"}
+	at2 := "2026-12-02T10:00:00Z"
+	p2 := model.Person{ID: "p2", Name: "Léa", Email: "lea@example.fr",
+		PendingConsent: &model.Consent{Source: "form:lettre", At: at2, Marketing: true, FormID: "f2", FormVersion: "v"}}
+	if err := f.Store.Apply("tim", "seed fr", store.Change{People: []model.Person{p2}, CRM: store.CRMChange{Forms: []model.Form{fr}}}); err != nil {
+		t.Fatal(err)
+	}
+	ftok, _ := mailsend.SignFields(secret, "k1", "p2", at2)
+	if _, body := do("GET", "/confirm?t="+url.QueryEscape(ftok)); !strings.Contains(body, `<html lang="fr">`) || !strings.Contains(body, ">Confirmer mon abonnement</button>") {
+		t.Fatalf("the French form's page: %s", body)
+	}
+	if _, body := do("GET", "/confirm?t=forged&lang=de"); !strings.Contains(body, "Dieser Link funktioniert nicht") {
+		t.Fatalf("a broken link in German: %s", body)
+	}
 }

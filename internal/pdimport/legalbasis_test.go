@@ -35,4 +35,38 @@ func TestPlanLegalBasis(t *testing.T) {
 			t.Errorf("Alice's recorded consent stays: %+v", p.LegalBasis)
 		}
 	}
+
+	// A record kept apart as a duplicate takes the narrower basis of the
+	// record on file, and a re-run (the sync) keeps what is recorded.
+	d = loadFixture(t)
+	d.Persons = append(d.Persons, PDPerson{ID: 8, Name: "Rex", AddTime: "2026-03-01 10:00:00", OrgID: d.Persons[0].OrgID,
+		Emails: []PDEmail{{Value: "alice@acme.io", Primary: true}}})
+	ds = existing()
+	for i := range ds.People {
+		if ds.People[i].ID == "P-ALICE" {
+			ds.People[i].LegalBasis = &sales.LegalBasis{Basis: sales.BasisNone, Source: "manual:tim", Note: "asked not to be mailed"}
+		}
+	}
+	r, err = Plan(d, ds, opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rex sales.Person
+	for _, p := range r.People {
+		if p.PipedriveID == 8 {
+			rex = p
+		}
+	}
+	if rex.ID == "" || rex.ID == "P-ALICE" || rex.LegalBasis == nil || rex.LegalBasis.Basis != sales.BasisNone {
+		t.Fatalf("Rex, kept apart from Alice, takes her basis: %+v", rex)
+	}
+	again, err := Plan(d, apply(ds, r), opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range again.People {
+		if p.ID == rex.ID && (p.LegalBasis == nil || p.LegalBasis.Basis != sales.BasisNone) {
+			t.Errorf("a re-run changes Rex's basis: %+v", p.LegalBasis)
+		}
+	}
 }

@@ -14,6 +14,7 @@ import { accountState, DEST_ICON, needsReconnect } from "./logic";
 import { Confirm } from "./parts";
 import type { ContentScreenProps } from "./screens";
 import { GROUP_LABEL, GROUPS, type AccountView, type DestInfo, type Slot } from "./types";
+import { dayOf, formatDay } from "../ui/format";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -124,7 +125,7 @@ function AccountRow({ a, d, onChanged, onReconnect, onBrowser }: { a: AccountVie
           </a>
         )}
         <Badge tone={st.tone}>{st.label}</Badge>
-        {a.expires_at && <span className="ui-faint ui-tnum">until {a.expires_at.slice(0, 10)}</span>}
+        {a.expires_at && <span className="ui-faint ui-tnum">until {formatDay(dayOf(a.expires_at), undefined, { year: true })}</span>}
         <span className="ui-faint">connected by {a.connected_by}</span>
       </div>
       {a.state_note && <p className="ui-faint">{a.state_note}</p>}

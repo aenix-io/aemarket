@@ -22,7 +22,7 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormField, type FormFieldType } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { duplicate, filterPalette, insertAt, mapsToOptions, newField, PALETTE, PALETTE_GROUPS, previewDoc, type FormProblems, type PaletteItem } from "./formlogic";
+import { duplicate, filterPalette, insertAt, mapsToLabel, mapsToOptions, newField, PALETTE, PALETTE_GROUPS, previewDoc, type FormProblems, type PaletteItem } from "./formlogic";
 import { errorText } from "./useLoad";
 
 const TYPES: { value: FormFieldType; label: string }[] = [
@@ -40,6 +40,7 @@ const TYPES: { value: FormFieldType; label: string }[] = [
   { value: "checkbox", label: "Yes or no" },
   { value: "consent", label: "Consent" },
   { value: "hidden", label: "Hidden value" },
+  { value: "speakers", label: "Co-speakers" },
 ];
 
 function typeIcon(t: FormFieldType): IconName {
@@ -48,6 +49,9 @@ function typeIcon(t: FormFieldType): IconName {
   }
   if (t === "hidden") {
     return "eye-off";
+  }
+  if (t === "speakers") {
+    return "people";
   }
   return (FIELD_TYPE_ICON[t] as IconName | undefined) ?? "text";
 }
@@ -99,7 +103,7 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
           continue;
         }
         const id = `aemarket-${draft.slug}-${f.key}`;
-        const input = d.getElementById(id) ?? d.getElementById(`${id}-0`);
+        const input = d.getElementById(id) ?? d.getElementById(`${id}-0`) ?? d.getElementById(`${id}-0-name`);
         const wrap = input?.closest(".aemarket-form__field") as HTMLElement | null;
         if (!wrap) {
           continue;
@@ -324,7 +328,7 @@ export default function FormBuilder({ draft, setDraft, config, problems, readOnl
                         <Icon name="drag" size={14} />
                       </span>
                     )}
-                    {f?.maps_to && <span className="fb-map">{f.maps_to}</span>}
+                    {f?.maps_to && <span className="fb-map">{mapsToLabel(f.maps_to, config?.fields ?? [])}</span>}
                     {n > 0 && (
                       <span className="fb-bad" title={fp[b.key].join(" ")}>
                         <Icon name="alert" size={12} /> {n}
@@ -588,11 +592,15 @@ function FieldPanel({ field, fields, draft, config, problems, readOnly, update, 
         </Row>
       )}
       {choice && <OptionsEditor options={field.options ?? []} readOnly={readOnly} onChange={(options) => update({ options })} />}
+      {field.type === "speakers" ? (
+        <p className="fm-hint">Each co-speaker with an email becomes a person of the deal, found by that email or created. The committee does not see them while the review is open.</p>
+      ) : (
       <Row label="Fills in the CRM">
         <Select label="Fills in the CRM" disabled={readOnly} clearable value={field.maps_to ?? null} placeholder="Nothing" options={opts} onChange={(v) => update({ maps_to: v ?? undefined })} />
         {!field.maps_to && <span className="fm-hint">Kept on the submission only.</span>}
         {field.maps_to?.startsWith("deal.") && draft.target.kind === "none" && <span className="ui-field-error">The form creates no deal; choose a deal or a lead in Settings.</span>}
       </Row>
+      )}
       <Row label="Key" htmlFor="fb-key">
         <input
           id="fb-key"

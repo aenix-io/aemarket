@@ -117,7 +117,7 @@ func companyByDomain(companies []Company, domain string) (Company, bool) {
 }
 
 // MatchMail links the participants of a thread to the records: the people
-// whose address is on record, and the company of the first of them that
+// whose address, main or other, is on record, and the company of the first of them that
 // has one, else the tracked company whose domain an address is at. The
 // addresses of the mailbox's own side (own: the mailbox and the colleagues'
 // domain, ownDomains) are never matched, so our own people do not link
@@ -132,9 +132,11 @@ func MatchMail(addresses []string, own map[string]bool, ownDomains []string, d D
 	}
 	byEmail := map[string]Person{}
 	for _, p := range d.People {
-		if e, ok := NormalizeEmail(p.Email); ok {
-			if _, seen := byEmail[e]; !seen {
-				byEmail[e] = p
+		for _, a := range append([]string{p.Email}, p.Emails...) {
+			if e, ok := NormalizeEmail(a); ok {
+				if _, seen := byEmail[e]; !seen {
+					byEmail[e] = p
+				}
 			}
 		}
 	}

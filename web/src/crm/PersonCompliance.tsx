@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { useSales } from "../context";
 import { crmHref } from "../routes";
 import { formatDate } from "../ui/dates";
+import { count } from "../ui/format";
 import { Modal } from "../ui/Overlay";
 import { Select } from "../ui/Select";
 import { useToast } from "../ui/Toast";
@@ -34,8 +35,9 @@ export function erasureSummary(name: string, r: ErasureResult): string {
     ["threads", "mail thread", "mail threads"],
     ["drafts", "sequence draft", "sequence drafts"],
     ["files", "file", "files"],
+    ["undo", "entry in the Trash and undo list", "entries in the Trash and undo list"],
   ];
-  const parts = words.filter(([k]) => Number(r[k]) > 0).map(([k, one, many]) => `${r[k]} ${Number(r[k]) === 1 ? one : many}`);
+  const parts = words.filter(([k]) => Number(r[k]) > 0).map(([k, one, many]) => count(Number(r[k]), one, many));
   return `${name} is erased${parts.length ? ` with ${parts.join(", ")}` : ""}. The address stays only as a hash on the suppression list, so it is never mailed again.`;
 }
 

@@ -9,6 +9,7 @@ package sales
 
 import (
 	"strings"
+	"time"
 )
 
 // Segment is the kind of account a company is.
@@ -189,7 +190,11 @@ type Person struct {
 	Source   string   `yaml:"source,omitempty" json:"source,omitempty"`
 	LinkedIn string   `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
 	Email    string   `yaml:"email,omitempty" json:"email,omitempty"`
-	Phone    string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Emails are the person's other addresses, Email being the main one.
+	Emails []string `yaml:"emails,omitempty" json:"emails,omitempty"`
+	Phone  string   `yaml:"phone,omitempty" json:"phone,omitempty"`
+	// Phones are the person's other numbers, Phone being the main one.
+	Phones   []string `yaml:"phones,omitempty" json:"phones,omitempty"`
 	Location string   `yaml:"location,omitempty" json:"location,omitempty"`
 	// Timezone is the person's IANA time zone (Europe/Berlin); empty is
 	// guessed from Location where a sequence's schedule needs it.
@@ -610,14 +615,25 @@ type Settings struct {
 	ConnectAfterReactions int `yaml:"connect_after_reactions" json:"connect_after_reactions"`
 	// BatchSize is the companies due per day; 0 is automatic (a fifth of
 	// the active companies, between 20 and 30).
-	BatchSize          int                `yaml:"batch_size" json:"batch_size"`
-	ResearchCycleDays  int                `yaml:"research_cycle_days" json:"research_cycle_days"`
-	OfferWindowDays    int                `yaml:"offer_window_days" json:"offer_window_days"`
-	EventLookaheadDays int                `yaml:"event_lookahead_days" json:"event_lookahead_days"`
-	ResearchRules      string             `yaml:"research_rules" json:"research_rules"`
-	Currency           string             `yaml:"currency" json:"currency"`
-	FX                 map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
-	Pipedrive          PipedriveSettings  `yaml:"pipedrive" json:"pipedrive"`
+	BatchSize          int    `yaml:"batch_size" json:"batch_size"`
+	ResearchCycleDays  int    `yaml:"research_cycle_days" json:"research_cycle_days"`
+	OfferWindowDays    int    `yaml:"offer_window_days" json:"offer_window_days"`
+	EventLookaheadDays int    `yaml:"event_lookahead_days" json:"event_lookahead_days"`
+	ResearchRules      string `yaml:"research_rules" json:"research_rules"`
+	Currency           string `yaml:"currency" json:"currency"`
+	// Locale is the BCP 47 tag dates, times, numbers and money are written
+	// in across the interface (en-GB, en-US, de-DE); the interface text
+	// stays English. Empty is DefaultLocale.
+	Locale string             `yaml:"locale,omitempty" json:"locale,omitempty"`
+	FX     map[string]float64 `yaml:"fx,omitempty" json:"fx,omitempty"`
+	// FXDates are the days (YYYY-MM-DD) each rate of FX was set, by
+	// currency; the service stamps them when a rate changes, and a table
+	// saved before they existed takes the day sales.yaml last changed.
+	FXDates map[string]string `yaml:"fx_dates,omitempty" json:"fx_dates,omitempty"`
+	// WeekStart is the day the workspace's weeks begin on in the
+	// dashboards: "monday" (the default) or "sunday".
+	WeekStart string            `yaml:"week_start,omitempty" json:"week_start"`
+	Pipedrive PipedriveSettings `yaml:"pipedrive" json:"pipedrive"`
 	// CRMTargets name the pipeline and stage "Create deal" opens a
 	// company's deal in, by its category; without one, the first pipeline's
 	// first working stage.
@@ -655,6 +671,25 @@ type Settings struct {
 type CRMSettings struct {
 	RemindByMail   bool   `yaml:"remind_by_mail,omitempty" json:"remind_by_mail"`
 	ServiceMailbox string `yaml:"service_mailbox,omitempty" json:"service_mailbox"`
+	// FormRepeatHours is the window in which a person's second submission
+	// of the same form joins the open deal or lead the first one opened,
+	// instead of opening another: 0 means DefaultFormRepeatHours, a
+	// negative number switches the joining off.
+	FormRepeatHours int `yaml:"form_repeat_hours,omitempty" json:"form_repeat_hours"`
+}
+
+// DefaultFormRepeatHours is the repeat window of a form submission.
+const DefaultFormRepeatHours = 24
+
+// RepeatWindow is the repeat window of form submissions; zero when off.
+func (c CRMSettings) RepeatWindow() time.Duration {
+	switch {
+	case c.FormRepeatHours < 0:
+		return 0
+	case c.FormRepeatHours == 0:
+		return DefaultFormRepeatHours * time.Hour
+	}
+	return time.Duration(c.FormRepeatHours) * time.Hour
 }
 
 // WeeklyTargets are a week's goals for the outreach.
@@ -680,6 +715,31 @@ Record nothing you cannot link to a source. Close every company with sales_mark_
 // DefaultPeopleBatchSize is the day's share of people without a company.
 const DefaultPeopleBatchSize = 20
 
+// DefaultLocale is the locale of a workspace that has not chosen one.
+const DefaultLocale = "en-GB"
+
+// ValidLocale says whether tag looks like a BCP 47 language tag the
+// interface can format with: a language of two or three letters and
+// optional subtags of two to eight letters or digits.
+func ValidLocale(tag string) bool {
+	parts := strings.Split(tag, "-")
+	if len(parts[0]) < 2 || len(parts[0]) > 3 {
+		return false
+	}
+	for i, p := range parts {
+		if len(p) < 2 || len(p) > 8 {
+			return false
+		}
+		for _, r := range p {
+			letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+			if !letter && (i == 0 || r < '0' || r > '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // DefaultSettings are the settings of a fresh sales repository.
 func DefaultSettings() Settings {
 	return Settings{
@@ -692,6 +752,8 @@ func DefaultSettings() Settings {
 		EventLookaheadDays:    30,
 		ResearchRules:         DefaultResearchRules,
 		Currency:              "USD",
+		Locale:                DefaultLocale,
+		WeekStart:             WeekMonday,
 		FX:                    map[string]float64{"EUR": 1.08, "GBP": 1.27, "CHF": 1.12},
 		Pipedrive:             PipedriveSettings{DealTitleSuffix: "Cozystack", Targets: DefaultPipedriveTargets()},
 		WeeklyTargets:         WeeklyTargets{Touches: 60, Connections: 5, GuestInvites: 2, Offers: 3, Meetings: 1},
@@ -704,11 +766,30 @@ func DefaultSettings() Settings {
 	}
 }
 
+// The days a week may start on (Settings.WeekStart).
+const (
+	WeekMonday = "monday"
+	WeekSunday = "sunday"
+)
+
+// Rate is the fx table's rate of a currency into the report currency and
+// the day it was set; ok is false without a positive rate.
+func (s Settings) Rate(currency string) (rate float64, setOn string, ok bool) {
+	rate, ok = s.FX[currency]
+	if !ok || !(rate > 0) {
+		return 0, "", false
+	}
+	return rate, s.FXDates[currency], true
+}
+
 // Normalized fills the zero values a hand-edited sales.yaml may leave.
 func (s Settings) Normalized() Settings {
 	d := DefaultSettings()
 	if s.StaleDays <= 0 {
 		s.StaleDays = d.StaleDays
+	}
+	if !ValidLocale(s.Locale) {
+		s.Locale = d.Locale
 	}
 	if s.ConnectAfterTouches < 0 {
 		s.ConnectAfterTouches = d.ConnectAfterTouches
@@ -736,6 +817,9 @@ func (s Settings) Normalized() Settings {
 	}
 	if s.Currency == "" {
 		s.Currency = d.Currency
+	}
+	if s.WeekStart != WeekSunday {
+		s.WeekStart = WeekMonday
 	}
 	if s.Pipedrive.DealTitleSuffix == "" {
 		s.Pipedrive.DealTitleSuffix = d.Pipedrive.DealTitleSuffix

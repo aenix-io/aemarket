@@ -2,6 +2,7 @@ package pdimport
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -189,5 +190,62 @@ func TestDefaultProbabilities(t *testing.T) {
 	}
 	if one := DefaultProbabilities(st[:1]); one[1] != 50 {
 		t.Errorf("a single open stage: %d", one[1])
+	}
+}
+
+func TestLocalDue(t *testing.T) {
+	madrid, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		date, at        string
+		loc             *time.Location
+		wantDay, wantAt string
+	}{
+		{"2026-04-23", "13:56", madrid, "2026-04-23", "15:56"},    // summer: UTC+2
+		{"2026-06-26", "23:00", madrid, "2026-06-27", "01:00"},    // over midnight
+		{"2026-01-31", "23:30:00", madrid, "2026-02-01", "00:30"}, // winter: UTC+1, seconds dropped
+		{"2026-05-10", "", madrid, "2026-05-10", ""},              // a day without a time
+		{"2026-05-10", "08:00", nil, "2026-05-10", "08:00"},       // no zone: UTC
+		{"2026-03-29", "00:30", madrid, "2026-03-29", "01:30"},    // before the spring change
+		{"2026-03-29", "01:30", madrid, "2026-03-29", "03:30"},    // after it
+		{"", "08:00", madrid, "", "08:00"},                        // no day
+		{"2026-05-10T00:00:00Z", "12:00", time.UTC, "2026-05-10", "12:00"},
+	}
+	for _, c := range cases {
+		day, at := LocalDue(c.date, c.at, c.loc)
+		if day != c.wantDay || at != c.wantAt {
+			t.Errorf("LocalDue(%q, %q): %q %q, want %q %q", c.date, c.at, day, at, c.wantDay, c.wantAt)
+		}
+	}
+}
+
+func TestTestRecordName(t *testing.T) {
+	cases := map[string]bool{
+		"TEST - delete me": true, "TEST Claude - delete me": true, "test": true, "Тест компания": true, "Please delete me": true,
+		"Testing Corp": false, "Contest Ltd": false, "Acme": false, "Attestation GmbH": false, "": false,
+	}
+	for name, want := range cases {
+		if got := TestRecordName(name); got != want {
+			t.Errorf("TestRecordName(%q) = %v", name, got)
+		}
+	}
+}
+
+func TestPersonNameKey(t *testing.T) {
+	cases := map[string]string{
+		"Valeriy Serezhkin": "valeriy serezhkin",
+		"  José  Álvarez ":  "jose alvarez",
+		"ALICE Knówn":       "alice known",
+		"Jean-Luc Picard":   "jean luc picard",
+		"Валерий Сережкин":  "валерии сережкин", // folded alike on both sides
+		"Ёлка Йошкина":      "елка иошкина",
+		"":                  "",
+	}
+	for in, want := range cases {
+		if got := PersonNameKey(in); got != want {
+			t.Errorf("PersonNameKey(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

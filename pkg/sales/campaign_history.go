@@ -88,7 +88,7 @@ func SentSince(campaigns []Campaign, since time.Time) map[Provider]int {
 // replaces a later one (a delivery reported after a complaint keeps the
 // complaint).
 var recipientRank = map[RecipientStatus]int{
-	RecipientQueued: 0, RecipientFailed: 1, RecipientSent: 2, RecipientBouncedSoft: 3, RecipientDelivered: 4,
+	RecipientQueued: 0, RecipientFailed: 1, RecipientSending: 1, RecipientUnknown: 1, RecipientSent: 2, RecipientBouncedSoft: 3, RecipientDelivered: 4,
 	RecipientUnsubscribed: 5, RecipientBouncedHard: 6, RecipientComplained: 7,
 }
 

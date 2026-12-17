@@ -24,7 +24,10 @@ type CampaignSettings struct {
 	RelaySPFInclude string `yaml:"relay_spf_include,omitempty" json:"relay_spf_include,omitempty"`
 	// UnsubscribeBaseURL is where one-click unsubscribe links point, and
 	// UnsubscribeMailbox the mailto: address of List-Unsubscribe.
-	UnsubscribeBaseURL string       `yaml:"unsubscribe_base_url,omitempty" json:"unsubscribe_base_url,omitempty"`
+	UnsubscribeBaseURL string `yaml:"unsubscribe_base_url,omitempty" json:"unsubscribe_base_url,omitempty"`
+	// CompanyName is who the unsubscribe page names when the mail theme
+	// has no company name.
+	CompanyName        string       `yaml:"company_name,omitempty" json:"company_name,omitempty"`
 	UnsubscribeMailbox string       `yaml:"unsubscribe_mailbox,omitempty" json:"unsubscribe_mailbox,omitempty"`
 	Ramp               RampSettings `yaml:"ramp" json:"ramp"`
 	// ProviderPerHour caps the messages an hour per receiving provider;

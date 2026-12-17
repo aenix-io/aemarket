@@ -9,8 +9,11 @@ import (
 
 // The CRM dashboards: every block of docs/design/crm.md "Dashboards",
 // derived in memory from the dataset like the pipeline report. Amounts are
-// converted to the report currency with the fx table of the settings; a
-// currency without a rate counts at par and is flagged. Every list item
+// converted to the report currency by DealFX, the deal views' conversion: a
+// closed deal at the rate fixed at its close, the rest by the fx table of
+// the settings; a currency without a rate counts at par and is flagged.
+// Days, months and weeks are read in the workspace's time zone (the
+// query's Location) and weeks start on the settings' WeekStart. Every list item
 // carries the ids of the deals behind its number, so the screen can link.
 //
 // What is a snapshot and what follows the period:
@@ -43,6 +46,9 @@ type DashboardQuery struct {
 	Owners      []string  `json:"owners,omitempty"`
 	Segments    []Segment `json:"segments,omitempty"`
 	Sources     []string  `json:"sources,omitempty"`
+	// Location is the workspace's time zone the days are read in; nil is
+	// UTC.
+	Location *time.Location `json:"-"`
 }
 
 // Dashboard is every block of the Dashboards screen.
@@ -51,7 +57,11 @@ type Dashboard struct {
 	Currency              string             `json:"currency"`
 	From                  string             `json:"from"`
 	To                    string             `json:"to"`
+	TimeZone              string             `json:"time_zone"`
+	WeekStart             string             `json:"week_start"`
 	UnconvertedCurrencies []string           `json:"unconverted_currencies"`
+	FXMissing             []DashFXMissing    `json:"fx_missing"`
+	Rates                 []DashRate         `json:"rates"`
 	Pipelines             []DashPipeline     `json:"pipelines"`
 	Forecast              []DashForecast     `json:"forecast"`
 	Bookings              DashBookings       `json:"bookings"`
@@ -63,6 +73,25 @@ type Dashboard struct {
 	Activity              DashActivity       `json:"activity"`
 	Forms                 []DashForm         `json:"forms"`
 	Outreach              []DashOutreachLine `json:"outreach"`
+}
+
+// DashFXMissing is one currency without a rate in the fx table: its deals
+// count at par with the report currency.
+type DashFXMissing struct {
+	Currency string   `json:"currency"`
+	Deals    int      `json:"deals"`
+	DealIDs  []string `json:"deal_ids"`
+}
+
+// DashRate is one foreign currency the dashboard converted: the fx table's
+// rate and the day it was set (Rate 0 without one), the deals converted at
+// it, and the closed deals converted at the rates fixed at their close.
+type DashRate struct {
+	Currency   string  `json:"currency"`
+	Rate       float64 `json:"rate"`
+	SetOn      string  `json:"set_on,omitempty"`
+	TableDeals int     `json:"table_deals"`
+	FixedDeals int     `json:"fixed_deals"`
 }
 
 // DashStage is one stage of the funnel: the open deals standing in it.
@@ -93,17 +122,19 @@ type DashPipeline struct {
 // "overdue", a month (YYYY-MM, this one and the next five), "later" or
 // "undated". Pipeline, BestCase and Commit split Amount by forecast
 // category; Omitted is the value its owners left out of the forecast, which
-// is not in Amount or Weighted.
+// is not in Amount or Weighted. DealIDs are the deals counted, OmittedIDs
+// those left out.
 type DashForecast struct {
-	Bucket   string   `json:"bucket"`
-	Count    int      `json:"count"`
-	Amount   float64  `json:"amount"`
-	Weighted float64  `json:"weighted"`
-	Pipeline float64  `json:"pipeline"`
-	BestCase float64  `json:"best_case"`
-	Commit   float64  `json:"commit"`
-	Omitted  float64  `json:"omitted"`
-	DealIDs  []string `json:"deal_ids"`
+	Bucket     string   `json:"bucket"`
+	Count      int      `json:"count"`
+	Amount     float64  `json:"amount"`
+	Weighted   float64  `json:"weighted"`
+	Pipeline   float64  `json:"pipeline"`
+	BestCase   float64  `json:"best_case"`
+	Commit     float64  `json:"commit"`
+	Omitted    float64  `json:"omitted"`
+	DealIDs    []string `json:"deal_ids"`
+	OmittedIDs []string `json:"omitted_ids"`
 }
 
 // DashBooking is what was won in one month (or the period, Month "total"):
@@ -161,11 +192,17 @@ type DashStageConversion struct {
 	DealIDs    []string `json:"deal_ids"`
 }
 
-// DashConversion is the stage conversion of one pipeline.
+// DashConversion is the stage conversion of one pipeline. Only deals with
+// a recorded stage history count: a deal imported from Pipedrive has a
+// history rebuilt from its creation and its last stage change, so it is
+// left out and counted in Excluded instead (ExcludedIDs, the deals that
+// would have entered a stage of the pipeline within the period).
 type DashConversion struct {
-	PipelineID string                `json:"pipeline_id"`
-	Name       string                `json:"name"`
-	Stages     []DashStageConversion `json:"stages"`
+	PipelineID  string                `json:"pipeline_id"`
+	Name        string                `json:"name"`
+	Stages      []DashStageConversion `json:"stages"`
+	Excluded    int                   `json:"excluded"`
+	ExcludedIDs []string              `json:"excluded_ids"`
 }
 
 // DashLostReason is one reason deals were lost within the period; "none"
@@ -300,6 +337,7 @@ type DashOutreachLine struct {
 // dashDeal is a deal with what the blocks read already resolved.
 type dashDeal struct {
 	d                  Deal
+	fx                 FXUse
 	amount             float64 // in the report currency
 	arr                float64 // annual recurring revenue, report currency
 	p                  int     // effective probability
@@ -340,27 +378,41 @@ type dashBuilder struct {
 	deals       []dashDeal // the deals the filters select, by id
 	dealByID    map[string]dashDeal
 	allDealByID map[string]bool
+	loc         *time.Location
+	weekStart   time.Weekday
+	missing     map[string][]string // currency → deals without a rate
+	rates       map[string]*DashRate
 }
 
 // BuildCRMDashboard derives the Dashboards screen from the dataset as of now.
 // Pure.
 func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
-	now = now.UTC()
+	loc := q.Location
+	if loc == nil {
+		loc = time.UTC
+	}
+	now = now.In(loc)
+	st := d.Settings.Normalized()
 	b := &dashBuilder{
 		ds:          d,
 		q:           q,
-		currency:    d.Settings.Currency,
+		currency:    st.Currency,
 		now:         now,
-		today:       dayStart(now),
+		today:       dayOf(now),
+		loc:         loc,
+		weekStart:   time.Monday,
+		missing:     map[string][]string{},
+		rates:       map[string]*DashRate{},
 		unknown:     map[string]bool{},
 		companies:   make(map[string]Company, len(d.Companies)),
 		people:      make(map[string]Person, len(d.People)),
 		dealByID:    map[string]dashDeal{},
 		allDealByID: map[string]bool{},
 	}
-	if b.currency == "" {
-		b.currency = "USD"
+	if st.WeekStart == WeekSunday {
+		b.weekStart = time.Sunday
 	}
+	b.ds.Settings = st
 	b.period()
 	for _, c := range d.Companies {
 		b.companies[c.ID] = c
@@ -373,9 +425,13 @@ func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
 	out := Dashboard{
 		GeneratedAt:           now.Format(time.RFC3339),
 		Currency:              b.currency,
+		TimeZone:              loc.String(),
+		WeekStart:             st.WeekStart,
 		From:                  b.from.Format(pdDayLayout),
 		To:                    b.end.AddDate(0, 0, -1).Format(pdDayLayout),
 		UnconvertedCurrencies: []string{},
+		FXMissing:             []DashFXMissing{},
+		Rates:                 []DashRate{},
 	}
 	out.Pipelines = b.pipelines()
 	out.Forecast = b.forecastBlock()
@@ -392,6 +448,17 @@ func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
 		out.UnconvertedCurrencies = append(out.UnconvertedCurrencies, c)
 	}
 	sort.Strings(out.UnconvertedCurrencies)
+	for _, c := range out.UnconvertedCurrencies {
+		ids := b.missing[c]
+		if ids == nil {
+			ids = []string{}
+		}
+		out.FXMissing = append(out.FXMissing, DashFXMissing{Currency: c, Deals: len(ids), DealIDs: ids})
+	}
+	for _, r := range b.rates {
+		out.Rates = append(out.Rates, *r)
+	}
+	sort.Slice(out.Rates, func(i, j int) bool { return out.Rates[i].Currency < out.Rates[j].Currency })
 	return out
 }
 
@@ -399,11 +466,11 @@ func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
 // default.
 func (b *dashBuilder) period() {
 	to := b.today
-	if t, ok := parsePDDay(b.q.To); ok {
+	if t, ok := b.day(b.q.To); ok {
 		to = t
 	}
-	from := monthStart(to).AddDate(0, -(dashboardDefaultMonths - 1), 0)
-	if t, ok := parsePDDay(b.q.From); ok && !t.After(to) {
+	from := monthOf(to).AddDate(0, -(dashboardDefaultMonths - 1), 0)
+	if t, ok := b.day(b.q.From); ok && !t.After(to) {
 		from = t
 	}
 	b.from, b.end = from, to.AddDate(0, 0, 1)
@@ -411,27 +478,40 @@ func (b *dashBuilder) period() {
 
 func (b *dashBuilder) inPeriod(t time.Time, ok bool) bool { return within(t, ok, b.from, b.end) }
 
-// crmMoment reads a CRM moment: RFC 3339 as the application stamps it,
-// Pipedrive's "YYYY-MM-DD HH:MM:SS" as imported, or a plain day.
-func crmMoment(s string) (time.Time, bool) {
+// moment reads a CRM moment in the workspace's zone: RFC 3339 as the
+// application stamps it, Pipedrive's "YYYY-MM-DD HH:MM:SS" (UTC) as
+// imported, or a plain day, which is that day's midnight there.
+func (b *dashBuilder) moment(s string) (time.Time, bool) {
 	if t, ok := parsePDTime(s); ok {
-		return t, true
+		return t.In(b.loc), true
 	}
-	return parsePDDay(s)
+	return b.day(s)
 }
 
-// convert puts an amount of a currency into the report currency, the way the
-// pipeline report does: by the fx rate, at par and flagged without one.
-func (b *dashBuilder) convert(v float64, currency string) float64 {
-	if currency == "" || currency == b.currency {
-		return v
+// day reads a day (YYYY-MM-DD) as its midnight in the workspace's zone.
+func (b *dashBuilder) day(s string) (time.Time, bool) {
+	t, ok := parsePDDay(s)
+	if !ok {
+		return t, false
 	}
-	if rate, ok := b.ds.Settings.FX[currency]; ok {
-		return v * rate
-	}
-	b.unknown[currency] = true
-	return v
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, b.loc), true
 }
+
+// dayOf is the midnight that begins t's day, in t's zone.
+func dayOf(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+}
+
+// monthOf is the first day of t's month, in t's zone.
+func monthOf(t time.Time) time.Time {
+	y, m, _ := t.Date()
+	return time.Date(y, m, 1, 0, 0, 0, 0, t.Location())
+}
+
+// calendarDays counts the days from one midnight to another, a daylight
+// saving change included.
+func calendarDays(from, to time.Time) int { return int(math.Round(days(from, to))) }
 
 // annualFactor is how many times a year a billing is paid; one-time revenue
 // is not recurring.
@@ -475,6 +555,15 @@ func inList[T comparable](list []T, v T) bool {
 	return false
 }
 
+// sourceKey is a deal's source as the reports group it: "none" without one,
+// the way the segment filter reads SegmentNone.
+func sourceKey(d Deal) string {
+	if d.Source == "" {
+		return "none"
+	}
+	return d.Source
+}
+
 func (b *dashBuilder) selected(x dashDeal) bool {
 	q := b.q
 	if len(q.PipelineIDs) > 0 && !inList(q.PipelineIDs, x.d.PipelineID) {
@@ -486,7 +575,7 @@ func (b *dashBuilder) selected(x dashDeal) bool {
 	if len(q.Segments) > 0 && !inList(q.Segments, x.segment) {
 		return false
 	}
-	if len(q.Sources) > 0 && !inList(q.Sources, x.d.Source) {
+	if len(q.Sources) > 0 && !inList(q.Sources, sourceKey(x.d)) {
 		return false
 	}
 	return true
@@ -516,8 +605,10 @@ func (b *dashBuilder) resolve() {
 			x.arr = d.Amount * annualFactor(d.Billing)
 		}
 		x.hasAmount = raw != 0
-		x.amount = b.convert(raw, d.Currency)
-		x.arr = b.convert(x.arr, d.Currency)
+		x.fx = DealFX(d, b.ds.Settings)
+		x.amount = x.fx.Convert(raw)
+		x.arr = x.fx.Convert(x.arr)
+		b.noteFX(x)
 		x.pipeline, x.pipelineOK = b.ds.CRM.Config.Pipeline(d.PipelineID)
 		if x.pipelineOK {
 			x.stage, x.stageIdx, x.stageOK = x.pipeline.Stage(d.StageID)
@@ -527,18 +618,45 @@ func (b *dashBuilder) resolve() {
 		} else {
 			x.p = x.stage.Probability
 		}
-		x.created, x.createdOK = crmMoment(d.CreatedAt)
-		x.won, x.wonOK = crmMoment(d.WonAt)
-		x.lost, x.lostOK = crmMoment(d.LostAt)
-		x.expected, x.expectedOK = parsePDDay(d.ExpectedClose)
+		x.created, x.createdOK = b.moment(d.CreatedAt)
+		x.won, x.wonOK = b.moment(d.WonAt)
+		x.lost, x.lostOK = b.moment(d.LostAt)
+		x.expected, x.expectedOK = b.day(d.ExpectedClose)
 		x.lastStage, x.lastStageOK = x.created, x.createdOK
 		if n := len(d.StageHistory); n > 0 {
-			if t, ok := crmMoment(d.StageHistory[n-1].At); ok {
+			if t, ok := b.moment(d.StageHistory[n-1].At); ok {
 				x.lastStage, x.lastStageOK = t, true
 			}
 		}
 		b.deals = append(b.deals, x)
 		b.dealByID[d.ID] = x
+	}
+}
+
+// noteFX records which rate converted a deal with an amount: a missing one
+// for the warning, a used one for the rates line.
+func (b *dashBuilder) noteFX(x dashDeal) {
+	if !x.hasAmount || x.fx.Currency == b.currency {
+		return
+	}
+	c := x.fx.Currency
+	if x.fx.Missing {
+		b.unknown[c] = true
+		b.missing[c] = append(b.missing[c], x.d.ID)
+	}
+	r := b.rates[c]
+	if r == nil {
+		r = &DashRate{Currency: c}
+		if rate, on, ok := b.ds.Settings.Rate(c); ok {
+			r.Rate, r.SetOn = rate, on
+		}
+		b.rates[c] = r
+	}
+	switch {
+	case x.fx.Fixed:
+		r.FixedDeals++
+	case !x.fx.Missing:
+		r.TableDeals++
 	}
 }
 
@@ -567,10 +685,18 @@ func ratio(a, total int) *float64 {
 
 func days(from, to time.Time) float64 { return to.Sub(from).Hours() / 24 }
 
-// isoWeek names t's ISO week and the Monday it starts on.
-func isoWeek(t time.Time) (string, string) {
-	y, w := t.ISOWeek()
-	return fmt.Sprintf("%04d-W%02d", y, w), weekStart(t).Format(pdDayLayout)
+// week names t's week in the workspace's zone and the day it starts on:
+// the ISO week (2026-W51) of the Monday in it, so a week starting on Sunday
+// takes the name of the Monday after.
+func (b *dashBuilder) week(t time.Time) (string, string) {
+	d := dayOf(t.In(b.loc))
+	start := d.AddDate(0, 0, -((int(d.Weekday()) - int(b.weekStart) + 7) % 7))
+	monday := start
+	if b.weekStart == time.Sunday {
+		monday = start.AddDate(0, 0, 1)
+	}
+	y, w := monday.ISOWeek()
+	return fmt.Sprintf("%04d-W%02d", y, w), start.Format(pdDayLayout)
 }
 
 // orderedPipelines is the configured pipelines by order, then the ids of
@@ -642,14 +768,14 @@ func (b *dashBuilder) forecastBlock() []DashForecast {
 	out := []DashForecast{{Bucket: "overdue"}}
 	at := map[string]int{}
 	for i := 0; i < forecastMonths; i++ {
-		k := monthStart(b.now).AddDate(0, i, 0).Format("2006-01")
+		k := monthOf(b.now).AddDate(0, i, 0).Format("2006-01")
 		at[k] = len(out)
 		out = append(out, DashForecast{Bucket: k})
 	}
 	later := len(out)
 	out = append(out, DashForecast{Bucket: "later"}, DashForecast{Bucket: "undated"})
 	for i := range out {
-		out[i].DealIDs = []string{}
+		out[i].DealIDs, out[i].OmittedIDs = []string{}, []string{}
 	}
 	for _, x := range b.deals {
 		if x.d.Status != DealOpen {
@@ -668,12 +794,13 @@ func (b *dashBuilder) forecastBlock() []DashForecast {
 			}
 		}
 		f := &out[i]
-		f.DealIDs = append(f.DealIDs, x.d.ID)
 		cat := x.forecast()
 		if cat == ForecastOmitted {
 			f.Omitted += x.amount
+			f.OmittedIDs = append(f.OmittedIDs, x.d.ID)
 			continue
 		}
+		f.DealIDs = append(f.DealIDs, x.d.ID)
 		f.Count++
 		f.Amount += x.amount
 		f.Weighted += x.weighted()
@@ -693,7 +820,7 @@ func (b *dashBuilder) forecastBlock() []DashForecast {
 func (b *dashBuilder) periodMonths() []string {
 	var out []string
 	last := b.end.AddDate(0, 0, -1)
-	for m := monthStart(b.from); !m.After(last); m = m.AddDate(0, 1, 0) {
+	for m := monthOf(b.from); !m.After(last); m = m.AddDate(0, 1, 0) {
 		out = append(out, m.Format("2006-01"))
 	}
 	return out
@@ -822,7 +949,7 @@ func (b *dashBuilder) conversion() []DashConversion {
 		if len(p.Stages) == 0 {
 			continue
 		}
-		dc := DashConversion{PipelineID: p.ID, Name: p.Name, Stages: []DashStageConversion{}}
+		dc := DashConversion{PipelineID: p.ID, Name: p.Name, Stages: []DashStageConversion{}, ExcludedIDs: []string{}}
 		type acc struct {
 			entered, advanced map[string]bool
 			ids               []string
@@ -832,8 +959,10 @@ func (b *dashBuilder) conversion() []DashConversion {
 		for i := range accs {
 			accs[i] = acc{entered: map[string]bool{}, advanced: map[string]bool{}}
 		}
+		excluded := map[string]bool{}
 		for _, x := range b.deals {
 			h := x.d.StageHistory
+			reconstructed := x.d.PipedriveID != 0
 			idx := make([]int, len(h))
 			ts := make([]time.Time, len(h))
 			oks := make([]bool, len(h))
@@ -846,11 +975,18 @@ func (b *dashBuilder) conversion() []DashConversion {
 				if pid == p.ID {
 					_, idx[k], _ = p.Stage(e.StageID)
 				}
-				ts[k], oks[k] = crmMoment(e.At)
+				ts[k], oks[k] = b.moment(e.At)
 			}
 			for k := range h {
 				i := idx[k]
 				if i < 0 || !p.Stages[i].IsKind(StageOpen) || !b.inPeriod(ts[k], oks[k]) {
+					continue
+				}
+				if reconstructed {
+					if !excluded[x.d.ID] {
+						excluded[x.d.ID] = true
+						dc.ExcludedIDs = append(dc.ExcludedIDs, x.d.ID)
+					}
 					continue
 				}
 				a := &accs[i]
@@ -894,7 +1030,8 @@ func (b *dashBuilder) conversion() []DashConversion {
 			entered += sc.Entered
 			dc.Stages = append(dc.Stages, sc)
 		}
-		if p.Archived && entered == 0 {
+		dc.Excluded = len(dc.ExcludedIDs)
+		if p.Archived && entered == 0 && dc.Excluded == 0 {
 			continue
 		}
 		out = append(out, dc)
@@ -1051,7 +1188,7 @@ func (b *dashBuilder) hygiene() DashHygiene {
 			h.NoNextStep.add(x, 0)
 		}
 		if x.expectedOK && x.expected.Before(b.today) {
-			h.PastExpectedClose.add(x, int(days(x.expected, b.today)))
+			h.PastExpectedClose.add(x, calendarDays(x.expected, b.today))
 		}
 		if x.stageOK && x.stage.RottingDays > 0 && x.lastStageOK {
 			if d := int(math.Floor(days(x.lastStage, b.now))); d > x.stage.RottingDays {
@@ -1090,9 +1227,9 @@ func (b *dashBuilder) activity() DashActivity {
 			continue
 		}
 		if !a.Done {
-			if due, ok := parsePDDay(a.Due); ok && due.Before(b.today) {
+			if due, ok := b.day(a.Due); ok && due.Before(b.today) {
 				o := DashOverdue{ActivityID: a.ID, Kind: a.Kind, Subject: a.Subject, Owner: a.Owner, Due: a.Due,
-					DaysOverdue: int(days(due, b.today)), DealIDs: []string{}}
+					DaysOverdue: calendarDays(due, b.today), DealIDs: []string{}}
 				if a.DealID != "" {
 					o.DealIDs = append(o.DealIDs, a.DealID)
 				}
@@ -1100,14 +1237,14 @@ func (b *dashBuilder) activity() DashActivity {
 			}
 			continue
 		}
-		t, ok := crmMoment(a.DoneAt)
+		t, ok := b.moment(a.DoneAt)
 		if !ok {
-			t, ok = parsePDDay(a.Due)
+			t, ok = b.day(a.Due)
 		}
 		if !b.inPeriod(t, ok) {
 			continue
 		}
-		week, start := isoWeek(t)
+		week, start := b.week(t)
 		k := week + "\x00" + a.Owner
 		i, seen := at[k]
 		if !seen {
@@ -1166,7 +1303,7 @@ func (b *dashBuilder) forms() []DashForm {
 	}
 	weekAt := map[string]int{}
 	for _, s := range b.ds.CRM.Submissions {
-		t, ok := crmMoment(s.At)
+		t, ok := b.moment(s.At)
 		if !b.inPeriod(t, ok) {
 			continue
 		}
@@ -1175,7 +1312,7 @@ func (b *dashBuilder) forms() []DashForm {
 			f.Spam++
 			continue
 		}
-		week, start := isoWeek(t)
+		week, start := b.week(t)
 		k := s.FormID + "\x00" + week
 		wi, seen := weekAt[k]
 		if !seen {

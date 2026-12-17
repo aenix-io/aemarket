@@ -224,7 +224,7 @@ func AccountRows(d Dataset) []AccountRow {
 		if !ok || x.CompanyID == "" {
 			continue
 		}
-		amount, _ := ToReport(x.Amount, x.Currency, st)
+		amount := DealFX(x, st).Convert(x.Amount)
 		switch x.Status {
 		case DealOpen:
 			rows[i].OpenDeals++
@@ -408,10 +408,10 @@ func anyTag(want, have []string) bool {
 }
 
 func (f ListFilter) common(name string, texts []string, segment Segment, tier int, owner string, tags []string, fields map[string]any, open int, last string) bool {
-	if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
-		hit := strings.Contains(strings.ToLower(name), q)
+	if q := Fold(strings.TrimSpace(f.Query)); q != "" {
+		hit := strings.Contains(Fold(name), q)
 		for _, t := range texts {
-			hit = hit || (t != "" && strings.Contains(strings.ToLower(t), q))
+			hit = hit || (t != "" && strings.Contains(Fold(t), q))
 		}
 		if !hit {
 			return false
@@ -463,7 +463,7 @@ func (f ListFilter) MatchContact(r ContactRow) bool {
 	if len(f.Countries) > 0 {
 		hit := false
 		for _, c := range f.Countries {
-			hit = hit || (c != "" && strings.Contains(strings.ToLower(r.Location), strings.ToLower(c)))
+			hit = hit || (c != "" && strings.Contains(Fold(r.Location), Fold(c)))
 		}
 		if !hit {
 			return false
