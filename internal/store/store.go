@@ -111,6 +111,9 @@ type Store struct {
 	paths map[string]string
 	// crmExtra keeps the unknown keys of the CRM's configuration files.
 	crmExtra crmExtra
+	// publish are the Content section's publishing records
+	// (content_publish.go).
+	publish PublishData
 
 	kick chan struct{}
 	// syncMu single-flights a sync round (push, fetch, replay).
@@ -191,12 +194,12 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 
 // reload reads the whole repository at its head into the cache.
 func (s *Store) reload() error {
-	d, paths, extra, err := load(s.repo)
+	d, paths, extra, pd, err := load(s.repo)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.data, s.paths, s.crmExtra = d, paths, extra
+	s.data, s.paths, s.crmExtra, s.publish = d, paths, extra, pd
 	s.mu.Unlock()
 	return nil
 }
@@ -204,22 +207,23 @@ func (s *Store) reload() error {
 // load decodes every file of the layout at the repository's head. A file
 // that does not decode is logged and skipped rather than taking the module
 // down: the repository may be edited by hand.
-func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, error) {
+func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, PublishData, error) {
 	d := model.Dataset{Settings: model.DefaultSettings()}
 	d.CRM.Config.Lists = model.DefaultLists()
 	paths := map[string]string{}
 	var extra crmExtra
+	var pd PublishData
 	head := repo.Head()
 	if head.IsZero() {
-		return d, paths, extra, nil
+		return d, paths, extra, pd, nil
 	}
 	c, err := repo.CommitObject(head)
 	if err != nil {
-		return d, paths, extra, err
+		return d, paths, extra, pd, err
 	}
 	tree, err := c.Tree()
 	if err != nil {
-		return d, paths, extra, err
+		return d, paths, extra, pd, err
 	}
 	err = tree.Files().ForEach(func(f *object.File) error {
 		isTemplate := strings.HasPrefix(f.Name, templatesDir+"/") && strings.HasSuffix(f.Name, ".md")
@@ -239,6 +243,8 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, erro
 		top := strings.SplitN(f.Name, "/", 2)[0]
 		var derr error
 		switch {
+		case isPublishPath(f.Name):
+			_, derr = loadPublish(&pd, paths, f.Name, id, raw)
 		case f.Name == settingsPath:
 			st := model.DefaultSettings()
 			derr = yaml.Unmarshal(raw, &st)
@@ -299,7 +305,7 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, erro
 		return nil
 	})
 	if err != nil {
-		return d, paths, extra, err
+		return d, paths, extra, pd, err
 	}
 	sort.Slice(d.Companies, func(i, j int) bool {
 		return strings.ToLower(d.Companies[i].Name) < strings.ToLower(d.Companies[j].Name)
@@ -313,7 +319,8 @@ func load(repo *gitstore.Repo) (model.Dataset, map[string]string, crmExtra, erro
 	sortV3(&d)
 	sortCRM(&d)
 	finishCampaigns(&d, &extra)
-	return d, paths, extra, nil
+	sortPublish(&pd)
+	return d, paths, extra, pd, nil
 }
 
 // Data is a copy of the dataset: the caller may keep and change it.
@@ -369,12 +376,15 @@ type Change struct {
 	DeleteMailboxes []string
 	// CRM: docs/design/crm.md.
 	CRM CRMChange
+	// Publish: the Content section's variants, videos, accounts and
+	// browser jobs (docs/design/content.md).
+	Publish PublishChange
 }
 
 func (c Change) empty() bool {
 	return c.Settings == nil && len(c.Companies)+len(c.People)+len(c.Touches)+len(c.Signals)+len(c.Events)+len(c.Content)+len(c.Feedback)+
 		len(c.DeleteCompanies)+len(c.DeletePeople)+len(c.DeleteTouches)+len(c.DeleteSignals)+len(c.DeleteEvents)+len(c.DeleteContent) == 0 &&
-		c.emptyV3() && c.CRM.empty()
+		c.emptyV3() && c.CRM.empty() && c.Publish.empty()
 }
 
 // Apply writes a change as one commit by actor and applies it to the cache.
@@ -484,6 +494,11 @@ func (s *Store) apply(actor, summary string, c Change) error {
 		return err
 	}
 	writes = append(writes, crm...)
+	pw, err := s.writesPublish(c.Publish, newPaths)
+	if err != nil {
+		return err
+	}
+	writes = append(writes, pw...)
 	if err := s.reindexed("commit", func() error {
 		_, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes)
 		return err
@@ -516,6 +531,7 @@ func (s *Store) applyLocked(c Change, newPaths map[string]string) {
 		s.paths[id] = p
 	}
 	s.applyCRM(c.CRM)
+	s.applyPublish(c.Publish)
 	for _, id := range append(append([]string(nil), c.DeleteTouches...), c.DeleteSignals...) {
 		delete(s.paths, id)
 	}
