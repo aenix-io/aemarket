@@ -9,6 +9,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 
 import { DatePicker } from "./DatePicker";
 import { formatDate } from "./dates";
+import { Markdown } from "./Markdown";
+import { userName } from "../users";
 import { dayOf, formatClock, formatDateTime, formatDue, formatTime, withZone } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Menu, type MenuItem } from "./Overlay";
@@ -101,7 +103,11 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
             ))}
             {i.pinned && <Icon name="flag" size={12} label="Pinned" className="ui-faint" />}
           </button>
-          {i.body && <p className={`ui-tl-body${expanded ? "" : " ui-clamp-2"}`}>{i.body}</p>}
+          {i.body && (
+            <div className={`ui-tl-body ui-md${expanded ? "" : " ui-clamp-2"}`}>
+              <Markdown text={i.body} />
+            </div>
+          )}
         </div>
         <span className={`ui-tl-when ui-tnum${overdue ? " ui-danger-text" : ""}`}>
           {i.kind === "task" && !i.done ? (
@@ -109,7 +115,7 @@ export function Timeline({ items, today, onPin, onDelete, onCopyLink, onToggleTa
           ) : (
             <span title={withZone(formatDateTime(i.at, today))}>{timeOf(i.at)}</span>
           )}
-          {i.by && <span className="ui-faint"> · {i.by}</span>}
+          {i.by && <span className="ui-faint"> · {userName(i.by)}</span>}
           {i.meta && <span className="ui-faint"> · {i.meta}</span>}
         </span>
         {hasMenu && (
