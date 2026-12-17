@@ -33,10 +33,11 @@ type Config struct {
 
 // The environment variables of the relay.
 const (
-	EnvSMTPHost     = "AEMARKET_SMTP_HOST"
-	EnvSMTPPort     = "AEMARKET_SMTP_PORT"
-	EnvSMTPUser     = "AEMARKET_SMTP_USER"
-	EnvSMTPPassword = "AEMARKET_SMTP_PASSWORD"
+	envSMTP         = "AEMARKET_SMTP_"
+	EnvSMTPHost     = envSMTP + "HOST"
+	EnvSMTPPort     = envSMTP + "PORT"
+	EnvSMTPUser     = envSMTP + "USER"
+	EnvSMTPPassword = envSMTP + "PASSWORD"
 )
 
 // ErrNotConfigured means no relay host is set.
@@ -214,14 +215,14 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 	if cfg.ImplicitTLS {
 		tc := tls.Client(conn, cfg.tlsConfig())
 		if err := tc.HandshakeContext(ctx); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("TLS with the relay: %w", err)
 		}
 		conn = tc
 	}
 	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, fmt.Errorf("greeting of the relay: %w", wrapSMTP(err))
 	}
 	helo := cfg.HeloName
@@ -229,23 +230,23 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 		helo = "localhost"
 	}
 	if err := c.Hello(helo); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, fmt.Errorf("EHLO: %w", wrapSMTP(err))
 	}
 	if !cfg.ImplicitTLS {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("the relay %s does not offer STARTTLS; campaign mail is never sent in the clear", cfg.Host)
 		}
 		if err := c.StartTLS(cfg.tlsConfig()); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("STARTTLS: %w", wrapSMTP(err))
 		}
 	}
 	if cfg.User != "" {
 		ok, mechs := c.Extension("AUTH")
 		if !ok {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("the relay does not offer AUTH")
 		}
 		var auth smtp.Auth
@@ -255,11 +256,11 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 		case strings.Contains(fields, " LOGIN "):
 			auth = &loginAuth{user: cfg.User, password: cfg.Password}
 		default:
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("the relay offers neither AUTH PLAIN nor LOGIN (%s)", mechs)
 		}
 		if err := c.Auth(auth); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("authentication with the relay: %w", wrapSMTP(err))
 		}
 	}

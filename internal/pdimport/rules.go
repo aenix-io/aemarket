@@ -349,11 +349,8 @@ func PersonNameKey(name string) string {
 	if err != nil {
 		folded = name
 	}
-	var words []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(folded), func(r rune) bool {
+	words := strings.FieldsFunc(strings.ToLower(folded), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		words = append(words, w)
-	}
+	})
 	return strings.Join(words, " ")
 }

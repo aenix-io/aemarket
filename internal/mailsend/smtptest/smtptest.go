@@ -120,123 +120,154 @@ func (s *Server) serve() {
 
 func (s *Server) handle(conn net.Conn) {
 	defer conn.Close()
-	r, w := bufio.NewReader(conn), bufio.NewWriter(conn)
-	reply := func(lines ...string) {
-		for _, l := range lines {
-			w.WriteString(l + "\r\n")
-		}
-		w.Flush()
-	}
-	read := func() string {
-		l, err := r.ReadString('\n')
-		if err != nil {
-			return ""
-		}
-		return strings.TrimRight(l, "\r\n")
-	}
-	reply("220 fake ESMTP")
-	inTLS, authed := false, false
-	var cur Mail
+	ss := &session{srv: s, conn: conn, r: bufio.NewReader(conn), w: bufio.NewWriter(conn)}
+	ss.reply("220 fake ESMTP")
 	for {
-		line := read()
+		line := ss.read()
 		if line == "" {
 			return
 		}
 		s.mu.Lock()
 		s.commands = append(s.commands, strings.SplitN(line, " ", 2)[0])
 		s.mu.Unlock()
-		up := strings.ToUpper(line)
-		switch {
-		case strings.HasPrefix(up, "EHLO"):
-			lines := []string{"250-fake"}
-			if !inTLS && !s.noTLS {
-				lines = append(lines, "250-STARTTLS")
-			}
-			if inTLS || s.noTLS {
-				lines = append(lines, "250-AUTH "+s.mechs)
-			}
-			reply(append(lines, "250 SIZE 10485760")...)
-		case up == "STARTTLS":
-			reply("220 go ahead")
-			tc := tls.Server(conn, s.tls)
-			if err := tc.Handshake(); err != nil {
-				return
-			}
-			conn = tc
-			r, w = bufio.NewReader(tc), bufio.NewWriter(tc)
-			inTLS = true
-			s.mu.Lock()
-			s.sawTLS = true
-			s.mu.Unlock()
-		case strings.HasPrefix(up, "AUTH PLAIN"):
-			arg := strings.TrimSpace(line[len("AUTH PLAIN"):])
-			if arg == "" {
-				reply("334 ")
-				arg = read()
-			}
-			raw, _ := base64.StdEncoding.DecodeString(arg)
-			parts := strings.Split(string(raw), "\x00")
-			if len(parts) == 3 && parts[1] == s.User && parts[2] == s.Password {
-				authed = true
-				s.mu.Lock()
-				s.authed = append(s.authed, "PLAIN")
-				s.mu.Unlock()
-				reply("235 ok")
-			} else {
-				reply("535 bad credentials")
-			}
-		case strings.HasPrefix(up, "AUTH LOGIN"):
-			reply("334 " + base64.StdEncoding.EncodeToString([]byte("Username:")))
-			u, _ := base64.StdEncoding.DecodeString(read())
-			reply("334 " + base64.StdEncoding.EncodeToString([]byte("Password:")))
-			p, _ := base64.StdEncoding.DecodeString(read())
-			if string(u) == s.User && string(p) == s.Password {
-				authed = true
-				s.mu.Lock()
-				s.authed = append(s.authed, "LOGIN")
-				s.mu.Unlock()
-				reply("235 ok")
-			} else {
-				reply("535 bad credentials")
-			}
-		case strings.HasPrefix(up, "MAIL FROM:"):
-			if !authed {
-				reply("530 authentication required")
-				continue
-			}
-			cur = Mail{From: strings.Trim(line[len("MAIL FROM:"):], "<> ")}
-			reply("250 ok")
-		case strings.HasPrefix(up, "RCPT TO:"):
-			to := strings.Trim(line[len("RCPT TO:"):], "<> ")
-			if rej, ok := s.rejection(to); ok {
-				reply(rej)
-				continue
-			}
-			cur.To = to
-			reply("250 ok")
-		case up == "DATA":
-			reply("354 end with .")
-			var b strings.Builder
-			for {
-				l := read()
-				if l == "." {
-					break
-				}
-				b.WriteString(strings.TrimPrefix(l, ".") + "\r\n")
-			}
-			cur.Data = b.String()
-			s.mu.Lock()
-			s.mails = append(s.mails, cur)
-			s.mu.Unlock()
-			reply("250 queued")
-		case up == "RSET":
-			cur = Mail{}
-			reply("250 ok")
-		case up == "QUIT":
-			reply("221 bye")
+		if !ss.command(line) {
 			return
-		default:
-			reply("502 unknown")
 		}
 	}
+}
+
+// session is one client's dialogue with the fake relay.
+type session struct {
+	srv           *Server
+	conn          net.Conn
+	r             *bufio.Reader
+	w             *bufio.Writer
+	inTLS, authed bool
+	cur           Mail
+}
+
+func (ss *session) reply(lines ...string) {
+	for _, l := range lines {
+		_, _ = ss.w.WriteString(l + "\r\n")
+	}
+	_ = ss.w.Flush()
+}
+
+func (ss *session) read() string {
+	l, err := ss.r.ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(l, "\r\n")
+}
+
+// command answers one command line; false ends the dialogue.
+func (ss *session) command(line string) bool {
+	s := ss.srv
+	up := strings.ToUpper(line)
+	switch {
+	case strings.HasPrefix(up, "EHLO"):
+		lines := []string{"250-fake"}
+		if !ss.inTLS && !s.noTLS {
+			lines = append(lines, "250-STARTTLS")
+		}
+		if ss.inTLS || s.noTLS {
+			lines = append(lines, "250-AUTH "+s.mechs)
+		}
+		ss.reply(append(lines, "250 SIZE 10485760")...)
+	case up == "STARTTLS":
+		return ss.startTLS()
+	case strings.HasPrefix(up, "AUTH PLAIN"):
+		ss.authPlain(strings.TrimSpace(line[len("AUTH PLAIN"):]))
+	case strings.HasPrefix(up, "AUTH LOGIN"):
+		ss.authLogin()
+	case strings.HasPrefix(up, "MAIL FROM:"):
+		if !ss.authed {
+			ss.reply("530 authentication required")
+			return true
+		}
+		ss.cur = Mail{From: strings.Trim(line[len("MAIL FROM:"):], "<> ")}
+		ss.reply("250 ok")
+	case strings.HasPrefix(up, "RCPT TO:"):
+		to := strings.Trim(line[len("RCPT TO:"):], "<> ")
+		if rej, ok := s.rejection(to); ok {
+			ss.reply(rej)
+			return true
+		}
+		ss.cur.To = to
+		ss.reply("250 ok")
+	case up == "DATA":
+		ss.data()
+	case up == "RSET":
+		ss.cur = Mail{}
+		ss.reply("250 ok")
+	case up == "QUIT":
+		ss.reply("221 bye")
+		return false
+	default:
+		ss.reply("502 unknown")
+	}
+	return true
+}
+
+func (ss *session) startTLS() bool {
+	ss.reply("220 go ahead")
+	tc := tls.Server(ss.conn, ss.srv.tls)
+	if err := tc.Handshake(); err != nil {
+		return false
+	}
+	ss.conn = tc
+	ss.r, ss.w = bufio.NewReader(tc), bufio.NewWriter(tc)
+	ss.inTLS = true
+	ss.srv.mu.Lock()
+	ss.srv.sawTLS = true
+	ss.srv.mu.Unlock()
+	return true
+}
+
+func (ss *session) authPlain(arg string) {
+	if arg == "" {
+		ss.reply("334 ")
+		arg = ss.read()
+	}
+	raw, _ := base64.StdEncoding.DecodeString(arg)
+	parts := strings.Split(string(raw), "\x00")
+	ss.authResult(len(parts) == 3 && parts[1] == ss.srv.User && parts[2] == ss.srv.Password, "PLAIN")
+}
+
+func (ss *session) authLogin() {
+	ss.reply("334 " + base64.StdEncoding.EncodeToString([]byte("Username:")))
+	u, _ := base64.StdEncoding.DecodeString(ss.read())
+	ss.reply("334 " + base64.StdEncoding.EncodeToString([]byte("Password:")))
+	p, _ := base64.StdEncoding.DecodeString(ss.read())
+	ss.authResult(string(u) == ss.srv.User && string(p) == ss.srv.Password, "LOGIN")
+}
+
+func (ss *session) authResult(ok bool, mech string) {
+	if !ok {
+		ss.reply("535 bad credentials")
+		return
+	}
+	ss.authed = true
+	ss.srv.mu.Lock()
+	ss.srv.authed = append(ss.srv.authed, mech)
+	ss.srv.mu.Unlock()
+	ss.reply("235 ok")
+}
+
+func (ss *session) data() {
+	ss.reply("354 end with .")
+	var b strings.Builder
+	for {
+		l := ss.read()
+		if l == "." {
+			break
+		}
+		b.WriteString(strings.TrimPrefix(l, ".") + "\r\n")
+	}
+	ss.cur.Data = b.String()
+	ss.srv.mu.Lock()
+	ss.srv.mails = append(ss.srv.mails, ss.cur)
+	ss.srv.mu.Unlock()
+	ss.reply("250 queued")
 }

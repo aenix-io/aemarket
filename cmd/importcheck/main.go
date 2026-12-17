@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	sales "github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -14,7 +15,7 @@ func main() {
 	n := 0
 	newID := func() string { n++; return fmt.Sprintf("id%05d", n) }
 	for _, path := range os.Args[1:] {
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

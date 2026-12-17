@@ -115,7 +115,7 @@ func (w *mdWriter) close(marker string) {
 	if space {
 		w.pending = 0
 	}
-	w.out().WriteString(marker)
+	_, _ = w.out().WriteString(marker)
 	w.noSpace = false
 	if space {
 		w.owe(1)

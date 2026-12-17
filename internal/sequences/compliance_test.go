@@ -30,7 +30,7 @@ func TestSuppressedPeopleAreNotMailed(t *testing.T) {
 	}
 	w.tick(t)
 	for _, m := range w.hub.Sent {
-		if m.Message.To == "ann@acme.com" {
+		if m.To == "ann@acme.com" {
 			t.Fatal("an approved draft to a suppressed address does not go")
 		}
 	}
@@ -80,7 +80,7 @@ func TestAnOptOutReplySuppressesAndStopsEverything(t *testing.T) {
 	before := len(w.hub.Sent)
 	w.tick(t)
 	for _, m := range w.hub.Sent[before:] {
-		if m.Message.To == "ann@acme.com" {
+		if m.To == "ann@acme.com" {
 			t.Fatal("Ann is mailed after opting out")
 		}
 	}

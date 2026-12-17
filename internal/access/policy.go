@@ -191,7 +191,7 @@ func (p Policy) Seats() []string {
 	}
 	for _, b := range p.Bindings {
 		role, ok := p.role(b.Role)
-		if !ok || !(slices.Contains(role.Verbs, "edit") || slices.Contains(role.Verbs, "admin")) {
+		if !ok || (!slices.Contains(role.Verbs, "edit") && !slices.Contains(role.Verbs, "admin")) {
 			continue
 		}
 		for _, id := range b.Users {

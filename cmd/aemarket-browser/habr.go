@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +54,7 @@ func runHabr(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, files F
 			return err
 		}
 		if u, _ := p.URL(ctx); s.Login.MatchString(u) {
-			return errors.New("Habr asks to log in: log in to the account through the browser view, then retry")
+			return errors.New("the Habr editor asks to log in: log in to the account through the browser view, then retry")
 		}
 		return nil
 	}); err != nil {
@@ -85,10 +86,10 @@ func runHabr(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, files F
 		return Outcome{}, err
 	}
 	for i, img := range files.Images(job) {
-		name := "image " + itoa(i+1)
+		name := "image " + strconv.Itoa(i+1)
 		if err := st.Do(ctx, name, func() error {
 			if !strings.HasSuffix(strings.ToLower(img), ".png") && !strings.HasSuffix(strings.ToLower(img), ".gif") {
-				return errors.New("Habr takes only PNG and GIF images")
+				return errors.New("the Habr editor takes only PNG and GIF images")
 			}
 			sel, err := need(ctx, p, "image upload", s.ImageInput, findTimeout)
 			if err != nil {
@@ -123,10 +124,3 @@ func runHabr(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, files F
 
 // uploadSettle is how long an editor gets to take an uploaded file.
 var uploadSettle = 3 * time.Second
-
-func itoa(n int) string {
-	if n < 10 {
-		return string(rune('0' + n))
-	}
-	return itoa(n/10) + string(rune('0'+n%10))
-}

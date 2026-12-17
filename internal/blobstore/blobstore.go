@@ -78,9 +78,6 @@ func (s *Store) Put(r io.Reader, max int64) (string, int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}
-	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
-		return "", 0, fmt.Errorf("blobstore: %w", err)
-	}
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}

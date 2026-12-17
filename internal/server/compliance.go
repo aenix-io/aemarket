@@ -34,7 +34,11 @@ func (s *Server) click(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, target, http.StatusFound)
+	// The target is an absolute URL taken from a token signed by us, so it
+	// goes to Location as it is: http.Redirect would only add a body that no
+	// client of a tracked link reads.
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusFound)
 }
 
 var confirmTmpl = template.Must(template.New("k").Parse(`<!DOCTYPE html>

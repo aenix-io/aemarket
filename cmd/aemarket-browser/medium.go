@@ -47,7 +47,7 @@ func runMedium(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, _ Fil
 			return err
 		}
 		if u, _ := p.URL(ctx); s.Login.MatchString(u) {
-			return errors.New("Medium asks to log in: log in to the account through the browser view, then retry")
+			return errors.New("the Medium editor asks to log in: log in to the account through the browser view, then retry")
 		}
 		return nil
 	}); err != nil {
@@ -68,7 +68,7 @@ func runMedium(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, _ Fil
 			return errors.New("the Import button is not on the page")
 		}
 		if _, err := p.ClickText(ctx, s.SeeStory, loadTimeout); err != nil {
-			return errors.New("Medium did not finish the import")
+			return errors.New("the Medium import did not finish")
 		}
 		var err error
 		draft, err = waitURL(ctx, p, s.Draft, loadTimeout)

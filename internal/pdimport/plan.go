@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aenix-io/aeman/pkg/gitstore"
 	"gopkg.in/yaml.v3"
 
 	"github.com/aenix-io/aemarket/pkg/sales"
+
+	"github.com/aenix-io/aeman/pkg/gitstore"
 )
 
 // Options are the import's settings.

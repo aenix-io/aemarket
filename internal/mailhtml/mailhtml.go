@@ -7,6 +7,7 @@
 package mailhtml
 
 import (
+	"errors"
 	"html"
 	"io"
 	"regexp"
@@ -55,7 +56,7 @@ func Sanitize(doc string, cid func(contentID string) string) string {
 		tt := z.Next()
 		switch tt {
 		case xhtml.ErrorToken:
-			if z.Err() == io.EOF {
+			if errors.Is(z.Err(), io.EOF) {
 				for i := len(open) - 1; i >= 0; i-- {
 					b.WriteString("</" + open[i].String() + ">")
 				}
@@ -84,35 +85,7 @@ func Sanitize(doc string, cid func(contentID string) string) string {
 			if !ok {
 				continue
 			}
-			out := "<" + t.DataAtom.String()
-			keep := true
-			for _, a := range t.Attr {
-				k := strings.ToLower(a.Key)
-				if a.Namespace != "" || !has(attrs, k) {
-					continue
-				}
-				v := a.Val
-				switch k {
-				case "href":
-					if !safeLink(v) {
-						continue
-					}
-				case "src":
-					switch {
-					case strings.HasPrefix(strings.ToLower(v), "cid:"):
-						v = ""
-						if cid != nil {
-							v = cid(strings.Trim(a.Val[4:], "<> "))
-						}
-						if v == "" {
-							keep = false
-						}
-					case !strings.HasPrefix(strings.ToLower(v), "https://"):
-						keep = false
-					}
-				}
-				out += " " + k + `="` + html.EscapeString(v) + `"`
-			}
+			out, keep := startTag(t, attrs, cid)
 			if !keep {
 				continue
 			}
@@ -144,6 +117,41 @@ func Sanitize(doc string, cid func(contentID string) string) string {
 			}
 		}
 	}
+}
+
+// startTag renders an allowed element's start tag with its allowed
+// attributes, without the closing ">"; keep is false when an image's
+// source is not one to show.
+func startTag(t xhtml.Token, attrs []string, cid func(contentID string) string) (out string, keep bool) {
+	out, keep = "<"+t.DataAtom.String(), true
+	for _, a := range t.Attr {
+		k := strings.ToLower(a.Key)
+		if a.Namespace != "" || !has(attrs, k) {
+			continue
+		}
+		v := a.Val
+		switch k {
+		case "href":
+			if !safeLink(v) {
+				continue
+			}
+		case "src":
+			switch {
+			case strings.HasPrefix(strings.ToLower(v), "cid:"):
+				v = ""
+				if cid != nil {
+					v = cid(strings.Trim(a.Val[4:], "<> "))
+				}
+				if v == "" {
+					keep = false
+				}
+			case !strings.HasPrefix(strings.ToLower(v), "https://"):
+				keep = false
+			}
+		}
+		out += " " + k + `="` + html.EscapeString(v) + `"`
+	}
+	return out, keep
 }
 
 func void(a atom.Atom) bool {

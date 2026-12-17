@@ -115,8 +115,9 @@ func TestUnsubscribePageSpeaksTheReadersLanguage(t *testing.T) {
 		{"/u?t=forged", "", "en", "This link does not work", "", "The link is damaged or incomplete."},
 	} {
 		_, body := get(c.path, c.accept)
+		_, main, hasMain := strings.Cut(body, "<main>")
 		if !strings.Contains(body, `<html lang="`+c.lang+`">`) || !strings.Contains(body, "<h1>"+c.heading+"</h1>") ||
-			!strings.Contains(body, c.button) || !strings.Contains(body, c.body) || strings.Contains(body[strings.Index(body, "<main>"):], "!") {
+			!strings.Contains(body, c.button) || !strings.Contains(body, c.body) || !hasMain || strings.Contains(main, "!") {
 			t.Errorf("%s (%s): %s", c.path, c.accept, body)
 		}
 	}

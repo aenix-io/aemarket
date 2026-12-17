@@ -16,6 +16,17 @@ import (
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
+// reply is the part of a response the tests check, taken after the body is
+// read and closed.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func replyOf(resp *http.Response) reply {
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header}
+}
+
 func TestClickAndConfirmRoutes(t *testing.T) {
 	f := salestest.New(t)
 	secret := []byte(strings.Repeat("k", 40))
@@ -23,7 +34,7 @@ func TestClickAndConfirmRoutes(t *testing.T) {
 	srv := httptest.NewServer(server.New(server.Config{PublicURL: "https://aemarket.test"}, f.Svc).Handler())
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	do := func(method, path string) (*http.Response, string) {
+	do := func(method, path string) (reply, string) {
 		req, _ := http.NewRequest(method, srv.URL+path, nil)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -31,7 +42,7 @@ func TestClickAndConfirmRoutes(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return resp, string(b)
+		return replyOf(resp), string(b)
 	}
 
 	tok, _ := mailsend.SignFields(secret, "c1", "c1", "key", "https://cozystack.io/blog/")

@@ -19,14 +19,14 @@ func TestFontsArePublic(t *testing.T) {
 	srv := httptest.NewServer(server.New(server.Config{UI: ui, SessionKey: "a session key"}, f.Svc).Handler())
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	get := func(path string) (*http.Response, string) {
+	get := func(path string) (reply, string) {
 		resp, err := client.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return resp, string(b)
+		return replyOf(resp), string(b)
 	}
 	if resp, body := get("/fonts/Lato-Regular.woff2"); resp.StatusCode != http.StatusOK || body != "wOF2" || resp.Header.Get("Content-Type") != "font/woff2" ||
 		resp.Header.Get("Access-Control-Allow-Origin") != "*" {

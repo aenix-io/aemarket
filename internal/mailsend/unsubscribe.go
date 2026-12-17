@@ -182,7 +182,7 @@ func ParseUnsubscribeToken(secret []byte, token string) (UnsubscribeClaim, error
 // or http on a loopback host when allowLoopback (a local demo).
 func LinkURL(base, token string, allowLoopback bool) (string, error) {
 	u, err := url.Parse(base)
-	if err != nil || u.Host == "" || !(u.Scheme == "https" || (allowLoopback && u.Scheme == "http" && Loopback(u.Hostname()))) {
+	if err != nil || u.Host == "" || (u.Scheme != "https" && (!allowLoopback || u.Scheme != "http" || !Loopback(u.Hostname()))) {
 		return "", errors.New("the link base URL must be an https URL")
 	}
 	q := u.Query()

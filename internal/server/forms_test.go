@@ -93,8 +93,8 @@ func (w *formWorld) token(t *testing.T) string {
 	if i < 0 {
 		t.Fatalf("no token in the page")
 	}
-	page = page[i+len(mark):]
-	return page[:strings.Index(page, `"`)]
+	token, _, _ := strings.Cut(page[i+len(mark):], `"`)
+	return token
 }
 
 func (w *formWorld) post(t *testing.T, vals url.Values) (int, string) {
@@ -270,7 +270,8 @@ func TestFormsKey(t *testing.T) {
 	if string(server.FormsKey("own", "session")) != "own" {
 		t.Fatal("AEMARKET_FORMS_KEY wins")
 	}
-	if string(server.FormsKey("", "")) == string(server.FormsKey("", "")) {
+	first, second := server.FormsKey("", ""), server.FormsKey("", "")
+	if string(first) == string(second) {
 		t.Fatal("without either, a random key")
 	}
 }

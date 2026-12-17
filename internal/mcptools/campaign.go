@@ -132,7 +132,7 @@ func decodeBlocks(raw []map[string]any) ([]model.Block, error) {
 	dec.DisallowUnknownFields()
 	var out []model.Block
 	if err := dec.Decode(&out); err != nil {
-		return nil, fmt.Errorf("the blocks do not follow the design system: %v", err)
+		return nil, fmt.Errorf("the blocks do not follow the design system: %w", err)
 	}
 	return out, nil
 }

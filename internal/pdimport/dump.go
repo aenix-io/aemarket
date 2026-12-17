@@ -589,7 +589,7 @@ func mergeDeals(lists ...[]PDDeal) []PDDeal {
 }
 
 func exists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(filepath.Clean(path))
 	return err == nil
 }
 

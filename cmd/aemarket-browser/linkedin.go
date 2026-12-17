@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 
 	pub "github.com/aenix-io/aemarket/pkg/content"
 )
@@ -115,7 +116,7 @@ func runLinkedIn(ctx context.Context, p Page, st *Steps, job pub.BrowserJob, fil
 		if in.Cover != nil && files.BySHA[in.Cover.SHA] == img {
 			continue
 		}
-		if err := st.Do(ctx, "image "+itoa(i+1), func() error {
+		if err := st.Do(ctx, "image "+strconv.Itoa(i+1), func() error {
 			if _, err := p.ClickText(ctx, s.MediaButton, findTimeout); err != nil {
 				return errors.New("the editor's image button is not on the page")
 			}

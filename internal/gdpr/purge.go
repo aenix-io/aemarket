@@ -101,17 +101,25 @@ func (e Erased) Filter(r io.Reader, w io.Writer) (int, error) {
 			if !bytes.Equal(out, buf) {
 				changed++
 			}
-			fmt.Fprintf(bw, "data %d\n", len(out))
-			bw.Write(out)
+			if _, werr := fmt.Fprintf(bw, "data %d\n", len(out)); werr != nil {
+				return changed, werr
+			}
+			if _, werr := bw.Write(out); werr != nil {
+				return changed, werr
+			}
 		case strings.HasPrefix(line, "M "):
 			// M <mode> <dataref> <path>
 			parts := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 4)
 			if len(parts) == 4 && e.Drops(parts[3]) {
 				continue
 			}
-			bw.WriteString(line)
+			if _, werr := bw.WriteString(line); werr != nil {
+				return changed, werr
+			}
 		default:
-			bw.WriteString(line)
+			if _, werr := bw.WriteString(line); werr != nil {
+				return changed, werr
+			}
 		}
 		if err == io.EOF {
 			break
@@ -125,15 +133,23 @@ type suppressionsFile struct {
 	Suppressions []sales.Suppression `yaml:"suppressions"`
 }
 
-func git(ctx context.Context, repo string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
-	cmd.Stdin = stdin
+// git runs a git command in the repository.
+func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repo
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return out.Bytes(), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+		return out.Bytes(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
+}
+
+// hasObject reports whether rev names an object in the repository.
+func hasObject(ctx context.Context, repo, rev string) bool {
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "-e", rev)
+	cmd.Dir = repo
+	return cmd.Run() == nil
 }
 
 // Collect reads the erased people from the repository's HEAD: the
@@ -141,13 +157,17 @@ func git(ctx context.Context, repo string, stdin io.Reader, args ...string) ([]b
 // last version of their file in the history.
 func Collect(ctx context.Context, repo string) (Erased, error) {
 	e := Erased{Hashes: map[string]bool{}}
-	raw, err := git(ctx, repo, nil, "show", "HEAD:crm/suppressions.yaml")
-	if err != nil {
+	const list = "HEAD:crm/suppressions.yaml"
+	if !hasObject(ctx, repo, list) {
 		return e, nil // no suppression list: nobody was erased
+	}
+	raw, err := git(ctx, repo, "show", list)
+	if err != nil {
+		return e, err
 	}
 	var f suppressionsFile
 	if err := yaml.Unmarshal(raw, &f); err != nil {
-		return e, fmt.Errorf("crm/suppressions.yaml: %v", err)
+		return e, fmt.Errorf("crm/suppressions.yaml: %w", err)
 	}
 	for _, s := range f.Suppressions {
 		if s.Reason != sales.SuppressErased || s.Hash == "" {
@@ -160,11 +180,11 @@ func Collect(ctx context.Context, repo string) (Erased, error) {
 		}
 		e.IDs = append(e.IDs, id)
 		path := "people/" + id + ".yaml"
-		last, err := git(ctx, repo, nil, "rev-list", "-n", "1", "--all", "--", path)
+		last, err := git(ctx, repo, "rev-list", "-n", "1", "--all", "--", path)
 		if err != nil || len(bytes.TrimSpace(last)) == 0 {
 			continue
 		}
-		old, err := git(ctx, repo, nil, "show", strings.TrimSpace(string(last))+"^:"+path)
+		old, err := git(ctx, repo, "show", strings.TrimSpace(string(last))+"^:"+path)
 		if err != nil {
 			continue
 		}
@@ -233,15 +253,15 @@ func Purge(ctx context.Context, repo string, dryRun bool) (Result, error) {
 	if err := errors.Join(ferr, waitErr(werr, &expErr), waitErr(ierr, &impErr)); err != nil {
 		return res, err
 	}
-	if _, err := git(ctx, repo, nil, "reflog", "expire", "--expire=now", "--all"); err != nil {
+	if _, err := git(ctx, repo, "reflog", "expire", "--expire=now", "--all"); err != nil {
 		return res, err
 	}
-	if _, err := git(ctx, repo, nil, "gc", "--prune=now", "--quiet"); err != nil {
+	if _, err := git(ctx, repo, "gc", "--prune=now", "--quiet"); err != nil {
 		return res, err
 	}
 	// A working copy's files follow the rewritten HEAD.
-	if out, err := git(ctx, repo, nil, "rev-parse", "--is-bare-repository"); err == nil && strings.TrimSpace(string(out)) == "false" {
-		if _, err := git(ctx, repo, nil, "reset", "--hard", "--quiet", "HEAD"); err != nil {
+	if out, err := git(ctx, repo, "rev-parse", "--is-bare-repository"); err == nil && strings.TrimSpace(string(out)) == "false" {
+		if _, err := git(ctx, repo, "reset", "--hard", "--quiet", "HEAD"); err != nil {
 			return res, err
 		}
 	}
@@ -252,5 +272,5 @@ func waitErr(err error, stderr *bytes.Buffer) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+	return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 }

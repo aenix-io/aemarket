@@ -71,7 +71,14 @@ func newBrowserWorld(t *testing.T, viewURL string) *browserWorld {
 	return &browserWorld{t: t, f: f, srv: s, ts: ts, ids: ids, imgSHA: sha}
 }
 
-func (w *browserWorld) do(method, path, token, user string, body io.Reader) (*http.Response, []byte) {
+// reply is the part of a response the tests check, taken after the body is
+// read and closed.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func (w *browserWorld) do(method, path, token, user string, body io.Reader) (reply, []byte) {
 	w.t.Helper()
 	req, _ := http.NewRequest(method, w.ts.URL+path, body)
 	if token != "" {
@@ -87,7 +94,7 @@ func (w *browserWorld) do(method, path, token, user string, body io.Reader) (*ht
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	return resp, raw
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header}, raw
 }
 
 func TestBrowserWorkerToken(t *testing.T) {
@@ -215,8 +222,12 @@ func TestBrowserViewAdminOnly(t *testing.T) {
 	}
 	br := bufio.NewReader(conn)
 	res, err := http.ReadResponse(br, nil)
-	if err != nil || res.StatusCode != 101 {
-		t.Fatalf("upgrade: %v %v", res, err)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 101 {
+		t.Fatalf("upgrade: %v", res)
 	}
 	if r := <-seen; r.URL.Path != "/websockify" {
 		t.Fatalf("upstream path %q", r.URL.Path)

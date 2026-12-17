@@ -178,10 +178,10 @@ func (s *Server) accessReview(w http.ResponseWriter, r *http.Request) {
 func adminPath(path string) bool {
 	rest := strings.TrimPrefix(path, "/api/")
 	part := strings.Split(rest, "/")[0]
-	switch {
-	case rest == "access":
+	switch rest {
+	case "access":
 		return false
-	case rest == "mailboxes/refresh":
+	case "mailboxes/refresh":
 		return true
 	}
 	return slices.Contains([]string{"settings", "connectors", "access"}, part) || strings.HasSuffix(path, "/approve")

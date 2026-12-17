@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/mail"
@@ -95,7 +96,7 @@ func (s *fakeSMTP) handle(conn net.Conn) {
 	r, w := bufio.NewReader(conn), bufio.NewWriter(conn)
 	reply := func(lines ...string) {
 		for _, l := range lines {
-			w.WriteString(l + "\r\n")
+			_, _ = w.WriteString(l + "\r\n")
 		}
 		w.Flush()
 	}
@@ -290,7 +291,7 @@ func TestSMTPRefusals(t *testing.T) {
 	if _, err := senderFor(srv4, pool4).Send(context.Background(), testMessage()); err == nil || !strings.Contains(err.Error(), "neither") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := NewSMTPSender(Config{}).Send(context.Background(), testMessage()); err != ErrNotConfigured {
+	if _, err := NewSMTPSender(Config{}).Send(context.Background(), testMessage()); !errors.Is(err, ErrNotConfigured) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

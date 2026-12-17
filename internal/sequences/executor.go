@@ -292,8 +292,7 @@ func (e *Executor) hand(intents []model.Intent) {
 	}
 	for _, in := range intents {
 		var err error
-		switch in.Kind {
-		case model.IntentCreateDeal:
+		if in.Kind == model.IntentCreateDeal {
 			err = hooks.CreateDeal(context.Background(), in)
 		}
 		if err != nil {
@@ -522,20 +521,17 @@ func address(s string) string {
 // replies turns incoming messages into a change.
 func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.Incoming) store.Change {
 	var ch store.Change
-	seqs := map[string]model.Sequence{}
+	st := &replyState{seqs: map[string]model.Sequence{}, changed: map[string]bool{}, drafts: map[string]model.Draft{},
+		list: append([]model.Suppression(nil), d.CRM.Suppressions...)}
 	for _, s := range d.Sequences {
-		seqs[s.CompanyID] = s
+		st.seqs[s.CompanyID] = s
 	}
-	changed := map[string]bool{}
-	drafts := map[string]model.Draft{}
-	list := append([]model.Suppression(nil), d.CRM.Suppressions...)
-	listChanged := false
 	for _, msg := range in {
 		dr, ok := matchDraft(d.Drafts, mb.ID, msg)
 		if !ok {
 			continue
 		}
-		if x, seen := drafts[dr.ID]; seen {
+		if x, seen := st.drafts[dr.ID]; seen {
 			dr = x
 		}
 		kind := model.ClassifyReply(msg.From, msg.Subject, msg.Snippet, msg.AutoSubmitted)
@@ -544,8 +540,8 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 			day = t.In(e.Location).Format("2006-01-02")
 		}
 		dr.Reply, dr.ReplyAt = kind, day
-		drafts[dr.ID] = dr
-		s, hasSeq := seqs[dr.CompanyID]
+		st.drafts[dr.ID] = dr
+		s, hasSeq := st.seqs[dr.CompanyID]
 		event := model.SeqEvent{At: day, PersonID: dr.PersonID, DraftID: dr.ID}
 		switch kind {
 		case model.ReplyReply, model.ReplyNegative:
@@ -558,41 +554,10 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 			}
 			if model.IsOptOutReply(msg.Subject, msg.Snippet) {
 				// An opt-out reply is the person's word for all our mail:
-				// the address (and the one they wrote from) goes on the
-				// suppression list, every sequence stops for them, and their
-				// open drafts are skipped.
+				// see optOut.
 				note = "Email reply (asked not to be mailed): " + msg.Subject
-				evidence := strings.TrimSpace(msg.Subject + ": " + msg.Snippet)
-				if len([]rune(evidence)) > 300 {
-					evidence = string([]rune(evidence)[:300])
-				}
-				for _, a := range []string{dr.To, address(msg.From)} {
-					var added bool
-					list, added = model.AddSuppression(list, model.Suppression{Email: a, Reason: model.SuppressReplyOptOut,
-						At: e.stamp(), Source: "reply:" + dr.ID, Note: evidence})
-					listChanged = listChanged || added
-				}
-				for id, sq := range seqs {
-					if id == dr.CompanyID || involves(sq, dr.PersonID) {
-						if !has(sq.Declined, dr.PersonID) {
-							sq.Declined = append(sq.Declined, dr.PersonID)
-							sq.History = append(sq.History, model.SeqEvent{At: day, Kind: "opt_out", PersonID: dr.PersonID, DraftID: dr.ID,
-								Reason: "asked not to be mailed: " + msg.Subject})
-							seqs[id] = sq
-							changed[id] = true
-						}
-					}
-				}
-				for _, o := range d.Drafts {
-					if o.Open() && o.ID != dr.ID && (o.PersonID == dr.PersonID || strings.EqualFold(o.To, dr.To)) {
-						if x, seen := drafts[o.ID]; seen {
-							o = x
-						}
-						o.Status, o.Error = model.DraftSkipped, "not sent: the person asked not to be mailed"
-						drafts[o.ID] = o
-					}
-				}
-				if s2, ok := seqs[dr.CompanyID]; ok {
+				e.optOut(st, d, dr, msg, day)
+				if s2, ok := st.seqs[dr.CompanyID]; ok {
 					s, hasSeq = s2, true
 				}
 			}
@@ -609,22 +574,68 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 		}
 		if hasSeq {
 			s.History = append(s.History, event)
-			seqs[dr.CompanyID] = s
-			changed[dr.CompanyID] = true
+			st.seqs[dr.CompanyID] = s
+			st.changed[dr.CompanyID] = true
 		}
 	}
-	for id := range changed {
-		ch.Sequences = append(ch.Sequences, seqs[id])
+	for id := range st.changed {
+		ch.Sequences = append(ch.Sequences, st.seqs[id])
 	}
-	if listChanged {
-		ch.CRM.EditSuppressions = model.SuppressionAdds(list[len(d.CRM.Suppressions):])
+	if st.listChanged {
+		ch.CRM.EditSuppressions = model.SuppressionAdds(st.list[len(d.CRM.Suppressions):])
 	}
-	for _, dr := range drafts {
+	for _, dr := range st.drafts {
 		ch.Drafts = append(ch.Drafts, dr)
 	}
 	sort.Slice(ch.Sequences, func(i, j int) bool { return ch.Sequences[i].CompanyID < ch.Sequences[j].CompanyID })
 	sort.Slice(ch.Drafts, func(i, j int) bool { return ch.Drafts[i].ID < ch.Drafts[j].ID })
 	return ch
+}
+
+// replyState is what reading a mailbox's replies changes: the sequences,
+// the drafts and the suppression list.
+type replyState struct {
+	seqs        map[string]model.Sequence
+	changed     map[string]bool
+	drafts      map[string]model.Draft
+	list        []model.Suppression
+	listChanged bool
+}
+
+// optOut records an opt-out reply, the person's word for all our mail: the
+// address (and the one they wrote from) goes on the suppression list,
+// every sequence stops for them, and their open drafts are skipped.
+func (e *Executor) optOut(st *replyState, d model.Dataset, dr model.Draft, msg connectors.Incoming, day string) {
+	evidence := strings.TrimSpace(msg.Subject + ": " + msg.Snippet)
+	if len([]rune(evidence)) > 300 {
+		evidence = string([]rune(evidence)[:300])
+	}
+	for _, a := range []string{dr.To, address(msg.From)} {
+		var added bool
+		st.list, added = model.AddSuppression(st.list, model.Suppression{Email: a, Reason: model.SuppressReplyOptOut,
+			At: e.stamp(), Source: "reply:" + dr.ID, Note: evidence})
+		st.listChanged = st.listChanged || added
+	}
+	for id, sq := range st.seqs {
+		if id == dr.CompanyID || involves(sq, dr.PersonID) {
+			if !has(sq.Declined, dr.PersonID) {
+				sq.Declined = append(sq.Declined, dr.PersonID)
+				sq.History = append(sq.History, model.SeqEvent{At: day, Kind: "opt_out", PersonID: dr.PersonID, DraftID: dr.ID,
+					Reason: "asked not to be mailed: " + msg.Subject})
+				st.seqs[id] = sq
+				st.changed[id] = true
+			}
+		}
+	}
+	for _, o := range d.Drafts {
+		if o.Open() && o.ID != dr.ID && (o.PersonID == dr.PersonID || strings.EqualFold(o.To, dr.To)) {
+			if x, seen := st.drafts[o.ID]; seen {
+				o = x
+			}
+			o.Status, o.Error = model.DraftSkipped, "not sent: the person asked not to be mailed"
+			st.drafts[o.ID] = o
+		}
+	}
 }
 
 // matchDraft is the sent draft a message answers: the same thread, else

@@ -2,6 +2,7 @@ package access
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -92,7 +93,8 @@ func TestUserDisplayName(t *testing.T) {
 			t.Errorf("%q: %v", name, err)
 		}
 		if err != nil {
-			if p, isProblem := err.(Problem); !isProblem || p.Path != "users/tim" || !strings.HasSuffix(p.Detail, ".") {
+			var p Problem
+			if isProblem := errors.As(err, &p); !isProblem || p.Path != "users/tim" || !strings.HasSuffix(p.Detail, ".") {
 				t.Errorf("%q: the problem points at the user in a sentence: %+v", name, err)
 			}
 		}
