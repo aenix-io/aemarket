@@ -33,6 +33,7 @@ func (h *Handler) registerCRM(mux *http.ServeMux) {
 	h.registerCRMConfig(mux)
 	h.registerDeals(mux)
 	h.registerActivities(mux)
+	h.registerTasks(mux)
 	h.registerFiles(mux)
 	h.registerForms(mux)
 	h.registerCampaigns(mux)
@@ -150,7 +151,7 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 		limit, _ := strconv.Atoi(q.Get("limit"))
 		list, err := h.svc.Deals(service.DealFilter{Status: q.Get("status"), PipelineID: q.Get("pipeline_id"), StageID: q.Get("stage_id"),
 			Owner: q.Get("owner"), CompanyID: q.Get("company_id"), PersonID: q.Get("person_id"), Query: q.Get("q"),
-			Stale: q.Get("stale") != "", Due: q.Get("due") != "", Limit: limit})
+			Stale: q.Get("stale") != "", Due: q.Get("due") != "", Limit: limit, IDs: service.SplitList(q["ids"])})
 		reply(w, http.StatusOK, list, err)
 	}))
 	mux.HandleFunc("GET "+Prefix+"/crm/deals/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

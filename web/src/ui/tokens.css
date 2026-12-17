@@ -158,6 +158,12 @@
   --opt-orange: #e07a12;
   --opt-red: #d84236;
   --opt-purple: #8a5cd6;
+  /* Chart series in fixed order (crm-ux.md 2.4), checked with the dataviz
+     validator on #FFFFFF: accent, teal, orange, purple */
+  --chart-1: #0971eb;
+  --chart-2: #12968c;
+  --chart-3: #e07a12;
+  --chart-4: #8a5cd6;
 
   /* Aliases for the names the existing screens use */
   --muted: var(--fg-muted);
@@ -223,6 +229,11 @@
   --opt-orange: #f0a040;
   --opt-red: #f26b5e;
   --opt-purple: #a985ea;
+  /* checked on the raised dark surface #1C2029 */
+  --chart-1: #3b8cf0;
+  --chart-2: #1fa396;
+  --chart-3: #d77f1f;
+  --chart-4: #a985ea;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -266,6 +277,10 @@
     --opt-red-fg: #f6958b;
     --opt-purple-bg: #2c1f47;
     --opt-purple-fg: #c3a6f4;
+    --chart-1: #3b8cf0;
+    --chart-2: #1fa396;
+    --chart-3: #d77f1f;
+    --chart-4: #a985ea;
   }
 }
 
