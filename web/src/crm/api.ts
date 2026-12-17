@@ -1,0 +1,372 @@
+// Small typed clients of the CRM's REST routes (docs/design/crm.md, "REST").
+// CRM screens read through these, never through /api/state. Each screen adds
+// what it needs here; keep additions additive.
+
+import { request } from "../api";
+
+const BASE = "/api/crm";
+
+function qs(params: Record<string, string | string[] | number | undefined>): string {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === "") {
+      continue;
+    }
+    if (Array.isArray(v)) {
+      if (v.length) {
+        u.set(k, v.join(","));
+      }
+    } else {
+      u.set(k, String(v));
+    }
+  }
+  const s = u.toString();
+  return s ? `?${s}` : "";
+}
+
+// ---- activities and the tasks inbox ----
+
+export type ActivityKind = "task" | "call" | "meeting" | "email" | "deadline" | "lunch";
+
+export const ACTIVITY_KINDS: readonly ActivityKind[] = ["task", "call", "meeting", "email", "deadline", "lunch"];
+
+export interface Activity {
+  id: string;
+  kind: ActivityKind;
+  subject: string;
+  due?: string;
+  due_time?: string;
+  duration_min?: number;
+  done?: boolean;
+  done_at?: string;
+  owner?: string;
+  deal_id?: string;
+  company_id?: string;
+  person_ids?: string[];
+  note?: string;
+  location?: string;
+  remind_at?: string;
+  reminded_at?: string;
+  created_at?: string;
+  created_by?: string;
+  updated_at?: string;
+}
+
+export interface NamedRef {
+  id: string;
+  name: string;
+}
+
+export interface TaskView extends Activity {
+  deal_title?: string;
+  company_name?: string;
+  people: NamedRef[];
+  show_on?: string;
+  snoozed_until?: string;
+  overdue: boolean;
+}
+
+export interface NextStepView {
+  deal_id: string;
+  deal_title: string;
+  company_id?: string;
+  company_name?: string;
+  owner?: string;
+  subject: string;
+  due?: string;
+  overdue: boolean;
+  stage_name?: string;
+}
+
+export interface TaskList {
+  today: string;
+  tasks: TaskView[];
+  next_steps: NextStepView[];
+  total: number;
+  owners: string[];
+}
+
+export interface TaskQuery {
+  /** owner: a login, "me", or empty for everyone. */
+  owner?: string;
+  status?: "open" | "done";
+  kinds?: string[];
+  q?: string;
+  limit?: number;
+}
+
+/** ActivityInput: an edit; a missing key leaves a field as it is, "" clears it. */
+export interface ActivityInput {
+  kind?: ActivityKind;
+  subject?: string;
+  due?: string;
+  due_time?: string;
+  duration_min?: number;
+  owner?: string;
+  deal_id?: string;
+  company_id?: string;
+  person_ids?: string[];
+  note?: string;
+  location?: string;
+  remind_at?: string;
+}
+
+// ---- deals ----
+
+export interface DealView {
+  id: string;
+  title: string;
+  company_id?: string;
+  person_ids?: string[];
+  pipeline_id?: string;
+  stage_id?: string;
+  status: "lead" | "open" | "won" | "lost";
+  owner?: string;
+  amount?: number;
+  currency?: string;
+  expected_close?: string;
+  deal_type?: string;
+  source?: string;
+  next_step?: string;
+  next_step_at?: string;
+  won_at?: string;
+  lost_at?: string;
+  lost_reason?: string;
+  created_at?: string;
+  pipeline_name?: string;
+  stage_name?: string;
+  amount_report: number;
+  report_currency: string;
+  weighted: number;
+  effective_probability: number;
+  days_in_stage?: number;
+  rotting?: boolean;
+  next_step_overdue?: boolean;
+  past_expected_close?: boolean;
+}
+
+export interface DealQuery {
+  ids?: string[];
+  q?: string;
+  status?: string;
+  owner?: string;
+  limit?: number;
+}
+
+// ---- the timeline of a record ----
+
+export interface TimelineEntry {
+  kind: "activity" | "note" | "mail" | "file" | "touch" | "campaign";
+  at: string;
+  activity?: Activity;
+  note?: { id: string; body: string; by?: string; at: string; pinned?: boolean };
+  mail?: { id: string; subject: string; messages?: { from?: string; at?: string; body_text?: string }[] };
+  file?: { id: string; name: string; by?: string; at: string };
+  touch?: { id: string; kind: string; at: string; note?: string; by?: string };
+  campaign?: { campaign_id?: string; name?: string; subject?: string; status?: string };
+}
+
+// ---- the dashboards (pkg/sales/crm_report.go) ----
+
+export type Segment = "dream100" | "integrator" | "foundation" | "community" | "industry" | "science" | "other" | "none";
+
+export const SEGMENTS: readonly Segment[] = ["dream100", "integrator", "foundation", "community", "industry", "science", "other", "none"];
+
+export interface DashStage {
+  id: string;
+  name: string;
+  probability: number;
+  count: number;
+  amount: number;
+  weighted: number;
+  deal_ids: string[];
+}
+
+export interface DashPipeline {
+  id: string;
+  name: string;
+  count: number;
+  amount: number;
+  weighted: number;
+  deal_ids: string[];
+  stages: DashStage[];
+}
+
+export interface DashForecast {
+  bucket: string;
+  count: number;
+  amount: number;
+  weighted: number;
+  pipeline: number;
+  best_case: number;
+  commit: number;
+  omitted: number;
+  deal_ids: string[];
+}
+
+export interface DashBooking {
+  month: string;
+  count: number;
+  won: number;
+  new_business: number;
+  expansion_renewal: number;
+  other: number;
+  new_arr: number;
+  deal_ids: string[];
+}
+
+export interface DashWinGroup {
+  key: string;
+  won: number;
+  lost: number;
+  rate: number | null;
+  won_amount: number;
+  median_days_to_win: number | null;
+  deal_ids: string[];
+}
+
+export interface DashStageConversion {
+  stage_id: string;
+  name: string;
+  entered: number;
+  advanced: number;
+  rate: number | null;
+  median_days: number | null;
+  deal_ids: string[];
+}
+
+export interface DashConversion {
+  pipeline_id: string;
+  name: string;
+  stages: DashStageConversion[];
+}
+
+export interface DashLostReason {
+  reason: string;
+  count: number;
+  amount: number;
+  deal_ids: string[];
+}
+
+export interface DashSourceRow {
+  key: string;
+  name?: string;
+  leads: number;
+  deals: number;
+  pipeline: number;
+  won: number;
+  deal_ids: string[];
+}
+
+export interface DashDealRef {
+  id: string;
+  title: string;
+  owner?: string;
+  pipeline_id?: string;
+  stage_id?: string;
+  amount: number;
+  expected_close?: string;
+  days?: number;
+}
+
+export interface DashHygieneList {
+  count: number;
+  amount: number;
+  deal_ids: string[];
+  deals: DashDealRef[];
+}
+
+export interface DashActivityWeek {
+  week: string;
+  week_start: string;
+  owner: string;
+  tasks: number;
+  calls: number;
+  meetings: number;
+  other: number;
+  activity_ids: string[];
+  deal_ids: string[];
+}
+
+export interface DashOverdue {
+  activity_id: string;
+  kind: ActivityKind;
+  subject: string;
+  owner?: string;
+  due: string;
+  days_overdue: number;
+  deal_ids: string[];
+}
+
+export interface DashFormWeek {
+  week: string;
+  week_start: string;
+  submissions: number;
+  with_deal: number;
+  deal_ids: string[];
+}
+
+export interface DashForm {
+  form_id: string;
+  title: string;
+  submissions: number;
+  with_deal: number;
+  spam: number;
+  deal_ids: string[];
+  weeks: DashFormWeek[];
+}
+
+export interface DashOutreachLine {
+  segment: Segment;
+  companies: number;
+  companies_with_deal: number;
+  open_deals: number;
+  pipeline: number;
+  won_deals: number;
+  won: number;
+  company_ids: string[];
+  deal_ids: string[];
+}
+
+export interface Dashboard {
+  generated_at: string;
+  currency: string;
+  from: string;
+  to: string;
+  unconverted_currencies: string[];
+  pipelines: DashPipeline[];
+  forecast: DashForecast[];
+  bookings: { months: DashBooking[]; total: DashBooking };
+  win_rate: { period: DashWinGroup; months: DashWinGroup[]; by_source: DashWinGroup[]; by_segment: DashWinGroup[] };
+  conversion: DashConversion[];
+  lost_reasons: DashLostReason[];
+  sources: { by_source: DashSourceRow[]; by_campaign: DashSourceRow[]; by_form: DashSourceRow[] };
+  hygiene: { no_next_step: DashHygieneList; past_expected_close: DashHygieneList; rotting: DashHygieneList; no_amount: DashHygieneList };
+  activity: { weeks: DashActivityWeek[]; overdue: DashOverdue[] };
+  forms: DashForm[];
+  outreach: DashOutreachLine[];
+}
+
+export interface DashboardQuery {
+  from?: string;
+  to?: string;
+  pipeline_id?: string[];
+  owner?: string[];
+  segment?: string[];
+  source?: string[];
+}
+
+export const crmApi = {
+  tasks: (q: TaskQuery) => request<TaskList>("GET", `${BASE}/tasks${qs({ owner: q.owner, status: q.status, kind: q.kinds, q: q.q, limit: q.limit })}`),
+  createActivity: (in_: ActivityInput) => request<Activity>("POST", `${BASE}/activities`, in_),
+  updateActivity: (id: string, in_: ActivityInput) => request<Activity>("PATCH", `${BASE}/activities/${encodeURIComponent(id)}`, in_),
+  deleteActivity: (id: string) => request<void>("DELETE", `${BASE}/activities/${encodeURIComponent(id)}`),
+  completeActivity: (id: string, done: boolean, note?: string) =>
+    request<Activity>("POST", `${BASE}/activities/${encodeURIComponent(id)}/complete`, { done, ...(note ? { note } : {}) }),
+  deals: (q: DealQuery) => request<DealView[]>("GET", `${BASE}/deals${qs({ ids: q.ids, q: q.q, status: q.status, owner: q.owner, limit: q.limit })}`),
+  deal: (id: string) => request<DealView>("GET", `${BASE}/deals/${encodeURIComponent(id)}`),
+  updateDeal: (id: string, in_: { next_step?: string; next_step_at?: string }) => request<DealView>("PATCH", `${BASE}/deals/${encodeURIComponent(id)}`, in_),
+  timeline: (ref: { deal_id?: string; company_id?: string; person_id?: string }) => request<TimelineEntry[]>("GET", `${BASE}/timeline${qs(ref)}`),
+  dashboard: (q: DashboardQuery) =>
+    request<Dashboard>("GET", `${BASE}/dashboard${qs({ from: q.from, to: q.to, pipeline_id: q.pipeline_id, owner: q.owner, segment: q.segment, source: q.source })}`),
+};

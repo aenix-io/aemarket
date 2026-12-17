@@ -30,6 +30,7 @@ import { FeedbackScreen } from "./screens/Feedback";
 import { HelpScreen } from "./screens/Help";
 import { MailboxesScreen } from "./screens/Mailboxes";
 import { SequencesScreen } from "./screens/Sequences";
+import { CRM_SCREENS } from "./crm/screens";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
 import { SidePanel } from "./SidePanel";
 import type { SalesState } from "./types";
@@ -171,6 +172,14 @@ function RecordCommands({ state, navigate, openPanel }: { state: SalesState; nav
  *  change, and until then the tab says what it will hold. */
 function CrmScreen({ route }: { route: Route }) {
   const tab = CRM_TABS.find((t) => t.tab === route.crm) ?? CRM_TABS[0];
+  const Built = CRM_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Built route={route} />
+      </Suspense>
+    );
+  }
   const what: Record<string, string> = {
     deals: "Deals will be listed here as a table and as a pipeline board.",
     accounts: "Customer companies with their deals, people and history will be listed here.",
@@ -405,7 +414,7 @@ function SalesShell() {
             icon: "deal",
             href: crmHref("deals"),
             chord: "r",
-            tabs: CRM_TABS.map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab) })),
+            tabs: CRM_TABS.map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
           },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,

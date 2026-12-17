@@ -606,6 +606,8 @@ type DealFilter struct {
 	Stale      bool   `json:"stale,omitempty" jsonschema:"only open deals rotting in their stage or past the expected close"`
 	Due        bool   `json:"due,omitempty" jsonschema:"only open deals whose next step is due today or overdue"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"at most this many, newest first; 0 is all"`
+	// IDs keeps only these deals (a dashboard's drill-down); empty keeps all.
+	IDs []string `json:"ids,omitempty" jsonschema:"only these deal ids"`
 }
 
 // Deals lists the deals with their derived numbers, newest first.
@@ -614,9 +616,18 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 		return nil, invalid("unknown status %q", f.Status)
 	}
 	q := strings.ToLower(strings.TrimSpace(f.Query))
+	var only map[string]bool
+	if len(f.IDs) > 0 {
+		only = map[string]bool{}
+		for _, id := range f.IDs {
+			only[id] = true
+		}
+	}
 	out := []model.DealView{}
 	for _, x := range s.CRM().Deals {
 		switch {
+		case only != nil && !only[x.ID]:
+			continue
 		case f.Status != "" && string(x.Status) != f.Status,
 			f.PipelineID != "" && x.PipelineID != f.PipelineID,
 			f.StageID != "" && x.StageID != f.StageID,
