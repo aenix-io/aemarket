@@ -25,7 +25,8 @@ import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout, Option, RecordRef } from "../ui/types";
 import { crmApi } from "./accountsApi";
 import { conflictOf, conflictText, withBase } from "./conflict";
-import { errorText, reloadConfig } from "./hooks";
+import { errorText, reloadConfig, useRecordDo } from "./hooks";
+import { useShortcut } from "../ui/Shortcuts";
 import { CUSTOM, committee, patchFor, READ_ONLY_FIELDS, STAGE_OPTIONS, timelineItems, type TimelineNames } from "./records";
 import type { CRMConfigView, CRMMailbox, ContactRow, DealView, Entity, TimelineEntry } from "./types";
 
@@ -229,9 +230,12 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
           { id: `${target.recordKey}:call`, label: "Log call", icon: "phone", kind: "command", context: true, create: true, run: () => compose("call") },
           { id: `${target.recordKey}:note`, label: "Log note", icon: "note", kind: "command", context: true, create: true, run: () => compose("note") },
           { id: `${target.recordKey}:task`, label: "New task on this record", icon: "check", kind: "command", context: true, create: true, run: () => compose("task") },
+          { id: `${target.recordKey}:file`, label: "Attach file", icon: "attach", kind: "command", context: true, keywords: ["upload", "files", "document"], shortcut: "f", run: () => compose("file") },
         ]
       : [],
   );
+  useShortcut("f", () => compose("file"), { label: "Attach a file", group: "Record", enabled: canWrite });
+  useRecordDo({ call: () => compose("call"), note: () => compose("note"), task: () => compose("task"), file: () => compose("file") }, canWrite);
   const { today, navigate } = useSales();
   const toast = useToast();
   const tl = useTimeline(target.query);

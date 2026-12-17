@@ -198,3 +198,8 @@
 .cfp-mails { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); max-height: 50vh; overflow: auto; }
 .cfp-mail { margin: var(--s-2) 0 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg-subtle); }
 .cfp-mail p { margin: 0 0 var(--s-2); }
+.cfp-setup { margin-bottom: var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-2); }
+.cfp-setup-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.cfp-setup-list { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-1) var(--s-4); margin: var(--s-2) 0 0; font: var(--t-small); }
+.cfp-setup-list dt { color: var(--fg-muted); }
+.cfp-setup-list dd { margin: 0; }

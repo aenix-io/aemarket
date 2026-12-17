@@ -166,6 +166,14 @@ export function groupOf(c: Command): GroupName {
   }
 }
 
+/** KIND_BONUS: among records matching alike, a deal comes before a
+ *  company or a person of the same name (one searches for the deal far
+ *  more often than for its company). */
+const KIND_BONUS: Partial<Record<CommandKind, number>> = { deal: 40, company: 10, person: 10 };
+
+/** KIND_WORD: the kind a record result shows next to its name. */
+export const KIND_WORD: Partial<Record<CommandKind, string>> = { deal: "Deal", company: "Company", person: "Person", form: "Form", campaign: "Campaign" };
+
 export interface Ranked {
   group: string;
   items: Command[];
@@ -224,7 +232,7 @@ export function rank(all: Command[], rawQuery: string, recent: string[], usage: 
       continue;
     }
     const r = recent.indexOf(c.id);
-    const bonus = (r >= 0 ? 100 - r * 10 : 0) + Math.min(50, (usage[c.id] ?? 0) * 5);
+    const bonus = (r >= 0 ? 100 - r * 10 : 0) + Math.min(50, (usage[c.id] ?? 0) * 5) + (KIND_BONUS[c.kind ?? "command"] ?? 0);
     scored.push({ c, s: best + bonus });
   }
   scored.sort((a, b) => b.s - a.s || a.c.label.localeCompare(b.c.label));
@@ -237,7 +245,9 @@ export function rank(all: Command[], rawQuery: string, recent: string[], usage: 
       groups.set(g, list);
     }
   }
-  return GROUP_ORDER.filter((g) => groups.has(g)).map((g) => ({ group: g, items: groups.get(g) ?? [] }));
+  // groups come in the order of their best match, so a report found by its
+  // name is not pushed below people whose titles merely contain the word
+  return [...groups.entries()].map(([group, items]) => ({ group, items }));
 }
 
 /** rankStep: the list inside a nested step; all items for an empty query,

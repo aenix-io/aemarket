@@ -178,6 +178,36 @@ func (p Policy) DisplayNames() map[string]string {
 	return out
 }
 
+// Seats lists the users who can work on the data: the administrators and
+// the users a role with the edit or admin verb is bound to, by id. They are
+// the people a row can be prepared for and an owner filter offers, before
+// any task is theirs. Users who only view or review are left out.
+func (p Policy) Seats() []string {
+	seat := map[string]bool{}
+	for _, id := range p.Admins {
+		if _, ok := p.Users[id]; ok {
+			seat[id] = true
+		}
+	}
+	for _, b := range p.Bindings {
+		role, ok := p.role(b.Role)
+		if !ok || !(slices.Contains(role.Verbs, "edit") || slices.Contains(role.Verbs, "admin")) {
+			continue
+		}
+		for _, id := range b.Users {
+			if _, ok := p.Users[id]; ok {
+				seat[id] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seat))
+	for id := range seat {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // validName says whether a display name is plain text of a sensible length:
 // no control characters, no markup brackets.
 func validName(s string) bool {

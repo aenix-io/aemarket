@@ -134,7 +134,9 @@ export function Popover({ open, onClose, anchor, children, side = "bottom", alig
   if (!open) {
     return null;
   }
-  const style: CSSProperties = pos ? { left: pos.x, top: pos.y, width } : { left: -9999, top: -9999, width };
+  // a popover never runs past a narrow window: 8 px margin on each side
+  const maxWidth = "calc(100vw - 16px)";
+  const style: CSSProperties = pos ? { left: pos.x, top: pos.y, width, maxWidth } : { left: -9999, top: -9999, width, maxWidth };
   return (
     <Portal>
       <div

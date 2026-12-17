@@ -5,9 +5,34 @@
 import type { Option } from "./ui/types";
 
 let names: Record<string, string> = {};
+let seats: string[] = [];
 
 export function setUserNames(map: Record<string, string> | undefined): void {
   names = map ?? {};
+}
+
+/** setUserSeats keeps the logins who can work on the data (GET /api/me
+ *  users), so the owner filters list them before any task is theirs. */
+export function setUserSeats(logins: string[] | undefined): void {
+  seats = [...(logins ?? [])];
+}
+
+/** userSeats: the logins who can work on the data. */
+export function userSeats(): string[] {
+  return seats;
+}
+
+/** withSeats: the logins given plus every user with a seat, once each,
+ *  sorted. */
+export function withSeats(logins: Iterable<string | undefined>): string[] {
+  const out = new Set<string>();
+  for (const l of [...logins, ...seats]) {
+    const v = (l ?? "").trim();
+    if (v) {
+      out.add(v);
+    }
+  }
+  return [...out].sort();
 }
 
 /** userName: the display name of a login, the login itself without one. */

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSales } from "../context";
-import { crmHref, type CrmTab } from "../routes";
+import { crmHref, routeHref, type CrmTab } from "../routes";
 import { DataTable, type BulkAction } from "../ui/DataTable";
 import { csvRows, type Row } from "../ui/table";
 import { csvSeparator } from "../ui/format";
@@ -508,6 +508,20 @@ export function RecordList({ entity }: { entity: Entity }) {
         onCellChange={onCellChange}
         onCreateOption={(_key, label) => ({ value: label, label })}
         onNew={canWrite ? () => setCreating(true) : undefined}
+        toolbarEnd={
+          canWrite ? (
+            <a
+              className="ui-btn ui-btn-small ui-btn-ghost"
+              href={routeHref({ view: "import", query: {} })}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(routeHref({ view: "import", query: {} }));
+              }}
+            >
+              Import CSV
+            </a>
+          ) : undefined
+        }
         bulkActions={bulkActions}
         height={height}
       />

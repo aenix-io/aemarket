@@ -407,6 +407,7 @@ export function DealsList({ route }: { route: Route }) {
           label={peekDeal.title}
           onClose={() => setQuery({ deal: undefined })}
           onExpand={() => navigate(crmHref("deals", peekDeal.id))}
+          expandLabel="Open the deal page"
           onPrev={nav?.prev ? () => setQuery({ deal: nav.prev }) : undefined}
           onNext={nav?.next ? () => setQuery({ deal: nav.next }) : undefined}
           position={nav?.position}

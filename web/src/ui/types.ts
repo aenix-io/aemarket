@@ -46,6 +46,8 @@ export interface Option {
   value: string;
   label: string;
   color?: string;
+  /** hint: one line under the label saying what the option means. */
+  hint?: string;
 }
 
 export type FieldEntity = "company" | "person" | "deal";

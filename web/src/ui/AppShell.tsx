@@ -1,7 +1,9 @@
 // AppShell: the global layout (crm-ux.md 3.1 as decided by the owner). The
 // left sidebar holds top-level sections only ("Dream 100", "CRM") and the
 // setup items at the bottom; it is a slide-out panel: collapsed by default to
-// a rail of icons, it slides out with labels on hover (over the content) or
+// a rail of icons, it slides out with labels when the pointer rests on it
+// (over the content; never right after a click in it, so a click that
+// follows lands on the content) and closes as the pointer leaves, or
 // is pinned open by its toggle, "[" or ⌘\ (remembered). On narrow screens it
 // is a drawer over the content that closes on Esc or a press outside. The
 // header row shows the active section's screens as horizontal tabs, then the
@@ -68,6 +70,9 @@ export interface AppShellProps {
 }
 
 export const SIDEBAR_KEY = "aemarket.sidebar.pinned";
+
+/** PEEK_REST_MS: how long the pointer rests on the rail before it slides out. */
+export const PEEK_REST_MS = 350;
 export const NARROW_PX = 900;
 
 function readPinned(): boolean {
@@ -208,6 +213,9 @@ export function AppShell(p: AppShellProps) {
   const [drawer, setDrawer] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
   const peekTimer = useRef<number | undefined>(undefined);
+  // held: a click in the rail keeps it closed until the pointer leaves it,
+  // so the slide-out never lands over what the next click aims at.
+  const held = useRef(false);
   const palette = usePalette();
   const [recordTitle, setRecordTitle] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
@@ -356,13 +364,27 @@ export function AppShell(p: AppShellProps) {
       inert={narrow && !drawer ? true : undefined}
       className={`ui-sidebar${expanded ? " ui-sidebar-open" : ""}${pinned && !narrow ? " ui-sidebar-pinned" : ""}${narrow ? " ui-sidebar-drawer" : ""}`}
       aria-label="Sections"
-      onPointerEnter={() => {
-        if (!narrow && !pinned) {
+      onPointerMove={() => {
+        // hover intent: it opens once the pointer rests on the rail, not
+        // while it passes across it
+        if (!narrow && !pinned && !peek && !held.current) {
           window.clearTimeout(peekTimer.current);
-          peekTimer.current = window.setTimeout(() => setPeek(true), 250);
+          peekTimer.current = window.setTimeout(() => setPeek(true), PEEK_REST_MS);
+        }
+      }}
+      onPointerDown={() => {
+        if (!narrow && !pinned) {
+          held.current = true;
+          window.clearTimeout(peekTimer.current);
+        }
+      }}
+      onClick={(e) => {
+        if (!narrow && !pinned && (e.target as HTMLElement).closest("a")) {
+          setPeek(false);
         }
       }}
       onPointerLeave={() => {
+        held.current = false;
         window.clearTimeout(peekTimer.current);
         setPeek(false);
       }}

@@ -44,7 +44,7 @@ import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
 import "./crm.css";
 import { formatNumber, formatPercent } from "../ui/format";
 import { errorText } from "./useLoad";
-import { ownerOptions, userName } from "../users";
+import { ownerOptions, userName, userSeats } from "../users";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
 
@@ -345,7 +345,7 @@ export function DashboardView(p: DashboardViewProps) {
 }
 
 function filterOptions(d: Dashboard | null, me: string): Record<FilterKey, Option[]> {
-  const owners = new Set<string>([me]);
+  const owners = new Set<string>([me, ...userSeats()]);
   const sources = new Set<string>();
   if (d) {
     d.activity.weeks.forEach((w) => w.owner && owners.add(w.owner));

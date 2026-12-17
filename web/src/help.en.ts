@@ -24,7 +24,7 @@ export const HELP: Record<string, string> = {
   "nav.feedback": "The team's comments on the interface, by screen and by status, with the answers.",
   "nav.help": "The full guide to aemarket.",
   "nav.mailboxes": "The Google Workspace mailboxes that send the sequences' emails, with the daily limit, the warm-up, and the state of each mailbox.",
-  "nav.import": "Upload an export from Apollo: a CSV file of people or of companies. A preview shows what would change before anything is written, and only then can you import.",
+  "nav.import": "Import people and companies from a CSV file: booth scans, a spreadsheet, a list from an event, or an Apollo export. You choose what each column is, a preview shows what would change before anything is written, and an import can be undone for 7 days.",
   "nav.settings": "The settings of the method: thresholds, rhythm, weekly targets, the report currency, the rules for sequence email, the enrichment budget, and the research rules for the agent.",
   "nav.access": "Who can sign in and what they may do: view, edit, or administer.",
   "nav.company": "The company's dossier: its stage and weekly checks, the research note, scores, people, pieces made for them, events, integrators, and the history of touches and signals.",
@@ -214,7 +214,7 @@ export const HELP: Record<string, string> = {
   // ---- Import ----
   "import.segment": "The category the new records get. People of industry leaders, academics, foundations, and the community are imported without creating their employer as a company.",
   "import.tier": "The priority, from 1 to 3, that new companies get. Sequence playbooks can pick companies by priority.",
-  "import.file": "An Apollo export of people or companies in CSV format. The header tells which kind it is.",
+  "import.file": "A CSV file with a row of column titles, of people or of companies. An Apollo export is recognised by its columns.",
   "import.paste": "You can paste the CSV text here instead of choosing a file. Changing it clears the preview.",
   "import.preview": "Preview shows what would change without writing anything, and Import becomes available only after a preview.\n\nAn import never overwrites anything: it fills only the empty fields of records that already exist, so manual edits stay.",
   "import.result": "The result of the preview: how many records would be created, completed, and skipped, and for each record what would change or why it is skipped.",
@@ -250,7 +250,7 @@ export const HELP: Record<string, string> = {
   // ---- Access ----
   "access.users": "Users and their roles. A Viewer only looks, an Editor looks and edits, and an Administrator also manages the settings, the access and the mailboxes. A Reviewer sees only the CFP review of the forms that name them.",
   "access.users.identities": "The accounts a person signs in with: a GitHub login or email addresses.",
-  "access.users.role": "The user's role: view, edit, administer, or a custom role.",
+  "access.users.role": "The user's role: Viewer (looks), Editor (looks and edits), Reviewer (scores only the calls for papers that name them), Administrator (everything), or a custom role.",
   "access.groups": "A role for everyone whose email is on the given domain or who belongs to the given GitHub organisation.",
   "access.custom_roles": "Custom roles built from the rights to view, edit, and administer. The rights of several roles add up.",
   "access.review": "The result: what each user can do. When a change takes your admin rights away, you are asked to confirm it.",

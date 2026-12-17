@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { Icon } from "./icons";
 import { IconButton } from "./Overlay";
 import { useShortcut } from "./Shortcuts";
 
@@ -36,13 +37,16 @@ export interface PeekPanelProps {
   onPrev?: () => void;
   onNext?: () => void;
   onExpand?: () => void;
+  /** expandLabel: the words of the button that opens the full page;
+   *  without it the button is an icon. */
+  expandLabel?: string;
   /** position: "3 of 42" in the header. */
   position?: string;
   actions?: ReactNode;
   children: ReactNode;
 }
 
-export function PeekPanel({ title, label, subtitle, onClose, onPrev, onNext, onExpand, position, actions, children }: PeekPanelProps) {
+export function PeekPanel({ title, label, subtitle, onClose, onPrev, onNext, onExpand, expandLabel, position, actions, children }: PeekPanelProps) {
   const [width, setWidth] = useState(() => (typeof window === "undefined" ? PANEL_DEFAULT : storedWidth()));
   const ref = useRef<HTMLElement>(null);
 
@@ -102,7 +106,13 @@ export function PeekPanel({ title, label, subtitle, onClose, onPrev, onNext, onE
         </div>
         <span className="ui-toolbar-gap" />
         {actions}
-        {onExpand && <IconButton icon="expand" label="Open the full page" shortcut="mod+enter" onClick={onExpand} />}
+        {onExpand && expandLabel && (
+          <button type="button" className="ui-btn ui-btn-small" aria-keyshortcuts="Meta+Enter Control+Enter" onClick={onExpand}>
+            <Icon name="expand" size={14} />
+            {expandLabel}
+          </button>
+        )}
+        {onExpand && !expandLabel && <IconButton icon="expand" label="Open the full page" shortcut="mod+enter" onClick={onExpand} />}
         <IconButton icon="x" label="Close" shortcut="escape" onClick={onClose} />
       </header>
       <div className="ui-peek-title">

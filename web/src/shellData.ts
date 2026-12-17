@@ -13,7 +13,7 @@ import type { Route } from "./routes";
 import { showTechnical } from "./errors";
 import type { Company, Directory, Me, Person, SalesState } from "./types";
 import { configureFormat } from "./ui/format";
-import { setUserNames } from "./users";
+import { setUserNames, setUserSeats } from "./users";
 
 export const POLL_MS = 60_000;
 
@@ -95,6 +95,7 @@ export function useShellData(route: Route): ShellData {
       configureFormat({ locale: m.locale, timeZone: m.time_zone });
       showTechnical(!!m.can_admin);
       setUserNames(m.user_names);
+      setUserSeats(m.users);
       setMe(m);
       setLoad({ kind: "ok" });
     } catch (e) {

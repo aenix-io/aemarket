@@ -2,6 +2,7 @@ package access
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,5 +136,24 @@ func TestReviewerRole(t *testing.T) {
 	custom.Roles = map[string]Role{"committee": {Verbs: []string{"review", "view"}}}
 	if err := custom.Validate(nil); err != nil {
 		t.Fatalf("a custom role with review: %v", err)
+	}
+}
+
+func TestSeatsAreTheUsersWhoCanWork(t *testing.T) {
+	p := Policy{
+		Users:  map[string]User{"tim": {GitHub: "tim"}, "olya": {GitHub: "olya"}, "max": {GitHub: "max"}, "petra": {GitHub: "petra"}, "ops": {GitHub: "ops"}, "ann": {GitHub: "ann"}},
+		Admins: []string{"tim", "ghost"},
+		Bindings: []Binding{
+			{Role: "editor", Users: []string{"olya"}},
+			{Role: "viewer", Users: []string{"max"}},
+			{Role: "reviewer", Users: []string{"petra"}},
+			{Role: "operator", Users: []string{"ops"}},
+			{Role: "editor", Groups: []string{"domain:aenix.io"}},
+			{Role: "nosuchrole", Users: []string{"ann"}},
+		},
+		Roles: map[string]Role{"operator": {Verbs: []string{"view", "admin"}}},
+	}
+	if got := p.Seats(); !slices.Equal(got, []string{"olya", "ops", "tim"}) {
+		t.Fatalf("seats: %v", got)
 	}
 }

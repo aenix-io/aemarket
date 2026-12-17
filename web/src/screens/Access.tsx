@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
+import { Select, type Option } from "../ui";
 import {
   addIdentity,
   emptyPolicy,
@@ -41,6 +42,42 @@ export function canWords(verbs: Verb[]): string {
       ? words[0]
       : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
   return text[0].toUpperCase() + text.slice(1);
+}
+
+/** roleHint: one line on what a role allows, for the role choices. */
+export function roleHint(role: string, policy?: Policy): string {
+  if (role === "viewer")
+    return "Looks at all sales, CRM and content data and changes nothing.";
+  if (role === "editor")
+    return "Looks at everything and makes changes, but not to settings or access.";
+  if (role === "reviewer")
+    return "Scores only the calls for papers that name them, with the speakers hidden, and sees nothing else.";
+  if (role === "admin")
+    return "Does everything, including settings, access and mailboxes.";
+  const verbs = policy?.roles[role]?.verbs ?? [];
+  return `A custom role: ${canWords(verbs).toLowerCase()}.`;
+}
+
+/** roleChoices: the roles a new person can get, each with what it allows:
+ *  the built-in roles first, then the custom ones. "admin" is the full
+ *  administrator; a role of the policy is "role:<name>". */
+export function roleChoices(policy: Policy): Option[] {
+  const custom = Object.keys(policy.roles).filter(
+    (r) => !["viewer", "editor", "reviewer"].includes(r),
+  );
+  return [
+    ...["viewer", "editor", "reviewer"].map((r) => ({
+      value: `role:${r}`,
+      label: roleWords(r),
+      hint: roleHint(r, policy),
+    })),
+    { value: "admin", label: "Administrator", hint: roleHint("admin") },
+    ...custom.map((r) => ({
+      value: `role:${r}`,
+      label: r === "admin" ? "Administrator (custom role)" : roleWords(r),
+      hint: roleHint(r, policy),
+    })),
+  ];
 }
 
 /** identityWords: how a sign-in identity reads: "GitHub: tym83", or the email. */
@@ -136,7 +173,7 @@ function IdentityInput({
 }
 
 export function AccessScreen() {
-  const { state } = useSales();
+  const { state, route } = useSales();
   const [policy, setPolicy] = useState<Policy>(emptyPolicy);
   const [review, setReview] = useState<Review>({
     principals: [],
@@ -151,6 +188,11 @@ export function AccessScreen() {
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [identity, setIdentity] = useState("");
+  // A form's Settings opens Access with ?role=reviewer to add a committee
+  // member; otherwise the role is chosen on purpose, never defaulted.
+  const [newRole, setNewRole] = useState<string | null>(
+    route.query.role ? `role:${route.query.role}` : null,
+  );
   const [group, setGroup] = useState("");
   const [groupKind, setGroupKind] = useState("domain");
   const [groupRole, setGroupRole] = useState("viewer");
@@ -293,7 +335,9 @@ export function AccessScreen() {
         <p className="sales-muted">
           A viewer can look at everything, an editor can also make changes,
           and an administrator can also manage settings, access and
-          mailboxes.
+          mailboxes. A reviewer sees only the calls for papers whose
+          Settings name them and scores those talks with the speakers
+          hidden.
         </p>
         <div className="sales-table-wrap">
           <table className="sales-table">
@@ -432,7 +476,20 @@ export function AccessScreen() {
                     onChange={(e) => setIdentity(e.target.value)}
                   />
                 </td>
-                <td>Viewer</td>
+                <td className="access-new-role">
+                  <Select
+                    label="New person's role"
+                    placeholder="Choose a role"
+                    options={roleChoices(policy)}
+                    value={newRole}
+                    onChange={setNewRole}
+                  />
+                  <p className="sales-muted access-role-hint">
+                    {newRole
+                      ? roleHint(newRole.replace(/^role:/, ""), policy)
+                      : "Choose what the person may do."}
+                  </p>
+                </td>
                 <td>
                   <button
                     className="btn"
@@ -441,6 +498,12 @@ export function AccessScreen() {
                       if (!key || Object.hasOwn(policy.users, key)) {
                         setMessage(
                           "Enter a sign-in name that nobody else on the list has.",
+                        );
+                        return;
+                      }
+                      if (!newRole) {
+                        setMessage(
+                          "Choose the new person's role: Viewer, Editor, Reviewer or Administrator.",
                         );
                         return;
                       }
@@ -458,7 +521,8 @@ export function AccessScreen() {
                               },
                             },
                             key,
-                            "viewer",
+                            newRole.replace(/^role:/, ""),
+                            newRole.startsWith("role:"),
                           ),
                         );
                         setId("");

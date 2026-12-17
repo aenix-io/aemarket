@@ -136,6 +136,9 @@ type StateResponse struct {
 	// UserNames maps a login to the display name the access policy gives
 	// it; a login without one is shown as is.
 	UserNames map[string]string `json:"user_names"`
+	// Users are the logins who can work on the data, for the owner
+	// filters and "Prepared for" before any task is theirs.
+	Users []string `json:"users"`
 }
 
 // PipedriveInfo says whether Pipedrive is connected and where.

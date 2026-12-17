@@ -9,7 +9,7 @@ import { salesApi } from "./api";
 import { AsyncButton, Dialog, Field } from "./components";
 import { useSales } from "./context";
 import { HelpTip } from "./HelpTip";
-import { eventLabel, personStatusLabel, sequenceStatusLabel } from "./sequence";
+import { eventLabel, personStatusLabel, sequenceStatusLabel, stopWords } from "./sequence";
 import type { Company, SequenceView } from "./types";
 
 /** SequencePositions: where each person of a graph sequence stands, what they wait for, and their task's text. */
@@ -138,6 +138,7 @@ export function SequenceButtons({ seq }: { seq: SequenceView }) {
 export function StartSequence({ company }: { company: Company }) {
   const { state, canWrite, run, toast } = useSales();
   const [playbook, setPlaybook] = useState(state.playbooks[0]?.id ?? "");
+  const chosen = state.playbooks.find((p) => p.id === playbook);
   if (!canWrite || state.playbooks.length === 0) {
     return <p className="sales-muted">Not in a sequence.</p>;
   }
@@ -161,6 +162,11 @@ export function StartSequence({ company }: { company: Company }) {
       >
         Start a sequence
       </AsyncButton>
+      {chosen && (
+        <p className="sales-muted sales-seq-stops" id={`seq-stops-${company.id}`}>
+          {stopWords(chosen)}
+        </p>
+      )}
     </div>
   );
 }

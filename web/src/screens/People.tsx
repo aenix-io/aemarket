@@ -24,7 +24,7 @@ import { CategoryBar, useCategory } from "../category";
 import { PERSON_STAGES, ROLES, kindLabel, roleLabel, segmentLabel, stageLabel } from "../kinds";
 import { snoozeLine } from "../prep";
 import { QuickLog } from "../QuickLog";
-import { companyHref, personHref } from "../routes";
+import { companyHref, personHref, routeHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
@@ -163,6 +163,11 @@ export function PeopleScreen() {
             </button>
           )}
           <HelpTip id="people.add" />
+          {canWrite && (
+            <Link href={routeHref({ view: "import", query: {} })} className="btn">
+              Import CSV
+            </Link>
+          )}
         </span>
       </div>
       <DataTable

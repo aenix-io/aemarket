@@ -29,7 +29,7 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { aoeInput, embedSnippet, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
+import { aoeInput, BLIND_TEXT, CONFLICT_TEXT, embedSnippet, REVIEWER_ROLE_TEXT, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
@@ -617,6 +617,7 @@ const PLACEHOLDERS = ["{company}", "{person}", "{form}"];
 const SEGMENTS: Option[] = ["dream100", "integrator", "foundation", "community", "industry", "science", "other"].map((s) => ({ value: s, label: s === "dream100" ? "Dream 100" : s.charAt(0).toUpperCase() + s.slice(1) }));
 
 function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { draft: Form; setDraft: (fn: (f: Form) => Form) => void; config?: CRMConfig; problems: FormProblems | null; readOnly: boolean; me: string }) {
+  const { navigate } = useSales();
   const titleRef = useRef<HTMLInputElement>(null);
   const t = draft.target;
   const set = (patch: Partial<Form>) => setDraft((f) => ({ ...f, ...patch }));
@@ -781,6 +782,16 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
           <span>Ask to confirm by email (double opt-in): marketing consent counts only after the person opens the confirmation link.</span>
         </label>
         <label className="fm-check">
+          <input type="checkbox" disabled={readOnly} checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />
+          <span>Live: the form accepts submissions once published.</span>
+        </label>
+      </section>
+
+      <section className="fm-card" id="fm-review-setup" aria-labelledby="fm-s-review">
+        <h2 id="fm-s-review" className="fm-h2">
+          Program committee review
+        </h2>
+        <label className="fm-check">
           <input type="checkbox" disabled={readOnly} checked={!!draft.review} onChange={(e) => set({ review: e.target.checked || undefined })} />
           <span>The program committee scores the submissions (a call for papers).</span>
         </label>
@@ -789,14 +800,24 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
             <span className="fm-label">Reviewers</span>
             <span className="fm-col">
               <MultiSelect label="Reviewers" value={draft.reviewers ?? []} disabled={readOnly} placeholder="Logins of the program committee" options={(draft.reviewers ?? []).map((x) => ({ value: x, label: x }))} onCreate={(x) => set({ reviewers: [...(draft.reviewers ?? []), x.trim()] })} onChange={(v) => set({ reviewers: v })} />
-              <span className="fm-hint">A login given the reviewer role in Access scores this form, and only this form, with the speakers' names, companies and contacts hidden.</span>
+              <span className="fm-hint">{REVIEWER_ROLE_TEXT}</span>
+              <span className="fm-hint">{BLIND_TEXT}</span>
+              <span className="fm-hint">{CONFLICT_TEXT}</span>
+              {!readOnly && (
+                <a
+                  className="ui-link-btn fm-add-reviewer"
+                  href="/access?role=reviewer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/access?role=reviewer");
+                  }}
+                >
+                  Add a person as Reviewer in Access
+                </a>
+              )}
             </span>
           </div>
         )}
-        <label className="fm-check">
-          <input type="checkbox" disabled={readOnly} checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />
-          <span>Live: the form accepts submissions once published.</span>
-        </label>
       </section>
 
       <section className="fm-card" aria-labelledby="fm-s-deadline">

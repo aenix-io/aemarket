@@ -182,10 +182,10 @@ function RecordCommands({ state, navigate, openPanel }: { state: SalesState; nav
       ],
     });
     return [
-      ...state.companies.map((c) => record("company", c.id, c.name, ["company", c.domain].filter(Boolean).join(" · "), [c.domain ?? ""])),
+      ...state.companies.map((c) => record("company", c.id, c.name, c.domain ?? "", [c.domain ?? ""])),
       ...state.people.map((p) => {
         const co = p.company_id ? byId.get(p.company_id) : undefined;
-        return record("person", p.id, p.name, ["person", p.title, co].filter(Boolean).join(" · "), [p.title ?? "", co ?? ""]);
+        return record("person", p.id, p.name, [p.title, co].filter(Boolean).join(" · "), [p.title ?? "", co ?? ""]);
       }),
     ];
   });
@@ -583,7 +583,7 @@ function SalesShell() {
           {ctx && state && load.kind === "ok" && !reviewer && (
             <SalesProvider value={ctx}>
               <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
-              <AppCommands navigate={navigate} canWrite={state.can_write} />
+              <AppCommands navigate={navigate} canWrite={state.can_write} canAdmin={!!state.can_admin} />
               {view === "crm" ? (
                 <CrmScreen route={route} />
               ) : view === "content" ? (

@@ -591,6 +591,15 @@ func (s *Service) mailMoment(t time.Time) string {
 	return t.Format("Monday, 2 January 2006") + " at " + s.mailTime(t.Format("15:04"))
 }
 
+// UserSeats lists the logins who can work on the data (access.Policy.Seats).
+func (s *Service) UserSeats() []string {
+	p, err := s.store.Policy()
+	if err != nil {
+		return []string{}
+	}
+	return p.Seats()
+}
+
 // UserNames maps each login to the display name the access policy gives
 // it, for the logins that have one.
 func (s *Service) UserNames() map[string]string {

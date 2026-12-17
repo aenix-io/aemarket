@@ -459,3 +459,11 @@ export function aoeInput(deadline?: string): string {
   const t = Date.parse(deadline);
   return Number.isNaN(t) ? "" : new Date(t - 12 * 3600_000).toISOString().slice(0, 16);
 }
+
+/** What the Reviewer role allows, how the review is blind and how
+ *  conflicts of interest are handled: one sentence each, shown in Settings
+ *  and on the Review tab. The conflict rule is ReviewerConflict's
+ *  (pkg/sales/forms_screen.go). */
+export const REVIEWER_ROLE_TEXT = "Reviewer is a role in Access: a reviewer scores only the calls for papers whose Settings name them and sees nothing else of the CRM.";
+export const BLIND_TEXT = "The review is blind: reviewers never see the speakers' names, companies or contacts, and the admins see them only after the review is closed.";
+export const CONFLICT_TEXT = "A talk leaves a reviewer's list when they declare a conflict of interest with it, or when a speaker's email is on the reviewer's work domain (free mail domains do not count).";

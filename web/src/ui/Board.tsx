@@ -4,7 +4,9 @@
 // 4 px threshold separates a drag from the click that opens the card) or by
 // keyboard (Space picks up, arrows move, Space drops, Esc cancels, a live
 // region announces); Won and Lost drop zones appear while dragging; quick add
-// opens an inline card editor at the bottom of a column.
+// opens an inline card editor at the bottom of a column. A click opens the
+// card in the side panel; Enter or a double click opens its own page, and
+// Shift+Enter the side panel.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
@@ -165,7 +167,6 @@ export function Board(p: BoardProps) {
       }
       return;
     }
-    const mod = e.metaKey || e.ctrlKey;
     switch (e.key) {
       case " ":
         e.preventDefault();
@@ -174,7 +175,7 @@ export function Board(p: BoardProps) {
         return;
       case "Enter":
         e.preventDefault();
-        p.onOpen(card.id, { full: mod });
+        p.onOpen(card.id, { full: !e.shiftKey });
         return;
       case "ArrowDown":
       case "j":
@@ -301,6 +302,7 @@ export function Board(p: BoardProps) {
                         handle={drag.handleProps(id)}
                         onKeyDown={(e) => onCardKey(e, c, ci, index)}
                         onFocus={() => setFocus({ col: ci, index })}
+                        onDoubleClick={() => p.onOpen(id, { full: true })}
                       />
                     </div>
                   );
@@ -368,10 +370,12 @@ interface CardViewProps {
   handle?: { onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void };
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
   onFocus?: () => void;
+  /** onDoubleClick opens the card's own page. */
+  onDoubleClick?: () => void;
 }
 
 /** CardView: one deal card (crm-ux.md 5.2). */
-export function CardView({ card, stage, today, compact, open, source, picked, tabIndex, refCb, handle, onKeyDown, onFocus }: CardViewProps) {
+export function CardView({ card, stage, today, compact, open, source, picked, tabIndex, refCb, handle, onKeyDown, onFocus, onDoubleClick }: CardViewProps) {
   const rot = rotting(card, stage);
   const pastClose = card.close ? card.close < today : false;
   return (
@@ -386,6 +390,8 @@ export function CardView({ card, stage, today, compact, open, source, picked, ta
       className={`ui-bcard ui-rot-${rot}${source ? " ui-dragging-src" : ""}${picked ? " ui-bcard-picked" : ""}${open ? " ui-bcard-open" : ""}`}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
+      onDoubleClick={onDoubleClick}
+      aria-keyshortcuts="Enter Shift+Enter Space"
       {...handle}
     >
       <div className="ui-bcard-title">
