@@ -13,7 +13,7 @@ dashboards cover what Pipedrive holds today and what we start tracking now.
 
 | Object | Count | Notes |
 | --- | --- | --- |
-| Pipelines | 14 | 89 stages; only "Dream 100" sets stage probabilities |
+| Pipelines | 14 | 89 stages; only "Dream 100" sets stage probabilities; the import gives the other pipelines' stages a ladder from 10% to 90% by order, editable in the settings |
 | Deals | 398 | 216 open, 181 lost, 1 won; EUR 223, USD 175; 63 with a value; no deal has a probability; 3 an expected close date |
 | Leads | 110 | not archived, not converted |
 | People | 943 | 5 custom fields (job title, LinkedIn, summaries, country, GitHub/X) |

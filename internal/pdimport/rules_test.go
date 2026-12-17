@@ -177,3 +177,17 @@ func TestMIMEType(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultProbabilities(t *testing.T) {
+	st := []PDStage{{ID: 1, Name: "Contact"}, {ID: 2, Name: "Demo"}, {ID: 3, Name: "Proposal"}, {ID: 4, Name: "Negotiation"}, {ID: 5, Name: "Lost"}}
+	got := DefaultProbabilities(st)
+	want := map[Int]int{1: 10, 2: 35, 3: 65, 4: 90, 5: 0}
+	for id, p := range want {
+		if got[id] != p {
+			t.Errorf("stage %d: %d, want %d", id, got[id], p)
+		}
+	}
+	if one := DefaultProbabilities(st[:1]); one[1] != 50 {
+		t.Errorf("a single open stage: %d", one[1])
+	}
+}

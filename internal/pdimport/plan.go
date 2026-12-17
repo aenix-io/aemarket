@@ -342,6 +342,7 @@ func (pl *planner) pipelines() {
 			return stages[i].ID < stages[j].ID
 		})
 		probs := StageProbabilities(p, stages)
+		ladder := DefaultProbabilities(stages)
 		var old *sales.Pipeline
 		for i := range pl.ex.CRM.Config.Pipelines {
 			x := &pl.ex.CRM.Config.Pipelines[i]
@@ -367,10 +368,13 @@ func (pl *planner) pipelines() {
 			if o, ok := oldStage[int(s.ID)]; ok {
 				st = o
 			}
+			_, had := oldStage[int(s.ID)]
 			st.Name, st.PipedriveID = strings.TrimSpace(s.Name), int(s.ID)
-			st.Probability = 0
-			if probs {
+			switch {
+			case probs:
 				st.Probability = min(max(int(s.DealProbability), 0), 100)
+			case !had:
+				st.Probability = ladder[s.ID]
 			}
 			st.RottingDays = 0
 			if s.RottenFlag && s.RottenDays > 0 {

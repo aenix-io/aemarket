@@ -127,8 +127,8 @@ func TestPlanPipelines(t *testing.T) {
 		t.Errorf("probabilities kept where set: %+v", d100.Stages)
 	}
 	inbound := r.Pipelines[2]
-	if len(inbound.Stages) != 2 || inbound.Stages[0].Probability != 0 {
-		t.Errorf("Inbound: the inactive unused stage is dropped, the default 100 becomes 0: %+v", inbound.Stages)
+	if len(inbound.Stages) != 2 || inbound.Stages[0].Probability != 10 || inbound.Stages[1].Probability != 90 {
+		t.Errorf("Inbound: the inactive unused stage is dropped, the default 100 becomes the 10–90 ladder: %+v", inbound.Stages)
 	}
 	if !r.Pipelines[0].Archived || r.Pipelines[0].Stages[1].Kind != sales.StageLost || r.Pipelines[0].Stages[0].Kind != sales.StageOpen {
 		t.Errorf("Worldwide: %+v", r.Pipelines[0])
