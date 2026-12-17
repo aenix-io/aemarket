@@ -2,7 +2,7 @@
 // presets and the comparison period, the change of a number against it,
 // labels of months, weeks and buckets, and money in the report currency.
 
-import { addDays, addMonths, toDate } from "../ui/dates";
+import { addDays, addMonths, formatLong, toDate } from "../ui/dates";
 import type { KpiDelta } from "../charts";
 import { count, formatDay, formatMoney, formatMoneyCompact, formatMonth, formatPercent } from "../ui/format";
 
@@ -47,12 +47,13 @@ function quarterStart(day: string): string {
 }
 
 /** periodRange: the days a preset covers on `today`, both ends included;
- *  a "this …" period ends today. */
-export function periodRange(p: PeriodPreset, today: string, custom?: Partial<Range>): Range {
+ *  a "this …" period ends today; this week starts on the workspace's week
+ *  start. */
+export function periodRange(p: PeriodPreset, today: string, custom?: Partial<Range>, weekStart: "monday" | "sunday" = "monday"): Range {
   switch (p) {
     case "this_week": {
       const wd = toDate(today).getUTCDay();
-      return { from: addDays(today, -((wd + 6) % 7)), to: today };
+      return { from: addDays(today, -(weekStart === "sunday" ? wd : (wd + 6) % 7)), to: today };
     }
     case "this_month":
       return { from: monthStart(today), to: today };
@@ -260,3 +261,63 @@ export const BOARD_LABEL: Record<Board, string> = {
 };
 
 export const BOARDS = Object.keys(BOARD_LABEL) as Board[];
+
+/** The parts of a conversion the texts below read (FxUse, DashRate). */
+interface FxLike {
+  currency: string;
+  report: string;
+  rate?: number;
+  set_on?: string;
+  fixed?: boolean;
+  missing?: boolean;
+}
+
+/** longDay: "9 April 2026" for 2026-04-09. */
+function longDay(day: string): string {
+  return formatLong(day).replace(/^[A-Za-z]+, /, "");
+}
+
+/** rateNumber: a rate as it was set, without trailing zeros. */
+export function rateNumber(rate: number): string {
+  return String(Math.round(rate * 1e6) / 1e6);
+}
+
+/** fxText: how a deal's amount went into the report currency, for its money
+ *  block; null when it is already in the report currency. */
+export function fxText(fx: FxLike | undefined, status?: string): string | null {
+  if (!fx || fx.currency === fx.report) {
+    return null;
+  }
+  if (fx.missing) {
+    return `There is no rate for ${fx.currency}, so the amount counts at par in ${fx.report}. An admin adds the rate in Settings.`;
+  }
+  const rate = rateNumber(fx.rate ?? 1);
+  if (fx.fixed) {
+    const how = status === "won" ? "won" : status === "lost" ? "lost" : "closed";
+    return fx.set_on
+      ? `Converted to ${fx.report} at ${rate}, the rate fixed when the deal was ${how} on ${longDay(fx.set_on)}.`
+      : `Converted to ${fx.report} at ${rate}, the rate fixed when the deal was ${how}.`;
+  }
+  return fx.set_on ? `Converted to ${fx.report} at ${rate}, the rate set in Settings on ${longDay(fx.set_on)}.` : `Converted to ${fx.report} at ${rate}, the rate set in Settings.`;
+}
+
+/** ratesText: the rates a dashboard converted at, with the days they were
+ *  set; null when every amount was in the report currency. */
+export function ratesText(rates: readonly { currency: string; rate: number; set_on?: string; table_deals: number; fixed_deals: number }[], currency: string): string | null {
+  const table = rates.filter((r) => r.table_deals > 0 && r.rate > 0);
+  const fixed = rates.reduce((n, r) => n + r.fixed_deals, 0);
+  const parts: string[] = [];
+  if (table.length > 0) {
+    const list = table.map((r) => `${r.currency} at ${rateNumber(r.rate)}${r.set_on ? `, set on ${longDay(r.set_on)}` : ""}`).join("; ");
+    parts.push(`Open deals are converted to ${currency} at the rates of the settings: ${list}.`);
+  }
+  if (fixed > 0) {
+    parts.push(`${fixed === 1 ? "One closed deal is" : `${fixed.toLocaleString("en")} closed deals are`} converted at the rate fixed when ${fixed === 1 ? "it" : "each"} closed.`);
+  }
+  return parts.length ? parts.join(" ") : null;
+}
+
+/** fxMissingText: the warning about one currency without a rate. */
+export function fxMissingText(m: { currency: string; deals: number }, currency: string): string {
+  return `${plural(m.deals, "deal")} in ${m.currency} ${m.deals === 1 ? "has" : "have"} no rate, so ${m.deals === 1 ? "its amount counts" : "their amounts count"} at par with ${currency}.`;
+}

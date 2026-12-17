@@ -107,3 +107,16 @@ func (s *Store) Has(sha string) bool {
 	_, err := os.Stat(s.path(sha))
 	return err == nil
 }
+
+// Remove deletes a blob; one that is not stored is no error. The caller
+// makes sure no record points at it any more.
+func (s *Store) Remove(sha string) error {
+	if !ValidSHA(sha) {
+		return ErrNotFound
+	}
+	err := os.Remove(s.path(sha))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}

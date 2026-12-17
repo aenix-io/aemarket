@@ -27,7 +27,11 @@ type TimelineEntry struct {
 // mail bodies), touches and the campaign messages its people got, newest
 // first. A company's includes its deals'
 // records; a deal's the touches of its people since it was created.
-func (s *Service) Timeline(companyID, personID, dealID string) ([]TimelineEntry, error) {
+//
+// A mail thread the visitor may not read (someone else's private thread)
+// stays on the timeline as "a private email thread of its owner" with its
+// date only (model.RedactThread), and its attachments are left out.
+func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]TimelineEntry, error) {
 	n := 0
 	for _, x := range []string{companyID, personID, dealID} {
 		if x != "" {
@@ -83,14 +87,29 @@ func (s *Service) Timeline(companyID, personID, dealID string) ([]TimelineEntry,
 			out = append(out, TimelineEntry{Kind: "note", At: x.At, Note: &x})
 		}
 	}
+	hidden := map[string]bool{} // the threads the visitor may not read
+	hiddenFiles := map[string]bool{}
 	for i := range d.CRM.Mail {
 		x := d.CRM.Mail[i]
+		owner := model.ThreadOwner(x, d.Mailboxes)
+		if !model.ThreadVisible(x, owner, v.Login, v.CanAdmin) {
+			hidden[x.ID] = true
+			for _, m := range x.Messages {
+				for _, fid := range m.FileIDs {
+					hiddenFiles[fid] = true
+				}
+			}
+			x = model.RedactThread(x, owner)
+		}
 		if on(x.DealID, x.CompanyID, x.PersonIDs) {
 			out = append(out, TimelineEntry{Kind: "mail", At: x.At, Mail: &x})
 		}
 	}
 	for i := range d.CRM.Files {
 		x := d.CRM.Files[i]
+		if hidden[x.ThreadID] || hiddenFiles[x.ID] {
+			continue
+		}
 		if !x.Inline && on(x.DealID, x.CompanyID, x.PersonIDs) {
 			out = append(out, TimelineEntry{Kind: "file", At: x.At, File: &x})
 		}

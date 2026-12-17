@@ -141,6 +141,17 @@ export default function Mail({ route }: { route: Route }) {
     }
   };
 
+  const shareByDefault = async (m: MailboxView, share: boolean) => {
+    boxes.set((xs) => (xs ?? []).map((x) => (x.id === m.id ? { ...x, share_threads: share } : x)));
+    try {
+      await mailApi.shareByDefault(m.id, share);
+      toast.toast({ text: share ? `New threads of ${m.email} are shared with the team.` : `New threads of ${m.email} stay private to you.` });
+    } catch (e) {
+      boxes.set((xs) => (xs ?? []).map((x) => (x.id === m.id ? { ...x, share_threads: !share } : x)));
+      toast.toast({ tone: "error", text: `${m.email} was not changed: ${errorText(e)}` });
+    }
+  };
+
   const mine = (boxes.data ?? []).filter((m) => m.mine);
   const own = (boxes.data ?? []).map((m) => m.email);
   const linkItems = [
@@ -170,6 +181,10 @@ export default function Mail({ route }: { route: Route }) {
               <button type="button" className="ml-box" onClick={() => setQuery({ box: q.box === m.id ? undefined : m.id })} aria-pressed={q.box === m.id}>
                 <StatusDot status={m.needs_reconsent || m.sync.error ? "failed" : m.can_read ? "ok" : "pending"} label={m.email} />
               </button>
+              <label className="fm-check ml-box-share">
+                <input type="checkbox" checked={m.share_threads} disabled={!canWrite} onChange={(e) => void shareByDefault(m, e.target.checked)} />
+                <span>Share new threads with the team</span>
+              </label>
               {m.needs_reconsent ? (
                 <button type="button" className="ui-link-btn ml-box-fix" onClick={() => void reconsent(m)}>
                   Reconnect: Google asks for access again
@@ -238,6 +253,7 @@ export default function Mail({ route }: { route: Route }) {
                   <span className="ml-t-who">{t.sent ? `To ${t.participants.filter((p) => !own.includes(addressOf(p))).map(nameOf).slice(0, 2).join(", ") || "yourself"}` : nameOf(t.from ?? t.participants[0] ?? "")}</span>
                   {t.messages > 1 && <span className="ml-t-n ui-tnum">{t.messages}</span>}
                   {t.attachments > 0 && <Icon name="attach" size={12} />}
+                  {!t.shared && <Icon name="lock" size={12} label={t.owner ? `Private to ${t.owner}` : "Private"} />}
                   <span className="ml-t-at ui-tnum">{shortDate(t.at)}</span>
                 </span>
                 <span className="ml-t-subject">{t.subject || "(no subject)"}</span>
@@ -274,7 +290,7 @@ export default function Mail({ route }: { route: Route }) {
             own={own}
             boxes={mine}
             onClose={() => navigate(mailHref(undefined, q as Record<string, string>))}
-            onLinked={(t) => setThreads((xs) => xs.map((x) => (x.id === t.id ? { ...x, deal_id: t.deal_id, deal: t.deal } : x)))}
+            onLinked={(t) => setThreads((xs) => xs.map((x) => (x.id === t.id ? { ...x, deal_id: t.deal_id, deal: t.deal, shared: t.shared ?? x.shared } : x)))}
             onSent={() => void load(0)}
           />
         ) : (
@@ -285,6 +301,43 @@ export default function Mail({ route }: { route: Route }) {
       {composing && <ComposeDialog boxes={mine} onClose={() => setComposing(false)} onSent={() => void load(0)} />}
       {connecting && <ConnectDialog onClose={() => setConnecting(false)} />}
     </div>
+  );
+}
+
+// ---- sharing ----
+
+/** ShareSwitch: a thread is private to its owner unless shared; its owner
+ *  and admins switch that, everyone else sees which it is. */
+function ShareSwitch({ thread, onChange }: { thread: ThreadDetail; onChange: (shared: boolean) => void }) {
+  const { state } = useSales();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const mayChange = !!state.can_admin || (!!thread.owner && thread.owner === state.me);
+  const shared = !!thread.shared;
+  if (!mayChange) {
+    return shared ? null : (
+      <span className="fm-muted ml-share">
+        <Icon name="lock" size={12} /> Private to {thread.owner || "its owner"}
+      </span>
+    );
+  }
+  const flip = async () => {
+    setBusy(true);
+    try {
+      const t = await mailApi.shareThread(thread.id, !shared);
+      onChange(!!t.shared);
+      toast.toast({ text: t.shared ? "The team can read this thread now." : `Only ${thread.owner || "its owner"} and admins can read this thread now.` });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The thread was not changed: ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="fm-check ml-share" title="Shared threads are read by the whole team; a private one only by its owner and admins">
+      <input type="checkbox" checked={shared} disabled={busy} onChange={() => void flip()} />
+      <span>Shared with the team</span>
+    </label>
   );
 }
 
@@ -456,7 +509,7 @@ function LinkPicker({ thread, onLinked }: { thread: ThreadDetail & { deal?: stri
 
 // ---- the reading pane ----
 
-function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: MailboxView[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string }) => void; onSent: () => void }) {
+function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string; own: string[]; boxes: MailboxView[]; onClose: () => void; onLinked: (t: { id: string; deal_id?: string; deal?: string; shared?: boolean }) => void; onSent: () => void }) {
   const { navigate, canWrite } = useSales();
   const th = useLoad(() => mailApi.thread(id), [id]);
   const [dealTitle, setDealTitle] = useState<string>("");
@@ -543,6 +596,13 @@ function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string;
           ))}
           {(t.person_ids?.length ?? 0) > 3 && <span className="fm-muted"> · {(t.person_ids?.length ?? 0) - 3} more</span>}
           <span className="ui-toolbar-gap" />
+          <ShareSwitch
+            thread={t}
+            onChange={(shared) => {
+              th.set(() => ({ ...t, shared }));
+              onLinked({ id: t.id, deal_id: t.deal_id, deal: dealTitle || undefined, shared });
+            }}
+          />
           {canWrite && (
             <LinkPicker
               thread={{ ...t, deal: dealTitle }}

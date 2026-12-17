@@ -785,6 +785,9 @@ export function timelineItems(entries: TimelineEntry[], names: TimelineNames, ta
         pinned: n.pinned,
         tags: tags(n.deal_id, n.person_ids),
       });
+    } else if (e.mail?.private) {
+      const m = e.mail;
+      out.push({ id: `m:${m.id}`, kind: "mail", at: m.at, title: privateThreadTitle(m.owner), tags: tags(m.deal_id, m.person_ids) });
     } else if (e.mail) {
       const m = e.mail;
       const last = m.messages[m.messages.length - 1];
@@ -862,4 +865,10 @@ export function committee<T extends { role?: string; name: string }>(people: T[]
     label: r ? roleLabel(r) : "No role yet",
     people: groups.get(r)!.sort((a, b) => a.name.localeCompare(b.name)),
   }));
+}
+
+/** privateThreadTitle: how someone else's private mail thread reads on a
+ *  timeline; its date is beside it. */
+export function privateThreadTitle(owner?: string): string {
+  return owner ? `A private email thread of ${owner}` : "A private email thread";
 }

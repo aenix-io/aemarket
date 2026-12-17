@@ -12,7 +12,7 @@ import (
 // crm/views.yaml.
 
 // ViewEntities are the lists a view can belong to.
-var ViewEntities = []string{"company", "person", "deal", "task", "submission"}
+var ViewEntities = []string{"company", "person", "deal", "task", "submission", "article"}
 
 // ViewLayouts are how a view draws its list.
 var ViewLayouts = []string{"table", "board"}

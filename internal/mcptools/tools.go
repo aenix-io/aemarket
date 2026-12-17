@@ -49,6 +49,7 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	addForms(s, t)
 	addCampaigns(s, t)
 	addMail(s, t)
+	addContentSection(s, t)
 	addPublish(s, t)
 }
 

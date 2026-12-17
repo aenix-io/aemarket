@@ -112,9 +112,15 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 	}
 	var thread *model.MailThread
 	if in.ThreadID != "" {
+		// A reply goes from the sender's own mailbox, so they read the
+		// thread as its owner does (an admin as well, for an imported
+		// thread without a mailbox).
 		t, err := s.MailThread(in.ThreadID)
 		if err != nil {
 			return m, nil, err
+		}
+		if owner := model.ThreadOwner(t, d.Mailboxes); !model.ThreadVisible(t, owner, actor, false) {
+			return m, nil, errPrivateThread(owner)
 		}
 		if t.MailboxID != "" && t.MailboxID != m.ID {
 			return m, nil, invalid("This conversation is in another mailbox. Answer it from that mailbox.")
@@ -293,7 +299,8 @@ func (s *Service) deliver(ctx context.Context, actor string, in MailSendInput) (
 	}
 	d := s.store.Data()
 	at := s.stamp()
-	t := model.MailThread{ID: newID(s.Now()), Subject: in.Subject, MailboxID: m.ID, GmailThreadID: sent.ThreadID, At: at, Messages: []model.MailMessage{}}
+	t := model.MailThread{ID: newID(s.Now()), Subject: in.Subject, MailboxID: m.ID, GmailThreadID: sent.ThreadID, At: at, Messages: []model.MailMessage{},
+		Owner: model.MailboxOwner(m), Shared: m.ShareThreads}
 	if thread != nil {
 		t = *thread
 		t.Messages = append([]model.MailMessage(nil), thread.Messages...)
@@ -405,13 +412,14 @@ func shorten(s string, n int) string {
 // MailDraft gathers the context of a message to a person, a company's
 // people, a deal's people or a thread, for the agent to write the draft
 // the user then sends (crm_mail_send with their confirmation).
-func (s *Service) MailDraft(login string, in MailDraftInput) (MailDraftContext, error) {
+func (s *Service) MailDraft(v Visitor, in MailDraftInput) (MailDraftContext, error) {
+	login := v.Login
 	d := s.store.Data()
 	out := MailDraftContext{People: []DraftPerson{}, Touches: []model.Touch{}, Signals: []model.Signal{}, Purpose: strings.TrimSpace(in.Purpose)}
 	personIDs := map[string]bool{}
 	companyID := in.CompanyID
 	if in.ThreadID != "" {
-		t, err := s.MailThread(in.ThreadID)
+		t, err := s.ReadableThread(v, in.ThreadID)
 		if err != nil {
 			return out, err
 		}

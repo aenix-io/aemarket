@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,21 @@ type Options struct {
 	// DefaultTargets. The import writes a category's target only while
 	// the settings have none for it.
 	Targets map[string]PDTarget
+	// Location is the workspace's time zone (AEMARKET_TZ): Pipedrive's
+	// due times are UTC and become wall-clock times there. nil is UTC.
+	Location *time.Location
+	// OwnAddresses and OwnDomains are our own side of the mail (the
+	// workspace's mailboxes, the users of the access policy, our
+	// domains): they never decide which company or people a thread is
+	// about. The Pipedrive users, the mailboxes and the campaign domains
+	// of the settings are added by the plan itself.
+	OwnAddresses []string
+	OwnDomains   []string
+	// LastWritten is, by record (HistoryKey), the hash of the record as an
+	// earlier import wrote it, read from the repository's history; it
+	// stands in for the hash on records an import wrote before records
+	// carried one.
+	LastWritten map[string]string
 }
 
 // PDTarget is a Pipedrive pipeline and one of its stages.
@@ -85,6 +101,9 @@ type Counts struct {
 	Updated   int `json:"updated"`
 	Unchanged int `json:"unchanged"`
 	Skipped   int `json:"skipped"`
+	// Kept counts the imported records changed in aemarket since the
+	// import last wrote them: they stay as aemarket has them.
+	Kept int `json:"kept"`
 }
 
 // BlobCopy is one file's bytes to put into the blob store.
@@ -143,7 +162,24 @@ type Report struct {
 	UnreadableMail      []string       `json:"unreadable_mail,omitempty"`
 	FilesNoBytes        int            `json:"files_without_bytes"`
 	InlineImages        int            `json:"inline_images_rewritten"`
-	Notes               []string       `json:"notes,omitempty"`
+	// DraftOnlyThreads are the threads whose every message is an unsent
+	// draft or deleted: there is no correspondence to keep.
+	DraftOnlyThreads int `json:"draft_only_threads"`
+	// Conflicts are the records changed both in aemarket and in Pipedrive
+	// since the last import; aemarket's version was kept.
+	Conflicts []Conflict `json:"conflicts,omitempty"`
+	// Duplicates are the companies and people this run kept apart from a
+	// record they may be the same as.
+	Duplicates []sales.Duplicate `json:"duplicates,omitempty"`
+	Notes      []string          `json:"notes,omitempty"`
+}
+
+// Conflict is an imported record changed in aemarket and in Pipedrive.
+type Conflict struct {
+	Kind        string `json:"kind"`
+	ID          string `json:"id"`
+	PipedriveID string `json:"pipedrive_id"`
+	Name        string `json:"name"`
 }
 
 // Result is the plan: the records to write (created and changed ones),
@@ -160,10 +196,13 @@ type Result struct {
 	Files      []sales.File       `json:"files"`
 	// Targets are the crm_targets the settings lack, by category.
 	Targets map[string]sales.CRMTarget `json:"targets,omitempty"`
-	Blobs   []BlobCopy                 `json:"blobs"`
-	Counts  map[string]Counts          `json:"counts"`
-	Checks  []Check                    `json:"checks"`
-	Report  Report                     `json:"report"`
+	// Duplicates is the whole list of possible duplicates to store when
+	// this run added to it; nil leaves it as it is.
+	Duplicates *[]sales.Duplicate `json:"duplicates,omitempty"`
+	Blobs      []BlobCopy         `json:"blobs"`
+	Counts     map[string]Counts  `json:"counts"`
+	Checks     []Check            `json:"checks"`
+	Report     Report             `json:"report"`
 }
 
 // OK reports whether every check passed.
@@ -179,7 +218,14 @@ func (r Result) OK() bool {
 // Writes is the number of records the plan writes.
 func (r Result) Writes() int {
 	return len(r.Pipelines) + len(r.Fields) + len(r.Companies) + len(r.People) + len(r.Deals) + len(r.Activities) +
-		len(r.Notes) + len(r.Mail) + len(r.Files) + len(r.Targets)
+		len(r.Notes) + len(r.Mail) + len(r.Files) + len(r.Targets) + dupWrites(r.Duplicates)
+}
+
+func dupWrites(d *[]sales.Duplicate) int {
+	if d == nil {
+		return 0
+	}
+	return 1
 }
 
 // fieldInfo is one imported field: its definition and how to read its
@@ -215,7 +261,7 @@ type planner struct {
 	coByDom   map[string]int
 	coByName  map[string]int
 	peByPD    map[int]int
-	peByEmail map[string]int
+	peByEmail map[string][]int // every person with the address, in order
 	peByLI    map[string]int
 	peByName  map[string]int
 	touchedCo map[int]bool
@@ -230,6 +276,18 @@ type planner struct {
 	msgFiles  map[int][]msgFile
 
 	planned []sales.Deal // every deal the dump maps to, for the checks
+	// dealCompany is each deal's company as the data will hold it.
+	dealCompany map[string]string
+
+	own        map[string]bool // our own addresses
+	ownDomains []string
+	testCo     map[string]bool // companies named like test records
+	dups       []sales.Duplicate
+	actOptions map[string]map[string]string // activity field key → option id → label
+	// mailData are the people and companies a thread's addresses are
+	// matched against, in id order, so a shared address finds the same
+	// record whatever order the repository lists them in.
+	mailData sales.Dataset
 }
 
 type msgFile struct {
@@ -266,12 +324,15 @@ func Plan(d Dump, existing sales.Dataset, o Options) (Result, error) {
 		fields: map[sales.FieldEntity][]*fieldInfo{}, builtin: map[sales.FieldEntity]map[string]string{},
 		labels: map[string]string{},
 		coByPD: map[int]int{}, coByDom: map[string]int{}, coByName: map[string]int{},
-		peByPD: map[int]int{}, peByEmail: map[string]int{}, peByLI: map[string]int{}, peByName: map[string]int{},
+		peByPD: map[int]int{}, peByEmail: map[string][]int{}, peByLI: map[string]int{}, peByName: map[string]int{},
 		touchedCo: map[int]bool{}, touchedPe: map[int]bool{},
 		orgMap: map[int]string{}, personMap: map[int]string{}, dealMap: map[int]string{}, leadMap: map[string]string{},
 		threadMap: map[int]string{}, msgThread: map[int]int{}, msgFiles: map[int][]msgFile{},
+		dealCompany: map[string]string{}, own: map[string]bool{}, testCo: map[string]bool{},
+		actOptions: map[string]map[string]string{},
 	}
 	pl.rep = &pl.res.Report
+	pl.ownSide()
 	pl.pipelines()
 	pl.targets()
 	pl.fieldDefs()
@@ -285,6 +346,7 @@ func Plan(d Dump, existing sales.Dataset, o Options) (Result, error) {
 	pl.files()
 	pl.mail()
 	pl.finishShared()
+	pl.duplicates()
 	pl.checks()
 	return pl.res, nil
 }
@@ -323,6 +385,13 @@ func (pl *planner) count(kind string, created, changed bool) {
 	default:
 		c.Unchanged++
 	}
+	pl.res.Counts[kind] = c
+}
+
+// keep counts an imported record left as aemarket has it.
+func (pl *planner) keep(kind string) {
+	c := pl.res.Counts[kind]
+	c.Kept++
 	pl.res.Counts[kind] = c
 }
 
@@ -417,6 +486,12 @@ func (pl *planner) pipelines() {
 		if len(np.Stages) > 0 {
 			pl.firstStage[int(p.ID)] = [2]string{np.ID, np.Stages[0].ID}
 		}
+		src := sourceHash(p, stages)
+		if old != nil && pl.changedInAemarket("", old.PipedriveSync, pipelineHash(*old)) {
+			pl.kept(KindPipelines, old.ID, strconv.Itoa(int(p.ID)), old.Name, old.PipedriveSync, src, pipelineHash(*old) != pipelineHash(np))
+			continue
+		}
+		np.PipedriveSync = stamped(pipelineHash(np), src)
 		changed := old == nil || !same(*old, np)
 		pl.count(KindPipelines, old == nil, changed)
 		if changed {
@@ -498,16 +573,31 @@ func (pl *planner) fieldDefs() {
 	pl.entityFields(sales.EntityDeal, pl.d.DealFields, append(dealVals, leadVals...))
 	pl.entityFields(sales.EntityPerson, pl.d.PersonFields, personVals)
 	pl.entityFields(sales.EntityCompany, pl.d.OrgFields, orgVals)
-	// The phone numbers of people come as a custom field of their own.
-	phones := 0
-	for _, x := range pl.d.Persons {
-		if len(phoneList(x.Phones)) > 0 {
-			phones++
+	for _, f := range pl.d.ActivityFields {
+		if f.Key != "outcome" && f.Key != "priority" {
+			continue
 		}
+		opts := map[string]string{}
+		for _, o := range f.Options {
+			if l := html.UnescapeString(strings.TrimSpace(o.Label)); l != "" {
+				opts[optionKey(string(o.ID))] = l
+			}
+		}
+		pl.actOptions[f.Key] = opts
 	}
-	if phones > 0 {
-		pl.addField(sales.EntityPerson, PDField{Key: "phone", Name: "Phone", FieldType: "phone"}, phones)
+}
+
+// activityOption is the label of an activity's outcome or priority, the
+// Pipedrive option id when the dump has no labels for it.
+func (pl *planner) activityOption(key string, id Str) string {
+	v := strings.TrimSpace(string(id))
+	if v == "" {
+		return ""
 	}
+	if l, ok := pl.actOptions[key][optionKey(v)]; ok {
+		return l
+	}
+	return v
 }
 
 func (pl *planner) formField(f PDField, label string) bool {
@@ -552,12 +642,11 @@ func (pl *planner) entityFields(e sales.FieldEntity, defs []PDField, values []ma
 				continue
 			}
 		}
-		if n == 0 && !pl.formField(f, label) {
-			reason := "no value"
-			if strings.Contains(low, "safe to delete") || strings.Contains(low, "unused") {
-				reason = "unused leftover"
-			}
-			pl.rep.SkippedFields = append(pl.rep.SkippedFields, SkippedField{Entity: e, Label: label, Reason: reason})
+		// A field without a value yet is created all the same (a form or
+		// an automation may fill it after the switch), except one its own
+		// label calls a leftover.
+		if n == 0 && !pl.formField(f, label) && (strings.Contains(low, "safe to delete") || strings.Contains(low, "unused")) {
+			pl.rep.SkippedFields = append(pl.rep.SkippedFields, SkippedField{Entity: e, Label: label, Reason: "unused leftover without a value"})
 			continue
 		}
 		pl.addField(e, f, n)
@@ -817,9 +906,6 @@ func number(v any) (float64, bool) {
 // with fill only empty keys are set (a shared record).
 func (pl *planner) customValues(e sales.FieldEntity, raw map[string]any, fields map[string]any, fill bool) map[string]any {
 	for _, fi := range pl.fields[e] {
-		if fi.pd.Key == "phone" {
-			continue
-		}
 		v, ok := pl.value(fi, raw[fi.pd.Key])
 		if fill {
 			if _, has := fields[fi.def.Key]; has || !ok {
@@ -881,7 +967,11 @@ func (pl *planner) indexPerson(i int) {
 	if _, ok := pl.peByPD[p.PipedriveID]; p.PipedriveID != 0 && !ok {
 		pl.peByPD[p.PipedriveID] = i
 	}
-	put(pl.peByEmail, strings.ToLower(strings.TrimSpace(p.Email)))
+	for _, e := range append([]string{p.Email}, p.Emails...) {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" && !slices.Contains(pl.peByEmail[e], i) {
+			pl.peByEmail[e] = append(pl.peByEmail[e], i)
+		}
+	}
 	put(pl.peByLI, sales.LinkedInKey(p.LinkedIn))
 	if p.CompanyID != "" {
 		put(pl.peByName, strings.ToLower(strings.TrimSpace(p.Name))+"|"+p.CompanyID)
@@ -921,19 +1011,32 @@ func (pl *planner) orgs() {
 			continue
 		}
 		dom := websiteDomain(string(o.Website))
+		key := sales.NameKey(name)
 		i, how := -1, ""
+		var dup *sales.Duplicate
 		if j, ok := pl.coByPD[int(o.ID)]; ok {
 			i, how = j, "pipedrive_id"
 		} else if j, ok := pl.coByDom[dom]; ok && dom != "" {
-			i, how = j, "domain"
-		} else if j, ok := pl.coByName[sales.NameKey(name)]; ok && sales.NameKey(name) != "" {
-			i, how = j, "name"
+			// The same domain merges only with the same name; another name
+			// at the domain (a subsidiary, a reseller) is kept apart.
+			if key != "" && sales.NameKey(pl.companies[j].Name) == key {
+				i, how = j, "domain"
+			} else {
+				dup = &sales.Duplicate{Kind: "company", OfID: pl.companies[j].ID, OfName: pl.companies[j].Name, Reason: "domain", Value: dom}
+			}
+		} else if j, ok := pl.coByName[key]; ok && key != "" {
+			dup = &sales.Duplicate{Kind: "company", OfID: pl.companies[j].ID, OfName: pl.companies[j].Name, Reason: "name", Value: name}
 		}
 		if i < 0 {
 			c := sales.Company{ID: pl.derive(o.AddTime, "pipedrive-org", strconv.Itoa(int(o.ID))), Name: name, Domain: dom,
 				Segment: sales.SegmentOther, Source: "pipedrive", CreatedAt: Stamp(o.AddTime), CreatedBy: pl.o.Actor}
 			pl.companies = append(pl.companies, c)
 			i, how = len(pl.companies)-1, "created"
+			if dup != nil {
+				dup.ID, dup.Name, dup.PipedriveID = c.ID, name, int(o.ID)
+				pl.duplicate(*dup)
+				pl.rep.CompaniesMatched["kept apart"]++
+			}
 		}
 		if how != "created" {
 			pl.rep.CompaniesMatched[how]++
@@ -954,16 +1057,27 @@ func (pl *planner) orgs() {
 		pl.indexCompany(i)
 		pl.orgMap[int(o.ID)] = c.ID
 	}
+	for _, c := range pl.companies {
+		if TestRecordName(c.Name) {
+			pl.testCo[c.ID] = true
+		}
+	}
 }
 
 func phoneList(ps []PDEmail) []string {
-	var out []string
+	var prim, rest []string
 	for _, p := range ps {
-		if v := strings.TrimSpace(p.Value); v != "" {
-			out = append(out, v)
+		v := strings.TrimSpace(p.Value)
+		if v == "" {
+			continue
+		}
+		if p.Primary {
+			prim = append(prim, v)
+		} else {
+			rest = append(rest, v)
 		}
 	}
-	return out
+	return append(prim, rest...)
 }
 
 func emailList(es []PDEmail) []string {
@@ -1005,7 +1119,7 @@ func (pl *planner) persons() {
 		}
 		companyID := pl.orgMap[int(x.OrgID)]
 		li := pl.builtinValue(sales.EntityPerson, x.CustomFields, "linkedin")
-		i, how := pl.matchPerson(int(x.ID), emails, li, name, companyID)
+		i, how, dup := pl.matchPerson(int(x.ID), emails, li, name, companyID)
 		if i < 0 {
 			p := sales.Person{ID: pl.derive(x.AddTime, "pipedrive-person", strconv.Itoa(int(x.ID))), Name: name,
 				CompanyID: companyID, Source: "pipedrive", CreatedAt: Stamp(x.AddTime), CreatedBy: pl.o.Actor}
@@ -1014,6 +1128,11 @@ func (pl *planner) persons() {
 			}
 			pl.people = append(pl.people, p)
 			i, how = len(pl.people)-1, "created"
+			if dup != nil {
+				dup.ID, dup.Name, dup.PipedriveID = p.ID, name, int(x.ID)
+				pl.duplicate(*dup)
+				pl.rep.PeopleMatched["kept apart"]++
+			}
 		}
 		if how != "created" {
 			pl.rep.PeopleMatched[how]++
@@ -1022,9 +1141,8 @@ func (pl *planner) persons() {
 		if p.PipedriveID == 0 {
 			p.PipedriveID = int(x.ID)
 		}
-		if len(emails) > 0 {
-			fillStr(&p.Email, emails[0])
-		}
+		addEmails(p, emails)
+		addPhones(p, phoneList(x.Phones))
 		fillStr(&p.Title, pl.builtinValue(sales.EntityPerson, x.CustomFields, "title"))
 		fillStr(&p.LinkedIn, li)
 		fillStr(&p.Location, pl.builtinValue(sales.EntityPerson, x.CustomFields, "location"))
@@ -1032,53 +1150,111 @@ func (pl *planner) persons() {
 			p.CompanyID = companyID
 		}
 		p.Fields = pl.customValues(sales.EntityPerson, x.CustomFields, p.Fields, true)
-		pl.phones(p, phoneList(x.Phones))
 		pl.touchedPe[i] = true
 		pl.indexPerson(i)
 		pl.personMap[int(x.ID)] = p.ID
 	}
 }
 
-// matchPerson finds the person on record: by Pipedrive id, then email,
-// LinkedIn, and the name within the company; -1 when none.
-func (pl *planner) matchPerson(pdID int, emails []string, li, name, companyID string) (int, string) {
+// matchPerson finds the person on record: by Pipedrive id, else by an
+// email address when the name is the same too (case and diacritics
+// aside) and neither is a test record; -1 when none. A record sharing an
+// address, a LinkedIn profile or the name within the company without the
+// rest is not merged: it comes back as the possible duplicate.
+func (pl *planner) matchPerson(pdID int, emails []string, li, name, companyID string) (int, string, *sales.Duplicate) {
 	if j, ok := pl.peByPD[pdID]; ok {
-		return j, "pipedrive_id"
+		return j, "pipedrive_id", nil
 	}
+	key := PersonNameKey(name)
+	var dup *sales.Duplicate
 	for _, e := range emails {
-		if j, ok := pl.peByEmail[e]; ok {
-			return j, "email"
+		cands := slices.Clone(pl.peByEmail[e])
+		sort.SliceStable(cands, func(a, b int) bool { return pl.people[cands[a]].ID < pl.people[cands[b]].ID })
+		for _, j := range cands {
+			other := pl.people[j]
+			if key != "" && PersonNameKey(other.Name) == key && !TestRecordName(name) && !TestRecordName(other.Name) {
+				return j, "email", nil
+			}
+			if dup == nil {
+				dup = &sales.Duplicate{Kind: "person", OfID: other.ID, OfName: other.Name, Reason: "email", Value: e}
+			}
 		}
+	}
+	if dup != nil {
+		return -1, "", dup
 	}
 	if k := sales.LinkedInKey(li); k != "" {
 		if j, ok := pl.peByLI[k]; ok {
-			return j, "linkedin"
+			return -1, "", &sales.Duplicate{Kind: "person", OfID: pl.people[j].ID, OfName: pl.people[j].Name, Reason: "linkedin", Value: li}
 		}
 	}
 	if companyID != "" {
 		if j, ok := pl.peByName[strings.ToLower(name)+"|"+companyID]; ok {
-			return j, "name"
+			return -1, "", &sales.Duplicate{Kind: "person", OfID: pl.people[j].ID, OfName: pl.people[j].Name, Reason: "name", Value: name}
 		}
 	}
-	return -1, ""
+	return -1, "", nil
 }
 
-// phones fills the person's phone field when it is empty.
-func (pl *planner) phones(p *sales.Person, phones []string) {
-	if len(phones) == 0 {
-		return
-	}
-	for _, fi := range pl.fields[sales.EntityPerson] {
-		if fi.pd.Key != "phone" {
-			continue
+// addEmails gives a person Pipedrive's addresses: the first is the main
+// one when the person has none, the rest are kept as other addresses.
+func addEmails(p *sales.Person, emails []string) {
+	for _, e := range emails {
+		switch {
+		case p.Email == "":
+			p.Email = e
+		case strings.EqualFold(p.Email, e) || hasFold(p.Emails, e):
+		default:
+			p.Emails = append(p.Emails, e)
 		}
-		if _, has := p.Fields[fi.def.Key]; !has {
-			if p.Fields == nil {
-				p.Fields = map[string]any{}
+	}
+}
+
+// addPhones does the same with the phone numbers.
+func addPhones(p *sales.Person, phones []string) {
+	for _, n := range phones {
+		switch {
+		case p.Phone == "":
+			p.Phone = n
+		case samePhone(p.Phone, n):
+		default:
+			dup := false
+			for _, x := range p.Phones {
+				dup = dup || samePhone(x, n)
 			}
-			p.Fields[fi.def.Key] = strings.Join(phones, ", ")
+			if !dup {
+				p.Phones = append(p.Phones, n)
+			}
 		}
 	}
+}
+
+func hasFold(xs []string, v string) bool {
+	for _, x := range xs {
+		if strings.EqualFold(x, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// samePhone compares numbers by their digits; what has no digits (a
+// messenger handle) as written, case aside.
+func samePhone(a, b string) bool {
+	digits := func(s string) string {
+		var out strings.Builder
+		for _, r := range s {
+			if r >= '0' && r <= '9' {
+				out.WriteRune(r)
+			}
+		}
+		return out.String()
+	}
+	da, db := digits(a), digits(b)
+	if da == "" || db == "" {
+		return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+	}
+	return da == db
 }
 
 // finishShared puts the touched companies and people that changed into
@@ -1224,11 +1400,34 @@ func (pl *planner) deals() {
 		d.UpdatedAt = Stamp(x.UpdateTime)
 		pl.dealMap[int(x.ID)] = d.ID
 		pl.planned = append(pl.planned, d)
-		changed := !had || !same(pl.ex.CRM.Deals[j], d)
-		pl.count(KindDeals, !had, changed)
-		if changed {
-			pl.res.Deals = append(pl.res.Deals, d)
+		pl.putDeal(KindDeals, d, had, j, strconv.Itoa(int(x.ID)), sourceHash(x))
+	}
+}
+
+// putDeal plans an imported deal or lead: a new one, or one on record
+// that aemarket has not changed since the import wrote it; one aemarket
+// changed stays as it is. A closed deal gets its exchange rate fixed at
+// the settings' rate of the import.
+func (pl *planner) putDeal(kind string, d sales.Deal, had bool, j int, pdID, src string) {
+	if had {
+		cur := pl.ex.CRM.Deals[j]
+		if pl.changedInAemarket(syncDeal+"/"+cur.ID, cur.PipedriveSync, dealHash(cur)) {
+			pl.dealCompany[cur.ID] = cur.CompanyID
+			d.ClosedFX = cur.ClosedFX
+			pl.kept(kind, cur.ID, pdID, cur.Title, cur.PipedriveSync, src, dealHash(cur) != dealHash(d))
+			return
 		}
+	}
+	if d.Status != sales.DealWon && d.Status != sales.DealLost {
+		d.ClosedFX = nil
+	}
+	sales.FixFX(&d, pl.ex.Settings)
+	d.PipedriveSync = stamped(dealHash(d), src)
+	pl.dealCompany[d.ID] = d.CompanyID
+	changed := !had || !same(pl.ex.CRM.Deals[j], d)
+	pl.count(kind, !had, changed)
+	if changed {
+		pl.res.Deals = append(pl.res.Deals, d)
 	}
 }
 
@@ -1377,11 +1576,7 @@ func (pl *planner) leads() {
 		d.CreatedAt, d.CreatedBy = Stamp(x.AddTime), owner
 		d.UpdatedAt = Stamp(x.UpdateTime)
 		pl.leadMap[string(x.ID)] = d.ID
-		changed := !had || !same(pl.ex.CRM.Deals[j], d)
-		pl.count(KindLeads, !had, changed)
-		if changed {
-			pl.res.Deals = append(pl.res.Deals, d)
-		}
+		pl.putDeal(KindLeads, d, had, j, string(x.ID), sourceHash(x, x.CustomFields))
 	}
 }
 
@@ -1423,7 +1618,8 @@ func (pl *planner) activities() {
 		}
 		owner := pl.login(x.OwnerID)
 		a.Kind, a.Subject = kind, strings.TrimSpace(x.Subject)
-		a.Due, a.DueTime, a.DurationMin = Day(string(x.DueDate)), clock(string(x.DueTime)), minutes(string(x.Duration))
+		a.Due, a.DueTime = LocalDue(string(x.DueDate), string(x.DueTime), pl.o.Location)
+		a.DurationMin = minutes(string(x.Duration))
 		a.Done, a.DoneAt = x.Done, ""
 		if x.Done {
 			a.DoneAt = Stamp(string(x.MarkedAsDoneTime))
@@ -1447,8 +1643,19 @@ func (pl *planner) activities() {
 		a.PersonIDs = people
 		a.Note = HTMLToMarkdown(string(x.Note))
 		a.Location = x.Place()
+		a.Outcome = pl.activityOption("outcome", x.Outcome)
+		a.Priority = pl.activityOption("priority", x.Priority)
 		a.PipedriveID = int(x.ID)
 		a.CreatedAt, a.CreatedBy = Stamp(x.AddTime), owner
+		src := sourceHash(x)
+		if had {
+			cur := pl.ex.CRM.Activities[j]
+			if pl.changedInAemarket(syncActivity+"/"+cur.ID, cur.PipedriveSync, activityHash(cur)) {
+				pl.kept(KindActivities, cur.ID, strconv.Itoa(int(x.ID)), cur.Subject, cur.PipedriveSync, src, activityHash(cur) != activityHash(a))
+				continue
+			}
+		}
+		a.PipedriveSync = stamped(activityHash(a), src)
 		changed := !had || !same(pl.ex.CRM.Activities[j], a)
 		pl.count(KindActivities, !had, changed)
 		if changed {
@@ -1488,13 +1695,35 @@ func (pl *planner) notes() {
 		if len(n.PersonIDs) == 0 {
 			n.PersonIDs = nil
 		}
+		n.UpdatedAt = ""
+		if up := Stamp(x.UpdateTime); up != "" && up != n.At {
+			n.UpdatedAt = up
+		}
 		n.PipedriveID = int(x.ID)
+		src := sourceHash(x)
+		if had {
+			cur := pl.ex.CRM.Notes[j]
+			if pl.changedInAemarket(syncNote+"/"+cur.ID, cur.PipedriveSync, noteHash(cur)) {
+				pl.kept(KindNotes, cur.ID, strconv.Itoa(int(x.ID)), firstLine(cur.Body), cur.PipedriveSync, src, noteHash(cur) != noteHash(n))
+				continue
+			}
+		}
+		n.PipedriveSync = stamped(noteHash(n), src)
 		changed := !had || !same(pl.ex.CRM.Notes[j], n)
 		pl.count(KindNotes, !had, changed)
 		if changed {
 			pl.res.Notes = append(pl.res.Notes, n)
 		}
 	}
+}
+
+// firstLine is a note's first line, for the report.
+func firstLine(s string) string {
+	s = strings.TrimSpace(strings.SplitN(strings.TrimSpace(s), "\n", 2)[0])
+	if r := []rune(s); len(r) > 60 {
+		s = string(r[:60]) + "…"
+	}
+	return s
 }
 
 // --- mail and files ---------------------------------------------------
@@ -1578,6 +1807,15 @@ func (pl *planner) files() {
 				msgFile{id: f.ID, cid: strings.Trim(string(x.CID), "<> "), fileName: x.FileName})
 		}
 		f.PipedriveID = int(x.ID)
+		src := sourceHash(x, blob.SHA256)
+		if had {
+			cur := pl.ex.CRM.Files[j]
+			if pl.changedInAemarket(syncFile+"/"+cur.ID, cur.PipedriveSync, fileHash(cur)) {
+				pl.kept(KindFiles, cur.ID, strconv.Itoa(int(x.ID)), cur.Name, cur.PipedriveSync, src, fileHash(cur) != fileHash(f))
+				continue
+			}
+		}
+		f.PipedriveSync = stamped(fileHash(f), src)
 		changed := !had || !same(pl.ex.CRM.Files[j], f)
 		pl.count(KindFiles, !had, changed)
 		if changed {
@@ -1641,26 +1879,38 @@ func inlineSrc(files []msgFile, count *int) func(string) string {
 	}
 }
 
-// threadLinks gathers a thread's addresses and the people and company
-// they are linked to in Pipedrive.
+// threadLinks gathers a thread's addresses and the people and companies
+// the other side's addresses are linked to in Pipedrive. Our own
+// addresses are kept as participants but link nothing: in Pipedrive the
+// owner's address may be linked to any person, a test record included.
 type threadLinks struct {
-	pl      *planner
-	parts   []string
-	seen    map[string]bool
-	people  []string
-	company string
+	pl        *planner
+	parts     []string
+	seen      map[string]bool
+	theirs    []string // the other side's addresses, in order
+	people    []string
+	companies []string // the other side's linked organisations, in order
 }
 
 func (tl *threadLinks) add(ps []PDParty) {
 	for _, p := range ps {
-		if e := strings.ToLower(strings.TrimSpace(p.EmailAddress)); e != "" && !tl.seen[e] {
+		e := strings.ToLower(strings.TrimSpace(p.EmailAddress))
+		if e == "" {
+			continue
+		}
+		first := !tl.seen[e]
+		if first {
 			tl.seen[e] = true
 			tl.parts = append(tl.parts, e)
 		}
-		tl.people = addID(tl.people, tl.pl.personMap[int(p.LinkedPersonID)])
-		if tl.company == "" {
-			tl.company = tl.pl.orgMap[int(p.LinkedOrganizationID)]
+		if tl.pl.ours(e) {
+			continue
 		}
+		if first {
+			tl.theirs = append(tl.theirs, e)
+		}
+		tl.people = addID(tl.people, tl.pl.personMap[int(p.LinkedPersonID)])
+		tl.companies = addID(tl.companies, tl.pl.orgMap[int(p.LinkedOrganizationID)])
 	}
 }
 
@@ -1683,8 +1933,9 @@ func (pl *planner) messages(msgs []PDMailMessage, tl *threadLinks) []sales.MailM
 		tl.add(m.From)
 		tl.add(m.To)
 		tl.add(m.Cc)
+		tl.add(m.Bcc)
 		files := pl.msgFiles[int(m.ID)]
-		mm := sales.MailMessage{To: addresses(m.To), Cc: addresses(m.Cc), At: Stamp(string(m.MessageTime)),
+		mm := sales.MailMessage{To: addresses(m.To), Cc: addresses(m.Cc), Bcc: addresses(m.Bcc), At: Stamp(string(m.MessageTime)),
 			Subject: strings.TrimSpace(string(m.Subject)), Sent: m.SentFlag != 0, PipedriveID: int(m.ID)}
 		if len(m.From) > 0 {
 			mm.From = address(m.From[0])
@@ -1703,24 +1954,55 @@ func (pl *planner) messages(msgs []PDMailMessage, tl *threadLinks) []sales.MailM
 	return out
 }
 
-// companyOf is the company a thread is about when no address is linked
-// to one: its deal's, else its first person's.
-func (pl *planner) companyOf(dealID string, people []string) string {
-	if dealID != "" {
-		for _, d := range pl.planned {
-			if d.ID == dealID && d.CompanyID != "" {
-				return d.CompanyID
-			}
+// draftOnly reports a fetched thread whose every message is an unsent
+// draft or deleted.
+func draftOnly(msgs []PDMailMessage) bool {
+	for _, m := range msgs {
+		if m.DraftFlag == 0 && m.DeletedFlag == 0 {
+			return false
 		}
+	}
+	return true
+}
+
+// links are the people and the company a thread is about. The people are
+// the ones the other side's addresses are linked to in Pipedrive and the
+// ones on record under any of those addresses. The company is the deal's
+// the thread is linked to in Pipedrive, else the first organisation the
+// other side is linked to, else the company of a person or of a tracked
+// domain among the other side's addresses; a company named like a test
+// record is never taken.
+func (pl *planner) links(tl *threadLinks, dealID string) ([]string, string) {
+	match := sales.MatchMail(tl.theirs, nil, nil, pl.mailData)
+	people := append([]string(nil), tl.people...)
+	for _, id := range match.PersonIDs {
+		people = addID(people, id)
+	}
+	if len(people) == 0 {
+		people = nil
+	}
+	real := func(id string) bool { return id != "" && !pl.testCo[id] }
+	if dealID != "" {
+		if c := pl.dealCompany[dealID]; real(c) {
+			return people, c
+		}
+	}
+	for _, c := range tl.companies {
+		if real(c) {
+			return people, c
+		}
+	}
+	if real(match.CompanyID) {
+		return people, match.CompanyID
 	}
 	for _, pid := range people {
 		for _, p := range pl.people {
-			if p.ID == pid && p.CompanyID != "" {
-				return p.CompanyID
+			if p.ID == pid && real(p.CompanyID) {
+				return people, p.CompanyID
 			}
 		}
 	}
-	return ""
+	return people, ""
 }
 
 func (pl *planner) mail() {
@@ -1730,6 +2012,9 @@ func (pl *planner) mail() {
 			old[x.PipedriveID] = i
 		}
 	}
+	pl.mailData = sales.Dataset{People: append([]sales.Person(nil), pl.people...), Companies: append([]sales.Company(nil), pl.companies...)}
+	sort.SliceStable(pl.mailData.People, func(i, j int) bool { return pl.mailData.People[i].ID < pl.mailData.People[j].ID })
+	sort.SliceStable(pl.mailData.Companies, func(i, j int) bool { return pl.mailData.Companies[i].ID < pl.mailData.Companies[j].ID })
 	threads := append([]PDMailThread(nil), pl.d.MailThreads...)
 	sort.SliceStable(threads, func(i, j int) bool { return threads[i].ID < threads[j].ID })
 	for _, t := range threads {
@@ -1746,6 +2031,12 @@ func (pl *planner) mail() {
 				continue
 			}
 		}
+		if fetched && draftOnly(msgs) && !had {
+			// Nothing was ever sent or received: there is no mail to keep.
+			pl.rep.DraftOnlyThreads++
+			pl.skip(KindMail)
+			continue
+		}
 		th := sales.MailThread{ID: pl.threadMap[int(t.ID)]}
 		if had {
 			th = pl.ex.CRM.Mail[j]
@@ -1754,19 +2045,29 @@ func (pl *planner) mail() {
 		tl.add(t.Parties.From)
 		tl.add(t.Parties.To)
 		tl.add(t.Parties.Cc)
+		tl.add(t.Parties.Bcc)
 		th.Subject = strings.TrimSpace(string(t.Subject))
 		th.Messages = pl.messages(msgs, tl)
-		th.Participants, th.PersonIDs = tl.parts, tl.people
 		th.DealID = pl.dealOf(t.DealID, t.LeadID)
-		th.CompanyID = tl.company
-		if th.CompanyID == "" {
-			th.CompanyID = pl.companyOf(th.DealID, tl.people)
-		}
+		th.Participants = tl.parts
+		th.PersonIDs, th.CompanyID = pl.links(tl, th.DealID)
 		th.At = firstStamp(string(t.LastMessageTimestamp), string(t.AddTime))
 		if n := len(th.Messages); n > 0 && th.Messages[n-1].At > th.At {
 			th.At = th.Messages[n-1].At
 		}
 		th.PipedriveID = int(t.ID)
+		// Pipedrive keeps a thread private to its owner unless shared;
+		// the CRM keeps the same rule (sales.ThreadVisible).
+		th.Owner, th.Shared = pl.login(t.UserID), t.SharedFlag == 1
+		src := sourceHash(t, msgs)
+		if had {
+			cur := pl.ex.CRM.Mail[j]
+			if pl.changedInAemarket(syncMail+"/"+cur.ID, cur.PipedriveSync, threadHash(cur)) {
+				pl.kept(KindMail, cur.ID, strconv.Itoa(int(t.ID)), cur.Subject, cur.PipedriveSync, src, threadHash(cur) != threadHash(th))
+				continue
+			}
+		}
+		th.PipedriveSync = stamped(threadHash(th), src)
 		changed := !had || !same(pl.ex.CRM.Mail[j], th)
 		pl.count(KindMail, !had, changed)
 		if changed {

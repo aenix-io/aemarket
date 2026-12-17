@@ -10,7 +10,7 @@ import { Link, useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { routeHref } from "../routes";
 import type { Settings } from "../types";
-import { DEFAULT_LOCALE, formatNumber, zoneId, zoneName } from "../ui/format";
+import { DEFAULT_LOCALE, formatDay, formatNumber, zoneId, zoneName } from "../ui/format";
 
 /** The locales offered in Settings → Dates and numbers, in this order. */
 export const LOCALES: readonly { tag: string; name: string }[] = [
@@ -40,7 +40,10 @@ export function localeSample(tag: string): string {
   }
 }
 
-interface FxRow {
+/** longDay: "9 April 2026". */
+const longDay = (day: string) => formatDay(day, undefined, { year: true });
+
+export interface FxRow {
   code: string;
   rate: string;
 }
@@ -48,6 +51,35 @@ interface FxRow {
 function num(v: string): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+/** fxTableOf: the fx table the rows make, or the error of each row that is
+ *  wrong. A row whose rate is empty is removed; a rate must be above 0. */
+export function fxTableOf(rows: readonly FxRow[]): { table: Record<string, number>; errors: Record<number, string> } {
+  const table: Record<string, number> = {};
+  const errors: Record<number, string> = {};
+  rows.forEach((r, i) => {
+    const code = r.code.trim().toUpperCase();
+    const rate = r.rate.trim();
+    if (rate === "") {
+      return;
+    }
+    if (!/^[A-Z]{3}$/.test(code)) {
+      errors[i] = "Enter a three-letter currency code, such as EUR.";
+      return;
+    }
+    const n = Number(rate);
+    if (!Number.isFinite(n) || n <= 0) {
+      errors[i] = `The rate of ${code} must be a number above 0. Clear it to remove the currency.`;
+      return;
+    }
+    if (code in table) {
+      errors[i] = `${code} is in the table twice.`;
+      return;
+    }
+    table[code] = n;
+  });
+  return { table, errors };
 }
 
 export function SettingsScreen() {
@@ -89,16 +121,17 @@ export function SettingsScreen() {
     k_fork: s.k8s_blog?.fork ?? "",
   });
   const [fx, setFx] = useState<FxRow[]>(() => Object.entries(s.fx ?? {}).map(([code, rate]) => ({ code, rate: String(rate) })));
+  const [fxErrors, setFxErrors] = useState<Record<number, string>>({});
+  const [weekStart, setWeekStart] = useState<"monday" | "sunday">(s.week_start === "sunday" ? "sunday" : "monday");
   const set = (patch: Partial<typeof v>) => setV((o) => ({ ...o, ...patch }));
   const ro = !canWrite;
 
   const save = async () => {
-    const fxTable: Record<string, number> = {};
-    for (const r of fx) {
-      const code = r.code.trim().toUpperCase();
-      if (code) {
-        fxTable[code] = num(r.rate);
-      }
+    const { table: fxTable, errors } = fxTableOf(fx);
+    setFxErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      toast({ text: "Fix the exchange rates before saving", tone: "error" });
+      return;
     }
     const body: Partial<Settings> = {
       people_per_company: num(v.people_per_company),
@@ -114,6 +147,7 @@ export function SettingsScreen() {
       currency: v.currency.trim().toUpperCase(),
       locale: v.locale,
       fx: fxTable,
+      week_start: weekStart,
       // Only the title suffix: the old Pipedrive ids stay as they are, kept
       // for the read-only import.
       pipedrive: { deal_title_suffix: v.deal_title_suffix },
@@ -192,6 +226,12 @@ export function SettingsScreen() {
         {numField("Event lookahead, days", "event_lookahead_days", 1, "settings.event_lookahead_days")}
         {numField("People to warm up per company", "people_per_company", 1, "settings.people_per_company")}
         {numField("Snoozed people back per day (0 = no limit)", "snooze_returns_per_day", 0, "settings.snooze_returns_per_day")}
+        <Field label="Weeks start on" help="settings.week_start">
+          <select value={weekStart} disabled={ro} onChange={(e) => setWeekStart(e.target.value === "sunday" ? "sunday" : "monday")}>
+            <option value="monday">Monday</option>
+            <option value="sunday">Sunday</option>
+          </select>
+        </Field>
 
         <h2 className="sales-h2 sales-field-wide">
           Weekly targets
@@ -217,7 +257,7 @@ export function SettingsScreen() {
           </span>
           <div className="sales-fx">
             {fx.map((r, i) => (
-              <div key={i} className="sales-fx-row">
+              <div key={i} className="sales-fx-row" data-invalid={fxErrors[i] ? "" : undefined}>
                 <input
                   aria-label="Currency"
                   value={r.code}
@@ -231,8 +271,19 @@ export function SettingsScreen() {
                   step="any"
                   value={r.rate}
                   readOnly={ro}
+                  min={0}
+                  aria-invalid={fxErrors[i] ? true : undefined}
+                  aria-describedby={fxErrors[i] ? `fx-err-${i}` : undefined}
                   onChange={(e) => setFx((rows) => rows.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)))}
                 />
+                {fxErrors[i] ? (
+                  <span id={`fx-err-${i}`} className="ui-danger-text sales-fx-note" role="alert">
+                    {fxErrors[i]}
+                  </span>
+                ) : (
+                  s.fx_dates?.[r.code.trim().toUpperCase()] &&
+                  String(s.fx?.[r.code.trim().toUpperCase()]) === r.rate.trim() && <span className="ui-faint sales-fx-note">set on {longDay(s.fx_dates[r.code.trim().toUpperCase()])}</span>
+                )}
                 {canWrite && (
                   <button
                     type="button"

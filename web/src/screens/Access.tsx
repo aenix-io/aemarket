@@ -21,6 +21,7 @@ export function roleWords(role: string): string {
   if (role === "viewer") return "Viewer";
   if (role === "editor") return "Editor";
   if (role === "admin") return "Administrator";
+  if (role === "reviewer") return "Reviewer";
   return role;
 }
 
@@ -28,6 +29,7 @@ const verbWords: Record<Verb, string> = {
   view: "view",
   edit: "edit",
   admin: "administer",
+  review: "review CFP submissions",
 };
 
 /** canWords: what a person may do, as a phrase: "View and edit". */
@@ -186,8 +188,9 @@ export function AccessScreen() {
   const roles = [
     "viewer",
     "editor",
+    "reviewer",
     ...Object.keys(policy.roles).filter(
-      (r) => !["viewer", "editor"].includes(r),
+      (r) => !["viewer", "editor", "reviewer"].includes(r),
     ),
   ];
   const options = roles.map((role) => (
@@ -610,7 +613,7 @@ export function AccessScreen() {
             or a group with the role lists above.
           </p>
           {Object.entries(policy.roles)
-            .filter(([name]) => !["viewer", "editor"].includes(name))
+            .filter(([name]) => !["viewer", "editor", "reviewer"].includes(name))
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>
@@ -737,7 +740,7 @@ export function AccessScreen() {
                 </td>
                 <td>
                   {canWords(
-                    (["view", "edit", "admin"] as const).filter((v) => row[v]),
+                    (["view", "edit", "admin", "review"] as const).filter((v) => row[v]),
                   )}
                 </td>
               </tr>

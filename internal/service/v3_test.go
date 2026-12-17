@@ -263,3 +263,60 @@ func TestPipedriveWebhook(t *testing.T) {
 }
 
 func storeChange(c model.Company) store.Change { return store.Change{Companies: []model.Company{c}} }
+
+// TestEditorsOwnTheirMailboxes: an editor connects and manages their own
+// mailbox; another user's address they can neither sign in again (which
+// would take its token) nor pause or remove; an admin manages any and
+// keeps its owner; a viewer connects nothing.
+func TestEditorsOwnTheirMailboxes(t *testing.T) {
+	f := salestest.New(t)
+	f.V3(t)
+	valera := service.Visitor{Login: "valera", CanRead: true, CanWrite: true}
+	tim := service.Visitor{Login: "tim", CanRead: true, CanWrite: true}
+	boss := service.Visitor{Login: "boss", CanRead: true, CanWrite: true, CanAdmin: true}
+	connect := func(v service.Visitor, email string) (model.Mailbox, error) {
+		t.Helper()
+		u, err := f.Svc.ConnectMailboxAs(v, email, "http://x/cb")
+		if err != nil {
+			return model.Mailbox{}, err
+		}
+		q, _ := url.Parse(u)
+		return f.Svc.FinishMailbox(ctx, v.Login, q.Query().Get("state"), q.Query().Get("code"))
+	}
+	if _, err := f.Svc.ConnectMailboxAs(service.Visitor{Login: "ro", CanRead: true}, "ro@aenix.io", "http://x/cb"); err == nil {
+		t.Fatal("a viewer connects a mailbox")
+	}
+	mine, err := connect(valera, "valera@aenix.io")
+	if err != nil || mine.Owner != "valera" {
+		t.Fatalf("an editor connects their own: %+v %v", mine, err)
+	}
+	timBox, err := connect(tim, "tim@aenix.io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connect(valera, "tim@aenix.io"); err == nil {
+		t.Fatal("an editor signs in another user's address")
+	}
+	if got := f.Store.Data().Mailboxes; len(got) != 2 {
+		t.Fatalf("mailboxes: %+v", got)
+	}
+	if _, err := f.Svc.UpdateMailboxAs(ctx, valera, timBox.ID, service.MailboxInput{Paused: boolp(true)}); err == nil {
+		t.Fatal("an editor pauses another user's mailbox")
+	}
+	if err := f.Svc.RemoveMailboxAs(ctx, valera, timBox.ID); err == nil {
+		t.Fatal("an editor removes another user's mailbox")
+	}
+	if m, err := f.Svc.UpdateMailboxAs(ctx, valera, mine.ID, service.MailboxInput{Name: salestest.Str("Valera")}); err != nil || m.Name != "Valera" {
+		t.Fatalf("an editor edits their own: %+v %v", m, err)
+	}
+	again, err := connect(boss, "tim@aenix.io")
+	if err != nil || again.Owner != "tim" || again.ID != timBox.ID {
+		t.Fatalf("an admin signs in another user's mailbox, which stays theirs: %+v %v", again, err)
+	}
+	if _, err := f.Svc.UpdateMailboxAs(ctx, boss, timBox.ID, service.MailboxInput{Paused: boolp(true)}); err != nil {
+		t.Fatalf("an admin pauses any: %v", err)
+	}
+	if err := f.Svc.RemoveMailboxAs(ctx, valera, mine.ID); err != nil {
+		t.Fatalf("an editor removes their own: %v", err)
+	}
+}

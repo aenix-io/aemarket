@@ -140,11 +140,12 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 export type SectionId = "dream100" | "crm" | "outreach" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** The Outreach section: the sequences and the mailboxes they send from
- *  (admins only); their addresses stay /sequences and /mailboxes. */
+ *  (whoever may edit: each connects their own, admins manage all); their
+ *  addresses stay /sequences and /mailboxes. */
 const OUTREACH = new Set<Tab>(["sequences", "mailboxes"]);
-export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean }[] = [
+export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean; write?: boolean }[] = [
   { tab: "sequences", label: "Sequences" },
-  { tab: "mailboxes", label: "Mailboxes", admin: true },
+  { tab: "mailboxes", label: "Mailboxes", write: true },
 ];
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
@@ -231,7 +232,7 @@ export function parseRoute(pathname: string, search: string): Route {
     return { view: "crm", crm, query: parts.length === 1 || CRM_SET.has(parts[1]) ? query : {} };
   }
   if (parts[0] === "content" && parts.length <= 3) {
-    const content = (parts[1] && CONTENT_SET.has(parts[1]) ? parts[1] : "posts") as ContentTab;
+    const content = (parts[1] && CONTENT_SET.has(parts[1]) ? parts[1] : "articles") as ContentTab;
     if (parts.length === 3 && CONTENT_SET.has(parts[1])) {
       let id = parts[2];
       try {
@@ -304,7 +305,7 @@ export function routeHref(route: Route): string {
       break;
     }
     case "content":
-      path += `/content/${route.content ?? "posts"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
+      path += `/content/${route.content ?? "articles"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
     default:
       path += `/${route.view}`;

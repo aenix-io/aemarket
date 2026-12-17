@@ -356,6 +356,7 @@ func (s *Service) Form(ref string) (FormView, error) {
 func checkForm(d model.Dataset, f *model.Form) error {
 	f.Slug = strings.TrimSpace(f.Slug)
 	f.Title = strings.TrimSpace(f.Title)
+	f.Reviewers = cleanStrings(f.Reviewers)
 	if err := model.ValidateForm(*f, d.CRM.Config); err != nil {
 		return errf(http.StatusBadRequest, "invalidForm", "%s", err.Error())
 	}
@@ -696,4 +697,175 @@ func (s *Service) ReviewSubmission(actor, id string, in ReviewInput) (Submission
 		return SubmissionView{}, err
 	}
 	return submissionView(s.store.Data(), x, actor), nil
+}
+
+// ---- the reviewer role ----
+
+// errNotYourReview refuses a reviewer a form, or a submission of a form,
+// that does not name them; it reads like an unknown one.
+func errNotYourReview(kind, ref string) error { return NotFound(kind, ref) }
+
+// ReviewerView is the state a visitor with only the reviewer role gets:
+// the day, and nothing of the CRM's records.
+func (s *Service) ReviewerView() model.View {
+	return model.View{Today: model.Today{Date: s.Today()}, Segments: model.SegmentInfos()}
+}
+
+// reviewerForm is a form as its reviewer sees it: the questions and the
+// settings of the review, not where its answers go or who is notified.
+func reviewerForm(d model.Dataset, f model.Form) FormView {
+	v := formView(d, f)
+	v.Form = model.Form{ID: f.ID, Slug: f.Slug, Title: f.Title, Description: f.Description, Language: f.Language,
+		Fields: v.Fields, Active: f.Active, Review: f.Review, Reviewers: f.Reviewers}
+	v.Spam = 0
+	return v
+}
+
+// FormsFor lists the forms a visitor sees: every form for whoever reads
+// the CRM; for a reviewer only, the calls for papers naming them.
+func (s *Service) FormsFor(v Visitor) []FormView {
+	if !v.OnlyReviewer() {
+		return s.Forms()
+	}
+	d := s.store.Data()
+	out := []FormView{}
+	for _, f := range d.CRM.Forms {
+		if f.ReviewedBy(v.Login) {
+			out = append(out, reviewerForm(d, f))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title) })
+	return out
+}
+
+// FormFor is one form as the visitor sees it (FormsFor).
+func (s *Service) FormFor(v Visitor, ref string) (FormView, error) {
+	if !v.OnlyReviewer() {
+		return s.Form(ref)
+	}
+	d := s.store.Data()
+	f, ok := formByRef(d, ref)
+	if !ok || !f.ReviewedBy(v.Login) {
+		return FormView{}, errNotYourReview("form", ref)
+	}
+	return reviewerForm(d, f), nil
+}
+
+// blindView is a submission as a reviewer sees it: BlindSubmission, with
+// their own and (once they scored) the others' reviews.
+func blindView(d model.Dataset, f model.Form, x model.Submission, login string) SubmissionView {
+	v := submissionView(d, model.BlindSubmission(f, x), login)
+	v.Person, v.Company, v.Deal = "", "", ""
+	return v
+}
+
+// SubmissionsFor lists submissions as the visitor sees them: everything
+// for whoever reads the CRM; for a reviewer only, the submissions of the
+// forms naming them, never spam, without who the speaker is.
+func (s *Service) SubmissionsFor(v Visitor, q SubmissionFilter) ([]SubmissionView, error) {
+	if !v.OnlyReviewer() {
+		return s.Submissions(v.Login, q)
+	}
+	d := s.store.Data()
+	forms := map[string]model.Form{}
+	for _, f := range d.CRM.Forms {
+		if f.ReviewedBy(v.Login) && (q.Form == "" || f.ID == q.Form || f.Slug == q.Form) {
+			forms[f.ID] = f
+		}
+	}
+	if q.Form != "" && len(forms) == 0 {
+		return nil, errNotYourReview("form", q.Form)
+	}
+	if q.Status == string(model.SubmissionSpam) {
+		return []SubmissionView{}, nil
+	}
+	// The query searches what the reviewer can see, not the hidden answers.
+	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	q.Query = ""
+	out := []SubmissionView{}
+	for id, f := range forms {
+		q.Form = id
+		list, err := s.Submissions(v.Login, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range list {
+			raw, err := s.submission(d, x.ID)
+			if err != nil {
+				continue
+			}
+			b := blindView(d, f, raw, v.Login)
+			if needle != "" && !answersMatch(b.Answers, needle) {
+				continue
+			}
+			out = append(out, b)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if q.Sort == "score" {
+			a, b := out[i].Stats.Average, out[j].Stats.Average
+			switch {
+			case a != nil && b != nil && *a != *b:
+				return *a > *b
+			case (a == nil) != (b == nil):
+				return a != nil
+			}
+		}
+		return out[i].At > out[j].At || (out[i].At == out[j].At && out[i].ID > out[j].ID)
+	})
+	return out, nil
+}
+
+func answersMatch(answers map[string]any, needle string) bool {
+	for _, v := range answers {
+		if strings.Contains(strings.ToLower(answerText(v)), needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewable is a submission a reviewer may see and score, with its form.
+func (s *Service) reviewable(d model.Dataset, v Visitor, id string) (model.Submission, model.Form, error) {
+	x, err := s.submission(d, id)
+	if err != nil {
+		return x, model.Form{}, err
+	}
+	f, ok := formByRef(d, x.FormID)
+	if !ok || !f.ReviewedBy(v.Login) || x.Status == model.SubmissionSpam {
+		return x, f, errNotYourReview("submission", id)
+	}
+	return x, f, nil
+}
+
+// SubmissionFor is one submission as the visitor sees it (SubmissionsFor).
+func (s *Service) SubmissionFor(v Visitor, id string) (SubmissionView, error) {
+	if !v.OnlyReviewer() {
+		return s.Submission(v.Login, id)
+	}
+	d := s.store.Data()
+	x, f, err := s.reviewable(d, v, id)
+	if err != nil {
+		return SubmissionView{}, err
+	}
+	return blindView(d, f, x, v.Login), nil
+}
+
+// ReviewAs scores a submission as the visitor: whoever may write the CRM
+// scores any form that takes reviews; a reviewer only the forms naming
+// them, and gets the answer blind.
+func (s *Service) ReviewAs(v Visitor, id string, in ReviewInput) (SubmissionView, error) {
+	switch {
+	case v.CanWrite:
+		return s.ReviewSubmission(v.Login, id, in)
+	case !v.Reviewer:
+		return SubmissionView{}, errf(http.StatusForbidden, "readOnly", "edit access required")
+	}
+	if _, _, err := s.reviewable(s.store.Data(), v, id); err != nil {
+		return SubmissionView{}, err
+	}
+	if _, err := s.ReviewSubmission(v.Login, id, in); err != nil {
+		return SubmissionView{}, err
+	}
+	return s.SubmissionFor(Visitor{Login: v.Login, Reviewer: true}, id)
 }

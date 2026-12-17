@@ -8,7 +8,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import { useSales } from "../context";
 import { crmHref, type CrmTab } from "../routes";
 import { DataTable, type BulkAction } from "../ui/DataTable";
-import { toCSV, type Row } from "../ui/table";
+import { csvRows, type Row } from "../ui/table";
 import { csvSeparator } from "../ui/format";
 import { Modal } from "../ui/Overlay";
 import { ErrorState, Skeleton } from "../ui/primitives";
@@ -18,6 +18,7 @@ import { useToast } from "../ui/Toast";
 import type { FieldEnv } from "../ui/fields";
 import type { FieldValue, Option, RecordRef } from "../ui/types";
 import { crmApi, type BulkInput } from "./accountsApi";
+import { exportCsv, type CsvSeparator } from "./csv";
 import { CompanyRecordView } from "./CompanyRecord";
 import { errorText, useCompanies, useCrmConfig, usePeople, useViews } from "./hooks";
 import { PersonRecordView } from "./PersonRecord";
@@ -405,18 +406,18 @@ export function RecordList({ entity }: { entity: Entity }) {
     }
   };
 
-  const exportCSV = (sel: string[], sep: "," | ";" = csvSeparator()) => {
+  // The server records the export first (it needs edit access); the file
+  // is built only once it agreed.
+  const exportCSV = async (sel: string[], separator: CsvSeparator) => {
     const view = views.find((v) => v.id === viewId);
     const keys = view?.columns.map((c) => c.key) ?? ["name"];
     const cols = keys.map((k) => columns.find((c) => c.key === k)).filter((c): c is (typeof columns)[number] => !!c);
     const chosen = rows.filter((r) => sel.includes(r.id));
-    const csv = toCSV(chosen, cols, env, sep);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${noun[1]}-${today}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    try {
+      await exportCsv({ entity: noun[1] === "companies" ? "companies" : "people", name: `${noun[1]}-${today}.csv`, rows: csvRows(chosen, cols, env), view: view?.name, separator });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The ${noun[1]} were not exported. ${errorText(e)}` });
+    }
   };
 
   // Export CSV writes the separator the workspace's locale expects in a
@@ -424,8 +425,8 @@ export function RecordList({ entity }: { entity: Entity }) {
   const sepDefault = csvSeparator();
   const sepOther: "," | ";" = sepDefault === "," ? ";" : ",";
   const csvActions: BulkAction[] = [
-    { id: "csv", label: "Export CSV", icon: "file", run: (sel) => exportCSV(sel, sepDefault) },
-    { id: "csv-other", label: sepOther === ";" ? "Export CSV with semicolons" : "Export CSV with commas", icon: "file", run: (sel) => exportCSV(sel, sepOther) },
+    { id: "csv", label: "Export CSV", icon: "file", run: (sel) => void exportCSV(sel, sepDefault) },
+    { id: "csv-other", label: sepOther === ";" ? "Export CSV with semicolons" : "Export CSV with commas", icon: "file", run: (sel) => void exportCSV(sel, sepOther) },
   ];
   const bulkActions: BulkAction[] = canWrite
     ? [
@@ -461,7 +462,7 @@ export function RecordList({ entity }: { entity: Entity }) {
         },
         ...csvActions,
       ]
-    : csvActions;
+    : [];
 
   const tagOptions = useMemo(() => optionsOf(((list.rows ?? []) as (AccountRow | ContactRow)[]).flatMap((r) => r.tags)), [list.rows]);
   const ownerOptions = useMemo(() => optionsOf(owners), [owners]);

@@ -596,11 +596,14 @@ input.crm-pane-title:focus {
 }
 
 .crm-widget {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
+/* The chart fills the cell above its CSV link. */
 .crm-widget > .sales-chart {
-  height: 100%;
+  flex: 1 1 auto;
   border-radius: var(--r-2);
   background: var(--bg-raised);
 }
@@ -1035,4 +1038,19 @@ span.crm-c4 {
   .crm-rec-right { order: -1; }
   .crm-page, .crm-record { padding: var(--s-2); }
   .crm-set-table { display: block; overflow-x: auto; }
+}
+
+/* The CSV export under a block, and the notes about the rates. */
+.crm-widget-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--s-1, 4px);
+}
+
+.crm-csv {
+  font-size: 12px;
+}
+
+.crm-fx-notes p {
+  margin: 0 0 var(--s-1, 4px);
 }

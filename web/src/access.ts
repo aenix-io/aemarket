@@ -1,4 +1,6 @@
-export type Verb = "view" | "edit" | "admin";
+/** review: score the calls for papers that list the visitor among their
+ *  reviewers, and nothing else (the built-in role "reviewer"). */
+export type Verb = "view" | "edit" | "admin" | "review";
 export interface AccessUser {
   /** name: how the interface shows the person; empty shows the sign-in name. */
   name?: string;
@@ -22,6 +24,7 @@ export interface Principal {
   view: boolean;
   edit: boolean;
   admin: boolean;
+  review?: boolean;
   bootstrap: boolean;
 }
 export interface Review {

@@ -6,6 +6,7 @@ import type { TimelineItem } from "../ui/timeline";
 import type { Activity, CrmPipeline, Deal, TimelineEntry } from "./dealsApi";
 import { humanize, stageOf, type Names } from "./deals";
 import { userName } from "../users";
+import { privateThreadTitle } from "./records";
 
 /** The id prefixes: which record a timeline item stands for. */
 export type ItemRef = {
@@ -93,6 +94,9 @@ export function timelineItems(entries: TimelineEntry[], deal: Deal, names: Names
         pinned: n.pinned,
         meta: n.by ? `Note · by ${n.by}` : "Note",
       });
+    } else if (e.mail?.private) {
+      const m = e.mail;
+      out.push({ id: `m:${m.id}`, kind: "mail", at: m.at, title: privateThreadTitle(m.owner) });
     } else if (e.mail) {
       const m = e.mail;
       const last = m.messages[m.messages.length - 1];
