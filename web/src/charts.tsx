@@ -117,7 +117,7 @@ export function ChartFrame({
         {showTable ? (
           table
         ) : empty ? (
-          <div className="sales-chart-blank" aria-hidden="true">
+          <div className="sales-chart-blank" aria-hidden="true" inert>
             {children}
           </div>
         ) : (

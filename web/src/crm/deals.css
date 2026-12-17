@@ -443,7 +443,7 @@
 
 .dl-kv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   column-gap: var(--s-6);
 }
 
@@ -854,4 +854,16 @@
   overflow: visible;
   text-overflow: clip;
   overflow-wrap: normal;
+}
+
+/* reflow at 320 px (WCAG 1.4.10): a key and its value stack, inputs shrink */
+@media (max-width: 420px) {
+  .dl-kv {
+    flex-wrap: wrap;
+    row-gap: var(--s-1);
+  }
+  .dl-kv .ui-input {
+    max-width: 100%;
+    min-width: 0;
+  }
 }

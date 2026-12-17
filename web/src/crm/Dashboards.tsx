@@ -1954,7 +1954,7 @@ function CsvButton({ csv }: { csv: CsvExport }) {
     }
   };
   return (
-    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download “${csv.title}” as CSV`} onClick={() => void run()}>
+    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download CSV: ${csv.title}`} onClick={() => void run()}>
       Download CSV
     </button>
   );

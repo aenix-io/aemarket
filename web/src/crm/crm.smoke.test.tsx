@@ -242,7 +242,7 @@ describe("the dashboards", () => {
     for (const board of ["overview", "forecast", "bookings", "conversion", "sources", "activity", "forms", "outreach", "hygiene"] as const) {
       const html = dash({ board });
       const blocks = (html.match(/class="crm-widget crm-w-/g) ?? []).length + (html.match(/class="crm-kpis"/g) ?? []).length;
-      expect((html.match(/Download CSV/g) ?? []).length, board).toBe(blocks);
+      expect((html.match(/>Download CSV</g) ?? []).length, board).toBe(blocks);
     }
   });
 
