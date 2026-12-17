@@ -145,7 +145,7 @@ func (s *Service) checkEnv(p store.PublishData, v pub.Variant) pub.CheckEnv {
 
 // view derives a variant's view.
 func (s *Service) viewVariant(p store.PublishData, v pub.Variant) VariantView {
-	out := VariantView{Variant: v, Checks: pub.Run(v, s.checkEnv(p, v)), Day: v.Day(s.Location), Hash: v.Hash()}
+	out := VariantView{Variant: v, Checks: s.runChecks(p, v), Day: v.Day(s.Location), Hash: v.Hash()}
 	if out.Checks == nil {
 		out.Checks = []pub.Check{}
 	}
@@ -294,7 +294,7 @@ func (s *Service) CreateVariant(actor string, in VariantInput) (VariantView, err
 	}
 	derive(&v)
 	v.IdempotencyKey = pub.NewIdempotencyKey(v.ID, v.Destination)
-	v.Checks = pub.Run(v, s.checkEnv(p, v))
+	v.Checks = s.runChecks(p, v)
 	if err := s.store.Apply(actor, fmt.Sprintf("content: draft a %s post", v.Destination), store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}}}); err != nil {
 		return VariantView{}, err
 	}
@@ -353,7 +353,7 @@ func (s *Service) CreateVariants(actor string, in BatchInput) ([]VariantView, er
 		vs = append(vs, v)
 	}
 	for i := range vs {
-		vs[i].Checks = pub.Run(vs[i], s.checkEnv(p, vs[i]))
+		vs[i].Checks = s.runChecks(p, vs[i])
 	}
 	if err := s.store.Apply(actor, fmt.Sprintf("content: draft %d posts", len(vs)), store.Change{Publish: store.PublishChange{Variants: vs}}); err != nil {
 		return nil, err
@@ -371,7 +371,7 @@ func (s *Service) CreateVariants(actor string, in BatchInput) ([]VariantView, er
 func (s *Service) saveVariant(actor, summary string, p store.PublishData, v pub.Variant) (VariantView, error) {
 	v.Settle()
 	v.UpdatedBy, v.UpdatedAt = actor, s.stamp()
-	v.Checks = pub.Run(v, s.checkEnv(p, v))
+	v.Checks = s.runChecks(p, v)
 	if err := s.store.Apply(actor, summary, store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}}}); err != nil {
 		return VariantView{}, err
 	}
@@ -462,7 +462,7 @@ func (s *Service) ApproveVariant(actor, id, hash string) (VariantView, error) {
 			return VariantView{}, errf(http.StatusUnprocessableEntity, "noAccount", "choose the account to publish with before approving")
 		}
 	}
-	if bad := pub.Blocking(pub.Run(v, s.checkEnv(p, v))); len(bad) > 0 {
+	if bad := pub.Blocking(s.runChecks(p, v)); len(bad) > 0 {
 		return VariantView{}, errf(http.StatusUnprocessableEntity, "checksFailed", "fix this first: %s", bad[0].Message)
 	}
 	v.Approve(actor, s.Now())

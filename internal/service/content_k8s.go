@@ -308,6 +308,32 @@ func (s *Service) k8sSubmitPR(p store.PublishData, v pub.Variant) string {
 	return ""
 }
 
+// runChecks are a variant's checks: the destination's own, and for a
+// Kubernetes blog submission the blog's rules, so that a post the
+// connector would refuse cannot be approved.
+func (s *Service) runChecks(p store.PublishData, v pub.Variant) []pub.Check {
+	cs := pub.Run(v, s.checkEnv(p, v))
+	if v.Destination != pub.DestK8sBlog || (v.Field("kind") != "" && v.Field("kind") != k8s.KindSubmit) {
+		return cs
+	}
+	pv, err := s.k8sPanel(context.Background(), v)
+	if err != nil {
+		return append(cs, pub.Check{Level: pub.LevelError, Code: "k8s_input", Message: err.Error()})
+	}
+	for _, list := range [][]blog.Finding{pv.Findings, pv.CommitFindings, pv.PRFindings} {
+		for _, f := range list {
+			lvl := pub.LevelWarning
+			if f.Level == blog.LevelError {
+				lvl = pub.LevelError
+			} else if f.Level != blog.LevelWarning {
+				continue
+			}
+			cs = append(cs, pub.Check{Level: lvl, Code: "k8s_" + f.Code, Message: f.Message})
+		}
+	}
+	return cs
+}
+
 // K8sPreviewView is what the composer's Kubernetes blog panel shows.
 type K8sPreviewView struct {
 	Preview blog.Preview `json:"preview"`
@@ -324,9 +350,18 @@ func (s *Service) K8sPreview(ctx context.Context, id string) (K8sPreviewView, er
 	if v.Destination != pub.DestK8sBlog {
 		return K8sPreviewView{}, errf(http.StatusUnprocessableEntity, "notK8sBlog", "the post %s is not for the Kubernetes blog", id)
 	}
-	kv, m, err := s.k8sVariant(v, false)
+	pv, err := s.k8sPanel(ctx, v)
 	if err != nil {
 		return K8sPreviewView{}, errf(http.StatusUnprocessableEntity, "badField", "%v", err)
+	}
+	return K8sPreviewView{Preview: pv, Hold: s.articleHold(s.store.Publishing(), v.ArticleID)}, nil
+}
+
+// k8sPanel builds the panel's preview with the images measured.
+func (s *Service) k8sPanel(ctx context.Context, v pub.Variant) (blog.Preview, error) {
+	kv, m, err := s.k8sVariant(v, false)
+	if err != nil {
+		return blog.Preview{}, err
 	}
 	in := kv.Input
 	in.Images = append([]blog.Image(nil), in.Images...)
@@ -335,7 +370,20 @@ func (s *Service) K8sPreview(ctx context.Context, id string) (K8sPreviewView, er
 			in.Images[i] = blog.MeasureImage(img, b)
 		}
 	}
-	return K8sPreviewView{Preview: blog.NewPreview(in, kv.Submission), Hold: s.articleHold(s.store.Publishing(), v.ArticleID)}, nil
+	pv := blog.NewPreview(in, kv.Submission)
+	// The panel iterates the lists: none is null.
+	for _, l := range []*[]blog.Finding{&pv.Findings, &pv.PRFindings, &pv.CommitFindings} {
+		if *l == nil {
+			*l = []blog.Finding{}
+		}
+	}
+	if pv.Tree == nil {
+		pv.Tree = []string{}
+	}
+	if pv.Checklist == nil {
+		pv.Checklist = []blog.ChecklistItem{}
+	}
+	return pv, nil
 }
 
 // articleHold is the article's hold_until_k8s: the articles' own record

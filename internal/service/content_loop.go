@@ -232,7 +232,7 @@ func (s *Service) publishOne(ctx context.Context, v pub.Variant, res *ContentTic
 			return nil
 		}
 	}
-	if bad := pub.Blocking(pub.Run(v, s.checkEnv(p, v))); len(bad) > 0 {
+	if bad := pub.Blocking(s.runChecks(p, v)); len(bad) > 0 {
 		res.Failed++
 		n := s.failVariant(&v, "The post no longer passes its checks: "+bad[0].Message, bad[0].Code)
 		return apply("content: a post fails its checks "+v.ID, v, n)

@@ -155,10 +155,7 @@ func TestK8sBlogSubmissionHoldsTheArticle(t *testing.T) {
 	svc.Publish.K8s = service.K8sDeps{CacheDir: filepath.Join(t.TempDir(), "k8s-fork"), GitHubAPI: gh.srv.URL,
 		GitURL: func(string) string { return fork.url }}
 	svc.Publish.Registry.Add(service.NewK8sBlog(svc), pub.DestK8sBlog)
-	st := svc.Settings()
-	st.K8sBlog = model.K8sBlogSettings{Authors: []model.K8sBlogAuthor{{Name: "Timur Tukaev", GitHub: "tym83", Affiliation: "Ænix"}},
-		GitName: "Timur Tukaev", GitEmail: "timur@example.com", CLAEmail: "timur@example.com", Products: []string{"Cozystack"}}
-	salestest.Must[model.Settings](t)(svc.UpdateSettings("tim", st))
+	k8sSettings(t, svc)
 
 	k8sAcct := salestest.Must[service.AccountView](t)(svc.ConnectToken(context.Background(), "tim", pub.DestK8sBlog, map[string]string{"token": "tok"}))
 	if k8sAcct.Handle != "@tym83" {
@@ -177,6 +174,12 @@ func TestK8sBlogSubmissionHoldsTheArticle(t *testing.T) {
 	pv := salestest.Must[service.K8sPreviewView](t)(svc.K8sPreview(context.Background(), kv.ID))
 	if !pv.Preview.Blocked || pv.Preview.CommitMessage != "" || !strings.Contains(strings.Join(pv.Preview.Tree, " "), "zones.png") {
 		t.Fatalf("preview without a message: %+v", pv.Preview)
+	}
+	if pv.Preview.PRFindings == nil || pv.Preview.CommitFindings == nil || pv.Preview.Findings == nil {
+		t.Fatalf("the panel's lists are never null: %+v", pv.Preview)
+	}
+	if _, err := svc.ApproveVariant("tim", kv.ID, kv.Hash); err == nil {
+		t.Fatalf("approved without a commit message: %v", err)
 	}
 	fields := map[string]string{"commit_message": "Add blog post on stateful workloads"}
 	kv = salestest.Must[service.VariantView](t)(svc.UpdateVariant("tim", kv.ID, service.VariantInput{Fields: &fields}))
@@ -255,6 +258,14 @@ func TestK8sBlogSubmissionHoldsTheArticle(t *testing.T) {
 	}
 }
 
+func k8sSettings(t *testing.T, svc *service.Service) {
+	t.Helper()
+	st := svc.Settings()
+	st.K8sBlog = model.K8sBlogSettings{Authors: []model.K8sBlogAuthor{{Name: "Timur Tukaev", GitHub: "tym83", Affiliation: "Ænix"}},
+		GitName: "Timur Tukaev", GitEmail: "timur@example.com", CLAEmail: "timur@example.com", Products: []string{"Cozystack"}}
+	salestest.Must[model.Settings](t)(svc.UpdateSettings("tim", st))
+}
+
 func hasCheck(cs []pub.Check, code string) bool {
 	for _, c := range cs {
 		if c.Code == code {
@@ -272,10 +283,11 @@ func TestK8sBlogRefusesWithoutSetup(t *testing.T) {
 	svc := pf.Svc
 	gh := newK8sGitHub(t)
 	svc.Publish.K8s = service.K8sDeps{GitHubAPI: gh.srv.URL}
+	k8sSettings(t, svc)
 	svc.Publish.Registry.Add(service.NewK8sBlog(svc), pub.DestK8sBlog)
 	acct := salestest.Must[service.AccountView](t)(svc.ConnectToken(context.Background(), "tim", pub.DestK8sBlog, map[string]string{"token": "tok"}))
 	ds, title := string(pub.DestK8sBlog), "Running stateful workloads with fewer surprises"
-	parts := []pub.Part{{Text: k8sArticle}}
+	parts := []pub.Part{{Text: strings.Replace(k8sArticle, "![Pods and volumes across zones](img/zones.png)\n", "", 1)}}
 	fields := map[string]string{"commit_message": "Add blog post on stateful workloads"}
 	v := salestest.Must[service.VariantView](t)(svc.CreateVariant("tim", service.VariantInput{Destination: &ds, AccountID: &acct.ID,
 		ArticleID: salestest.Str("a1"), Title: &title, Parts: &parts, Fields: &fields}))

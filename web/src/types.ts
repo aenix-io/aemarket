@@ -361,6 +361,15 @@ export interface Settings {
   people_batch_size?: number; // people without a company in the day's Start warming
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
+  /** k8s_blog: the owner's details for Kubernetes blog submissions. */
+  k8s_blog?: {
+    authors?: { name: string; github?: string; affiliation: string }[];
+    git_name?: string;
+    git_email?: string;
+    cla_email?: string;
+    products?: string[];
+    fork?: string;
+  };
 }
 
 export type ContentKind = "article" | "post" | "episode" | "webinar" | "video";
