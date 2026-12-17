@@ -44,6 +44,11 @@ func TestCDPPage(t *testing.T) {
 		t.Skip("no Chromium here")
 	}
 	t.Logf("browser: %s", chrome)
+	// The fake-page tests shorten the timeouts to milliseconds (init in
+	// worker_test.go); a real browser on a busy runner needs the real ones.
+	find, load := findTimeout, loadTimeout
+	findTimeout, loadTimeout = 30*time.Second, 90*time.Second
+	t.Cleanup(func() { findTimeout, loadTimeout = find, load })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, smokePage) }))
 	defer srv.Close()
 	out := &lockedBuffer{}
