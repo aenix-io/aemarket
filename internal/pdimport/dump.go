@@ -421,6 +421,10 @@ type PDMailThread struct {
 	AddTime               Str       `json:"add_time"`
 	DeletedFlag           Int       `json:"deleted_flag"`
 	MessageCount          Int       `json:"message_count"`
+	// UserID owns the thread in Pipedrive; SharedFlag 1 shows it to the
+	// whole team, 0 to its owner alone.
+	UserID     Int `json:"user_id"`
+	SharedFlag Int `json:"shared_flag"`
 }
 
 // PDMailMessage is one message of a thread (v1); Body is the HTML when the

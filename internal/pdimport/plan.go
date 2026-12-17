@@ -1767,6 +1767,9 @@ func (pl *planner) mail() {
 			th.At = th.Messages[n-1].At
 		}
 		th.PipedriveID = int(t.ID)
+		// Pipedrive keeps a thread private to its owner unless shared;
+		// the CRM keeps the same rule (sales.ThreadVisible).
+		th.Owner, th.Shared = pl.login(t.UserID), t.SharedFlag == 1
 		changed := !had || !same(pl.ex.CRM.Mail[j], th)
 		pl.count(KindMail, !had, changed)
 		if changed {
