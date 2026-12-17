@@ -5,10 +5,21 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 
 import type { CrmTab, Route } from "../routes";
+import "./crm.css";
 
-export type CrmScreenComponent = LazyExoticComponent<ComponentType<{ route: Route }>>;
+export interface CrmScreenProps {
+  /** route: the whole route, for screens that read more than the id. */
+  route: Route;
+  /** id: the record of /crm/<tab>/<id>, if any. */
+  id?: string;
+}
+
+export type CrmScreenComponent = LazyExoticComponent<ComponentType<CrmScreenProps>>;
 
 export const CRM_SCREENS: Partial<Record<CrmTab, CrmScreenComponent>> = {
   tasks: lazy(() => import("./Tasks")),
   dashboards: lazy(() => import("./Dashboards")),
-};
+  accounts: lazy(() => import("./AccountsScreen").then((m) => ({ default: m.CompaniesScreen }))),
+  contacts: lazy(() => import("./AccountsScreen").then((m) => ({ default: m.PeopleScreen }))),
+  settings: lazy(() => import("./Settings").then((m) => ({ default: m.CrmSettings }))),
+}

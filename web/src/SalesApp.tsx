@@ -12,7 +12,8 @@ import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
-import { BOTTOM_ITEMS, companyHref, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+import { CRM_SCREENS } from "./crm/screens";
+import { BOTTOM_ITEMS, companyHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { CompaniesScreen } from "./screens/Companies";
 import { CompanyDossier } from "./screens/CompanyDossier";
 import { ImportScreen } from "./screens/Import";
@@ -30,7 +31,6 @@ import { FeedbackScreen } from "./screens/Feedback";
 import { HelpScreen } from "./screens/Help";
 import { MailboxesScreen } from "./screens/Mailboxes";
 import { SequencesScreen } from "./screens/Sequences";
-import { CRM_SCREENS } from "./crm/screens";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
 import { SidePanel } from "./SidePanel";
 import type { SalesState } from "./types";
@@ -176,7 +176,7 @@ function CrmScreen({ route }: { route: Route }) {
   if (Built) {
     return (
       <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
-        <Built route={route} />
+        <Built route={route} id={route.id} />
       </Suspense>
     );
   }
@@ -414,7 +414,7 @@ function SalesShell() {
             icon: "deal",
             href: crmHref("deals"),
             chord: "r",
-            tabs: CRM_TABS.map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
+            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || state?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: t.tab === "tasks" ? "i" : undefined })),
           },
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
