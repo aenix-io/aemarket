@@ -62,7 +62,8 @@ func TestCDPPage(t *testing.T) {
 	}
 	defer release(false)
 	if err := p.Navigate(ctx, srv.URL+"/"); err != nil {
-		t.Fatal(err)
+		state, serr := p.(*cdpPage).eval(ctx, `navigator.userAgent + " | " + location.href + " | " + document.readyState`)
+		t.Fatalf("navigate to %s: %v (the tab: %s %v)", srv.URL, err, state, serr)
 	}
 	if _, err := p.Find(ctx, []string{"#nothing", "#title"}, time.Second); err != nil {
 		t.Fatal(err)
