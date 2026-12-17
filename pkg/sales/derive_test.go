@@ -3,6 +3,7 @@ package sales
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -442,5 +443,35 @@ func TestPeopleBatch(t *testing.T) {
 func TestPeopleBatchSizeDefault(t *testing.T) {
 	if got := (Settings{}).Normalized().PeopleBatchSize; got != DefaultPeopleBatchSize {
 		t.Fatalf("normalized people batch = %d", got)
+	}
+}
+
+func TestBatchRotatesWhenOverdue(t *testing.T) {
+	st := DefaultSettings()
+	st.BatchSize = 2
+	var cs []Company
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		c := company(id)
+		c.ResearchedAt = "2026-11-01"
+		cs = append(cs, c)
+	}
+	seen := map[string]bool{}
+	prev := ""
+	for _, d := range []string{"2026-12-01", "2026-12-02", "2026-12-03"} {
+		b := Derive(Dataset{Settings: st, Companies: cs}, d).Today.Batch
+		if len(b) != 2 {
+			t.Fatalf("%s: batch = %v", d, b)
+		}
+		k := strings.Join(b, ",")
+		if k == prev {
+			t.Fatalf("%s: batch did not move: %v", d, b)
+		}
+		prev = k
+		for _, id := range b {
+			seen[id] = true
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatalf("three days covered %v, want all five", seen)
 	}
 }

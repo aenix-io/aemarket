@@ -726,6 +726,7 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 		}
 		return lessName(due[i].Name, due[j].Name)
 	})
+	rotateDue(due, now, t.BatchSize)
 	// The batch is capped at its size, the companies with a pass made today
 	// included: a research run over more than the batch does not make the
 	// day's work bigger.
@@ -776,6 +777,31 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 		t.Quiet = append(t.Quiet, p.ID)
 	}
 	return t
+}
+
+// rotateDue turns the due companies by a day's worth of batches when they
+// outnumber the batch, so a pile nobody passes through is worked through
+// over the days instead of showing its first companies by name every day.
+// The never-passed ones stay ahead of the others and turn among
+// themselves; the others, all overdue, turn as one run.
+func rotateDue(cs []CompanyView, now time.Time, batch int) {
+	if batch <= 0 {
+		return
+	}
+	day := int(now.Unix() / 86400)
+	bucket := func(c CompanyView) bool { return latestPass(c.Company) == "" }
+	for i := 0; i < len(cs); {
+		j := i + 1
+		for j < len(cs) && bucket(cs[j]) == bucket(cs[i]) {
+			j++
+		}
+		if n := j - i; n > batch {
+			k := (day * batch) % n
+			run := append([]CompanyView(nil), cs[i:j]...)
+			copy(cs[i:j], append(run[k:], run[:k]...))
+		}
+		i = j
+	}
 }
 
 // latestPass is the later of a company's two passes, research and a check
