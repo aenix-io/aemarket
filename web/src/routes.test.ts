@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_TABS, dealUrl, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, TABS, tabOf, withQuery } from "./routes";
+import { ADMIN_TABS, BOTTOM_ITEMS, CRM_TABS, crmHref, dealUrl, DREAM100_TABS, isSalesPath, panelValue, parsePanel, parseRoute, routeHref, sectionOf, TABS, tabOf, withQuery } from "./routes";
 
 // The module's address is its state: every screen and every filter lives in
 // /... and its query string, so a view can be linked and the back
@@ -129,5 +129,36 @@ describe("dealUrl", () => {
   it("is nothing without an address or a deal", () => {
     expect(dealUrl(undefined, 42)).toBeUndefined();
     expect(dealUrl("https://acme.pipedrive.com", undefined)).toBeUndefined();
+  });
+});
+
+describe("sections and the CRM", () => {
+  it("reads /crm and its tabs, defaulting to Deals", () => {
+    expect(parseRoute("/crm", "")).toMatchObject({ view: "crm", crm: "deals" });
+    expect(parseRoute("/crm/tasks", "")).toMatchObject({ view: "crm", crm: "tasks" });
+    expect(parseRoute("/crm/deals/42", "")).toMatchObject({ view: "crm", crm: "deals", id: "42" });
+    expect(crmHref("mail")).toBe("/crm/mail");
+    expect(crmHref("deals", "42")).toBe("/crm/deals/42");
+    for (const t of CRM_TABS) {
+      expect(parseRoute(crmHref(t.tab), "")).toMatchObject({ view: "crm", crm: t.tab });
+    }
+  });
+
+  it("reads /ui as the kit page that belongs to no section", () => {
+    const r = parseRoute("/ui", "");
+    expect(r.view).toBe("ui");
+    expect(routeHref(r)).toBe("/ui");
+    expect(sectionOf(r)).toBeNull();
+  });
+
+  it("puts every outreach screen into Dream 100 and setup at the bottom", () => {
+    expect(sectionOf(parseRoute("/map", ""))).toBe("dream100");
+    expect(sectionOf(parseRoute("/company/x", ""))).toBe("dream100");
+    expect(sectionOf(parseRoute("/crm/forms", ""))).toBe("crm");
+    expect(sectionOf(parseRoute("/settings", ""))).toBe("settings");
+    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
+    for (const t of TABS) {
+      expect(all.has(t.tab)).toBe(true);
+    }
   });
 });

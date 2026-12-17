@@ -20,15 +20,35 @@ export type View =
   | "mailboxes"
   | "settings"
   | "access"
-  | "help";
+  | "help"
+  | "crm"
+  | "ui";
 
-export type Tab = Exclude<View, "company" | "person" | "today">;
+export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "ui">;
 
 export interface Route {
   view: View;
   id?: string;
+  /** crm: the CRM screen of /crm/<crm>[/<id>]. */
+  crm?: CrmTab;
   query: Record<string, string>;
 }
+
+/** The CRM section's screens, as horizontal tabs under /crm/<tab>. */
+export type CrmTab = "deals" | "accounts" | "contacts" | "tasks" | "mail" | "campaigns" | "forms" | "dashboards";
+
+export const CRM_TABS: readonly { tab: CrmTab; label: string }[] = [
+  { tab: "deals", label: "Deals" },
+  { tab: "accounts", label: "Companies" },
+  { tab: "contacts", label: "People" },
+  { tab: "tasks", label: "Tasks" },
+  { tab: "mail", label: "Mail" },
+  { tab: "campaigns", label: "Campaigns" },
+  { tab: "forms", label: "Forms" },
+  { tab: "dashboards", label: "Dashboards" },
+];
+
+const CRM_SET = new Set<string>(CRM_TABS.map((t) => t.tab));
 
 export const TABS: readonly { tab: Tab; label: string }[] = [
   { tab: "actions", label: "Actions" },
@@ -52,6 +72,37 @@ export const TABS: readonly { tab: Tab; label: string }[] = [
 /** The tabs under the header's Admin menu: setup, not daily work. */
 export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import", "settings", "access"]);
 
+/** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
+ *  the outreach screens and "CRM" the CRM screens, each with its screens as
+ *  horizontal tabs; setup screens and Help are single items at the bottom. */
+export type SectionId = "dream100" | "crm" | "mailboxes" | "import" | "settings" | "access" | "help";
+
+/** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
+export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help");
+
+/** BOTTOM_ITEMS: the single screens at the bottom of the sidebar. */
+export const BOTTOM_ITEMS: readonly Tab[] = ["mailboxes", "import", "settings", "access", "help"];
+
+/** sectionOf: the sidebar section a route belongs to; the UI kit page /ui
+ *  belongs to none. */
+export function sectionOf(route: Route): SectionId | null {
+  if (route.view === "crm") {
+    return "crm";
+  }
+  if (route.view === "ui") {
+    return null;
+  }
+  const tab = tabOf(route.view);
+  if ((BOTTOM_ITEMS as readonly string[]).includes(tab)) {
+    return tab as SectionId;
+  }
+  return "dream100";
+}
+
+export function crmHref(tab: CrmTab, id?: string): string {
+  return routeHref({ view: "crm", crm: tab, id, query: {} });
+}
+
 /** today: the old landing, now a section of Actions; its address still works. */
 const LISTS = new Set<string>(["today", "map", "progress", "companies", "people", "signals", "events", "alumni", "pipeline", "feedback", "import", "settings", "sequences", "mailboxes", "access", "help"]);
 
@@ -72,6 +123,22 @@ export function parseRoute(pathname: string, search: string): Route {
   const parts = rest.split("/").filter(Boolean);
   if (parts.length === 1 && LISTS.has(parts[0])) {
     return { view: parts[0] as View, query };
+  }
+  if (parts[0] === "ui" && parts.length === 1) {
+    return { view: "ui", query };
+  }
+  if (parts[0] === "crm" && parts.length <= 3) {
+    const crm = (parts[1] && CRM_SET.has(parts[1]) ? parts[1] : "deals") as CrmTab;
+    if (parts.length === 3 && CRM_SET.has(parts[1])) {
+      let id = parts[2];
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // keep it raw
+      }
+      return { view: "crm", crm, id, query };
+    }
+    return { view: "crm", crm, query: parts.length === 1 || CRM_SET.has(parts[1]) ? query : {} };
   }
   if (parts.length === 2 && (parts[0] === "companies" || parts[0] === "people")) {
     let id = parts[1];
@@ -96,6 +163,9 @@ export function routeHref(route: Route): string {
       break;
     case "person":
       path += `/people/${encodeURIComponent(route.id ?? "")}`;
+      break;
+    case "crm":
+      path += `/crm/${route.crm ?? "deals"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
     default:
       path += `/${route.view}`;
@@ -123,7 +193,9 @@ export function withQuery(route: Route, patch: Record<string, string | undefined
   return { ...route, query };
 }
 
-export function tabOf(view: View): Tab {
+export function tabOf(view: Exclude<View, "crm" | "ui">): Tab;
+export function tabOf(view: View): Tab | "crm" | "ui";
+export function tabOf(view: View): Tab | "crm" | "ui" {
   if (view === "company") {
     return "companies";
   }

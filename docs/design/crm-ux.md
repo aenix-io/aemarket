@@ -253,57 +253,46 @@ never stagger in.
 
 ### 3.1 Layout
 
+Owner's decision (17.12.2026): the sidebar holds top-level sections only, and
+each section's screens are horizontal tabs in the header.
+
 ```
-┌──────────────┬──────────────────────────────────────────────────────────────┐
-│ ◆ aemarket ▾ │  Deals › Dream 100 › Board          [⌘K Search or command]  🔔 ◐ │  ← top bar 44px
-│              ├──────────────────────────────────────────────────────────────┤
-│ ⌂ Today   G T│  view tabs:  Board · All open · My deals · Closing this month + │  ← view bar 40px
-│ ✓ Tasks 7 G I│  [Filter ▾] [Sort ▾] [Group ▾] [Fields ▾]     12 deals · €84k  [+ New] │
-│ ──────────── ├──────────────────────────────────────────────────────────────┤
-│ $ Deals   G D│                                                              │
-│ ▣ Companies GC│                        content                              │
-│ ☺ People  G P│                                                              │
-│ ▤ Dashboards │                                                              │
-│ ──────────── │                                                              │
-│ ✉ Campaigns  │                                                              │
-│ ⇶ Sequences  │                                         ┌───────────────────┐│
-│ ▭ Forms      │                                         │ peek side panel   ││
-│ ──────────── │                                         │ (record, 480px)   ││
-│ Outreach ▾   │                                         │                   ││
-│   Map        │                                         │                   ││
-│   Signals    │                                         │                   ││
-│   Events     │                                         └───────────────────┘│
-│ ──────────── │                                                              │
-│ ★ Favorites  │                                                              │
-│   Acme deal  │                                                              │
-│ ⚙ Settings   │                                                              │
-└──────────────┴──────────────────────────────────────────────────────────────┘
+┌──┬─────────────────────────────────────────────────────────────────────────┐
+│◆ │ Deals · Companies · People · Tasks · Mail · Campaigns …  [⌘K Search] 🔔 ⋯ │ ← header 44px
+│★ ├─────────────────────────────────────────────────────────────────────────┤
+│$ │ view tabs:  Board · All open · My deals · Closing this month +          │ ← view bar 40px
+│  │ [Filter ▾] [Sort ▾] [Group ▾] [Fields ▾]          12 deals · €84k [+ New]│
+│  ├─────────────────────────────────────────────────────────────────────────┤
+│  │                                                                         │
+│  │                        content                    ┌───────────────────┐ │
+│✉ │                                                   │ peek side panel   │ │
+│⤓ │                                                   │ (record, 480px)   │ │
+│⚙ │                                                   └───────────────────┘ │
+│🔒│                                                                         │
+│ⓘ │                                                                         │
+└──┴─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Sidebar** (232 px, `--bg-subtle`), grouped by job, not by object:
+**Sidebar**: a slide-out panel. By default it is a 52 px rail of section
+icons with tooltips; hovering it for 250 ms slides it out to 232 px with
+labels over the content, and its toggle, `[` or `⌘\` keep it open and push
+the content aside (remembered in localStorage). Below 900 px it is a drawer
+over the content that closes on `Esc` or a press outside. It moves with
+`transform` and does not animate under `prefers-reduced-motion`.
 
-- *Work*: Today (the existing Actions screen, renamed), Tasks (with a count of
-  due and overdue).
-- *CRM*: Deals, Companies, People, Dashboards.
-- *Reach*: Campaigns, Sequences, Forms (CFP lives inside Forms).
-- *Outreach* (collapsible group holding the existing screens): Map, Progress,
-  Signals, Events, Alumni, Mailboxes.
-- *Favorites*: records and views the user starred (drag to reorder).
-- Bottom: Settings (with Access, Import, Feedback, Help inside).
+- Top: **Dream 100** (the existing outreach screens: Actions, Map, Progress,
+  Companies, People, Signals, Events, Alumni, Pipeline, Sequences, Feedback)
+  and **CRM** (Deals, Companies, People, Tasks, Mail, Campaigns, Forms,
+  Dashboards).
+- Bottom, by permission: Mailboxes, Import, Settings, Access, Help.
 
-Each object entry expands on hover-chevron to list its saved views (Attio and
-Twenty do the same), so "Deals → Closing this month" is one click. `[` toggles
-the sidebar between full and icon-only; the state is remembered.
-
-The current `TABS` list in `routes.ts` becomes this grouped structure; routes
-stay compatible (`/companies/:id`, `/people/:id`) and gain `/deals`,
-`/deals/:id`, `/tasks`, `/dashboards/:id`, `/campaigns/:id`, `/sequences/:id`,
-`/forms/:id`, `/forms/:id/submissions`, `/forms/:id/review`.
-
-**Top bar** (44 px): the workspace switcher (aemarket logo and name), the
-breadcrumb of the current place (each crumb is a link), the search field that
-opens the command palette, the bell (reminders, mentions, replies), the
-theme switch and the user menu.
+**Header** (44 px): the active section's screens as tabs, then the button
+that opens the command palette, the reminders bell and the account menu
+(feedback mode, aeman, sign out). The Dream 100 screens keep their current
+paths (`/map`, `/companies/:id`, …); CRM screens live under `/crm/<tab>`
+(`/crm/deals`, `/crm/deals/:id`, `/crm/tasks`, …). `G` chords jump to
+sections and screens. The UI kit's review page is `/ui` (admins only, in no
+section).
 
 **View bar** (40 px) on list-like screens: saved views as tabs on the left,
 then the toolbar (Filter, Sort, Group, Fields, layout switch table/board), a
