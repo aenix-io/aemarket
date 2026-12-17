@@ -78,3 +78,13 @@ func TestCleanPersonRoles(t *testing.T) {
 		t.Fatalf("no roles: %v %v", got, err)
 	}
 }
+
+func TestCleanKeyFields(t *testing.T) {
+	got, err := CleanKeyFields([]string{" amount ", "", "amount", "expected_close"})
+	if err != nil || strings.Join(got, ",") != "amount,expected_close" {
+		t.Fatalf("keys %v %v", got, err)
+	}
+	if _, err := CleanKeyFields([]string{"a", "b", "c", "d", "e", "f"}); err == nil {
+		t.Fatal("six key fields")
+	}
+}

@@ -29,6 +29,10 @@ type Stage struct {
 	RottingDays int       `yaml:"rotting_days,omitempty" json:"rotting_days,omitempty"`
 	Kind        StageKind `yaml:"kind,omitempty" json:"kind,omitempty"` // empty: open
 	PipedriveID int       `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+
+	// KeyFields are the deal fields that matter in this stage (at most
+	// MaxKeyFields): the deal card shows them on top while the deal is here.
+	KeyFields []string `yaml:"key_fields,omitempty" json:"key_fields,omitempty"`
 }
 
 // IsKind reports the stage's kind, empty counting as open.

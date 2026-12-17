@@ -84,7 +84,8 @@ derived in memory like the pipeline report.
 
 A pipeline has `id`, `name`, `order`, `archived`, and its `stages` in order.
 A stage has `id`, `name`, `probability` (0–100), `rotting_days` (a deal left in
-the stage longer is flagged; 0 is never) and `kind`: `open` for a working
+the stage longer is flagged; 0 is never), `key_fields` (up to five deal fields
+the card shows on top while a deal is in the stage) and `kind`: `open` for a working
 stage, `won` or `lost` for a terminal stage that closes the deal (the
 Pipedrive pipelines with "Клиент", "Declined" or "Lost" stages keep them as
 stages of that kind).

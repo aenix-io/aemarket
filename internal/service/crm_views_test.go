@@ -73,3 +73,19 @@ func TestDealPersonRoles(t *testing.T) {
 	_, err := f.Svc.UpdateDeal("tim", x.ID, service.DealInput{PersonRoles: &bad})
 	code(t, err, "invalid")
 }
+
+func TestStageKeyFields(t *testing.T) {
+	f := salestest.New(t)
+	p := pipeline(t, f)
+	keys := []string{"amount", "expected_close", "amount"}
+	st := salestest.Must[model.Stage](t)(f.Svc.UpdateStage("tim", p.ID, p.Stages[0].ID, service.StageInput{KeyFields: &keys}))
+	if len(st.KeyFields) != 2 || st.KeyFields[1] != "expected_close" {
+		t.Fatalf("key fields %v", st.KeyFields)
+	}
+	six := []string{"a", "b", "c", "d", "e", "f"}
+	_, err := f.Svc.UpdateStage("tim", p.ID, p.Stages[0].ID, service.StageInput{KeyFields: &six})
+	code(t, err, "invalid")
+	if got := f.Store.Data().CRM.Config.Pipelines[0].Stages[0].KeyFields; len(got) != 2 {
+		t.Fatalf("stored %v", got)
+	}
+}

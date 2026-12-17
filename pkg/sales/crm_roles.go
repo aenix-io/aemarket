@@ -44,3 +44,22 @@ func CleanPersonRoles(roles map[string][]string, people []string) (map[string][]
 	}
 	return out, nil
 }
+
+// MaxKeyFields bounds a stage's key fields (crm-ux.md 6.1).
+const MaxKeyFields = 5
+
+// CleanKeyFields trims a stage's key fields and drops empty and repeated
+// keys; more than MaxKeyFields is refused. Pure.
+func CleanKeyFields(keys []string) ([]string, error) {
+	var out []string
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k != "" && !containsString(out, k) {
+			out = append(out, k)
+		}
+	}
+	if len(out) > MaxKeyFields {
+		return nil, fmt.Errorf("a stage has at most %d key fields, not %d", MaxKeyFields, len(out))
+	}
+	return out, nil
+}

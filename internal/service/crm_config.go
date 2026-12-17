@@ -40,6 +40,8 @@ type StageInput struct {
 	Probability *int    `json:"probability,omitempty" jsonschema:"0 to 100"`
 	RottingDays *int    `json:"rotting_days,omitempty" jsonschema:"a deal left in the stage longer is flagged; 0 is never"`
 	Kind        *string `json:"kind,omitempty" jsonschema:"open (a working stage), won or lost (closes the deal)"`
+	// KeyFields replaces the deal fields shown on top in this stage.
+	KeyFields *[]string `json:"key_fields,omitempty" jsonschema:"up to five deal field keys shown on top of a deal in this stage"`
 }
 
 // PipelineInput is a pipeline's editable fields; Stages, when given,
@@ -61,6 +63,13 @@ func (in StageInput) apply(st *model.Stage) error {
 	}
 	if in.RottingDays != nil {
 		st.RottingDays = *in.RottingDays
+	}
+	if in.KeyFields != nil {
+		keys, err := model.CleanKeyFields(*in.KeyFields)
+		if err != nil {
+			return invalid("%v", err)
+		}
+		st.KeyFields = keys
 	}
 	if in.Kind != nil {
 		st.Kind = model.StageKind(strings.TrimSpace(*in.Kind))
