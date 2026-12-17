@@ -594,6 +594,10 @@ type Settings struct {
 	// at most, so a batch snoozed together returns a few a day; 0 is no
 	// limit.
 	SnoozeReturnsPerDay int `yaml:"snooze_returns_per_day" json:"snooze_returns_per_day"`
+	// PeopleBatchSize is how many people of the person-centred segments
+	// (industry, science, foundation, community), who have no company of
+	// their own, the day's Start warming takes besides the company batch.
+	PeopleBatchSize int `yaml:"people_batch_size" json:"people_batch_size"`
 	// Mail are the sending rules of the sequences; Enrichment the credit
 	// budget and the Clay routines.
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
@@ -621,6 +625,9 @@ const DefaultResearchRules = `For each company, look at the last 30 days only an
 Give each signal a one-sentence summary saying why it matters for selling a Kubernetes-based cloud platform, and a relevance from 1 (background) to 3 (a reason to write today).
 Record nothing you cannot link to a source. Close every company with sales_mark_researched, with a one-line note, even when nothing new was found.`
 
+// DefaultPeopleBatchSize is the day's share of people without a company.
+const DefaultPeopleBatchSize = 20
+
 // DefaultSettings are the settings of a fresh sales repository.
 func DefaultSettings() Settings {
 	return Settings{
@@ -638,6 +645,7 @@ func DefaultSettings() Settings {
 		WeeklyTargets:         WeeklyTargets{Touches: 60, Connections: 5, GuestInvites: 2, Offers: 3, Meetings: 1},
 		PeoplePerCompany:      4,
 		SnoozeReturnsPerDay:   DefaultSnoozeReturnsPerDay,
+		PeopleBatchSize:       DefaultPeopleBatchSize,
 		Mail:                  MailDefaults(),
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
 	}
@@ -684,6 +692,9 @@ func (s Settings) Normalized() Settings {
 	}
 	if s.PeoplePerCompany <= 0 {
 		s.PeoplePerCompany = d.PeoplePerCompany
+	}
+	if s.PeopleBatchSize <= 0 {
+		s.PeopleBatchSize = d.PeopleBatchSize
 	}
 	if s.Mail.DailyCap <= 0 {
 		s.Mail.DailyCap = d.Mail.DailyCap

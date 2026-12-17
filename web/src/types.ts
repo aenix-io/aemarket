@@ -352,6 +352,7 @@ export interface Settings {
   weekly_targets: { touches: number; connections: number; guest_invites: number; offers: number; meetings: number };
   people_per_company: number;
   snooze_returns_per_day?: number; // snoozed people back on one day at most; 0 no limit
+  people_batch_size?: number; // people without a company in the day's Start warming
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
 }
@@ -464,6 +465,7 @@ export interface Today {
   batch_size: number;
   batch: string[]; // company ids
   due_total: number;
+  people?: string[]; // person ids: the day's people without a company
   ready: string[]; // person ids
   offers: { person_id: string; reasons: string[] }[];
   quiet: string[]; // person ids, quietest first

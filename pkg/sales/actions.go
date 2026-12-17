@@ -401,7 +401,8 @@ func StartPick(people []PersonView) []PersonView {
 }
 
 // start: the first touch. The cold people of today's batch (no touch of any
-// kind yet), at most startPerCompany a company, the companies in batch order.
+// kind yet), at most startPerCompany a company, the companies in batch order;
+// then the day's people without a company (Today.People).
 func (b *actionBuilder) start() {
 	byCompany := map[string][]PersonView{}
 	for _, p := range b.v.People {
@@ -420,6 +421,14 @@ func (b *actionBuilder) start() {
 			}
 			b.add(ActionStart, "p:"+p.ID, b.personItem(p, TouchCommentPost, "First touch: comment on a recent post"))
 		}
+	}
+	// Then the day's people without a company.
+	for _, id := range b.v.Today.People {
+		p, ok := b.people[id]
+		if !ok || b.shownPeople[id] {
+			continue
+		}
+		b.add(ActionStart, "p:"+p.ID, b.personItem(p, TouchCommentPost, "First touch: comment on a recent post"))
 	}
 }
 
