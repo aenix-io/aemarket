@@ -286,3 +286,86 @@ func TestSyncMirrorsBothWays(t *testing.T) {
 		t.Fatal("a bad token syncs")
 	}
 }
+
+func TestRelocateFindsAProjectThatMovedIntoAGroupFolder(t *testing.T) {
+	pr := filepath.Join(t.TempDir(), "projects")
+	moved := filepath.Join(pr, "marketing", "content", "long", "a.en.md")
+	write(t, moved, "# A\n")
+	write(t, filepath.Join(pr, "x", "dup", "b.md"), "# B\n")
+	write(t, filepath.Join(pr, "y", "dup", "b.md"), "# B\n")
+	write(t, filepath.Join(pr, "here.md"), "# Here\n")
+	for _, c := range []struct{ name, in, want string }{
+		{"a file in place stays", filepath.Join(pr, "here.md"), filepath.Join(pr, "here.md")},
+		{"one folder deeper", filepath.Join(pr, "content", "long", "a.en.md"), moved},
+		{"two matches are ambiguous", filepath.Join(pr, "dup", "b.md"), ""},
+		{"no match", filepath.Join(pr, "content", "long", "none.md"), ""},
+		{"outside the projects", "/elsewhere/content/long/a.en.md", ""},
+		{"empty", "", ""},
+	} {
+		if got := contentbridge.Relocate(pr, c.in); got != c.want {
+			t.Errorf("%s: Relocate(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+	if got := contentbridge.Relocate("", filepath.Join(pr, "content", "long", "a.en.md")); got != "" {
+		t.Errorf("no projects folder looks nowhere: %q", got)
+	}
+}
+
+func TestDiscoverAndSyncReadAMovedFile(t *testing.T) {
+	src := tree(t)
+	// The registry names a file under a project folder that later moved
+	// into a group folder.
+	old := filepath.Join(src.ProjectsDir, "alpha", "one", "article.ru.md")
+	group := filepath.Join(src.ProjectsDir, "group")
+	if err := os.MkdirAll(group, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(src.ProjectsDir, "alpha"), filepath.Join(group, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err := src.Discover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *content.Article
+	for i := range found {
+		if found[i].Article.ID == content.DashboardID(old) {
+			got = &found[i].Article
+		}
+	}
+	if got == nil {
+		t.Fatal("the registry's article is not found")
+	}
+	if !strings.Contains(got.Texts["ru"], "Текст статьи.") || got.Local["ru"] != filepath.Join(group, "alpha", "one", "article.ru.md") {
+		t.Fatalf("the moved file is read: %q %+v", got.Texts["ru"], got.Local)
+	}
+
+	// The sync finds a moved mirror file, moves the path and pushes the text.
+	f := salestest.New(t)
+	mux := http.NewServeMux()
+	api.NewHandler(f.Svc, func(*http.Request) (service.Visitor, error) {
+		return service.Visitor{Login: "tim", CanRead: true, CanWrite: true}, nil
+	}).Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	pr := filepath.Join(t.TempDir(), "projects")
+	stale := filepath.Join(pr, "content", "long", "a.en.md")
+	moved := filepath.Join(pr, "marketing", "content", "long", "a.en.md")
+	write(t, moved, "# Moved\n\nText from the file.\n")
+	if _, err := f.Svc.ImportArticles("tim", []content.Article{{ID: "art2", Title: "Moved", Local: map[string]string{"en": stale}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	sy := contentbridge.Syncer{Client: &contentbridge.Client{Base: srv.URL}, ProjectsDir: pr}
+	st := contentbridge.SyncState{Versions: map[string]contentbridge.Seen{}}
+	acts, err := sy.Run(context.Background(), &st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(acts) != 1 || acts[0].What != "pushed" || acts[0].File != moved {
+		t.Fatalf("actions: %+v", acts)
+	}
+	v, _ := f.Svc.ContentArticle("art2", true)
+	if v.Texts["en"].Text != "# Moved\n\nText from the file.\n" || v.Local["en"] != moved {
+		t.Fatalf("article: %+v %+v", v.Texts, v.Local)
+	}
+}

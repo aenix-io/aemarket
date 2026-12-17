@@ -54,6 +54,7 @@ var (
 	ErrSameLanguage  = errors.New("the article is already in that language and there is no other version to translate from")
 	ErrNoDestination = errors.New("choose at least one destination")
 	ErrNoVideo       = errors.New("a video_meta task names a video")
+	ErrNoLocal       = errors.New("the article names no files in the project folders to copy its text from")
 )
 
 var langNames = map[string][2]string{
@@ -288,6 +289,27 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 		}
 		lines = append(lines, fmt.Sprintf("Напиши для видео %s название, описание и главы по его расшифровке и сохрани их через content_video_put. "+
 			"Название — до 100 знаков, описание — до 5000, главы начинаются с 00:00, их не меньше трёх, каждая не короче 10 секунд.", in.VideoID))
+		return append(lines, footer(taskID)...), nil, nil
+	case TaskSyncLocal:
+		var missing []string
+		for _, l := range versionLangs(a) {
+			if a.Local[l] != "" && !a.HasLang(l) {
+				missing = append(missing, l)
+			}
+		}
+		if len(missing) == 0 {
+			return nil, nil, ErrNoLocal
+		}
+		lines = append(lines, "Текст этой статьи есть только в файлах папки проекта, а в aemarket его нет. "+
+			"Перенеси его в aemarket, ничего в нём не меняя:", "")
+		for n, l := range missing {
+			_, v := langName(l)
+			lines = append(lines, fmt.Sprintf("%d. %s: прочитай файл %s и сохрани его текст через content_put с lang %q и пустым hash.", n+1, capitalize(v), a.Local[l], l))
+		}
+		lines = append(lines, "",
+			"Если файла нет по этому пути, папку проекта, скорее всего, перенесли в папку группы внутри ~/projects: найди файл с тем же именем и тем же хвостом пути, "+
+				"сохрани его текст и укажи новый путь в записке к content_done. Если файла нет нигде, ничего не сохраняй и напиши об этом в записке.",
+			"Картинки, на которые ссылается текст, загрузит мост синхронизации (aemarket content sync), когда путь станет верным.")
 		return append(lines, footer(taskID)...), nil, nil
 	}
 	return nil, nil, fmt.Errorf("%w %q (%s)", ErrUnknownKind, in.Kind, strings.Join(TaskKinds, ", "))

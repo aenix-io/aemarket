@@ -88,7 +88,7 @@ export interface Comment {
   resolved_at?: string;
 }
 
-export type TaskKind = "comments" | "translate" | "draft" | "opennet" | "announce" | "variants" | "video_meta";
+export type TaskKind = "comments" | "translate" | "draft" | "opennet" | "announce" | "variants" | "video_meta" | "sync_local";
 export type TaskStatus = "queued" | "taken" | "done" | "cancelled";
 
 export interface Task {

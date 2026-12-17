@@ -276,10 +276,13 @@ const (
 	TaskAnnounce  = "announce"
 	TaskVariants  = "variants"
 	TaskVideoMeta = "video_meta"
+	// TaskSyncLocal copies the versions kept only in the owner's files
+	// into aemarket, finding a file whose project folder moved.
+	TaskSyncLocal = "sync_local"
 )
 
 // TaskKinds lists the kinds.
-var TaskKinds = []string{TaskComments, TaskTranslate, TaskDraft, TaskOpenNet, TaskAnnounce, TaskVariants, TaskVideoMeta}
+var TaskKinds = []string{TaskComments, TaskTranslate, TaskDraft, TaskOpenNet, TaskAnnounce, TaskVariants, TaskVideoMeta, TaskSyncLocal}
 
 // Task statuses.
 const (

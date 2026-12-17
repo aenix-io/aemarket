@@ -226,6 +226,7 @@ func contentSync(args []string, env func(string) string, stderr io.Writer) error
 	statePath := fl.String("state", filepath.Join(home, ".config", "aemarket", "content-sync.json"), "where the sync keeps what both sides looked like")
 	once := fl.Bool("once", false, "do one round and exit")
 	every := fl.Duration("interval", time.Minute, "the pause between rounds")
+	projects := fl.String("projects", filepath.Join(home, "projects"), "the project folders, where a mirror file that moved into a group folder is looked for")
 	fl.Usage = func() {
 		_, _ = fmt.Fprint(stderr, contentSyncUsage)
 		fl.PrintDefaults()
@@ -252,7 +253,7 @@ func contentSync(args []string, env func(string) string, stderr io.Writer) error
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	sy := contentbridge.Syncer{Client: &contentbridge.Client{Base: strings.TrimSpace(*base), Token: token}}
+	sy := contentbridge.Syncer{Client: &contentbridge.Client{Base: strings.TrimSpace(*base), Token: token}, ProjectsDir: *projects}
 	return syncLoop(ctx, sy, *statePath, *once, *every, stderr)
 }
 

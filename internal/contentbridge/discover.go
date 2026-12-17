@@ -608,6 +608,9 @@ func (src Sources) read(c *candidate) (Found, []Warning) {
 		files[content.LangOpenNet] = filepath.Join(filepath.Dir(base), "opennet.md")
 	}
 	for lang, p := range files {
+		if moved := Relocate(src.ProjectsDir, p); moved != "" {
+			p = moved // the project folder moved into a group folder
+		}
 		raw, err := os.ReadFile(p) //nolint:gosec // G304: a file the owner's roadmap or registry names
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
