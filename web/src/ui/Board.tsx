@@ -225,7 +225,7 @@ export function Board(p: BoardProps) {
           if (collapsed[s.id]) {
             return (
               <div key={s.id} role="listitem" className={`ui-bcol ui-bcol-collapsed${isTarget ? " ui-bcol-target" : ""}`} data-drop-id={s.id}>
-                <button type="button" className="ui-bcol-strip" aria-label={`${s.label}, ${t.count} deals. Expand column`} onClick={() => setCollapsed((c) => ({ ...c, [s.id]: false }))}>
+                <button type="button" className="ui-bcol-strip" aria-label={`${s.label}, ${count(t.count, "deal")}. Expand column`} onClick={() => setCollapsed((c) => ({ ...c, [s.id]: false }))}>
                   <span className="ui-bcol-strip-text">
                     {s.label} · <span className="ui-tnum">{t.count}</span>
                   </span>
@@ -236,10 +236,10 @@ export function Board(p: BoardProps) {
           let slot = 0;
           const shownIds = ids;
           return (
-            <section key={s.id} role="listitem" aria-label={`${s.label}: ${t.count} deals`} className={`ui-bcol${isTarget || isKbdTarget ? " ui-bcol-target" : ""}`}>
+            <section key={s.id} role="listitem" aria-label={`${s.label}: ${count(t.count, "deal")}`} className={`ui-bcol${isTarget || isKbdTarget ? " ui-bcol-target" : ""}`}>
               <header className="ui-bcol-head">
                 <div className="ui-bcol-title">
-                  <h3>{s.label}</h3>
+                  <h3 title={s.label}>{s.label}</h3>
                   <button
                     ref={(el) => {
                       if (el) headRefs.current.set(s.id, el);

@@ -431,7 +431,7 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-bcol-target { background: var(--accent-soft); }
 .ui-bcol-head { padding: var(--s-2) var(--s-2) var(--s-1); }
 .ui-bcol-title { display: flex; align-items: center; justify-content: space-between; }
-.ui-bcol-title h3 { font: var(--t-h3); margin: 0; }
+.ui-bcol-title h3 { font: var(--t-h3); margin: 0; overflow-wrap: anywhere; }
 .ui-bcol-stats { display: flex; gap: var(--s-2); font: var(--t-small); color: var(--fg-muted); margin: 2px 0 var(--s-1); }
 .ui-prob { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .ui-prob span { display: block; height: 100%; background: var(--accent); }
