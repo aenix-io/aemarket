@@ -152,7 +152,7 @@ func TestNormalizeSubmission(t *testing.T) {
 		{"select unknown", FormField{Type: FieldSelect, Options: sel}, "c", nil, MsgOption},
 		{"multiselect", FormField{Type: FieldMultiselect, Options: sel}, []any{"a", "b", "a"}, []string{"a", "b"}, ""},
 		{"multiselect unknown", FormField{Type: FieldMultiselect, Options: sel}, []string{"a", "z"}, nil, MsgOption},
-		{"email", FormField{Type: FieldEmail}, "Anna@Acme.COM", "Anna@acme.com", ""},
+		{"email", FormField{Type: FieldEmail}, "Anna@Acme.COM", "anna@acme.com", ""},
 		{"email with name", FormField{Type: FieldEmail}, "Anna <anna@acme.com>", nil, MsgEmail},
 		{"email without dot", FormField{Type: FieldEmail}, "anna@localhost", nil, MsgEmail},
 		{"url without scheme", FormField{Type: FieldURL}, "acme.com/about", "https://acme.com/about", ""},

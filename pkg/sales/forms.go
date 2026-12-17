@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/mail"
 	"net/url"
 	"regexp"
 	"sort"
@@ -566,21 +565,6 @@ func hasOption(opts []Option, v string) bool {
 	return false
 }
 
-// NormalizeEmail checks a bare email address and lower-cases its domain;
-// ok is false for anything else (a display name, no dot in the domain).
-func NormalizeEmail(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	a, err := mail.ParseAddress(s)
-	if err != nil || a.Address != s || a.Name != "" {
-		return "", false
-	}
-	local, domain, ok := strings.Cut(s, "@")
-	if !ok || local == "" || !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
-		return "", false
-	}
-	return local + "@" + strings.ToLower(domain), true
-}
-
 func normalizeURL(s string) (string, bool) {
 	if strings.ContainsAny(s, " \t\n") {
 		return "", false
@@ -672,15 +656,6 @@ func IsFreeMailDomain(domain string) bool {
 		return (labels[0] == "co" || labels[0] == "com") && len(labels[1]) == 2
 	}
 	return false
-}
-
-// EmailDomain is the domain of an email address, lower-cased.
-func EmailDomain(email string) string {
-	_, d, ok := strings.Cut(strings.TrimSpace(email), "@")
-	if !ok {
-		return ""
-	}
-	return strings.ToLower(d)
 }
 
 // SubmissionPlan is what a submission creates and reuses, decided purely.
