@@ -121,3 +121,35 @@ func TestATextKeepsItsHistory(t *testing.T) {
 		t.Fatal("the record stays on file")
 	}
 }
+
+// A comment's "before" is the text just ahead of the quote: it can start
+// with spaces and span lines, which yaml.v3 writes as a block scalar it
+// cannot read back. The record must still reload in another clone.
+func TestAwkwardCommentTextReadsBack(t *testing.T) {
+	f := salestest.New(t)
+	awkward := []string{"   indented\nsecond line\n\n", "\n leading newline\n", "trailing space \nline ", "tab\tinside\r\nwindows\n", "x\n   y\n"}
+	var cs []content.Comment
+	for i, s := range awkward {
+		cs = append(cs, content.Comment{ID: string(rune('a' + i)), Lang: "ru", Quote: s, Before: s, Text: s, Reply: s, Status: content.CommentDone})
+	}
+	a := content.Article{ID: "a2", Title: "T", Comments: cs}
+	task := content.Task{ID: "t2", ArticleID: "a2", Kind: content.TaskComments, Lines: awkward, Status: content.TaskQueued}
+	if err := f.Store.Apply("tim", "awkward", store.Change{ContentSection: store.ContentChange{Articles: []content.Article{a}, Tasks: []content.Task{task}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c := salestest.OpenAt(t, f.Remote).Content()
+	if len(c.Articles) != 1 || len(c.Tasks) != 1 {
+		t.Fatalf("a record did not reload: %d articles, %d tasks", len(c.Articles), len(c.Tasks))
+	}
+	for i, s := range awkward {
+		if got := c.Articles[0].Comments[i]; got.Before != s || got.Quote != s || got.Reply != s {
+			t.Errorf("comment %d: %q", i, got.Before)
+		}
+		if c.Tasks[0].Lines[i] != s {
+			t.Errorf("task line %d: %q", i, c.Tasks[0].Lines[i])
+		}
+	}
+}

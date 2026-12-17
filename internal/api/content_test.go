@@ -113,6 +113,26 @@ func TestContentOverHTTP(t *testing.T) {
 	if code, im := call(t, w, "PATCH", "/api/content/articles/"+id+"/images/img/01.png", map[string]any{"alt": "new"}); code != http.StatusOK || im["alt"] != "new" {
 		t.Fatalf("alt: %d %v", code, im)
 	}
+	// a shared picture one folder up is addressed by ?name=
+	body.Reset()
+	mw = multipart.NewWriter(&body)
+	fw, _ = mw.CreateFormFile("file", "x.png")
+	_, _ = fw.Write(png)
+	_ = mw.WriteField("name", "../img/x.png")
+	_ = mw.Close()
+	req, _ = http.NewRequest("POST", w.URL+"/api/content/articles/"+id+"/images", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if resp, err = http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload up: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+	if code, im := call(t, w, "PATCH", "/api/content/articles/"+id+"/image?name=..%2Fimg%2Fx.png", map[string]any{"alt": "up"}); code != http.StatusOK || im["alt"] != "up" {
+		t.Fatalf("alt by query: %d %v", code, im)
+	}
+	if resp, err = http.Get(ro.URL + "/api/content/articles/" + id + "/image?name=..%2Fimg%2Fx.png"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("picture by query: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
 	if code, v := call(t, w, "POST", "/api/content/articles/"+id+"/publications", map[string]any{"destination": "devto", "url": "https://dev.to/x"}); code != http.StatusOK || v["stage"] != "published" {
 		t.Fatalf("publication: %d %v", code, v)
 	}

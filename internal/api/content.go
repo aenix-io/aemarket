@@ -139,8 +139,17 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 		name, im, err := h.svc.AddArticleImage(v.Login, r.PathValue("id"), r.FormValue("name"), r.FormValue("alt"), file)
 		reply(w, http.StatusCreated, map[string]any{"name": name, "image": im}, err)
 	}))
-	mux.HandleFunc("GET "+art+"/{id}/images/{name...}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		im, rd, err := h.svc.OpenArticleImage(r.PathValue("id"), r.PathValue("name"))
+	// A picture is addressed by its name in the path, or by ?name= on
+	// /image: names that climb out of the article's folder (../img/a.png,
+	// as the owner's older articles share pictures) do not survive a path.
+	imageName := func(r *http.Request) string {
+		if n := r.PathValue("name"); n != "" {
+			return n
+		}
+		return r.URL.Query().Get("name")
+	}
+	getImage := read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+		im, rd, err := h.svc.OpenArticleImage(r.PathValue("id"), imageName(r))
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -153,16 +162,20 @@ func (h *Handler) registerContent(mux *http.ServeMux) {
 		hd.Set("Cache-Control", "private, max-age=60")
 		hd.Set("ETag", `"`+im.SHA256+`"`)
 		http.ServeContent(w, r, "", time.Time{}, rd)
-	}))
-	mux.HandleFunc("PATCH "+art+"/{id}/images/{name...}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+	})
+	mux.HandleFunc("GET "+art+"/{id}/images/{name...}", getImage)
+	mux.HandleFunc("GET "+art+"/{id}/image", getImage)
+	setAlt := write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			Alt string `json:"alt"`
 		}
 		if decode(w, r, &in) {
-			im, err := h.svc.SetArticleImageAlt(v.Login, r.PathValue("id"), r.PathValue("name"), in.Alt)
+			im, err := h.svc.SetArticleImageAlt(v.Login, r.PathValue("id"), imageName(r), in.Alt)
 			reply(w, http.StatusOK, im, err)
 		}
-	}))
+	})
+	mux.HandleFunc("PATCH "+art+"/{id}/images/{name...}", setAlt)
+	mux.HandleFunc("PATCH "+art+"/{id}/image", setAlt)
 
 	// the Claude task queue
 	tasks := Prefix + "/content/tasks"

@@ -40,8 +40,8 @@ func TestImagesSkipCode(t *testing.T) {
 
 func TestCleanImageName(t *testing.T) {
 	cases := map[string]string{
-		"img/01.png": "img/01.png", "./img/a.png": "img/a.png", "../x.png": "", "/etc/passwd": "",
-		"img/../../x": "", "a\\b.png": "", "": "", "img//b.png": "img/b.png",
+		"img/01.png": "img/01.png", "./img/a.png": "img/a.png", "../x.png": "../x.png", "../../img/x.png": "../../img/x.png",
+		"../../../x.png": "", "..": "", "../..": "", "/etc/passwd": "", "img/../../x": "../x", "img/../../../../x": "", "a\\b.png": "", "": "", "img//b.png": "img/b.png",
 	}
 	for in, want := range cases {
 		if got := CleanImageName(in); got != want {
@@ -411,12 +411,16 @@ func TestHints(t *testing.T) {
 		"«A» — готова к публикации":   "ready",
 		"«A» — на вычитке":            "ready",
 		"«A» — пишется, часть 2":      "work",
-		"«A» — готовность неизвестна": "work",
+		"«A» — черновик в папке":      "work",
+		"«A» — готовность неизвестна": "planned",
 	}
 	for in, want := range cases {
-		if got := ArticleHint(in); got != want {
+		if got := ArticleHint(in, "articles"); got != want {
 			t.Errorf("ArticleHint(%q) = %s, want %s", in, got, want)
 		}
+	}
+	if ArticleHint("Статья про A", "next") != "work" || ArticleHint("Статья про A — идея", "next") != "planned" {
+		t.Error("a step of Дальше is work in progress")
 	}
 	if !NoTextYet("текста пока нет") || NoTextYet("текст есть") {
 		t.Error("NoTextYet")

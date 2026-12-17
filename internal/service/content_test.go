@@ -235,7 +235,7 @@ func TestArticleImagesPublicationsAndTheList(t *testing.T) {
 	if n3, _, err := svc.AddArticleImage("tim", a.ID, "img-en/01.png", "", bytes.NewReader(png)); err != nil || n3 != "img-en/01.png" {
 		t.Fatalf("named: %s %v", n3, err)
 	}
-	if _, _, err := svc.AddArticleImage("tim", a.ID, "../x.png", "", bytes.NewReader(png)); errCode(err) != "invalid" {
+	if _, _, err := svc.AddArticleImage("tim", a.ID, "../../../x.png", "", bytes.NewReader(png)); errCode(err) != "invalid" {
 		t.Fatalf("escaping name: %v", err)
 	}
 	if _, _, err := svc.AddArticleImage("tim", a.ID, "", "", strings.NewReader("hello, not a picture")); errCode(err) != "notAnImage" {

@@ -1,9 +1,11 @@
 package store
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -188,6 +190,108 @@ func (s *Store) Content() ContentData {
 	return s.content.clone()
 }
 
+// marshalRecord writes a record as YAML that reads back. Comments quote
+// fragments of texts, and yaml.v3 writes a multi-line string that starts
+// with a space as a block scalar it cannot read again ("|4+" with the
+// wrong indent). Such strings are swapped for plain tokens while the
+// record is encoded, then put back double-quoted. A record that still does
+// not read back is refused rather than committed.
+func marshalRecord(v any) ([]byte, error) {
+	swapped := map[string]string{}
+	tmp := swapAwkward(reflect.ValueOf(v), swapped)
+	var n yaml.Node
+	if err := n.Encode(tmp.Interface()); err != nil {
+		return nil, err
+	}
+	unswap(&n, swapped)
+	data, err := yaml.Marshal(&n)
+	if err != nil {
+		return nil, err
+	}
+	var back any
+	if err := yaml.Unmarshal(data, &back); err != nil {
+		return nil, fmt.Errorf("content: the record does not read back: %w", err)
+	}
+	return data, nil
+}
+
+func awkward(s string) bool {
+	if !strings.ContainsAny(s, "\n\r") {
+		return false
+	}
+	first, last := s[0], s[len(s)-1]
+	return first == ' ' || first == '\t' || first == '\n' || first == '\r' || last == ' ' || last == '\t' || strings.Contains(s, "\r")
+}
+
+// swapAwkward is a copy of v with each awkward string replaced by a token
+// recorded in swapped.
+func swapAwkward(v reflect.Value, swapped map[string]string) reflect.Value {
+	switch v.Kind() {
+	case reflect.String:
+		if !awkward(v.String()) {
+			return v
+		}
+		tok := fmt.Sprintf("aemarket-swapped-%d-%x", len(swapped), sha256.Sum256([]byte(v.String())))
+		swapped[tok] = v.String()
+		out := reflect.New(v.Type()).Elem()
+		out.SetString(tok)
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := range v.NumField() {
+			if out.Field(i).CanSet() {
+				out.Field(i).Set(swapAwkward(v.Field(i), swapped))
+			}
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			out.Index(i).Set(swapAwkward(v.Index(i), swapped))
+		}
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(it.Key(), swapAwkward(it.Value(), swapped))
+		}
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(swapAwkward(v.Elem(), swapped))
+		return out
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(swapAwkward(v.Elem(), swapped))
+		return out
+	}
+	return v
+}
+
+func unswap(n *yaml.Node, swapped map[string]string) {
+	if n.Kind == yaml.ScalarNode {
+		if s, ok := swapped[n.Value]; ok {
+			n.Value, n.Style = s, yaml.DoubleQuotedStyle
+		}
+	}
+	for _, c := range n.Content {
+		unswap(c, swapped)
+	}
+}
+
 // writesContent are the files of a Content change. An article's record is
 // written without its texts; Langs and Hash follow the files.
 func (s *Store) writesContent(c ContentChange) ([]gitstore.FileWrite, error) {
@@ -198,7 +302,7 @@ func (s *Store) writesContent(c ContentChange) ([]gitstore.FileWrite, error) {
 		}
 		rec := a
 		rec.Langs, rec.Hash, rec.Texts = nil, nil, nil
-		data, err := yaml.Marshal(rec)
+		data, err := marshalRecord(rec)
 		if err != nil {
 			return nil, err
 		}
@@ -222,7 +326,7 @@ func (s *Store) writesContent(c ContentChange) ([]gitstore.FileWrite, error) {
 		if !content.ValidID(t.ID) {
 			return nil, fmt.Errorf("content: bad task id %q", t.ID)
 		}
-		data, err := yaml.Marshal(t)
+		data, err := marshalRecord(t)
 		if err != nil {
 			return nil, err
 		}

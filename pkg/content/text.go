@@ -84,14 +84,21 @@ func LocalImage(src string) bool {
 }
 
 // CleanImageName makes a Markdown image path a safe store key: relative,
-// slash-separated, without "..", at most 200 bytes. "" when it cannot be.
+// slash-separated, at most 200 bytes, climbing at most two folders up
+// (../img/a.png: the owner's older articles share a picture folder, and
+// the projects dashboard serves them within the project). "" when it
+// cannot be.
 func CleanImageName(src string) string {
 	src = strings.TrimPrefix(strings.TrimSpace(src), "./")
 	if src == "" || strings.HasPrefix(src, "/") || strings.Contains(src, "\\") || len(src) > 200 {
 		return ""
 	}
 	c := path.Clean(src)
-	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
+	rest := c
+	for range 2 {
+		rest = strings.TrimPrefix(rest, "../")
+	}
+	if rest == "." || rest == ".." || strings.HasPrefix(rest, "../") {
 		return ""
 	}
 	for _, r := range c {

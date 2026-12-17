@@ -92,20 +92,24 @@ func ParseBacklog(text string) []BacklogItem {
 var (
 	readyWordsRe   = regexp.MustCompile(`(?i)готов[аыо]?(?:[^\p{L}]|$)|ждёт публикации|ждет публикации|на вычитке|на ревью|вычитан|свёрстан|сверстан`)
 	plannedWordsRe = regexp.MustCompile(`(?i)черновика нет|ни черновика|текста нет|не начат|пишется с нуля|(?:^|[^\p{L}])идея(?:[^\p{L}]|$)|(?:^|[^\p{L}])план\s+—`)
+	workWordsRe    = regexp.MustCompile(`(?i)черновик|пишется|в работе|написан|перевод|правк|дописать|доделать|часть \d`)
 	noTextRe       = regexp.MustCompile(`(текста|черновика) (ещё |пока )?нет`)
 	quotedTitleRe  = regexp.MustCompile(`«([^»]+)»`)
 )
 
 // ArticleHint is what a roadmap line says of its article: planned, ready
-// or work.
-func ArticleHint(text string) string {
+// or work (the dashboard's article_status). kind is the line's section
+// kind: a step of "Дальше" is work in progress.
+func ArticleHint(text, kind string) string {
 	switch {
 	case plannedWordsRe.MatchString(text):
 		return "planned"
 	case readyWordsRe.MatchString(text):
 		return "ready"
+	case workWordsRe.MatchString(text) || kind == "next":
+		return "work"
 	}
-	return "work"
+	return "planned"
 }
 
 // ItemTitle is the article's title in a roadmap line: the «quoted» part,
