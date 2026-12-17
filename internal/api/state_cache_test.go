@@ -108,4 +108,3 @@ func TestMeAndDirectory(t *testing.T) {
 		t.Fatalf("me without a seat: %d %v", code, out)
 	}
 }
-
