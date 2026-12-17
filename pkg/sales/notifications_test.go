@@ -14,15 +14,16 @@ func TestReviewStatsOf(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		scores       []int
-		avg, sd      float64
+		avg, sd, med float64
 		split, empty bool
 	}{
 		{name: "none", empty: true},
-		{name: "one", scores: []int{4}, avg: 4, sd: 0},
-		{name: "agree", scores: []int{4, 5}, avg: 4.5, sd: 0.5},
-		{name: "split at one", scores: []int{1, 3}, avg: 2, sd: 1, split: true},
-		{name: "split wide", scores: []int{1, 5, 5}, avg: 3.67, sd: 1.89, split: true},
-		{name: "close three", scores: []int{3, 4, 4}, avg: 3.67, sd: 0.47},
+		{name: "one", scores: []int{4}, avg: 4, sd: 0, med: 4},
+		{name: "agree", scores: []int{4, 5}, avg: 4.5, sd: 0.5, med: 4.5},
+		{name: "split at one", scores: []int{1, 3}, avg: 2, sd: 1, med: 2, split: true},
+		{name: "split wide", scores: []int{1, 5, 5}, avg: 3.67, sd: 1.89, med: 5, split: true},
+		{name: "close three", scores: []int{3, 4, 4}, avg: 3.67, sd: 0.47, med: 4},
+		{name: "unsorted four", scores: []int{5, 1, 4, 2}, avg: 3, sd: 1.58, med: 3, split: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := ReviewStatsOf(reviews(tc.scores...))
@@ -30,13 +31,13 @@ func TestReviewStatsOf(t *testing.T) {
 				t.Fatalf("count %d", st.Count)
 			}
 			if tc.empty {
-				if st.Average != nil || st.Stdev != nil || st.Split {
+				if st.Average != nil || st.Stdev != nil || st.Median != nil || st.Split {
 					t.Fatalf("no reviews, no numbers: %+v", st)
 				}
 				return
 			}
-			if *st.Average != tc.avg || *st.Stdev != tc.sd || st.Split != tc.split {
-				t.Fatalf("got avg %v sd %v split %v", *st.Average, *st.Stdev, st.Split)
+			if *st.Average != tc.avg || *st.Stdev != tc.sd || *st.Median != tc.med || st.Split != tc.split {
+				t.Fatalf("got avg %v sd %v median %v split %v", *st.Average, *st.Stdev, *st.Median, st.Split)
 			}
 		})
 	}

@@ -258,7 +258,7 @@ each section's screens are horizontal tabs in the header.
 
 ```
 ┌──┬─────────────────────────────────────────────────────────────────────────┐
-│◆ │ Deals · Companies · People · Tasks · Mail · Campaigns …  [⌘K Search] 🔔 ⋯ │ ← header 44px
+│◆ │ Deals · Companies · People · Tasks · Mail · Dashboards   [⌘K Search] 🔔 ⋯ │ ← header 44px
 │★ ├─────────────────────────────────────────────────────────────────────────┤
 │$ │ view tabs:  Board · All open · My deals · Closing this month +          │ ← view bar 40px
 │  │ [Filter ▾] [Sort ▾] [Group ▾] [Fields ▾]          12 deals · €84k [+ New]│
@@ -280,18 +280,33 @@ the content aside (remembered in localStorage). Below 900 px it is a drawer
 over the content that closes on `Esc` or a press outside. It moves with
 `transform` and does not animate under `prefers-reduced-motion`.
 
-- Top: **Dream 100** (the existing outreach screens: Actions, Map, Progress,
-  Companies, People, Signals, Events, Alumni, Pipeline, Sequences, Feedback)
-  and **CRM** (Deals, Companies, People, Tasks, Mail, Campaigns, Forms,
-  Dashboards).
+- Top, in this order (owner's decision, 17.12.2026, which moved Campaigns
+  and Forms out of CRM into sections of their own):
+  - **Dream 100**: the existing outreach screens (Actions, Map, Progress,
+    Companies, People, Signals, Events, Alumni, Pipeline, Sequences,
+    Feedback).
+  - **CRM**: Deals, Companies, People, Tasks, Mail, Dashboards.
+  - **Outreach**: account outreach and sequences, added by its own change.
+  - **Email campaigns**: Campaigns (the list and the editor), Deliverability
+    (senders, the sending subdomain's DNS records, the warm-up) and
+    Suppressions (admins only).
+  - **Forms**: Forms (the list and the builder), Submissions (of one form or
+    of every form) and CFP review.
+  - **Content**: articles and cross-posting, added by its own change.
 - Bottom, by permission: Mailboxes, Import, Settings, Access, Help.
 
 **Header** (44 px): the active section's screens as tabs, then the button
 that opens the command palette, the reminders bell and the account menu
 (feedback mode, aeman, sign out). The Dream 100 screens keep their current
 paths (`/map`, `/companies/:id`, …); CRM screens live under `/crm/<tab>`
-(`/crm/deals`, `/crm/deals/:id`, `/crm/tasks`, …). `G` chords jump to
-sections and screens. The UI kit's review page is `/ui` (admins only, in no
+(`/crm/deals`, `/crm/deals/:id`, `/crm/tasks`, …). Email campaigns live under
+`/campaigns/<tab>` and Forms under `/forms/<tab>`, where the first tab is
+left out of the address and a record opens at the section's root
+(`/campaigns`, `/campaigns/deliverability`, `/campaigns/:id`, `/forms`,
+`/forms/submissions`, `/forms/review`, `/forms/:id`). The old addresses
+`/crm/forms…` and `/crm/campaigns…` open the same screens and are replaced
+by the new ones in the address bar. `G` chords jump to sections and
+screens (`G N` Email campaigns, `G F` Forms). The UI kit's review page is `/ui` (admins only, in no
 section).
 
 **View bar** (40 px) on list-like screens: saved views as tabs on the left,

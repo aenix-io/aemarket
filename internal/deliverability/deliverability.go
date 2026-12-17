@@ -100,6 +100,9 @@ type Check struct {
 	Status      Status  `json:"status"`
 	Explanation string  `json:"explanation"`
 	Record      *Record `json:"record,omitempty"`
+	// Found is the record as DNS answers it now, when there is one, so the
+	// setup screen can show the value next to the one it asks for.
+	Found *Record `json:"found,omitempty"`
 }
 
 // Blocking reports a failed check: sending waits until it is fixed.
@@ -288,6 +291,7 @@ func checkSPF(ctx context.Context, r Resolver, p Params) []Check {
 			Record:      &Record{Type: "TXT", Name: d, Value: suggest}}}
 	}
 	rec := spf[0]
+	found := &Record{Type: "TXT", Name: d, Value: rec}
 	var out []Check
 	switch allQualifier(rec) {
 	case "+":
@@ -331,7 +335,11 @@ func checkSPF(ctx context.Context, r Resolver, p Params) []Check {
 		lc.Status = OK
 		lc.Explanation = fmt.Sprintf("Checking the SPF record of %s takes %d of the %d allowed DNS lookups.", d, w.lookups, MaxSPFLookups)
 	}
-	return append(out, lc)
+	out = append(out, lc)
+	for i := range out {
+		out[i].Found = found
+	}
+	return out
 }
 
 func replaceAll(rec, with string) string {
@@ -420,6 +428,7 @@ func checkDKIM(ctx context.Context, r Resolver, p Params) []Check {
 			out = append(out, c)
 			continue
 		}
+		c.Found = &Record{Type: "TXT", Name: name, Value: dkim}
 		tags := parseTags(dkim)
 		k := strings.ToLower(orDefault(tags["k"], "rsa"))
 		if tags["p"] == "" {
@@ -485,6 +494,7 @@ func checkDMARC(ctx context.Context, r Resolver, p Params) ([]Check, map[string]
 		c.Explanation = fmt.Sprintf("%s has no DMARC policy. Gmail and Yahoo require one from bulk senders, and without it anyone can send as the domain.", p.SendingDomain)
 		return []Check{c}, nil
 	}
+	c.Found = &Record{Type: "TXT", Name: from, Value: rec}
 	tags := parseTags(rec)
 	policy := strings.ToLower(tags[policyTag])
 	if policy == "" {
@@ -502,7 +512,7 @@ func checkDMARC(ctx context.Context, r Resolver, p Params) ([]Check, map[string]
 		c.Status = Warn
 		c.Explanation += fmt.Sprintf(" The policy covers only %s%% of the mail (pct=%s); set pct=100 or remove pct.", pct, pct)
 	}
-	rua := Check{ID: "dmarc_rua", Title: "DMARC reports"}
+	rua := Check{ID: "dmarc_rua", Title: "DMARC reports", Found: c.Found}
 	if tags["rua"] == "" {
 		rua.Status = Warn
 		rua.Explanation = fmt.Sprintf("The DMARC record at %s has no rua address, so nobody receives the reports that show who sends as the domain and whether our mail passes.", from)
@@ -549,11 +559,28 @@ func mxHosts(recs []*net.MX) []string {
 	return out
 }
 
+// mxFound is a domain's MX records as one record, "10 a, 20 b"; nil
+// without any.
+func mxFound(name string, recs []*net.MX) *Record {
+	var vs []string
+	for _, m := range recs {
+		if h := strings.ToLower(strings.TrimSuffix(m.Host, ".")); h != "" {
+			vs = append(vs, fmt.Sprintf("%d %s", m.Pref, h))
+		}
+	}
+	if len(vs) == 0 {
+		return nil
+	}
+	sort.Strings(vs)
+	return &Record{Type: "MX", Name: name, Value: strings.Join(vs, ", ")}
+}
+
 func checkMX(ctx context.Context, r Resolver, p Params) []Check {
 	var out []Check
 	sd := Check{ID: "mx_sending", Title: "MX of " + p.SendingDomain}
 	recs, err := mx(ctx, r, p.SendingDomain)
 	hosts := mxHosts(recs)
+	sd.Found = mxFound(p.SendingDomain, recs)
 	switch {
 	case err != nil:
 		sd.Status, sd.Explanation = Fail, fmt.Sprintf("The MX records of %s could not be read: %v.", p.SendingDomain, err)
@@ -572,6 +599,7 @@ func checkMX(ctx context.Context, r Resolver, p Params) []Check {
 	rc := Check{ID: "mx_return_path", Title: "MX of " + p.ReturnPathDomain}
 	recs, err = mx(ctx, r, p.ReturnPathDomain)
 	hosts = mxHosts(recs)
+	rc.Found = mxFound(p.ReturnPathDomain, recs)
 	want := orDefault(p.ReturnPathMX, "<the relay's bounce host>")
 	switch {
 	case err != nil:

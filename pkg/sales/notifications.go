@@ -58,7 +58,10 @@ type ReviewStats struct {
 	Count   int      `json:"count"`
 	Average *float64 `json:"average"`
 	Stdev   *float64 `json:"stdev"`
-	Split   bool     `json:"split"`
+	// Median is the middle score (the mean of the two middle ones for an
+	// even count), for a program committee that ranks by it.
+	Median *float64 `json:"median"`
+	Split  bool     `json:"split"`
 }
 
 // SplitStdev is the standard deviation from which reviewers disagree.
@@ -82,7 +85,16 @@ func ReviewStatsOf(rs []Review) ReviewStats {
 	}
 	sd := math.Sqrt(v / float64(len(rs)))
 	round := func(x float64) *float64 { y := math.Round(x*100) / 100; return &y }
-	st.Average, st.Stdev = round(mean), round(sd)
+	scores := make([]float64, len(rs))
+	for i, r := range rs {
+		scores[i] = float64(r.Score)
+	}
+	sort.Float64s(scores)
+	med := scores[len(scores)/2]
+	if len(scores)%2 == 0 {
+		med = (scores[len(scores)/2-1] + scores[len(scores)/2]) / 2
+	}
+	st.Average, st.Stdev, st.Median = round(mean), round(sd), round(med)
 	st.Split = len(rs) >= 2 && sd >= SplitStdev
 	return st
 }

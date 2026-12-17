@@ -599,3 +599,13 @@ textarea.ui-cell-input { position: absolute; top: 0; left: 0; min-height: 96px; 
 .ui-btn.ui-btn-danger:hover { background: var(--danger-emphasis); }
 /* chips in a grid cell stay on one line; the cell clips the rest */
 .ui-gc .ui-chips { flex-wrap: nowrap; overflow: hidden; }
+
+/* ---- copy fields, segmented switches, sandboxed frames (Frames.tsx) ---- */
+.ui-copy-btn { gap: var(--s-1); flex: none; }
+.ui-copy-field { display: inline-flex; align-items: flex-start; gap: var(--s-2); min-width: 0; max-width: 100%; }
+.ui-copy-block { display: flex; width: 100%; }
+.ui-copy-value { flex: 1; min-width: 0; font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--r-1); padding: 4px var(--s-2); color: var(--fg); }
+.ui-seg-inline { display: inline-flex; margin-bottom: 0; }
+.ui-seg-inline button { flex: none; padding: 0 var(--s-3); }
+.ui-sandbox { display: block; border: 0; background: #fff; color-scheme: light; max-width: 100%; }
+.ui-mono { font-family: var(--font-mono); }

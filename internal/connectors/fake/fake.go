@@ -6,6 +6,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/connectors"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 // Enricher answers from the domain alone: three people at every company.
@@ -92,9 +94,11 @@ func (e Enricher) EnrichCompany(_ context.Context, domain string) (connectors.Co
 
 // Hub is the fake mail world: what each mailbox sent and what arrived.
 type Hub struct {
-	mu     sync.Mutex
-	seq    int
-	Sent   []SentMail
+	mu   sync.Mutex
+	seq  int
+	Sent []SentMail
+	// Raw is every RFC 5322 message the CRM sent through a fake mailbox.
+	Raw    []RawMail
 	inbox  map[string][]item // by mailbox address
 	Scores map[string]float64
 	paused map[string]bool
@@ -152,7 +156,10 @@ func (m Mail) Exchange(_ context.Context, code, _ string) (connectors.Grant, err
 	if !ok || !strings.Contains(email, "@") {
 		return connectors.Grant{}, fmt.Errorf("gmail: the consent was refused")
 	}
-	return connectors.Grant{Email: strings.ToLower(email), RefreshToken: "fake-refresh-" + strings.ToLower(email)}, nil
+	// The fake grants what the real consent screen asks for, so a demo
+	// mailbox does not look as if it needed a second sign-in.
+	return connectors.Grant{Email: strings.ToLower(email), RefreshToken: "fake-refresh-" + strings.ToLower(email),
+		Scopes: []string{model.ScopeGmailModify, model.ScopeGmailCompose, "openid", "email"}}, nil
 }
 
 // Open is a fake mailbox.
@@ -192,6 +199,56 @@ func (b *mailbox) Replies(_ context.Context, cursor string) ([]connectors.Incomi
 }
 
 func (b *mailbox) Health(context.Context) error { return nil }
+
+// RawMail is one message the CRM sent whole through a fake mailbox.
+type RawMail struct {
+	From     string
+	Raw      []byte
+	ThreadID string
+	connectors.Sent
+}
+
+// errNoMessage is a fake mailbox asked for a message it does not keep.
+var errNoMessage = errors.New("gmail: the fake mailbox keeps no messages to read")
+
+// The fake mailbox is also a connectors.MailReader for the CRM's mail: it
+// holds nothing to read, and it takes what the CRM sends.
+
+func (b *mailbox) HistoryID(context.Context) (string, error) {
+	b.hub.mu.Lock()
+	defer b.hub.mu.Unlock()
+	return strconv.Itoa(b.hub.seq), nil
+}
+
+func (b *mailbox) ListMessages(context.Context, string, string) ([]string, string, error) {
+	return nil, "", nil
+}
+
+func (b *mailbox) History(ctx context.Context, _ string) ([]string, string, error) {
+	next, err := b.HistoryID(ctx)
+	return nil, next, err
+}
+
+func (b *mailbox) Message(context.Context, string) (connectors.FullMessage, error) {
+	return connectors.FullMessage{}, errNoMessage
+}
+
+func (b *mailbox) Attachment(context.Context, string, string) ([]byte, error) {
+	return nil, errNoMessage
+}
+
+func (b *mailbox) SendRaw(_ context.Context, raw []byte, threadID string) (connectors.Sent, error) {
+	b.hub.mu.Lock()
+	defer b.hub.mu.Unlock()
+	b.hub.seq++
+	thread := threadID
+	if thread == "" {
+		thread = "thread-" + strconv.Itoa(b.hub.seq)
+	}
+	s := connectors.Sent{MessageID: "msg-" + strconv.Itoa(b.hub.seq), ThreadID: thread}
+	b.hub.Raw = append(b.hub.Raw, RawMail{From: b.email, Raw: append([]byte(nil), raw...), ThreadID: threadID, Sent: s})
+	return s, nil
+}
 
 // Warmup is the fake MailReach: a registered mailbox scores 82.
 type Warmup struct{ Hub *Hub }
