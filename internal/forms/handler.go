@@ -139,7 +139,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	f, ok := h.activeForm(name)
 	if !ok {
-		h.notFoundPage(w)
+		h.notFoundPage(w, r, name)
 		return
 	}
 	q := r.URL.Query()
@@ -188,8 +188,16 @@ func (h *Handler) script(w http.ResponseWriter, r *http.Request, slug string) {
 	_, _ = w.Write(js)
 }
 
-func (h *Handler) notFoundPage(w http.ResponseWriter) {
-	page, err := renderMessage("en", word("en", "unavailable"))
+// notFoundPage answers for a form that is switched off or unknown: in the
+// form's language when it exists, else in the visitor's.
+func (h *Handler) notFoundPage(w http.ResponseWriter, r *http.Request, slug string) {
+	var f sales.Form
+	found := false
+	if sales.ValidSlug(slug) {
+		f, found = h.c.Backend.FormBySlug(slug)
+	}
+	language := unavailableLanguage(f, found, r.Header.Get("Accept-Language"))
+	page, err := renderMessage(language, word(language, "unavailable"))
 	if err != nil {
 		http.NotFound(w, nil)
 		return
@@ -363,7 +371,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		if asJSON {
 			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
 		} else {
-			h.notFoundPage(w)
+			h.notFoundPage(w, r, r.PathValue("slug"))
 		}
 		return
 	}

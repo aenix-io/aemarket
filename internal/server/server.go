@@ -92,6 +92,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	s.registerForms(mux)
 	s.registerCampaigns(mux)
+	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)

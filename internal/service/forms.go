@@ -446,7 +446,7 @@ func (s *Service) LoadForms(actor string, fs []model.Form, files []string, dryRu
 			r.File = files[i]
 		}
 		if j, dup := bySlug[f.Slug]; dup && f.Slug != "" {
-			r.Action, r.Problem = "invalid", "the slug is loaded twice (also "+out[j].File+")"
+			r.Action, r.Problem = "invalid", "Another form in "+out[j].File+" has the same address."
 			out = append(out, r)
 			continue
 		}
