@@ -119,7 +119,7 @@ stages of that kind).
 
 Derived on read, never stored: `amount_report` (in the report currency with the
 `fx` table of `sales.yaml`), `weighted` (amount × probability), `mrr` and
-`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`.
+`arr` for recurring deals, `days_in_stage`, `rotting`, `age_days`. A won or lost deal fixes its rate at the close (`closed_fx`: the report currency and the rate), so last quarter's bookings do not move when the table changes; reopening the deal clears it.
 
 ### Activity
 

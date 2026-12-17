@@ -341,6 +341,7 @@ func (s *Service) dealView(d model.Dataset, x model.Deal) model.DealView {
 
 func (s *Service) putDeal(actor, summary string, d model.Dataset, x model.Deal) (model.DealView, error) {
 	x.UpdatedAt = s.stamp()
+	model.FixFX(&x, d.Settings)
 	return s.dealView(d, x), s.store.Apply(actor, summary, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
 }
 

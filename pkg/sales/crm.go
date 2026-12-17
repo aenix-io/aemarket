@@ -134,6 +134,33 @@ type UTM struct {
 // Empty reports a UTM with nothing set.
 func (u UTM) Empty() bool { return u == UTM{} }
 
+// ClosedFX is one rate fixed at a deal's close: one unit of the deal's
+// currency is Rate units of Report.
+type ClosedFX struct {
+	Report string  `yaml:"report" json:"report"`
+	Rate   float64 `yaml:"rate" json:"rate"`
+}
+
+// FixFX fixes or clears a deal's close rate: a won or lost deal without
+// one takes today's rate from the settings, a deal opened again loses it.
+func FixFX(d *Deal, st Settings) {
+	st = st.Normalized()
+	if d.Status != DealWon && d.Status != DealLost {
+		d.ClosedFX = nil
+		return
+	}
+	if d.ClosedFX != nil {
+		return
+	}
+	if d.Currency == "" || d.Currency == st.Currency {
+		d.ClosedFX = &ClosedFX{Report: st.Currency, Rate: 1}
+		return
+	}
+	if rate, ok := st.FX[d.Currency]; ok && rate > 0 {
+		d.ClosedFX = &ClosedFX{Report: st.Currency, Rate: rate}
+	}
+}
+
 // StageEntry is one stage a deal entered.
 type StageEntry struct {
 	PipelineID string `yaml:"pipeline_id,omitempty" json:"pipeline_id,omitempty"`
@@ -180,10 +207,14 @@ type Deal struct {
 	// of; a new day reminds again.
 	NextStepRemindedFor string `yaml:"next_step_reminded_for,omitempty" json:"next_step_reminded_for,omitempty"`
 	// The close.
-	WonAt      string `yaml:"won_at,omitempty" json:"won_at,omitempty"`
-	LostAt     string `yaml:"lost_at,omitempty" json:"lost_at,omitempty"`
-	LostReason string `yaml:"lost_reason,omitempty" json:"lost_reason,omitempty"`
-	LostNote   string `yaml:"lost_note,omitempty" json:"lost_note,omitempty"`
+	WonAt string `yaml:"won_at,omitempty" json:"won_at,omitempty"`
+	// ClosedFX is the exchange rate fixed when the deal was won or lost,
+	// so a closed deal's value in the report currency does not move when
+	// the fx table changes later.
+	ClosedFX   *ClosedFX `yaml:"closed_fx,omitempty" json:"closed_fx,omitempty"`
+	LostAt     string    `yaml:"lost_at,omitempty" json:"lost_at,omitempty"`
+	LostReason string    `yaml:"lost_reason,omitempty" json:"lost_reason,omitempty"`
+	LostNote   string    `yaml:"lost_note,omitempty" json:"lost_note,omitempty"`
 	// StageHistory is every stage entered, oldest first.
 	StageHistory []StageEntry `yaml:"stage_history,omitempty" json:"stage_history,omitempty"`
 	// Fields are the custom fields' values by key.
