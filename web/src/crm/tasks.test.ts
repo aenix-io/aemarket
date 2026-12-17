@@ -77,7 +77,7 @@ describe("snooze", () => {
     expect(c[1].when).toBe("Tomorrow 09:00");
     expect(c[2].when).toBe("Mon 7 Dec, 09:00");
     expect(c[3].when).toBe("Wed 9 Dec, 09:00");
-    expect(c[4].when).toBe("Sat 2 Jan 2027, 09:00");
+    expect(c[4].when).toBe("Sat, 2 Jan 2027, 09:00");
   });
 
   it("drops later today in the evening and keeps one choice per moment", () => {
@@ -120,7 +120,7 @@ describe("outcomes and dates", () => {
     expect(relativeDue("2026-12-01", undefined, TODAY)).toBe("Yesterday");
     expect(relativeDue("2026-11-28", undefined, TODAY)).toBe("4 days ago");
     expect(relativeDue("2026-12-07", undefined, TODAY)).toBe("Mon 7 Dec");
-    expect(relativeDue("2027-01-04", undefined, TODAY)).toBe("Mon 4 Jan 2027");
+    expect(relativeDue("2027-01-04", undefined, TODAY)).toBe("Mon, 4 Jan 2027");
     expect(relativeDue(undefined, undefined, TODAY)).toBe("No date");
   });
 });

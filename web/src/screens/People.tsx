@@ -28,6 +28,7 @@ import { companyHref, personHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
+import { formatMonth } from "../ui/format";
 
 function CompanyCell({ p }: { p: Person }) {
   const { companies } = useSales();
@@ -217,7 +218,7 @@ export function AlumniScreen() {
       sort: sv("left"),
       render: (p) => {
         const until = lastLeft(p)?.until;
-        return until ? <span title={absoluteDate(until)}>{until.slice(0, 7)}</span> : <span className="sales-muted">—</span>;
+        return until ? <span title={absoluteDate(until)}>{formatMonth(until)}</span> : <span className="sales-muted">—</span>;
       },
     },
     { key: "now", help: "alumni.col.now", label: "Now at", sort: (p) => companyName(p, companies), render: (p) => <CompanyCell p={p} /> },

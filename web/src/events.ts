@@ -5,6 +5,7 @@
 
 import { dayDiff } from "./format";
 import type { EventKind, Presence, SalesEvent, Signal } from "./types";
+import { formatDayRange } from "./ui/format";
 
 export interface EventFilters {
   kind?: string;
@@ -130,7 +131,8 @@ export function cfpLeft(e: SalesEvent, today: string): number | undefined {
   return e.cfp_deadline ? dayDiff(today, e.cfp_deadline) : undefined;
 }
 
-/** eventDates: "2027-03-23 – 2027-03-26", or the one day. */
-export function eventDates(e: SalesEvent): string {
-  return e.end_date && e.end_date !== e.date ? `${e.date} – ${e.end_date}` : e.date;
+/** eventDates: "23–26 Mar 2027", or the one day, with the year when it is
+ *  not today's. */
+export function eventDates(e: SalesEvent, today?: string): string {
+  return formatDayRange(e.date, e.end_date, today);
 }
