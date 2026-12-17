@@ -78,7 +78,7 @@ func (s CampaignSettings) SequenceFooterOn() bool {
 func (s CampaignSettings) Validate() error {
 	if strings.TrimSpace(s.PostalAddress) != "" {
 		if err := ValidatePostalAddress(s.PostalAddress); err != nil {
-			return fmt.Errorf("postal address: %v", err)
+			return fmt.Errorf("postal address: %w", err)
 		}
 	}
 	for name, u := range map[string]string{"privacy notice URL": s.PrivacyURL, "unsubscribe base URL": s.UnsubscribeBaseURL, "click tracking host": s.ClickTrackingHost} {

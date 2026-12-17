@@ -30,7 +30,7 @@ func TitleOf(text string) string {
 	if m := frontMatterRe.FindStringSubmatchIndex(text); m != nil {
 		fm := text[m[2]:m[3]]
 		if t := fmTitleRe.FindStringSubmatch(fm); t != nil {
-			return clip(t[1], 200)
+			return clip(t[1])
 		}
 		text = text[m[1]:]
 	}
@@ -40,15 +40,19 @@ func TitleOf(text string) string {
 			strings.HasPrefix(line, "![") || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "|") {
 			continue
 		}
-		return clip(strings.Trim(headingMarkRe.ReplaceAllString(line, ""), "*_ "), 200)
+		return clip(strings.Trim(headingMarkRe.ReplaceAllString(line, ""), "*_ "))
 	}
 	return ""
 }
 
-func clip(s string, n int) string {
+// clipRunes is the most runes a title keeps.
+const clipRunes = 200
+
+// clip cuts s to clipRunes runes.
+func clip(s string) string {
 	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
+	if len(r) > clipRunes {
+		return string(r[:clipRunes])
 	}
 	return s
 }

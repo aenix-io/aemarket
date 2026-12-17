@@ -81,61 +81,8 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 	if a.Empty() {
 		return res
 	}
-	companies := make(map[string]Company, len(ds.Companies))
-	for _, co := range ds.Companies {
-		companies[co.ID] = co
-	}
-	segments := map[Segment]bool{}
-	for _, s := range a.Segments {
-		segments[s] = true
-	}
-	tags := map[string]bool{}
-	for _, t := range a.Tags {
-		tags[strings.ToLower(strings.TrimSpace(t))] = true
-	}
-	named := map[string]bool{}
-	for _, id := range a.PersonIDs {
-		named[id] = true
-	}
-	forms := map[string]bool{}
-	for _, id := range a.FormIDs {
-		forms[id] = true
-	}
-	submitted := map[string]bool{}
-	if len(forms) > 0 {
-		for _, s := range ds.CRM.Submissions {
-			if forms[s.FormID] && s.PersonID != "" {
-				submitted[s.PersonID] = true
-			}
-		}
-	}
+	selected := audienceSelector(a, ds)
 	suppressed := IndexSuppressions(ds.CRM.Suppressions)
-	hasTag := func(list []string) bool {
-		for _, t := range list {
-			if tags[strings.ToLower(strings.TrimSpace(t))] {
-				return true
-			}
-		}
-		return false
-	}
-	selected := func(p Person) bool {
-		if named[p.ID] || submitted[p.ID] {
-			return true
-		}
-		co, hasCo := companies[p.CompanyID]
-		if len(segments) > 0 {
-			if p.Segment != "" && segments[p.Segment] {
-				return true
-			}
-			if p.Segment == "" && hasCo && segments[co.Segment] {
-				return true
-			}
-		}
-		if len(tags) > 0 && (hasTag(p.Tags) || (hasCo && hasTag(co.Tags))) {
-			return true
-		}
-		return false
-	}
 	seen := map[string]bool{}
 	for _, p := range ds.People {
 		if !selected(p) {
@@ -177,6 +124,66 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 		res.Recipients = append(res.Recipients, AudienceMember{PersonID: p.ID, Name: p.Name, Email: e, CompanyID: p.CompanyID, Basis: ground})
 	}
 	return res
+}
+
+// audienceSelector reports whether a person belongs to the audience: named,
+// a submitter of one of its forms, in one of its segments (their own or
+// their company's) or with one of its tags (theirs or their company's).
+func audienceSelector(a Audience, ds Dataset) func(Person) bool {
+	companies := make(map[string]Company, len(ds.Companies))
+	for _, co := range ds.Companies {
+		companies[co.ID] = co
+	}
+	segments := map[Segment]bool{}
+	for _, s := range a.Segments {
+		segments[s] = true
+	}
+	tags := map[string]bool{}
+	for _, t := range a.Tags {
+		tags[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+	named := map[string]bool{}
+	for _, id := range a.PersonIDs {
+		named[id] = true
+	}
+	forms := map[string]bool{}
+	for _, id := range a.FormIDs {
+		forms[id] = true
+	}
+	submitted := map[string]bool{}
+	if len(forms) > 0 {
+		for _, s := range ds.CRM.Submissions {
+			if forms[s.FormID] && s.PersonID != "" {
+				submitted[s.PersonID] = true
+			}
+		}
+	}
+	hasTag := func(list []string) bool {
+		for _, t := range list {
+			if tags[strings.ToLower(strings.TrimSpace(t))] {
+				return true
+			}
+		}
+		return false
+	}
+	return func(p Person) bool {
+		if named[p.ID] || submitted[p.ID] {
+			return true
+		}
+		co, hasCo := companies[p.CompanyID]
+		if len(segments) > 0 {
+			if p.Segment != "" && segments[p.Segment] {
+				return true
+			}
+			if p.Segment == "" && hasCo && segments[co.Segment] {
+				return true
+			}
+		}
+		if len(tags) > 0 && (hasTag(p.Tags) || (hasCo && hasTag(co.Tags))) {
+			return true
+		}
+		return false
+	}
 }
 
 // MailGround is the ground a person may get a campaign of the audience on,

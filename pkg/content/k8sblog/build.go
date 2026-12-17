@@ -148,7 +148,7 @@ func Build(in Input) Bundle {
 	}
 
 	names := bundleNames(in.Images)
-	body, used, fs := transformBody(in, blog, b.Title, names)
+	body, used, fs := transformBody(in, blog, names)
 	b.Findings = append(b.Findings, fs...)
 	b.Body = body
 
@@ -215,7 +215,7 @@ func relativeURL(blog Blog, u string) string {
 
 // transformBody does the body changes of Build and returns the image names
 // the body uses (article path → bundle name).
-func transformBody(in Input, blog Blog, title string, names map[string]string) (string, map[string]string, []Finding) {
+func transformBody(in Input, blog Blog, names map[string]string) (string, map[string]string, []Finding) {
 	var fs []Finding
 	used := map[string]string{}
 	imgs := map[string]Image{}

@@ -21,7 +21,7 @@ func Check(in Input, b Bundle) []Finding {
 	fs = append(fs, checkPublished(in)...)
 	fs = append(fs, checkLanguage(in, lines)...)
 	fs = append(fs, checkPromotion(in, lines)...)
-	fs = append(fs, checkLinks(in, b.Blog, lines)...)
+	fs = append(fs, checkLinks(b.Blog, lines)...)
 	fs = append(fs, checkProviders(lines)...)
 	fs = append(fs, checkHeadings(lines, in.Products)...)
 	fs = append(fs, checkBlocks(lines)...)
@@ -280,7 +280,7 @@ func linkOwner(u *url.URL) string {
 
 // checkLinks is rules 6 and 12: diverse external links, a link to the
 // docs, Markdown links only, no target attribute, site-relative links.
-func checkLinks(in Input, blog Blog, lines []mdLine) []Finding {
+func checkLinks(blog Blog, lines []mdLine) []Finding {
 	var fs []Finding
 	owners := map[string]int{}
 	external, docs := 0, false
@@ -483,11 +483,11 @@ func checkBlocks(lines []mdLine) []Finding {
 	for i, l := range lines {
 		if l.Open {
 			lang = strings.ToLower(l.Lang)
-			switch {
-			case lang == "":
+			switch lang {
+			case "":
 				fs = append(fs, Finding{Code: "code_no_lang", Rule: 11, Level: LevelError, Line: l.N,
 					Message: "Give the code block a language (```shell, ```yaml…)."})
-			case lang == "mermaid":
+			case "mermaid":
 				fs = append(fs, Finding{Code: "mermaid", Rule: 26, Level: LevelError, Line: l.N,
 					Message: "Export the Mermaid diagram to SVG and keep its source in an HTML comment."})
 			}

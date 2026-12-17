@@ -116,9 +116,9 @@ func ArticleHint(text, kind string) string {
 // else the text before " — ".
 func ItemTitle(text string) string {
 	if m := quotedTitleRe.FindStringSubmatch(text); m != nil {
-		return clip(m[1], 200)
+		return clip(m[1])
 	}
-	return clip(strings.SplitN(text, " — ", 2)[0], 200)
+	return clip(strings.SplitN(text, " — ", 2)[0])
 }
 
 // NoTextYet reports a roadmap line that says the text does not exist yet.

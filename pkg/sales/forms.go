@@ -102,6 +102,43 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 	if len(f.Fields) == 0 {
 		add("The form needs at least one field.")
 	}
+	identity := validateFormFields(f, cfg, add)
+	t := f.Target
+	validateFormTarget(t, cfg, add)
+	if t.Kind == TargetLead || t.Kind == TargetDeal {
+		validateFormRecord(t, cfg, identity, add)
+	}
+	if t.Segment != "" && !t.Segment.Valid() {
+		add("The category \"%s\" does not exist.", t.Segment)
+	}
+	if strings.TrimSpace(f.Deadline) != "" {
+		if _, err := time.Parse(time.RFC3339, f.Deadline); err != nil {
+			add("deadline %q: use a time like 2027-03-01T23:59:00-12:00", f.Deadline)
+		}
+	}
+	if f.RedirectURL != "" && !httpURL(f.RedirectURL) {
+		add("The page after sending, \"%s\", must be a full address starting with http:// or https://.", f.RedirectURL)
+	}
+	for _, o := range f.AllowedOrigins {
+		if !ValidOrigin(o) {
+			add("\"%s\" is not a site address such as https://aenix.io.", o)
+		}
+	}
+	for _, n := range f.Notify {
+		if strings.TrimSpace(n) == "" {
+			add("One of the people to notify is empty.")
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// formProblem reports one problem of a form definition.
+type formProblem func(format string, a ...any)
+
+// validateFormFields checks the fields of a form and reports whether one of
+// them fills in who the record belongs to (a person's email or name, a
+// company's name).
+func validateFormFields(f Form, cfg CRMConfig, add formProblem) bool {
 	defs := map[string]FieldDef{}
 	for _, d := range cfg.Fields {
 		defs[string(d.Entity)+"."+d.Key] = d
@@ -115,38 +152,7 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 		if l := strings.TrimSpace(ff.Label); l != "" {
 			name = fmt.Sprintf("Field %d (%s)", i+1, l)
 		}
-		switch {
-		case !formKeyRe.MatchString(ff.Key):
-			add("%s: its short name must start with a letter and may contain only lower-case letters, digits and underscores.", name)
-		case keys[ff.Key]:
-			add("%s: its short name is already used by another field.", name)
-		}
-		keys[ff.Key] = true
-		if !formFieldTypes[ff.Type] {
-			add("%s: a form cannot have a field of the type \"%s\".", name, ff.Type)
-		}
-		if ff.Type != FieldHidden && strings.TrimSpace(ff.Label) == "" {
-			add("%s needs a label.", name)
-		}
-		if ff.Type == FieldSelect || ff.Type == FieldMultiselect {
-			if len(ff.Options) == 0 {
-				add("%s: a list needs options.", name)
-			}
-			seen := map[string]bool{}
-			for _, o := range ff.Options {
-				if strings.TrimSpace(o.Value) == "" {
-					add("%s: an option has no value.", name)
-				} else if seen[o.Value] {
-					add("%s: the option \"%s\" is listed twice.", name, o.Value)
-				}
-				seen[o.Value] = true
-			}
-		} else if len(ff.Options) > 0 {
-			add("%s: only a list has options.", name)
-		}
-		if ff.Default != "" && ff.Type != FieldHidden {
-			add("%s: only a hidden field has a default value.", name)
-		}
+		validateFormFieldShape(ff, name, keys, add)
 		if ff.Type == FieldSpeakers {
 			speakers++
 			if speakers == 2 {
@@ -165,41 +171,93 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 			continue
 		}
 		mapped[ff.MapsTo] = ff.Key
-		entity, key, _ := strings.Cut(ff.MapsTo, ".")
-		if builtinMapsTo[ff.MapsTo] {
-			if ok := builtinMapsToTypes[ff.MapsTo]; ok != nil && !hasType(ok, ff.Type) {
-				add("%s: %s cannot take a field of the type %s.", name, ff.MapsTo, ff.Type)
-			}
-			if ff.Type == FieldConsent || ff.Type == FieldCheckbox || ff.Type == FieldMultiselect {
-				add("%s: %s takes text, not a field of the type %s.", name, ff.MapsTo, ff.Type)
-			}
-			switch ff.MapsTo {
-			case "person.name", "person.first_name", "person.last_name", "person.email", "company.name":
-				identity = true
-			}
-		} else {
-			switch FieldEntity(entity) {
-			case EntityPerson, EntityCompany, EntityDeal:
-				d, ok := defs[ff.MapsTo]
-				switch {
-				case !ok || key == "":
-					add("%s goes to %s, but there is no %s field \"%s\".", name, ff.MapsTo, entity, key)
-				case d.Archived:
-					add("%s goes to %s, which is archived.", name, ff.MapsTo)
-				case !customTypeAccepts(d.Type, ff.Type):
-					add("%s: the %s field \"%s\" is of the type %s and cannot take a field of the type %s.", name, entity, key, d.Type, ff.Type)
-				case (ff.Type == FieldCheckbox || ff.Type == FieldConsent) && (d.Type == FieldSelect || d.Type == FieldMultiselect) && len(d.Options) != 1:
-					add("%s: a tick box can fill a list only when the list has a single option, and the %s field \"%s\" has %d.", name, entity, key, len(d.Options))
-				}
-			default:
-				add("%s goes to \"%s\", which is not a field of a person, a company or a deal.", name, ff.MapsTo)
-			}
-		}
-		if entity == string(EntityDeal) && (f.Target.Kind == TargetNone || f.Target.Kind == "") {
-			add("%s goes to %s, but the form creates no deal.", name, ff.MapsTo)
+		if validateFormMapsTo(f, ff, name, defs, add) {
+			identity = true
 		}
 	}
-	t := f.Target
+	return identity
+}
+
+// validateFormFieldShape checks one field on its own: its short name, type,
+// label, options and default value.
+func validateFormFieldShape(ff FormField, name string, keys map[string]bool, add formProblem) {
+	switch {
+	case !formKeyRe.MatchString(ff.Key):
+		add("%s: its short name must start with a letter and may contain only lower-case letters, digits and underscores.", name)
+	case keys[ff.Key]:
+		add("%s: its short name is already used by another field.", name)
+	}
+	keys[ff.Key] = true
+	if !formFieldTypes[ff.Type] {
+		add("%s: a form cannot have a field of the type \"%s\".", name, ff.Type)
+	}
+	if ff.Type != FieldHidden && strings.TrimSpace(ff.Label) == "" {
+		add("%s needs a label.", name)
+	}
+	if ff.Type == FieldSelect || ff.Type == FieldMultiselect {
+		if len(ff.Options) == 0 {
+			add("%s: a list needs options.", name)
+		}
+		seen := map[string]bool{}
+		for _, o := range ff.Options {
+			if strings.TrimSpace(o.Value) == "" {
+				add("%s: an option has no value.", name)
+			} else if seen[o.Value] {
+				add("%s: the option \"%s\" is listed twice.", name, o.Value)
+			}
+			seen[o.Value] = true
+		}
+	} else if len(ff.Options) > 0 {
+		add("%s: only a list has options.", name)
+	}
+	if ff.Default != "" && ff.Type != FieldHidden {
+		add("%s: only a hidden field has a default value.", name)
+	}
+}
+
+// validateFormMapsTo checks where a field goes and reports whether it fills
+// in who the record belongs to.
+func validateFormMapsTo(f Form, ff FormField, name string, defs map[string]FieldDef, add formProblem) bool {
+	identity := false
+	entity, key, _ := strings.Cut(ff.MapsTo, ".")
+	if builtinMapsTo[ff.MapsTo] {
+		if ok := builtinMapsToTypes[ff.MapsTo]; ok != nil && !hasType(ok, ff.Type) {
+			add("%s: %s cannot take a field of the type %s.", name, ff.MapsTo, ff.Type)
+		}
+		if ff.Type == FieldConsent || ff.Type == FieldCheckbox || ff.Type == FieldMultiselect {
+			add("%s: %s takes text, not a field of the type %s.", name, ff.MapsTo, ff.Type)
+		}
+		switch ff.MapsTo {
+		case "person.name", "person.first_name", "person.last_name", "person.email", "company.name":
+			identity = true
+		}
+	} else {
+		switch FieldEntity(entity) {
+		case EntityPerson, EntityCompany, EntityDeal:
+			d, ok := defs[ff.MapsTo]
+			switch {
+			case !ok || key == "":
+				add("%s goes to %s, but there is no %s field \"%s\".", name, ff.MapsTo, entity, key)
+			case d.Archived:
+				add("%s goes to %s, which is archived.", name, ff.MapsTo)
+			case !customTypeAccepts(d.Type, ff.Type):
+				add("%s: the %s field \"%s\" is of the type %s and cannot take a field of the type %s.", name, entity, key, d.Type, ff.Type)
+			case (ff.Type == FieldCheckbox || ff.Type == FieldConsent) && (d.Type == FieldSelect || d.Type == FieldMultiselect) && len(d.Options) != 1:
+				add("%s: a tick box can fill a list only when the list has a single option, and the %s field \"%s\" has %d.", name, entity, key, len(d.Options))
+			}
+		default:
+			add("%s goes to \"%s\", which is not a field of a person, a company or a deal.", name, ff.MapsTo)
+		}
+	}
+	if entity == string(EntityDeal) && (f.Target.Kind == TargetNone || f.Target.Kind == "") {
+		add("%s goes to %s, but the form creates no deal.", name, ff.MapsTo)
+	}
+	return identity
+}
+
+// validateFormTarget checks what the form creates: the kind and, for a deal
+// or a lead, the pipeline and stage.
+func validateFormTarget(t FormTarget, cfg CRMConfig, add formProblem) {
 	switch t.Kind {
 	case TargetDeal:
 		p, ok := cfg.Pipeline(t.PipelineID)
@@ -234,44 +292,25 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 	default:
 		add("A form creates a lead, a deal or nothing, not \"%s\".", t.Kind)
 	}
-	if t.Kind == TargetLead || t.Kind == TargetDeal {
-		if !identity {
-			add("A %s needs someone to belong to: let a field fill in the person's email, the person's name or the company's name.", t.Kind)
-		}
-		if t.Source != "" && len(cfg.Lists.Sources) > 0 && !hasString(cfg.Lists.Sources, t.Source) {
-			add("The source \"%s\" is not in the list of sources.", t.Source)
-		}
-		if t.DealType != "" && len(cfg.Lists.DealTypes) > 0 && !hasString(cfg.Lists.DealTypes, t.DealType) {
-			add("The deal type \"%s\" is not in the list of deal types.", t.DealType)
-		}
-		for _, ph := range placeholderRe.FindAllString(t.TitleTemplate, -1) {
-			if !titlePlaceholders[ph] {
-				add("The deal title uses %s, which it cannot fill in. Use {company}, {person} or {form}.", ph)
-			}
+}
+
+// validateFormRecord checks the lead or deal a form creates: someone it
+// belongs to, its source, deal type and title template.
+func validateFormRecord(t FormTarget, cfg CRMConfig, identity bool, add formProblem) {
+	if !identity {
+		add("A %s needs someone to belong to: let a field fill in the person's email, the person's name or the company's name.", t.Kind)
+	}
+	if t.Source != "" && len(cfg.Lists.Sources) > 0 && !hasString(cfg.Lists.Sources, t.Source) {
+		add("The source \"%s\" is not in the list of sources.", t.Source)
+	}
+	if t.DealType != "" && len(cfg.Lists.DealTypes) > 0 && !hasString(cfg.Lists.DealTypes, t.DealType) {
+		add("The deal type \"%s\" is not in the list of deal types.", t.DealType)
+	}
+	for _, ph := range placeholderRe.FindAllString(t.TitleTemplate, -1) {
+		if !titlePlaceholders[ph] {
+			add("The deal title uses %s, which it cannot fill in. Use {company}, {person} or {form}.", ph)
 		}
 	}
-	if t.Segment != "" && !t.Segment.Valid() {
-		add("The category \"%s\" does not exist.", t.Segment)
-	}
-	if strings.TrimSpace(f.Deadline) != "" {
-		if _, err := time.Parse(time.RFC3339, f.Deadline); err != nil {
-			add("deadline %q: use a time like 2027-03-01T23:59:00-12:00", f.Deadline)
-		}
-	}
-	if f.RedirectURL != "" && !httpURL(f.RedirectURL) {
-		add("The page after sending, \"%s\", must be a full address starting with http:// or https://.", f.RedirectURL)
-	}
-	for _, o := range f.AllowedOrigins {
-		if !ValidOrigin(o) {
-			add("\"%s\" is not a site address such as https://aenix.io.", o)
-		}
-	}
-	for _, n := range f.Notify {
-		if strings.TrimSpace(n) == "" {
-			add("One of the people to notify is empty.")
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // ValidOrigin reports a web origin: http or https, a host, an optional
@@ -492,157 +531,28 @@ var phoneRe = regexp.MustCompile(`^\+?[0-9 ().\-/]+$`)
 func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldErrors) {
 	answers := map[string]any{}
 	errs := FieldErrors{}
-	fail := func(key, msg string) { errs[key] = FormMessage(f.Language, msg) }
 	for _, ff := range f.Fields {
-		if ff.Type == FieldSpeakers {
-			cs := rawCoSpeakers(raw, ff.Key)
-			if len(cs) == 0 {
-				if ff.Required {
-					fail(ff.Key, MsgRequired)
-				}
-				continue
-			}
-			if len(cs) > MaxCoSpeakers {
-				fail(ff.Key, MsgTooMany)
-				continue
-			}
-			bad := ""
-			for i := range cs {
-				c := &cs[i]
-				switch {
-				case c.Name == "":
-					bad = MsgSpeakerName
-				case len([]rune(c.Name)) > maxTextLen:
-					bad = MsgTooLong
-				case len([]rune(c.Bio)) > maxBioLen:
-					bad = MsgTooLong
-				case c.Email != "":
-					e, ok := NormalizeEmail(c.Email)
-					if !ok {
-						bad = MsgEmail
-					}
-					c.Email = e
-				}
-				if bad != "" {
-					break
-				}
-			}
-			if bad != "" {
-				fail(ff.Key, bad)
-				continue
-			}
-			answers[ff.Key] = coSpeakersAnswer(cs)
-			continue
-		}
-		vals := rawValues(raw[ff.Key])
-		if ff.Type == FieldHidden && len(vals) == 0 && ff.Default != "" {
-			vals = []string{ff.Default}
-		}
-		if ff.Type == FieldCheckbox || ff.Type == FieldConsent {
-			b := false
-			if len(vals) > 0 {
-				var ok bool
-				if b, ok = parseBool(vals[len(vals)-1]); !ok {
-					fail(ff.Key, MsgCheckbox)
-					continue
-				}
-			}
-			if ff.Required && !b {
-				if ff.Type == FieldConsent {
-					fail(ff.Key, MsgConsent)
-				} else {
-					fail(ff.Key, MsgRequired)
-				}
-				continue
-			}
-			if len(vals) > 0 {
-				answers[ff.Key] = b
-			}
-			continue
-		}
-		if len(vals) == 0 {
-			if ff.Required && (ff.Type == FieldSelect || ff.Type == FieldMultiselect) {
-				fail(ff.Key, MsgChoose)
-			} else if ff.Required {
-				fail(ff.Key, MsgRequired)
-			}
-			continue
-		}
-		v := vals[0]
+		var v any
+		var msg string
 		switch ff.Type {
-		case FieldMultiselect:
-			var picked []string
-			seen := map[string]bool{}
-			bad := false
-			for _, s := range vals {
-				if !hasOption(ff.Options, s) {
-					bad = true
-					break
-				}
-				if !seen[s] {
-					seen[s] = true
-					picked = append(picked, s)
-				}
+		case FieldSpeakers:
+			v, msg = normalizeSpeakersAnswer(ff, raw)
+		default:
+			vals := rawValues(raw[ff.Key])
+			if ff.Type == FieldHidden && len(vals) == 0 && ff.Default != "" {
+				vals = []string{ff.Default}
 			}
-			if bad {
-				fail(ff.Key, MsgOption)
-				continue
+			if ff.Type == FieldCheckbox || ff.Type == FieldConsent {
+				v, msg = normalizeTickAnswer(ff, vals)
+			} else {
+				v, msg = normalizeValueAnswer(ff, vals, f.Language)
 			}
-			answers[ff.Key] = picked
-		case FieldSelect:
-			if !hasOption(ff.Options, v) {
-				fail(ff.Key, MsgOption)
-				continue
-			}
-			answers[ff.Key] = v
-		case FieldNumber, FieldMoney, FieldPercent:
-			n, ok := ParseFormNumber(v, f.Language)
-			if !ok {
-				fail(ff.Key, MsgNumber)
-				continue
-			}
-			if ff.Type == FieldPercent && (n < 0 || n > 100) {
-				fail(ff.Key, MsgPercent)
-				continue
-			}
-			answers[ff.Key] = n
-		case FieldDate:
-			if _, err := time.Parse("2006-01-02", v); err != nil {
-				fail(ff.Key, MsgDate)
-				continue
-			}
-			answers[ff.Key] = v
-		case FieldEmail:
-			e, ok := NormalizeEmail(v)
-			if !ok {
-				fail(ff.Key, MsgEmail)
-				continue
-			}
-			answers[ff.Key] = e
-		case FieldURL:
-			u, ok := normalizeURL(v)
-			if !ok {
-				fail(ff.Key, MsgURL)
-				continue
-			}
-			answers[ff.Key] = u
-		case FieldPhone:
-			if !validPhone(v) {
-				fail(ff.Key, MsgPhone)
-				continue
-			}
-			answers[ff.Key] = v
-		case FieldTextarea:
-			if len([]rune(v)) > maxTextareaLen {
-				fail(ff.Key, MsgTooLong)
-				continue
-			}
-			answers[ff.Key] = v
-		default: // text, hidden
-			if len([]rune(v)) > maxTextLen {
-				fail(ff.Key, MsgTooLong)
-				continue
-			}
+		}
+		if msg != "" {
+			errs[ff.Key] = FormMessage(f.Language, msg)
+			continue
+		}
+		if v != nil {
 			answers[ff.Key] = v
 		}
 	}
@@ -650,6 +560,138 @@ func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldError
 		return answers, nil
 	}
 	return answers, errs
+}
+
+// normalizeSpeakersAnswer checks the co-speakers of a speakers field. It
+// returns the answer (nil when there is none) or the message of the problem.
+func normalizeSpeakersAnswer(ff FormField, raw map[string]any) (any, string) {
+	cs := rawCoSpeakers(raw, ff.Key)
+	if len(cs) == 0 {
+		if ff.Required {
+			return nil, MsgRequired
+		}
+		return nil, ""
+	}
+	if len(cs) > MaxCoSpeakers {
+		return nil, MsgTooMany
+	}
+	for i := range cs {
+		c := &cs[i]
+		bad := ""
+		switch {
+		case c.Name == "":
+			bad = MsgSpeakerName
+		case len([]rune(c.Name)) > maxTextLen:
+			bad = MsgTooLong
+		case len([]rune(c.Bio)) > maxBioLen:
+			bad = MsgTooLong
+		case c.Email != "":
+			e, ok := NormalizeEmail(c.Email)
+			if !ok {
+				bad = MsgEmail
+			}
+			c.Email = e
+		}
+		if bad != "" {
+			return nil, bad
+		}
+	}
+	return coSpeakersAnswer(cs), ""
+}
+
+// normalizeTickAnswer checks a checkbox or a consent. It returns the answer
+// (nil when there is none) or the message of the problem.
+func normalizeTickAnswer(ff FormField, vals []string) (any, string) {
+	b := false
+	if len(vals) > 0 {
+		var ok bool
+		if b, ok = parseBool(vals[len(vals)-1]); !ok {
+			return nil, MsgCheckbox
+		}
+	}
+	if ff.Required && !b {
+		if ff.Type == FieldConsent {
+			return nil, MsgConsent
+		}
+		return nil, MsgRequired
+	}
+	if len(vals) > 0 {
+		return b, ""
+	}
+	return nil, ""
+}
+
+// normalizeValueAnswer checks a field that holds a value or a list of
+// options. It returns the typed answer (nil when there is none) or the
+// message of the problem.
+func normalizeValueAnswer(ff FormField, vals []string, lang string) (any, string) {
+	if len(vals) == 0 {
+		switch {
+		case ff.Required && (ff.Type == FieldSelect || ff.Type == FieldMultiselect):
+			return nil, MsgChoose
+		case ff.Required:
+			return nil, MsgRequired
+		}
+		return nil, ""
+	}
+	v := vals[0]
+	switch ff.Type {
+	case FieldMultiselect:
+		var picked []string
+		seen := map[string]bool{}
+		for _, s := range vals {
+			if !hasOption(ff.Options, s) {
+				return nil, MsgOption
+			}
+			if !seen[s] {
+				seen[s] = true
+				picked = append(picked, s)
+			}
+		}
+		return picked, ""
+	case FieldSelect:
+		if !hasOption(ff.Options, v) {
+			return nil, MsgOption
+		}
+	case FieldNumber, FieldMoney, FieldPercent:
+		n, ok := ParseFormNumber(v, lang)
+		if !ok {
+			return nil, MsgNumber
+		}
+		if ff.Type == FieldPercent && (n < 0 || n > 100) {
+			return nil, MsgPercent
+		}
+		return n, ""
+	case FieldDate:
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return nil, MsgDate
+		}
+	case FieldEmail:
+		e, ok := NormalizeEmail(v)
+		if !ok {
+			return nil, MsgEmail
+		}
+		return e, ""
+	case FieldURL:
+		u, ok := normalizeURL(v)
+		if !ok {
+			return nil, MsgURL
+		}
+		return u, ""
+	case FieldPhone:
+		if !validPhone(v) {
+			return nil, MsgPhone
+		}
+	case FieldTextarea:
+		if len([]rune(v)) > maxTextareaLen {
+			return nil, MsgTooLong
+		}
+	default: // text, hidden
+		if len([]rune(v)) > maxTextLen {
+			return nil, MsgTooLong
+		}
+	}
+	return v, ""
 }
 
 func parseBool(s string) (bool, bool) {
@@ -904,195 +946,17 @@ func DealAnswers(f Form, answers map[string]any) (string, map[string]any) {
 // deal type and owner from the target, the UTM, the deal.* custom fields,
 // and the form's id. And an engaged touch with the form's title.
 func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time.Time) SubmissionPlan {
-	at := now.UTC().Format(time.RFC3339)
 	fa := readFormAnswers(f, answers)
-	b := fa.builtin
-	t := f.Target
-	plan := SubmissionPlan{PersonFields: fa.custom[EntityPerson], CompanyFields: fa.custom[EntityCompany]}
-	by := FormBy
-	source := "form:" + f.Slug
-
-	email, _ := NormalizeEmail(b["person.email"])
-	name := strings.TrimSpace(b["person.name"])
-	if name == "" {
-		name = strings.TrimSpace(strings.Join(strings.Fields(b["person.first_name"]+" "+b["person.last_name"]), " "))
-	}
-	linkedin := b["person.linkedin"]
-	companyName := strings.TrimSpace(b["company.name"])
-	website := b["company.website"]
-	siteDomain := NormalizeDomain(website)
-	mailDomain := EmailDomain(email)
-	// A free or disposable mail domain never stands for a company, nor
-	// does a placeholder typed as the company ("-", "n/a", "freelance").
-	if IsFreeMailDomain(mailDomain) {
-		mailDomain = ""
-	}
-	if IsFreeMailDomain(siteDomain) {
-		siteDomain = ""
-	}
-	if IsPlaceholderCompany(companyName) {
-		companyName = ""
-	}
-
-	// The person by email or LinkedIn first: their company helps when the
-	// answers name none.
-	pi := -1
-	if email != "" {
-		for i, p := range d.People {
-			if strings.EqualFold(strings.TrimSpace(p.Email), email) {
-				pi, plan.PersonMatch = i, "email"
-				break
-			}
-		}
-	}
-	if pi < 0 && LinkedInKey(linkedin) != "" {
-		k := LinkedInKey(linkedin)
-		for i, p := range d.People {
-			if LinkedInKey(p.LinkedIn) == k {
-				pi, plan.PersonMatch = i, "linkedin"
-				break
-			}
-		}
-	}
-
-	// The company.
-	ci := -1
-	for _, dom := range []string{siteDomain, mailDomain} {
-		if ci >= 0 || dom == "" {
-			continue
-		}
-		for i, c := range d.Companies {
-			if NormalizeDomain(c.Domain) == dom {
-				ci, plan.CompanyMatch = i, "domain"
-				break
-			}
-		}
-	}
-	if ci < 0 && NameKey(companyName) != "" {
-		k := NameKey(companyName)
-		for i, c := range d.Companies {
-			if NameKey(c.Name) == k {
-				ci, plan.CompanyMatch = i, "name"
-				break
-			}
-		}
-	}
-	if ci < 0 && pi >= 0 && companyName == "" && siteDomain == "" && d.People[pi].CompanyID != "" {
-		for i, c := range d.Companies {
-			if c.ID == d.People[pi].CompanyID {
-				ci, plan.CompanyMatch = i, "person"
-				break
-			}
-		}
-	}
-	domain := siteDomain
-	if domain == "" {
-		domain = mailDomain
-	}
-	personCentred := t.Segment.PersonCentred()
-	employer := ""
-	switch {
-	case ci >= 0:
-		c := d.Companies[ci]
-		changed := false
-		if c.Domain == "" && domain != "" {
-			c.Domain, changed = domain, true
-		}
-		if c.Country == "" && b["company.country"] != "" {
-			c.Country, changed = b["company.country"], true
-		}
-		plan.Company, plan.CompanyChanged = &c, changed
-	case personCentred:
-		employer = companyName
-	case companyName != "" || domain != "":
-		n := companyName
-		if n == "" {
-			n = domain
-		}
-		seg := t.Segment
-		if seg == "" {
-			seg = SegmentOther
-		}
-		plan.Company = &Company{Name: n, Domain: domain, Country: b["company.country"], Segment: seg,
-			Owner: t.Owner, Source: source, CreatedAt: at, CreatedBy: by}
-		plan.CompanyNew, plan.CompanyMatch = true, ""
-	}
-	if plan.Company == nil {
-		plan.CompanyFields = nil
-	}
-
-	// The person by name at the company.
-	if pi < 0 && PersonNameKey(name) != "" && (plan.Company != nil || employer != "") {
-		k := PersonNameKey(name)
-		for i, p := range d.People {
-			if PersonNameKey(p.Name) != k {
-				continue
-			}
-			sameCompany := false
-			switch {
-			case plan.Company != nil && !plan.CompanyNew:
-				sameCompany = p.CompanyID == plan.Company.ID ||
-					(p.CompanyID == "" && NameKey(p.Employer) != "" && NameKey(p.Employer) == NameKey(plan.Company.Name))
-			case plan.Company != nil:
-				sameCompany = p.CompanyID == "" && NameKey(p.Employer) != "" && NameKey(p.Employer) == NameKey(plan.Company.Name)
-			default:
-				sameCompany = p.CompanyID == "" && NameKey(p.Employer) == NameKey(employer)
-			}
-			if sameCompany {
-				pi, plan.PersonMatch = i, "name"
-				break
-			}
-		}
-	}
-	switch {
-	case pi >= 0:
-		p := d.People[pi]
-		changed := false
-		fill := func(dst *string, v string) {
-			if *dst == "" && v != "" {
-				*dst, changed = v, true
-			}
-		}
-		fill(&p.Email, email)
-		fill(&p.LinkedIn, linkedin)
-		fill(&p.Title, b["person.title"])
-		fill(&p.Phone, b["person.phone"])
-		if p.CompanyID == "" {
-			switch {
-			case plan.Company != nil:
-				plan.linkPerson, changed = true, true
-				if p.Employer != "" && NameKey(p.Employer) == NameKey(plan.Company.Name) {
-					p.Employer = ""
-				}
-				if !plan.CompanyNew {
-					p.CompanyID = plan.Company.ID
-				}
-			default:
-				fill(&p.Employer, employer)
-			}
-		}
-		plan.Person, plan.PersonChanged = &p, changed
-	case name != "" || email != "":
-		n := name
-		if n == "" {
-			n = email
-		}
-		p := Person{Name: n, Title: b["person.title"], Email: email, LinkedIn: linkedin, Phone: b["person.phone"],
-			Employer: employer, Segment: t.Segment, Owner: t.Owner, Source: source, CreatedAt: at, CreatedBy: by}
-		if p.Segment == "" && plan.Company == nil {
-			p.Segment = SegmentOther
-		}
-		if plan.Company != nil {
-			plan.linkPerson = true
-			if !plan.CompanyNew {
-				p.CompanyID = plan.Company.ID
-			}
-		}
-		plan.Person, plan.PersonNew = &p, true
-	}
-	if plan.Person == nil {
-		plan.PersonFields = nil
-	}
+	p := &submissionPlanner{f: f, d: d, b: fa.builtin, t: f.Target, at: now.UTC().Format(time.RFC3339), source: "form:" + f.Slug}
+	p.plan = SubmissionPlan{PersonFields: fa.custom[EntityPerson], CompanyFields: fa.custom[EntityCompany]}
+	p.readIdentity()
+	p.matchPersonByContact()
+	p.matchCompany()
+	p.planCompany()
+	p.matchPersonByName()
+	p.planPerson()
+	plan := &p.plan
+	t := p.t
 
 	// A repeat: the person's earlier submission of this form within the
 	// window opened a deal or lead that is still open. A call for papers
@@ -1103,9 +967,256 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 			plan.Repeat, plan.RepeatOf = repeatDeal(d, f, plan.Person.ID, now, w)
 		}
 	}
+	p.planCoSpeakers(answers)
 
-	// The co-speakers.
-	for _, ff := range f.Fields {
+	// The lead or deal.
+	if (t.Kind == TargetLead || t.Kind == TargetDeal) && (plan.Person != nil || plan.Company != nil) && plan.Repeat == nil {
+		plan.Deal = p.newDeal(utm, fa.custom[EntityDeal])
+	}
+
+	// The touch.
+	if plan.Person != nil || plan.Company != nil {
+		plan.Touch = &Touch{At: p.at, Kind: TouchEngaged, By: FormBy, Note: "Form: " + f.Title}
+	}
+	pid, cid := "", ""
+	if plan.Person != nil {
+		pid = plan.Person.ID
+	}
+	if plan.Company != nil {
+		cid = plan.Company.ID
+	}
+	plan.Link(pid, cid, "")
+	return p.plan
+}
+
+// submissionPlanner holds what PlanSubmission reads from the answers and the
+// dataset while it builds the plan step by step.
+type submissionPlanner struct {
+	f      Form
+	d      Dataset
+	b      map[string]string
+	t      FormTarget
+	at     string
+	source string
+	plan   SubmissionPlan
+
+	email, name, linkedin   string
+	companyName             string
+	siteDomain, mailDomain  string
+	employer                string
+	personIdx, companyIndex int
+}
+
+// readIdentity reads who submitted the form: the email, the name, LinkedIn,
+// the company's name and domains.
+func (p *submissionPlanner) readIdentity() {
+	b := p.b
+	p.personIdx, p.companyIndex = -1, -1
+	p.email, _ = NormalizeEmail(b["person.email"])
+	p.name = strings.TrimSpace(b["person.name"])
+	if p.name == "" {
+		p.name = strings.TrimSpace(strings.Join(strings.Fields(b["person.first_name"]+" "+b["person.last_name"]), " "))
+	}
+	p.linkedin = b["person.linkedin"]
+	p.companyName = strings.TrimSpace(b["company.name"])
+	p.siteDomain = NormalizeDomain(b["company.website"])
+	p.mailDomain = EmailDomain(p.email)
+	// A free or disposable mail domain never stands for a company, nor
+	// does a placeholder typed as the company ("-", "n/a", "freelance").
+	if IsFreeMailDomain(p.mailDomain) {
+		p.mailDomain = ""
+	}
+	if IsFreeMailDomain(p.siteDomain) {
+		p.siteDomain = ""
+	}
+	if IsPlaceholderCompany(p.companyName) {
+		p.companyName = ""
+	}
+}
+
+// matchPersonByContact finds the person by email or LinkedIn first: their
+// company helps when the answers name none.
+func (p *submissionPlanner) matchPersonByContact() {
+	if p.email != "" {
+		for i, x := range p.d.People {
+			if strings.EqualFold(strings.TrimSpace(x.Email), p.email) {
+				p.personIdx, p.plan.PersonMatch = i, "email"
+				return
+			}
+		}
+	}
+	if k := LinkedInKey(p.linkedin); k != "" {
+		for i, x := range p.d.People {
+			if LinkedInKey(x.LinkedIn) == k {
+				p.personIdx, p.plan.PersonMatch = i, "linkedin"
+				return
+			}
+		}
+	}
+}
+
+// matchCompany finds the company by domain, then by name, then the one the
+// matched person works at when the answers name none.
+func (p *submissionPlanner) matchCompany() {
+	d := p.d
+	for _, dom := range []string{p.siteDomain, p.mailDomain} {
+		if p.companyIndex >= 0 || dom == "" {
+			continue
+		}
+		for i, c := range d.Companies {
+			if NormalizeDomain(c.Domain) == dom {
+				p.companyIndex, p.plan.CompanyMatch = i, "domain"
+				break
+			}
+		}
+	}
+	if k := NameKey(p.companyName); p.companyIndex < 0 && k != "" {
+		for i, c := range d.Companies {
+			if NameKey(c.Name) == k {
+				p.companyIndex, p.plan.CompanyMatch = i, "name"
+				break
+			}
+		}
+	}
+	pi := p.personIdx
+	if p.companyIndex < 0 && pi >= 0 && p.companyName == "" && p.siteDomain == "" && d.People[pi].CompanyID != "" {
+		for i, c := range d.Companies {
+			if c.ID == d.People[pi].CompanyID {
+				p.companyIndex, p.plan.CompanyMatch = i, "person"
+				break
+			}
+		}
+	}
+}
+
+// planCompany reuses the matched company, fills its empty fields, or plans
+// a new one; in a person-centred segment the name becomes the employer.
+func (p *submissionPlanner) planCompany() {
+	plan, t, b := &p.plan, p.t, p.b
+	domain := p.siteDomain
+	if domain == "" {
+		domain = p.mailDomain
+	}
+	switch {
+	case p.companyIndex >= 0:
+		c := p.d.Companies[p.companyIndex]
+		changed := false
+		if c.Domain == "" && domain != "" {
+			c.Domain, changed = domain, true
+		}
+		if c.Country == "" && b["company.country"] != "" {
+			c.Country, changed = b["company.country"], true
+		}
+		plan.Company, plan.CompanyChanged = &c, changed
+	case t.Segment.PersonCentred():
+		p.employer = p.companyName
+	case p.companyName != "" || domain != "":
+		n := p.companyName
+		if n == "" {
+			n = domain
+		}
+		seg := t.Segment
+		if seg == "" {
+			seg = SegmentOther
+		}
+		plan.Company = &Company{Name: n, Domain: domain, Country: b["company.country"], Segment: seg,
+			Owner: t.Owner, Source: p.source, CreatedAt: p.at, CreatedBy: FormBy}
+		plan.CompanyNew, plan.CompanyMatch = true, ""
+	}
+	if plan.Company == nil {
+		plan.CompanyFields = nil
+	}
+}
+
+// matchPersonByName finds the person by name at the same company when
+// neither email nor LinkedIn found them.
+func (p *submissionPlanner) matchPersonByName() {
+	plan := &p.plan
+	k := PersonNameKey(p.name)
+	if p.personIdx >= 0 || k == "" || (plan.Company == nil && p.employer == "") {
+		return
+	}
+	for i, x := range p.d.People {
+		if PersonNameKey(x.Name) != k {
+			continue
+		}
+		sameCompany := false
+		switch {
+		case plan.Company != nil && !plan.CompanyNew:
+			sameCompany = x.CompanyID == plan.Company.ID ||
+				(x.CompanyID == "" && NameKey(x.Employer) != "" && NameKey(x.Employer) == NameKey(plan.Company.Name))
+		case plan.Company != nil:
+			sameCompany = x.CompanyID == "" && NameKey(x.Employer) != "" && NameKey(x.Employer) == NameKey(plan.Company.Name)
+		default:
+			sameCompany = x.CompanyID == "" && NameKey(x.Employer) == NameKey(p.employer)
+		}
+		if sameCompany {
+			p.personIdx, plan.PersonMatch = i, "name"
+			return
+		}
+	}
+}
+
+// planPerson reuses the matched person, fills their empty fields and links
+// them to the company, or plans a new person.
+func (p *submissionPlanner) planPerson() {
+	plan, t, b := &p.plan, p.t, p.b
+	switch {
+	case p.personIdx >= 0:
+		x := p.d.People[p.personIdx]
+		changed := false
+		fill := func(dst *string, v string) {
+			if *dst == "" && v != "" {
+				*dst, changed = v, true
+			}
+		}
+		fill(&x.Email, p.email)
+		fill(&x.LinkedIn, p.linkedin)
+		fill(&x.Title, b["person.title"])
+		fill(&x.Phone, b["person.phone"])
+		if x.CompanyID == "" {
+			switch {
+			case plan.Company != nil:
+				plan.linkPerson, changed = true, true
+				if x.Employer != "" && NameKey(x.Employer) == NameKey(plan.Company.Name) {
+					x.Employer = ""
+				}
+				if !plan.CompanyNew {
+					x.CompanyID = plan.Company.ID
+				}
+			default:
+				fill(&x.Employer, p.employer)
+			}
+		}
+		plan.Person, plan.PersonChanged = &x, changed
+	case p.name != "" || p.email != "":
+		n := p.name
+		if n == "" {
+			n = p.email
+		}
+		x := Person{Name: n, Title: b["person.title"], Email: p.email, LinkedIn: p.linkedin, Phone: b["person.phone"],
+			Employer: p.employer, Segment: t.Segment, Owner: t.Owner, Source: p.source, CreatedAt: p.at, CreatedBy: FormBy}
+		if x.Segment == "" && plan.Company == nil {
+			x.Segment = SegmentOther
+		}
+		if plan.Company != nil {
+			plan.linkPerson = true
+			if !plan.CompanyNew {
+				x.CompanyID = plan.Company.ID
+			}
+		}
+		plan.Person, plan.PersonNew = &x, true
+	}
+	if plan.Person == nil {
+		plan.PersonFields = nil
+	}
+}
+
+// planCoSpeakers finds or plans the co-speakers the answers list, leaving
+// out the person who submitted the form.
+func (p *submissionPlanner) planCoSpeakers(answers map[string]any) {
+	plan, t := &p.plan, p.t
+	for _, ff := range p.f.Fields {
 		if ff.Type != FieldSpeakers {
 			continue
 		}
@@ -1113,9 +1224,9 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 			pp := PlannedPerson{}
 			found := false
 			if c.Email != "" {
-				for _, p := range d.People {
-					if strings.EqualFold(strings.TrimSpace(p.Email), c.Email) {
-						pp.Person, found = p, true
+				for _, x := range p.d.People {
+					if strings.EqualFold(strings.TrimSpace(x.Email), c.Email) {
+						pp.Person, found = x, true
 						break
 					}
 				}
@@ -1128,53 +1239,40 @@ func PlanSubmission(f Form, answers map[string]any, utm UTM, d Dataset, now time
 				if seg == "" {
 					seg = SegmentOther
 				}
-				pp.Person = Person{Name: c.Name, Email: c.Email, Segment: seg, Owner: t.Owner, Source: source, CreatedAt: at, CreatedBy: by}
+				pp.Person = Person{Name: c.Name, Email: c.Email, Segment: seg, Owner: t.Owner, Source: p.source, CreatedAt: p.at, CreatedBy: FormBy}
 				pp.New = true
 			}
 			plan.CoSpeakers = append(plan.CoSpeakers, pp)
 		}
 	}
+}
 
-	// The lead or deal.
-	if (t.Kind == TargetLead || t.Kind == TargetDeal) && (plan.Person != nil || plan.Company != nil) && plan.Repeat == nil {
-		deal := Deal{
-			Title:        dealTitle(f, b["deal.title"], plan),
-			Owner:        t.Owner,
-			Source:       t.Source,
-			SourceDetail: f.Title,
-			DealType:     t.DealType,
-			FormID:       f.ID,
-			UTM:          utm,
-			Fields:       fa.custom[EntityDeal],
-			CreatedAt:    at,
-			CreatedBy:    by,
-		}
-		if deal.Source == "" {
-			deal.Source = "inbound"
-		}
-		if t.Kind == TargetLead {
-			deal.Status = DealLead
-		} else {
-			deal.Status = DealOpen
-			deal.PipelineID, deal.StageID = t.PipelineID, t.StageID
-			deal.StageHistory = []StageEntry{{PipelineID: t.PipelineID, StageID: t.StageID, At: at, By: by}}
-		}
-		plan.Deal = &deal
+// newDeal builds the lead or deal the submission opens.
+func (p *submissionPlanner) newDeal(utm UTM, fields map[string]any) *Deal {
+	t, at, by := p.t, p.at, FormBy
+	deal := Deal{
+		Title:        dealTitle(p.f, p.b["deal.title"], p.plan),
+		Owner:        t.Owner,
+		Source:       t.Source,
+		SourceDetail: p.f.Title,
+		DealType:     t.DealType,
+		FormID:       p.f.ID,
+		UTM:          utm,
+		Fields:       fields,
+		CreatedAt:    at,
+		CreatedBy:    by,
 	}
-
-	// The touch.
-	if plan.Person != nil || plan.Company != nil {
-		plan.Touch = &Touch{At: at, Kind: TouchEngaged, By: by, Note: "Form: " + f.Title}
+	if deal.Source == "" {
+		deal.Source = "inbound"
 	}
-	pid, cid := "", ""
-	if plan.Person != nil {
-		pid = plan.Person.ID
+	if t.Kind == TargetLead {
+		deal.Status = DealLead
+	} else {
+		deal.Status = DealOpen
+		deal.PipelineID, deal.StageID = t.PipelineID, t.StageID
+		deal.StageHistory = []StageEntry{{PipelineID: t.PipelineID, StageID: t.StageID, At: at, By: by}}
 	}
-	if plan.Company != nil {
-		cid = plan.Company.ID
-	}
-	plan.Link(pid, cid, "")
-	return plan
+	return &deal
 }
 
 // repeatDeal finds the open deal or lead that the person's latest earlier

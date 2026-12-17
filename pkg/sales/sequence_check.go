@@ -205,10 +205,46 @@ var seniorityOK = func(s Seniority) bool {
 
 // ValidateGraph lists every problem of a graph playbook, in step order.
 func ValidateGraph(pb Playbook, templates map[string]Template) []GraphProblem {
-	var out []GraphProblem
-	top := func(key, msg string, args ...any) {
-		out = append(out, GraphProblem{Step: -1, Arm: -1, Key: key, Message: fmt.Sprintf(msg, args...)})
+	g := &graphChecker{pb: pb, templates: templates}
+	g.checkTop()
+	if len(pb.Steps) == 0 {
+		g.top("steps", "a playbook needs at least one step")
+		return g.out
 	}
+	g.collectIDs()
+	for i, s := range pb.Steps {
+		g.checkStep(i, s)
+	}
+	g.checkReactions()
+	if len(g.out) > 0 {
+		return g.out
+	}
+	return append(g.out, graphShape(pb, g.ids)...)
+}
+
+// graphChecker collects the problems of a graph playbook.
+type graphChecker struct {
+	pb        Playbook
+	templates map[string]Template
+	ids       map[string]int
+	out       []GraphProblem
+}
+
+// top reports a problem of the playbook as a whole.
+func (g *graphChecker) top(key, msg string, args ...any) {
+	g.out = append(g.out, GraphProblem{Step: -1, Arm: -1, Key: key, Message: fmt.Sprintf(msg, args...)})
+}
+
+// target reports a step id, end or switch.
+func (g *graphChecker) target(t string) bool {
+	_, ok := g.ids[t]
+	return ok || t == TargetEnd || t == TargetSwitch
+}
+
+// checkTop checks the playbook's name, segment, version, roles, people
+// and schedule.
+func (g *graphChecker) checkTop() {
+	pb, top := g.pb, g.top
 	if strings.TrimSpace(pb.Name) == "" {
 		top("name", "a playbook needs a name")
 	}
@@ -258,10 +294,11 @@ func ValidateGraph(pb Playbook, templates map[string]Template) []GraphProblem {
 			top("schedule", "schedule.mailbox_cap is 0 to 500")
 		}
 	}
-	if len(pb.Steps) == 0 {
-		top("steps", "a playbook needs at least one step")
-		return out
-	}
+}
+
+// collectIDs indexes the step ids and reports missing and repeated ones.
+func (g *graphChecker) collectIDs() {
+	pb, out := g.pb, g.out
 	ids := map[string]int{}
 	for i, s := range pb.Steps {
 		if s.ID == "" {
@@ -277,143 +314,150 @@ func ValidateGraph(pb Playbook, templates map[string]Template) []GraphProblem {
 		}
 		ids[s.ID] = i
 	}
-	target := func(t string) bool {
-		_, ok := ids[t]
-		return ok || t == TargetEnd || t == TargetSwitch
+	g.ids, g.out = ids, out
+}
+
+// checkStep checks one step.
+func (g *graphChecker) checkStep(i int, s Step) {
+	where := fmt.Sprintf("step %q", s.ID)
+	add := func(key, msg string, args ...any) {
+		g.out = append(g.out, GraphProblem{Step: i, Key: key, Arm: -1, Message: where + ": " + fmt.Sprintf(msg, args...)})
 	}
-	for i, s := range pb.Steps {
-		where := fmt.Sprintf("step %q", s.ID)
-		add := func(key, msg string, args ...any) {
-			out = append(out, GraphProblem{Step: i, Key: key, Arm: -1, Message: where + ": " + fmt.Sprintf(msg, args...)})
+	kinds := 0
+	for _, set := range []bool{s.LinkedIn != "", s.Email != "" || len(s.Variants) > 0, len(s.Branch) > 0, s.Goto != "",
+		s.Wait != "", s.Switch != "", s.Task != "", s.Send == StepNote} {
+		if set {
+			kinds++
 		}
-		kinds := 0
-		for _, set := range []bool{s.LinkedIn != "", s.Email != "" || len(s.Variants) > 0, len(s.Branch) > 0, s.Goto != "",
-			s.Wait != "", s.Switch != "", s.Task != "", s.Send == StepNote} {
-			if set {
-				kinds++
-			}
+	}
+	if s.Send != "" && s.Send != StepNote {
+		add("send", "a graph playbook uses email:, linkedin: or task: instead of send: %s", s.Send)
+		return
+	}
+	if kinds != 1 {
+		add("", "give exactly one of linkedin, email, task, wait, branch, goto or switch")
+		return
+	}
+	g.checkStepKind(i, s, add)
+	if s.After != "" {
+		if _, ok := ParseDays(s.After); !ok {
+			add("after", "after is a number of days, like 2d")
 		}
-		if s.Send != "" && s.Send != StepNote {
-			add("send", "a graph playbook uses email:, linkedin: or task: instead of send: %s", s.Send)
-			continue
+	}
+	if s.Next != "" && !g.target(s.Next) {
+		add("next", "next %q is not a step, end or switch", s.Next)
+	}
+	if s.Next != "" && (s.GraphKind() == StepBranch || s.GraphKind() == StepGoto || s.GraphKind() == StepSwitch) {
+		add("next", "a %s step does not take next", s.GraphKind())
+	}
+	if s.Touch != "" && !s.Touch.Valid() {
+		add("touch", "unknown touch %q", s.Touch)
+	}
+	if s.Auto && s.GraphKind() != StepEmail {
+		add("auto", "only an email step is sent automatically")
+	}
+	for key, c := range map[string]*Condition{"when": s.When, "unless": s.Unless} {
+		if msg := validCondition(c); msg != "" {
+			add(key, "%s", msg)
 		}
-		if kinds != 1 {
-			add("", "give exactly one of linkedin, email, task, wait, branch, goto or switch")
-			continue
+	}
+}
+
+// checkStepKind checks what is particular to the kind of a step.
+func (g *graphChecker) checkStepKind(i int, s Step, add func(key, msg string, args ...any)) {
+	pb, ids, templates := g.pb, g.ids, g.templates
+	where := fmt.Sprintf("step %q", s.ID)
+	tpl := func(key, id string) {
+		if id == "" {
+			return
 		}
-		tpl := func(key, id string) {
-			if id == "" {
-				return
-			}
-			if templates != nil {
-				if _, ok := templates[id]; !ok {
-					add(key, "no template %q", id)
-				}
-			}
-		}
-		switch s.GraphKind() {
-		case StepLinkedIn:
-			ok := false
-			for _, a := range LinkedInActions {
-				ok = ok || a == s.LinkedIn
-			}
-			if !ok {
-				add("linkedin", "linkedin is %s, not %q", strings.Join(LinkedInActions, ", "), s.LinkedIn)
-			}
-			tpl("template", s.Template)
-		case StepTask:
-			if s.Task != TaskCall && s.Task != TaskMeeting && s.Task != TaskOther {
-				add("task", "task is call, meeting or other, not %q", s.Task)
-			}
-			tpl("template", s.Template)
-		case StepEmail:
-			if len(s.Variants) == 1 {
-				add("variants", "variants need at least two templates")
-			}
-			tpl("email", s.Email)
-			for _, v := range s.Variants {
-				tpl("variants", v)
-			}
-			if s.Template != "" {
-				add("template", "an email step names its template in email:")
-			}
-			if s.Thread != "" {
-				if j, ok := ids[s.Thread]; !ok {
-					add("thread", "thread %q is not a step", s.Thread)
-				} else if pb.Steps[j].GraphKind() != StepEmail {
-					add("thread", "thread %q is not an email step", s.Thread)
-				} else if s.Thread == s.ID {
-					add("thread", "an email cannot reply in its own thread")
-				}
-			}
-		case StepWait:
-			if _, ok := ParseDays(s.Wait); !ok {
-				add("wait", "wait is a number of days, like 5d or 2w")
-			}
-		case StepSwitch:
-			if s.Switch != "next_role" && s.Switch != "next" {
-				add("switch", "switch is next_role")
-			}
-		case StepGoto:
-			if !target(s.Goto) {
-				add("goto", "goto %q is not a step, end or switch", s.Goto)
-			}
-		case StepBranch:
-			for a, arm := range s.Branch {
-				armAdd := func(msg string, args ...any) {
-					out = append(out, GraphProblem{Step: i, Key: "branch", Arm: a, Message: fmt.Sprintf("%s, arm %d: ", where, a+1) + fmt.Sprintf(msg, args...)})
-				}
-				if arm.Goto == "" {
-					armAdd("every arm says where to goto")
-				} else if !target(arm.Goto) {
-					armAdd("goto %q is not a step, end or switch", arm.Goto)
-				}
-				if msg := validCondition(&arm.When); msg != "" {
-					armAdd("%s", msg)
-				}
-			}
-		}
-		if s.After != "" {
-			if _, ok := ParseDays(s.After); !ok {
-				add("after", "after is a number of days, like 2d")
-			}
-		}
-		if s.Next != "" && !target(s.Next) {
-			add("next", "next %q is not a step, end or switch", s.Next)
-		}
-		if s.Next != "" && (s.GraphKind() == StepBranch || s.GraphKind() == StepGoto || s.GraphKind() == StepSwitch) {
-			add("next", "a %s step does not take next", s.GraphKind())
-		}
-		if s.Touch != "" && !s.Touch.Valid() {
-			add("touch", "unknown touch %q", s.Touch)
-		}
-		if s.Auto && s.GraphKind() != StepEmail {
-			add("auto", "only an email step is sent automatically")
-		}
-		for key, c := range map[string]*Condition{"when": s.When, "unless": s.Unless} {
-			if msg := validCondition(c); msg != "" {
-				add(key, "%s", msg)
+		if templates != nil {
+			if _, ok := templates[id]; !ok {
+				add(key, "no template %q", id)
 			}
 		}
 	}
+	switch s.GraphKind() {
+	case StepLinkedIn:
+		ok := false
+		for _, a := range LinkedInActions {
+			ok = ok || a == s.LinkedIn
+		}
+		if !ok {
+			add("linkedin", "linkedin is %s, not %q", strings.Join(LinkedInActions, ", "), s.LinkedIn)
+		}
+		tpl("template", s.Template)
+	case StepTask:
+		if s.Task != TaskCall && s.Task != TaskMeeting && s.Task != TaskOther {
+			add("task", "task is call, meeting or other, not %q", s.Task)
+		}
+		tpl("template", s.Template)
+	case StepEmail:
+		if len(s.Variants) == 1 {
+			add("variants", "variants need at least two templates")
+		}
+		tpl("email", s.Email)
+		for _, v := range s.Variants {
+			tpl("variants", v)
+		}
+		if s.Template != "" {
+			add("template", "an email step names its template in email:")
+		}
+		if s.Thread != "" {
+			if j, ok := ids[s.Thread]; !ok {
+				add("thread", "thread %q is not a step", s.Thread)
+			} else if pb.Steps[j].GraphKind() != StepEmail {
+				add("thread", "thread %q is not an email step", s.Thread)
+			} else if s.Thread == s.ID {
+				add("thread", "an email cannot reply in its own thread")
+			}
+		}
+	case StepWait:
+		if _, ok := ParseDays(s.Wait); !ok {
+			add("wait", "wait is a number of days, like 5d or 2w")
+		}
+	case StepSwitch:
+		if s.Switch != "next_role" && s.Switch != "next" {
+			add("switch", "switch is next_role")
+		}
+	case StepGoto:
+		if !g.target(s.Goto) {
+			add("goto", "goto %q is not a step, end or switch", s.Goto)
+		}
+	case StepBranch:
+		for a, arm := range s.Branch {
+			armAdd := func(msg string, args ...any) {
+				g.out = append(g.out, GraphProblem{Step: i, Key: "branch", Arm: a, Message: fmt.Sprintf("%s, arm %d: ", where, a+1) + fmt.Sprintf(msg, args...)})
+			}
+			if arm.Goto == "" {
+				armAdd("every arm says where to goto")
+			} else if !g.target(arm.Goto) {
+				armAdd("goto %q is not a step, end or switch", arm.Goto)
+			}
+			if msg := validCondition(&arm.When); msg != "" {
+				armAdd("%s", msg)
+			}
+		}
+	}
+}
+
+// checkReactions checks the playbook's reactions to account events.
+func (g *graphChecker) checkReactions() {
+	pb, ids := g.pb, g.ids
 	for _, ev := range []string{"replied", "meeting", "signal"} {
 		r := pb.accountReaction(ev)
 		if r.RestartAt != "" {
 			if _, ok := ids[r.RestartAt]; !ok {
-				out = append(out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: restart_at %q is not a step", ev, r.RestartAt)})
+				g.out = append(g.out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: restart_at %q is not a step", ev, r.RestartAt)})
 			}
 		}
 		if ev != "signal" && (r.RestartAt != "" || r.RelevanceAtLeast != 0) {
-			out = append(out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: restart_at and relevance_at_least belong to signal", ev)})
+			g.out = append(g.out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: restart_at and relevance_at_least belong to signal", ev)})
 		}
 		if ev != "meeting" && r.CreateDeal {
-			out = append(out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: create_deal belongs to meeting", ev)})
+			g.out = append(g.out, GraphProblem{Step: -1, Arm: -1, On: ev, Message: fmt.Sprintf("on_account.%s: create_deal belongs to meeting", ev)})
 		}
 	}
-	if len(out) > 0 {
-		return out
-	}
-	return append(out, graphShape(pb, ids)...)
 }
 
 // edge is a way from one step to another; timed when it is taken only

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -639,156 +640,24 @@ func (u SubmissionUndo) Removable() []UndoItem {
 // file, another submission, another touch, another deal or person). The
 // touch and the note the submission wrote always go.
 func PlanSubmissionUndo(d Dataset, x Submission) SubmissionUndo {
-	var u SubmissionUndo
 	c := x.Created
 	if c == nil {
-		return u
+		return SubmissionUndo{}
 	}
-	has := func(ids []string, id string) bool {
-		for _, s := range ids {
-			if s == id {
-				return true
-			}
-		}
-		return false
-	}
-	otherSubs := func(match func(Submission) bool) bool {
-		for _, s := range d.CRM.Submissions {
-			if s.ID != x.ID && s.Status != SubmissionSpam && match(s) {
-				return true
-			}
-		}
-		return false
-	}
-	linked := func(dealID, personID, companyID string) string {
-		for _, a := range d.CRM.Activities {
-			if (dealID != "" && a.DealID == dealID) || (personID != "" && has(a.PersonIDs, personID)) || (companyID != "" && a.CompanyID == companyID && dealID == "" && personID == "") {
-				return "it has an activity"
-			}
-		}
-		for _, n := range d.CRM.Notes {
-			if n.ID == c.NoteID {
-				continue
-			}
-			if (dealID != "" && n.DealID == dealID) || (personID != "" && has(n.PersonIDs, personID)) || (companyID != "" && n.CompanyID == companyID && dealID == "" && personID == "") {
-				return "it has a note"
-			}
-		}
-		for _, m := range d.CRM.Mail {
-			if (dealID != "" && m.DealID == dealID) || (personID != "" && has(m.PersonIDs, personID)) || (companyID != "" && m.CompanyID == companyID && dealID == "" && personID == "") {
-				return "it has mail"
-			}
-		}
-		for _, f := range d.CRM.Files {
-			if (dealID != "" && f.DealID == dealID) || (personID != "" && has(f.PersonIDs, personID)) || (companyID != "" && f.CompanyID == companyID && dealID == "" && personID == "") {
-				return "it has a file"
-			}
-		}
-		for _, t := range d.Touches {
-			if t.ID == c.TouchID {
-				continue
-			}
-			if (personID != "" && t.PersonID == personID) || (companyID != "" && t.CompanyID == companyID && personID == "" && dealID == "") {
-				return "it has other touches"
-			}
-		}
-		return ""
-	}
-	dealGone := false
+	p := &undoPlanner{d: d, x: x, c: c, people: map[string]bool{}}
 	if c.Deal && x.DealID != "" {
-		for _, dl := range d.CRM.Deals {
-			if dl.ID != x.DealID {
-				continue
-			}
-			kind := "deal"
-			if dl.Status == DealLead {
-				kind = "lead"
-			}
-			it := UndoItem{Kind: kind, ID: dl.ID, Name: dl.Title}
-			switch {
-			case c.DealPrint != "" && RecordPrint(dl) != c.DealPrint:
-				it.Why = "it was changed since"
-			case otherSubs(func(s Submission) bool { return s.DealID == dl.ID }):
-				it.Why = "another submission was added to it"
-			default:
-				it.Why = linked(dl.ID, "", "")
-			}
-			it.Remove = it.Why == ""
-			dealGone = it.Remove
-			u.Items = append(u.Items, it)
-		}
-	}
-	keepDeal := func(id string) bool { return !(dealGone && id == x.DealID) }
-	people := map[string]bool{}
-	personItem := func(id string, print string) {
-		for _, p := range d.People {
-			if p.ID != id {
-				continue
-			}
-			it := UndoItem{Kind: "person", ID: p.ID, Name: p.Name}
-			switch {
-			case print != "" && RecordPrint(p) != print:
-				it.Why = "the person was changed since"
-			case otherSubs(func(s Submission) bool { return s.PersonID == p.ID }):
-				it.Why = "the person sent another submission"
-			}
-			if it.Why == "" {
-				for _, dl := range d.CRM.Deals {
-					if keepDeal(dl.ID) && (dl.PrimaryPersonID == p.ID || has(dl.PersonIDs, p.ID)) {
-						it.Why = "the person is on another deal"
-						break
-					}
-				}
-			}
-			if it.Why == "" {
-				it.Why = linked("", p.ID, "")
-			}
-			it.Remove = it.Why == ""
-			people[p.ID] = it.Remove
-			u.Items = append(u.Items, it)
-		}
+		p.dealItems()
 	}
 	if c.Person && x.PersonID != "" {
-		personItem(x.PersonID, c.PersonPrint)
+		p.personItem(x.PersonID, c.PersonPrint)
 	}
 	for _, id := range c.CoSpeakers {
-		personItem(id, "")
+		p.personItem(id, "")
 	}
 	if c.Company && x.CompanyID != "" {
-		for _, co := range d.Companies {
-			if co.ID != x.CompanyID {
-				continue
-			}
-			it := UndoItem{Kind: "company", ID: co.ID, Name: co.Name}
-			switch {
-			case c.CompanyPrint != "" && RecordPrint(co) != c.CompanyPrint:
-				it.Why = "the company was changed since"
-			case otherSubs(func(s Submission) bool { return s.CompanyID == co.ID }):
-				it.Why = "the company has another submission"
-			}
-			if it.Why == "" {
-				for _, p := range d.People {
-					if p.CompanyID == co.ID && !people[p.ID] {
-						it.Why = "other people work there"
-						break
-					}
-				}
-			}
-			if it.Why == "" {
-				for _, dl := range d.CRM.Deals {
-					if keepDeal(dl.ID) && dl.CompanyID == co.ID {
-						it.Why = "the company has another deal"
-						break
-					}
-				}
-			}
-			if it.Why == "" {
-				it.Why = linked("", "", co.ID)
-			}
-			it.Remove = it.Why == ""
-			u.Items = append(u.Items, it)
-		}
+		p.companyItems()
 	}
+	u := &p.u
 	if c.TouchID != "" {
 		for _, t := range d.Touches {
 			if t.ID == c.TouchID {
@@ -804,7 +673,163 @@ func PlanSubmissionUndo(d Dataset, x Submission) SubmissionUndo {
 		}
 	}
 	sort.SliceStable(u.Items, func(i, j int) bool { return undoOrder[u.Items[i].Kind] < undoOrder[u.Items[j].Kind] })
-	return u
+	return p.u
+}
+
+// undoPlanner holds the state of PlanSubmissionUndo: the dataset, the
+// submission, what it created and the items found so far.
+type undoPlanner struct {
+	d        Dataset
+	x        Submission
+	c        *SubmissionCreated
+	u        SubmissionUndo
+	dealGone bool
+	people   map[string]bool
+}
+
+// otherSubs reports another live submission that matches.
+func (p *undoPlanner) otherSubs(match func(Submission) bool) bool {
+	for _, s := range p.d.CRM.Submissions {
+		if s.ID != p.x.ID && s.Status != SubmissionSpam && match(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// linked says why a deal, a person or a company is linked to something the
+// submission did not write: an activity, a note, mail, a file or a touch;
+// "" when nothing is.
+func (p *undoPlanner) linked(dealID, personID, companyID string) string {
+	d, c := p.d, p.c
+	hits := func(recDeal string, recPeople []string, recCompany string) bool {
+		return (dealID != "" && recDeal == dealID) || (personID != "" && slices.Contains(recPeople, personID)) ||
+			(companyID != "" && recCompany == companyID && dealID == "" && personID == "")
+	}
+	for _, a := range d.CRM.Activities {
+		if hits(a.DealID, a.PersonIDs, a.CompanyID) {
+			return "it has an activity"
+		}
+	}
+	for _, n := range d.CRM.Notes {
+		if n.ID != c.NoteID && hits(n.DealID, n.PersonIDs, n.CompanyID) {
+			return "it has a note"
+		}
+	}
+	for _, m := range d.CRM.Mail {
+		if hits(m.DealID, m.PersonIDs, m.CompanyID) {
+			return "it has mail"
+		}
+	}
+	for _, f := range d.CRM.Files {
+		if hits(f.DealID, f.PersonIDs, f.CompanyID) {
+			return "it has a file"
+		}
+	}
+	for _, t := range d.Touches {
+		if t.ID == c.TouchID {
+			continue
+		}
+		if (personID != "" && t.PersonID == personID) || (companyID != "" && t.CompanyID == companyID && personID == "" && dealID == "") {
+			return "it has other touches"
+		}
+	}
+	return ""
+}
+
+// keepDeal reports a deal that stays after the undo.
+func (p *undoPlanner) keepDeal(id string) bool { return !p.dealGone || id != p.x.DealID }
+
+// dealItems lists the deal or lead the submission opened.
+func (p *undoPlanner) dealItems() {
+	for _, dl := range p.d.CRM.Deals {
+		if dl.ID != p.x.DealID {
+			continue
+		}
+		kind := "deal"
+		if dl.Status == DealLead {
+			kind = "lead"
+		}
+		it := UndoItem{Kind: kind, ID: dl.ID, Name: dl.Title}
+		switch {
+		case p.c.DealPrint != "" && RecordPrint(dl) != p.c.DealPrint:
+			it.Why = "it was changed since"
+		case p.otherSubs(func(s Submission) bool { return s.DealID == dl.ID }):
+			it.Why = "another submission was added to it"
+		default:
+			it.Why = p.linked(dl.ID, "", "")
+		}
+		it.Remove = it.Why == ""
+		p.dealGone = it.Remove
+		p.u.Items = append(p.u.Items, it)
+	}
+}
+
+// personItem lists a person the submission created.
+func (p *undoPlanner) personItem(id string, print string) {
+	for _, x := range p.d.People {
+		if x.ID != id {
+			continue
+		}
+		it := UndoItem{Kind: "person", ID: x.ID, Name: x.Name}
+		switch {
+		case print != "" && RecordPrint(x) != print:
+			it.Why = "the person was changed since"
+		case p.otherSubs(func(s Submission) bool { return s.PersonID == x.ID }):
+			it.Why = "the person sent another submission"
+		}
+		if it.Why == "" {
+			for _, dl := range p.d.CRM.Deals {
+				if p.keepDeal(dl.ID) && (dl.PrimaryPersonID == x.ID || slices.Contains(dl.PersonIDs, x.ID)) {
+					it.Why = "the person is on another deal"
+					break
+				}
+			}
+		}
+		if it.Why == "" {
+			it.Why = p.linked("", x.ID, "")
+		}
+		it.Remove = it.Why == ""
+		p.people[x.ID] = it.Remove
+		p.u.Items = append(p.u.Items, it)
+	}
+}
+
+// companyItems lists the company the submission created.
+func (p *undoPlanner) companyItems() {
+	for _, co := range p.d.Companies {
+		if co.ID != p.x.CompanyID {
+			continue
+		}
+		it := UndoItem{Kind: "company", ID: co.ID, Name: co.Name}
+		switch {
+		case p.c.CompanyPrint != "" && RecordPrint(co) != p.c.CompanyPrint:
+			it.Why = "the company was changed since"
+		case p.otherSubs(func(s Submission) bool { return s.CompanyID == co.ID }):
+			it.Why = "the company has another submission"
+		}
+		if it.Why == "" {
+			for _, x := range p.d.People {
+				if x.CompanyID == co.ID && !p.people[x.ID] {
+					it.Why = "other people work there"
+					break
+				}
+			}
+		}
+		if it.Why == "" {
+			for _, dl := range p.d.CRM.Deals {
+				if p.keepDeal(dl.ID) && dl.CompanyID == co.ID {
+					it.Why = "the company has another deal"
+					break
+				}
+			}
+		}
+		if it.Why == "" {
+			it.Why = p.linked("", "", co.ID)
+		}
+		it.Remove = it.Why == ""
+		p.u.Items = append(p.u.Items, it)
+	}
 }
 
 var undoOrder = map[string]int{"deal": 0, "lead": 0, "person": 1, "company": 2, "touch": 3, "note": 4}

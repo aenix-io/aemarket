@@ -88,7 +88,8 @@ func TestValidateBlocks(t *testing.T) {
 }
 
 func TestNormalizeEmailAndValidURL(t *testing.T) {
-	for in, want := range map[string]string{"Anna@Example.COM": "anna@example.com", " a.b+c@x.io ": "a.b+c@x.io"} {
+	for _, c := range []struct{ in, want string }{{"Anna@Example.COM", "anna@example.com"}, {" a.b+c@x.io ", "a.b+c@x.io"}} {
+		in, want := c.in, c.want
 		if got, ok := NormalizeEmail(in); !ok || got != want {
 			t.Errorf("%q: %q %v", in, got, ok)
 		}

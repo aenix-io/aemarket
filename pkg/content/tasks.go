@@ -151,75 +151,9 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 	lines := header(a)
 	switch in.Kind {
 	case TaskComments:
-		var picked []Comment
-		for _, c := range a.OpenComments() {
-			if len(in.CommentIDs) == 0 || slices.Contains(in.CommentIDs, c.ID) {
-				picked = append(picked, c)
-			}
-		}
-		if len(picked) == 0 {
-			return nil, nil, ErrNoComments
-		}
-		lines = append(lines, "Владелец оставил комментарии к фрагментам текста. Внеси правки по каждому. "+
-			"Если правка касается смысла, поправь и другие языковые версии, если они есть.", "")
-		ids := make([]string, 0, len(picked))
-		for n, c := range picked {
-			_, v := langName(c.Lang)
-			lines = append(lines, fmt.Sprintf("%d. [%s, %s] Фрагмент: «%s»", n+1, c.ID, v, c.Quote), "   Комментарий: "+c.Text, "")
-			ids = append(ids, c.ID)
-		}
-		lines = append(lines, "Каждый отработанный комментарий закрой инструментом content_resolve (article_id и ids) "+
-			"с короткой запиской, как он решён; если по комментарию нужно что-то сказать владельцу, напиши это в записке.")
-		return append(lines, footer(taskID)...), ids, nil
+		return taskComments(a, taskID, in, lines)
 	case TaskTranslate:
-		to := in.To
-		if to == "" {
-			to = "en"
-		}
-		if !ValidLang(to) || to == LangOpenNet {
-			return nil, nil, fmt.Errorf("%w: %q is not a language", ErrUnknownKind, to)
-		}
-		src := ""
-		for _, l := range []string{"ru", "en"} {
-			if l != to && a.Texts[l] != "" {
-				src = l
-				break
-			}
-		}
-		if src == "" {
-			for _, l := range a.Langs {
-				if l != to && l != LangOpenNet && a.Texts[l] != "" {
-					src = l
-					break
-				}
-			}
-		}
-		if src == "" {
-			if a.Texts[to] != "" {
-				return nil, nil, ErrSameLanguage
-			}
-			return nil, nil, ErrNoSource
-		}
-		toName, _ := langName(to)
-		_, srcName := langName(src)
-		lines = append(lines, fmt.Sprintf("Переведи статью на %s (исходный текст — %s) и сохрани перевод через content_put с lang %q.", toName, srcName, to))
-		if a.HasLang(to) {
-			lines = append(lines, "Перевод уже есть: возьми его заново целиком по текущей исходной версии.")
-		}
-		rule := "Перевод должен читаться как текст, написанный на этом языке: без подстрочника и калек, с той же структурой разделов и теми же ссылками."
-		if to == "en" {
-			rule += " Английский текст — по правилам английских текстов владельца."
-		}
-		lines = append(lines, rule, "")
-		if in.Retake {
-			lines = append(lines, "Картинки нужно переснять для этой версии: скриншоты и GIF с интерфейсом и текстом на языке перевода. "+
-				"Снимай на стенде по правилам из ~/.claude/CLAUDE.md и ссылайся на новые файлы из перевода; "+
-				fmt.Sprintf("клади их в папку img-%s рядом с локальной копией статьи, мост загрузит их в aemarket. ", to)+
-				"То, что переснять нельзя, оставь из исходной версии.")
-		} else {
-			lines = append(lines, "Картинки оставь те же, что в исходной версии.")
-		}
-		return append(lines, footer(taskID)...), nil, nil
+		return taskTranslate(a, taskID, in, lines)
 	case TaskDraft:
 		lang := "ru"
 		lines = append(lines, fmt.Sprintf("Напиши черновик статьи и сохрани его через content_put с lang %q. "+
@@ -234,22 +168,7 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 		}
 		return append(lines, footer(taskID)...), nil, nil
 	case TaskOpenNet:
-		if a.Texts["ru"] == "" && a.Texts["en"] == "" {
-			return nil, nil, ErrNoSource
-		}
-		links := publishedLinks(a, "opennet")
-		source := "статья ещё нигде не опубликована, поэтому во второй строке оставь «Источник: (появится после публикации)» — публикатор подставит адрес."
-		if links != "" {
-			source = links + ". Возьми русскую публикацию, если она есть, иначе каноническую английскую."
-		}
-		lines = append(lines, fmt.Sprintf("Собери из статьи новость для OpenNet и сохрани её через content_put с lang %q.", LangOpenNet), "",
-			"Формат текста: первая строка — заголовок новости; вторая — «Источник: <адрес>»; дальше пустая строка и "+
-				"текст новости в разметке формы OpenNet. Этот текст владелец правит в редакторе, а публикатор переносит "+
-				"в форму как есть: заголовок — в поле «Название», текст — в «Текст», адрес источника — в «Ссылка».",
-			"Источник — опубликованная статья: "+source, "",
-			OpenNetRules, "",
-			"Новость пиши сам, своими словами, по фактам статьи: не сокращай и не пересказывай статью абзац за абзацем.")
-		return append(lines, footer(taskID)...), nil, nil
+		return taskOpenNet(a, taskID, lines)
 	case TaskAnnounce:
 		links := publishedLinks(a, "")
 		if links == "" {
@@ -264,25 +183,7 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 		lines = append(lines, "Анонсы только подготовь и покажи в записке к content_done, сам не публикуй.")
 		return append(lines, footer(taskID)...), nil, nil
 	case TaskVariants:
-		if len(in.Destinations) == 0 && len(in.Posts) == 0 {
-			return nil, nil, ErrNoDestination
-		}
-		if a.Texts["ru"] == "" && a.Texts["en"] == "" {
-			return nil, nil, ErrNoSource
-		}
-		lines = append(lines, "Напиши варианты публикации статьи для площадок ниже, каждый в родном формате своей площадки, "+
-			"и сохрани каждый через content_variant_put. Проверь каждый вариант через content_checks и исправь ошибки. "+
-			"Публикует владелец после своего одобрения, сам ничего не публикуй.", "")
-		for n, d := range in.Destinations {
-			lines = append(lines, fmt.Sprintf("%d. %s", n+1, DestinationLabel(d)))
-		}
-		for n, p := range in.Posts {
-			lines = append(lines, fmt.Sprintf("%d. %s", len(in.Destinations)+n+1, p))
-		}
-		if w := strings.TrimSpace(in.Wishes); w != "" {
-			lines = append(lines, "", "Пожелания владельца: "+w)
-		}
-		return append(lines, footer(taskID)...), nil, nil
+		return taskVariants(a, taskID, in, lines)
 	case TaskVideoMeta:
 		if strings.TrimSpace(in.VideoID) == "" {
 			return nil, nil, ErrNoVideo
@@ -291,26 +192,150 @@ func BuildTask(a Article, taskID string, in TaskInput) ([]string, []string, erro
 			"Название — до 100 знаков, описание — до 5000, главы начинаются с 00:00, их не меньше трёх, каждая не короче 10 секунд.", in.VideoID))
 		return append(lines, footer(taskID)...), nil, nil
 	case TaskSyncLocal:
-		var missing []string
-		for _, l := range versionLangs(a) {
-			if a.Local[l] != "" && !a.HasLang(l) {
-				missing = append(missing, l)
-			}
-		}
-		if len(missing) == 0 {
-			return nil, nil, ErrNoLocal
-		}
-		lines = append(lines, "Текст этой статьи есть только в файлах папки проекта, а в aemarket его нет. "+
-			"Перенеси его в aemarket, ничего в нём не меняя:", "")
-		for n, l := range missing {
-			_, v := langName(l)
-			lines = append(lines, fmt.Sprintf("%d. %s: прочитай файл %s и сохрани его текст через content_put с lang %q и пустым hash.", n+1, capitalize(v), a.Local[l], l))
-		}
-		lines = append(lines, "",
-			"Если файла нет по этому пути, папку проекта, скорее всего, перенесли в папку группы внутри ~/projects: найди файл с тем же именем и тем же хвостом пути, "+
-				"сохрани его текст и укажи новый путь в записке к content_done. Если файла нет нигде, ничего не сохраняй и напиши об этом в записке.",
-			"Картинки, на которые ссылается текст, загрузит мост синхронизации (aemarket content sync), когда путь станет верным.")
-		return append(lines, footer(taskID)...), nil, nil
+		return taskSyncLocal(a, taskID, lines)
 	}
 	return nil, nil, fmt.Errorf("%w %q (%s)", ErrUnknownKind, in.Kind, strings.Join(TaskKinds, ", "))
+}
+
+// taskComments writes the task lines for TaskComments.
+func taskComments(a Article, taskID string, in TaskInput, lines []string) ([]string, []string, error) {
+	var picked []Comment
+	for _, c := range a.OpenComments() {
+		if len(in.CommentIDs) == 0 || slices.Contains(in.CommentIDs, c.ID) {
+			picked = append(picked, c)
+		}
+	}
+	if len(picked) == 0 {
+		return nil, nil, ErrNoComments
+	}
+	lines = append(lines, "Владелец оставил комментарии к фрагментам текста. Внеси правки по каждому. "+
+		"Если правка касается смысла, поправь и другие языковые версии, если они есть.", "")
+	ids := make([]string, 0, len(picked))
+	for n, c := range picked {
+		_, v := langName(c.Lang)
+		lines = append(lines, fmt.Sprintf("%d. [%s, %s] Фрагмент: «%s»", n+1, c.ID, v, c.Quote), "   Комментарий: "+c.Text, "")
+		ids = append(ids, c.ID)
+	}
+	lines = append(lines, "Каждый отработанный комментарий закрой инструментом content_resolve (article_id и ids) "+
+		"с короткой запиской, как он решён; если по комментарию нужно что-то сказать владельцу, напиши это в записке.")
+	return append(lines, footer(taskID)...), ids, nil
+}
+
+// taskTranslate writes the task lines for TaskTranslate.
+func taskTranslate(a Article, taskID string, in TaskInput, lines []string) ([]string, []string, error) {
+	to := in.To
+	if to == "" {
+		to = "en"
+	}
+	if !ValidLang(to) || to == LangOpenNet {
+		return nil, nil, fmt.Errorf("%w: %q is not a language", ErrUnknownKind, to)
+	}
+	src := ""
+	for _, l := range []string{"ru", "en"} {
+		if l != to && a.Texts[l] != "" {
+			src = l
+			break
+		}
+	}
+	if src == "" {
+		for _, l := range a.Langs {
+			if l != to && l != LangOpenNet && a.Texts[l] != "" {
+				src = l
+				break
+			}
+		}
+	}
+	if src == "" {
+		if a.Texts[to] != "" {
+			return nil, nil, ErrSameLanguage
+		}
+		return nil, nil, ErrNoSource
+	}
+	toName, _ := langName(to)
+	_, srcName := langName(src)
+	lines = append(lines, fmt.Sprintf("Переведи статью на %s (исходный текст — %s) и сохрани перевод через content_put с lang %q.", toName, srcName, to))
+	if a.HasLang(to) {
+		lines = append(lines, "Перевод уже есть: возьми его заново целиком по текущей исходной версии.")
+	}
+	rule := "Перевод должен читаться как текст, написанный на этом языке: без подстрочника и калек, с той же структурой разделов и теми же ссылками."
+	if to == "en" {
+		rule += " Английский текст — по правилам английских текстов владельца."
+	}
+	lines = append(lines, rule, "")
+	if in.Retake {
+		lines = append(lines, "Картинки нужно переснять для этой версии: скриншоты и GIF с интерфейсом и текстом на языке перевода. "+
+			"Снимай на стенде по правилам из ~/.claude/CLAUDE.md и ссылайся на новые файлы из перевода; "+
+			fmt.Sprintf("клади их в папку img-%s рядом с локальной копией статьи, мост загрузит их в aemarket. ", to)+
+			"То, что переснять нельзя, оставь из исходной версии.")
+	} else {
+		lines = append(lines, "Картинки оставь те же, что в исходной версии.")
+	}
+	return append(lines, footer(taskID)...), nil, nil
+}
+
+// taskOpenNet writes the task lines for TaskOpenNet.
+func taskOpenNet(a Article, taskID string, lines []string) ([]string, []string, error) {
+	if a.Texts["ru"] == "" && a.Texts["en"] == "" {
+		return nil, nil, ErrNoSource
+	}
+	links := publishedLinks(a, "opennet")
+	source := "статья ещё нигде не опубликована, поэтому во второй строке оставь «Источник: (появится после публикации)» — публикатор подставит адрес."
+	if links != "" {
+		source = links + ". Возьми русскую публикацию, если она есть, иначе каноническую английскую."
+	}
+	lines = append(lines, fmt.Sprintf("Собери из статьи новость для OpenNet и сохрани её через content_put с lang %q.", LangOpenNet), "",
+		"Формат текста: первая строка — заголовок новости; вторая — «Источник: <адрес>»; дальше пустая строка и "+
+			"текст новости в разметке формы OpenNet. Этот текст владелец правит в редакторе, а публикатор переносит "+
+			"в форму как есть: заголовок — в поле «Название», текст — в «Текст», адрес источника — в «Ссылка».",
+		"Источник — опубликованная статья: "+source, "",
+		OpenNetRules, "",
+		"Новость пиши сам, своими словами, по фактам статьи: не сокращай и не пересказывай статью абзац за абзацем.")
+	return append(lines, footer(taskID)...), nil, nil
+}
+
+// taskVariants writes the task lines for TaskVariants.
+func taskVariants(a Article, taskID string, in TaskInput, lines []string) ([]string, []string, error) {
+	if len(in.Destinations) == 0 && len(in.Posts) == 0 {
+		return nil, nil, ErrNoDestination
+	}
+	if a.Texts["ru"] == "" && a.Texts["en"] == "" {
+		return nil, nil, ErrNoSource
+	}
+	lines = append(lines, "Напиши варианты публикации статьи для площадок ниже, каждый в родном формате своей площадки, "+
+		"и сохрани каждый через content_variant_put. Проверь каждый вариант через content_checks и исправь ошибки. "+
+		"Публикует владелец после своего одобрения, сам ничего не публикуй.", "")
+	for n, d := range in.Destinations {
+		lines = append(lines, fmt.Sprintf("%d. %s", n+1, DestinationLabel(d)))
+	}
+	for n, p := range in.Posts {
+		lines = append(lines, fmt.Sprintf("%d. %s", len(in.Destinations)+n+1, p))
+	}
+	if w := strings.TrimSpace(in.Wishes); w != "" {
+		lines = append(lines, "", "Пожелания владельца: "+w)
+	}
+	return append(lines, footer(taskID)...), nil, nil
+}
+
+// taskSyncLocal writes the task lines for TaskSyncLocal.
+func taskSyncLocal(a Article, taskID string, lines []string) ([]string, []string, error) {
+	var missing []string
+	for _, l := range versionLangs(a) {
+		if a.Local[l] != "" && !a.HasLang(l) {
+			missing = append(missing, l)
+		}
+	}
+	if len(missing) == 0 {
+		return nil, nil, ErrNoLocal
+	}
+	lines = append(lines, "Текст этой статьи есть только в файлах папки проекта, а в aemarket его нет. "+
+		"Перенеси его в aemarket, ничего в нём не меняя:", "")
+	for n, l := range missing {
+		_, v := langName(l)
+		lines = append(lines, fmt.Sprintf("%d. %s: прочитай файл %s и сохрани его текст через content_put с lang %q и пустым hash.", n+1, capitalize(v), a.Local[l], l))
+	}
+	lines = append(lines, "",
+		"Если файла нет по этому пути, папку проекта, скорее всего, перенесли в папку группы внутри ~/projects: найди файл с тем же именем и тем же хвостом пути, "+
+			"сохрани его текст и укажи новый путь в записке к content_done. Если файла нет нигде, ничего не сохраняй и напиши об этом в записке.",
+		"Картинки, на которые ссылается текст, загрузит мост синхронизации (aemarket content sync), когда путь станет верным.")
+	return append(lines, footer(taskID)...), nil, nil
 }

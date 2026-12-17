@@ -9,7 +9,8 @@ import (
 )
 
 func TestHash(t *testing.T) {
-	if Hash("a") == Hash("b") || len(Hash("a")) != 16 || Hash("x") != Hash("x") {
+	x1, x2 := Hash("x"), Hash("x")
+	if Hash("a") == Hash("b") || len(Hash("a")) != 16 || x1 != x2 {
 		t.Fatal("hash must be a stable 16-hex mark that tells texts apart")
 	}
 }

@@ -441,7 +441,7 @@ func (s SenderIdentity) Validate(sendingDomain string) error {
 		return fmt.Errorf("the sender has no postal address for the footer")
 	}
 	if err := ValidatePostalAddress(s.PostalAddress); err != nil {
-		return fmt.Errorf("the sender's postal address: %v", err)
+		return fmt.Errorf("the sender's postal address: %w", err)
 	}
 	return nil
 }

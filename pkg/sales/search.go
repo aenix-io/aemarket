@@ -45,7 +45,7 @@ func matchScore(q []string, label string, keywords []string) int {
 	case at > 0:
 		return 600 - at
 	}
-	if strings.Index(label, q[0]) >= 0 {
+	if strings.Contains(label, q[0]) {
 		return 500
 	}
 	return 300

@@ -114,7 +114,6 @@ var (
 	htmlAttr     = regexp.MustCompile(`(?i)\b(src|alt|title)\s*=\s*("([^"]*)"|'([^']*)')`)
 	htmlAnchor   = regexp.MustCompile(`(?i)<a\s`)
 	targetAttr   = regexp.MustCompile(`(?i)\btarget\s*=`)
-	shortcode    = regexp.MustCompile(`\{\{[<%]\s*/?\s*([a-zA-Z_][\w-]*)`)
 	figureAlt    = regexp.MustCompile(`\balt="([^"]*)"`)
 	figureSrc    = regexp.MustCompile(`\bsrc="([^"]*)"`)
 	figureCap    = regexp.MustCompile(`\bcaption="([^"]*)"`)
