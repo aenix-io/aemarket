@@ -517,6 +517,20 @@ function ContentTab({ c, editable, senders, onCampaign, onPatch, aiOpen }: { c: 
             />
           </label>
           <label className="cm-env-row">
+            <span className="fm-label">Language</span>
+            <Select
+              label="Language of the footer and the unsubscribe page"
+              value={c.language || "en"}
+              disabled={!editable}
+              options={[
+                { value: "en", label: "English" },
+                { value: "de", label: "German" },
+                { value: "ru", label: "Russian" },
+              ]}
+              onChange={(v) => v && void onPatch({ language: v === "en" ? "" : v }, "language")}
+            />
+          </label>
+          <label className="cm-env-row">
             <span className="fm-label">Subject</span>
             <span className="fm-col">
               <input className="ui-input" disabled={!editable} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="What the email is about, in at most 60 characters" />
@@ -1052,7 +1066,7 @@ function clean(a: Audience): Audience {
 // ---- check and send ----
 
 function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders: Sender[]; me: string; onCampaign: (c: Campaign) => void; reload: () => void }) {
-  const { setQuery, canWrite, navigate } = useSales();
+  const { setQuery, canWrite, navigate, state } = useSales();
   const toast = useToast();
   const lint = useLoad<CampaignCheck>(() => campaignsApi.lint(c.id), [c.id, c.updated_at]);
   const aud = useLoad(() => campaignsApi.campaignAudience(c.id), [c.id, c.updated_at]);
@@ -1076,7 +1090,7 @@ function SendTab({ c, senders, me, onCampaign, reload }: { c: Campaign; senders:
   }, [armed]);
   const tested = c.status === "test" || !!testRes?.some((r) => !r.error);
   const allowanceLeft = dlv.data ? dlv.data.allowance - dlv.data.sent_today : 0;
-  const lines: ChecklistLine[] = lint.data && aud.data ? checklist(lint.data, { recipients: aud.data.total, allowanceLeft, tested }) : [];
+  const lines: ChecklistLine[] = lint.data && aud.data ? checklist(lint.data, { recipients: aud.data.total, allowanceLeft, tested, admin: !!state.can_admin }) : [];
   const stop = blocked(lines);
   const sender = senders.find((s) => s.id === c.sender_id);
 

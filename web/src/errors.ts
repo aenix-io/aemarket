@@ -30,8 +30,8 @@ export const CODE_TEXT: Record<string, string> = {
   readOnly: "This account can view but not change anything here. Ask an administrator for edit access.",
   unknownRoute: "This action is not available on this server. Reload the page; if it keeps happening, tell an administrator.",
   pipedriveNotConfigured: "Pipedrive is not connected to this server. An administrator needs to connect it.",
-  smtpNotConfigured: "Campaign mail cannot be sent yet: the server has no outgoing mail server set up. An administrator needs to configure it.",
-  secretKeyMissing: "The server has no secret key for unsubscribe links yet. An administrator needs to configure it.",
+  relayNotConfigured: "Campaign mail cannot be sent yet: the server has no outgoing mail server set up. An administrator needs to configure it.",
+  unsubscribeNotConfigured: "The server has no secret key for unsubscribe links yet. An administrator needs to configure it.",
   publicURLMissing: "The server does not know its public address, so unsubscribe links cannot be built. An administrator needs to configure it.",
 };
 

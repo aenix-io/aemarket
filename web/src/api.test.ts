@@ -34,7 +34,7 @@ describe("problemOf", () => {
     const env = problemOf(412, "Precondition Failed", JSON.stringify({ code: "invalid", detail: "set AEMARKET_PUBLIC_URL on the server", debug: "AEMARKET_PUBLIC_URL" }));
     expect(env.detail).not.toContain("AEMARKET_");
     expect(env.debug).toBe("AEMARKET_PUBLIC_URL");
-    expect(problemOf(412, "x", JSON.stringify({ code: "smtpNotConfigured", detail: "No SMTP relay: set AEMARKET_SMTP_HOST" })).detail).toMatch(/^Campaign mail cannot be sent yet/);
+    expect(problemOf(412, "x", JSON.stringify({ code: "relayNotConfigured", detail: "No SMTP relay: set AEMARKET_SMTP_HOST" })).detail).toMatch(/^Campaign mail cannot be sent yet/);
   });
 });
 

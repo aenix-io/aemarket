@@ -313,13 +313,13 @@ func (t *tools) find(ctx context.Context, _ *mcp.CallToolRequest, in findIn) (*m
 	if _, err := t.visitor(ctx, false); err != nil {
 		return nil, nil, err
 	}
-	q := strings.ToLower(strings.TrimSpace(in.Query))
+	q := model.Fold(strings.TrimSpace(in.Query))
 	if q == "" {
 		return nil, nil, errors.New("query is empty")
 	}
 	match := func(xs ...string) bool {
 		for _, x := range xs {
-			if x != "" && strings.Contains(strings.ToLower(x), q) {
+			if x != "" && strings.Contains(model.Fold(x), q) {
 				return true
 			}
 		}
