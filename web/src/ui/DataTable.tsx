@@ -164,11 +164,27 @@ export function DataTable(p: DataTableProps) {
   const range = visibleRange(scrollTop, height - rowH * 2, rowH, shown.length);
   const template = `${CHECK_W}px ${visibleCols.map((x) => `${x.width}px`).join(" ")} minmax(24px, 1fr)`;
 
+  // focusInside: the last focus on the page was in this table
+  const focusInside = useRef(false);
+  useEffect(() => {
+    const on = (e: FocusEvent) => {
+      focusInside.current = !!scroller.current?.contains(e.target as Node);
+    };
+    document.addEventListener("focusin", on);
+    return () => document.removeEventListener("focusin", on);
+  }, []);
   // keep the cursor inside the shown rows and follow the side panel's row
   useEffect(() => {
     if (grid.row >= shown.length && shown.length > 0) {
       dispatch({ type: "focus", row: shown.length - 1, col: grid.col });
     }
+    // rows that held focus went away (deleted, marked lost): keep it in the table
+    requestAnimationFrame(() => {
+      if (focusInside.current && document.activeElement === document.body && shown.length > 0) {
+        const row = Math.min(grid.row, shown.length - 1);
+        cellRefs.current.get(`${row}:${grid.col}`)?.focus({ preventScroll: true });
+      }
+    });
   }, [shown.length]);
   useEffect(() => {
     if (p.openRow) {
@@ -824,6 +840,11 @@ export function DataTable(p: DataTableProps) {
           actions={p.bulkActions ?? []}
           onClear={() => dispatch({ type: "clear" })}
           onRun={(a) => {
+            // the bar goes away with the selection: focus moves to the
+            // table first, so a dialog the action opens returns there
+            const row = Math.min(grid.row, Math.max(0, shown.length - 1));
+            const cell = cellRefs.current.get(`${row}:${grid.col}`) ?? scroller.current?.querySelector<HTMLElement>("[role=gridcell][tabindex]");
+            cell?.focus({ preventScroll: true });
             a.run(grid.selected);
             dispatch({ type: "clear" });
           }}

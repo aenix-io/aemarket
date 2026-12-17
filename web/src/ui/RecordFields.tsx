@@ -5,7 +5,7 @@
 // fields, add and delete sections, hide and show fields, add a field by
 // typing its name; a search over every field, hidden ones included.
 
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { FieldEditor, FieldView } from "./FieldEditor";
 import { isEmpty, TYPE_LABEL, displayText, type FieldEnv } from "./fields";
@@ -43,6 +43,9 @@ export interface RecordFieldsProps {
   /** noSearch: no field search (a second RecordFields on the same record,
    *  such as the key facts above the sections). */
   noSearch?: boolean;
+  /** edit opens a field's editor from outside (the record's O, A and E
+   *  keys); n changes on every request. */
+  edit?: { key: string; n: number } | null;
 }
 
 /** rowHelp: what a screen reader says after a field row's name. */
@@ -187,6 +190,16 @@ export function RecordFields(p: RecordFieldsProps) {
     }
     setEditing(key);
   };
+
+  useEffect(() => {
+    if (!p.edit) {
+      return;
+    }
+    const row = rowRefs.current.get(p.edit.key);
+    row?.scrollIntoView?.({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+    startEdit(p.edit.key);
+  }, [p.edit?.n]);
 
   const fieldRow = (key: string, opts: { draggable: boolean }): ReactNode => {
     const d = defs.get(key);

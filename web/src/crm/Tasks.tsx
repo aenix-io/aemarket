@@ -5,6 +5,8 @@
 // call or meeting asks for its outcome first), S snoozes to a visible date,
 // Enter opens the record.
 
+import { useCommands } from "../ui/CommandPalette";
+import type { Command } from "../ui/palette";
 import { errorCode } from "./hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -540,12 +542,27 @@ export function TasksInbox(p: TasksInboxProps) {
   };
 
   const free = () => overlay === null && !composing;
+  useCommands((): Command[] => {
+    if (!p.canWrite || !targets().length) {
+      return [];
+    }
+    const snoozeIt = () => {
+      const its = targets();
+      if (its.length) {
+        setOverlay({ kind: "snooze", items: its, anchor: anchorOf(its[0]) });
+      }
+    };
+    return [
+      { id: "tasks:done", label: "Mark done", icon: "check", kind: "command", context: true, shortcut: "e", run: () => complete(targets()) },
+      { id: "tasks:snooze", label: "Snooze…", icon: "clock", kind: "command", context: true, shortcut: "s", run: snoozeIt },
+    ];
+  });
   useShortcut("j", () => move(1), { label: "Next task", group: "Tasks", when: free });
   useShortcut("k", () => move(-1), { label: "Previous task", group: "Tasks", when: free });
   useShortcut("arrowdown", () => move(1), { label: "Next task", group: "Tasks", when: free, hidden: true });
   useShortcut("arrowup", () => move(-1), { label: "Previous task", group: "Tasks", when: free, hidden: true });
   useShortcut("e", () => complete(targets()), { label: "Mark done", group: "Tasks", when: free, enabled: p.canWrite });
-  useShortcut("d", () => complete(targets()), { label: "Mark done", group: "Tasks", when: free, enabled: p.canWrite, hidden: true });
+  useShortcut("d", () => complete(targets()), { label: "Mark done (alternative key)", group: "Tasks", when: free, enabled: p.canWrite });
   useShortcut(
     "s",
     () => {
@@ -564,7 +581,7 @@ export function TasksInbox(p: TasksInboxProps) {
         setOverlay({ kind: "snooze", items: its, anchor: anchorOf(its[0]) });
       }
     },
-    { label: "Snooze", group: "Tasks", when: free, enabled: p.canWrite, hidden: true },
+    { label: "Snooze (alternative key)", group: "Tasks", when: free, enabled: p.canWrite },
   );
   useShortcut(
     "r",

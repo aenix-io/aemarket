@@ -5,6 +5,8 @@
 // mailbox is connected, and the merged timeline), the deal list and the
 // buying committee.
 
+import { useCommands } from "../ui/CommandPalette";
+import type { Command } from "../ui/palette";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Link, useSales } from "../context";
@@ -16,7 +18,7 @@ import { Icon } from "../ui/icons";
 import { formatMoney } from "../ui/money";
 import { Avatar, Chip, ErrorState, Skeleton } from "../ui/primitives";
 import { RecordFields } from "../ui/RecordFields";
-import { Composer, Timeline, type ComposerSubmit } from "../ui/Timeline";
+import { Composer, Timeline, type ComposerKind, type ComposerSubmit } from "../ui/Timeline";
 import { itemName, type TimelineItem } from "../ui/timeline";
 import { useToast } from "../ui/Toast";
 import type { FieldDef, FieldValue, Layout, Option, RecordRef } from "../ui/types";
@@ -190,6 +192,18 @@ function rawId(itemId: string): { kind: string; id: string } {
 
 /** ActivityPanel: the composer over the record's timeline. */
 export function ActivityPanel({ target, canWrite, onChanged }: { target: ActivityTarget; canWrite: boolean; onChanged?: () => void }) {
+  // the palette's Log call, Log note and New task open the composer here
+  const [composeKind, setComposeKind] = useState<{ kind: ComposerKind; n: number } | null>(null);
+  const compose = (kind: ComposerKind) => setComposeKind((c) => ({ kind, n: (c?.n ?? 0) + 1 }));
+  useCommands((): Command[] =>
+    canWrite
+      ? [
+          { id: `${target.recordKey}:call`, label: "Log call", icon: "phone", kind: "command", context: true, create: true, run: () => compose("call") },
+          { id: `${target.recordKey}:note`, label: "Log note", icon: "note", kind: "command", context: true, create: true, run: () => compose("note") },
+          { id: `${target.recordKey}:task`, label: "New task on this record", icon: "check", kind: "command", context: true, create: true, run: () => compose("task") },
+        ]
+      : [],
+  );
   const { today, navigate } = useSales();
   const toast = useToast();
   const tl = useTimeline(target.query);
@@ -319,7 +333,11 @@ export function ActivityPanel({ target, canWrite, onChanged }: { target: Activit
     <div className="crm-activity">
       {canWrite && (
         <div id="record-composer">
-          <Composer recordKey={target.recordKey} today={today} mailboxes={mailboxes.map((m) => m.email ?? m.id)} onConnectMailbox={() => navigate("/mailboxes")} defaultTo={target.defaultTo} kinds={[...kinds]} onSubmit={submit} />
+          <Composer
+            key={composeKind ? `${composeKind.kind}-${composeKind.n}` : "c"}
+            startKind={composeKind?.kind}
+            focusOnOpen={!!composeKind}
+            recordKey={target.recordKey} today={today} mailboxes={mailboxes.map((m) => m.email ?? m.id)} onConnectMailbox={() => navigate("/mailboxes")} defaultTo={target.defaultTo} kinds={[...kinds]} onSubmit={submit} />
         </div>
       )}
       {tl.error ? (

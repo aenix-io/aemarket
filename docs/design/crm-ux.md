@@ -367,15 +367,18 @@ Behaviour:
 
 Single keys work when focus is not in a text field. `?` opens a sheet with all
 shortcuts, grouped as below (Close and Linear both make `?` the entry point).
-Each shortcut also appears in the tooltip of its button.
+Each shortcut also appears in the tooltip of its button. Single keys and `G`
+chords can be turned off in the account menu (WCAG 2.1.4); `⌘K` and the other
+shortcuts with a modifier stay on.
 
 | Scope | Keys | Action |
 | --- | --- | --- |
 | Global | `⌘K`, `/` | command palette |
 | | `?` | shortcut sheet |
 | | `G` then `T` / `I` / `D` / `C` / `P` / `A` / `M` / `S` / `F` | go to Today, Tasks (inbox), Deals, Companies, People, Dashboards (analytics), Campaigns (mail), Sequences, Forms |
-| | `C` | create (opens a small menu: deal, company, person, task, note) |
-| | `[` | collapse or expand the sidebar |
+| | `G` then `O` / `N` / `W` / `H` | go to Outreach, the Campaigns section, Content, Help |
+| | `C` | create: the palette's Create step (deal, company, person, task, and what the open screen or record adds: note, call, form, campaign, email) |
+| | `[`, `⌘\` | collapse or expand the sidebar |
 | | `⌘Z` | undo the last change (section 13) |
 | Lists and boards | `J` / `K` or `↓` / `↑` | next / previous row or card |
 | | `←` / `→` on the board | previous / next column |
@@ -389,6 +392,7 @@ Each shortcut also appears in the tooltip of its button.
 | | `N` | new note; `T` new task; `M` new mail; `Shift C` log call |
 | | `1`…`6` | switch tab (Activity, Mail, Tasks, Notes, Files, Fields) |
 | | `.` | more actions menu |
+| Field rows | `↵` | edit the value; `Shift F10` field menu (Move up, Move down, Hide); `⌥↑` / `⌥↓` move the field |
 | Tasks inbox | `D` or `Space` | done |
 | | `H` | snooze (opens the snooze menu) |
 | | `R` | reschedule (date picker) |
