@@ -364,6 +364,11 @@ const (
 	DraftSent     = "sent"
 	DraftSkipped  = "skipped"
 	DraftFailed   = "failed"
+	// DraftSending is a draft handed to the mailbox right now: recorded
+	// before the mailbox gets it, so a crash never sends it twice. One
+	// left behind by a stopped server becomes failed with the reason, and
+	// is sent again only when the owner approves it again.
+	DraftSending = "sending"
 )
 
 // Draft is an email a sequence step made (drafts/<id>.yaml): the template

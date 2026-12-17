@@ -42,19 +42,29 @@ type Notification struct {
 	SubmissionID string           `yaml:"submission_id,omitempty" json:"submission_id,omitempty"`
 	// VariantID and ContentAccountID: a NotifyContent notification's
 	// post or account.
-	VariantID        string         `yaml:"variant_id,omitempty" json:"variant_id,omitempty"`
-	ContentAccountID string         `yaml:"content_account_id,omitempty" json:"content_account_id,omitempty"`
-	SeenAt           string         `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
-	Mail             bool           `yaml:"mail,omitempty" json:"mail,omitempty"`
-	MailedAt         string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
-	MailError        string         `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
-	MailAttempts     int            `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
-	Extra            map[string]any `yaml:",inline" json:"-"`
+	VariantID        string `yaml:"variant_id,omitempty" json:"variant_id,omitempty"`
+	ContentAccountID string `yaml:"content_account_id,omitempty" json:"content_account_id,omitempty"`
+	SeenAt           string `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
+	Mail             bool   `yaml:"mail,omitempty" json:"mail,omitempty"`
+	MailedAt         string `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError        string `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	MailAttempts     int    `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
+	// MailSendingAt is when the mail was handed to the mailbox, recorded
+	// before it was: one left without MailedAt was interrupted and is not
+	// mailed again (it may have gone).
+	MailSendingAt string         `yaml:"mail_sending_at,omitempty" json:"mail_sending_at,omitempty"`
+	Extra         map[string]any `yaml:",inline" json:"-"`
 }
 
 // MailPending reports a notification still to be mailed.
 func (n Notification) MailPending(maxAttempts int) bool {
-	return n.Mail && n.MailedAt == "" && n.MailAttempts < maxAttempts
+	return n.Mail && n.MailedAt == "" && n.MailSendingAt == "" && n.MailAttempts < maxAttempts
+}
+
+// MailInterrupted reports a notification whose mail was being sent when
+// the server stopped: it may have gone, so it is not mailed again.
+func (n Notification) MailInterrupted() bool {
+	return n.Mail && n.MailedAt == "" && n.MailSendingAt != ""
 }
 
 // ReviewStats are the scores of a submission's reviews: the count, the

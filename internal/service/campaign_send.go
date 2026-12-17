@@ -179,6 +179,9 @@ func (s *Service) RunCampaigns(ctx context.Context, interval time.Duration) {
 func (s *Service) SendCampaigns(ctx context.Context) error {
 	s.campaignSt.tick.Lock()
 	defer s.campaignSt.tick.Unlock()
+	if err := s.reconcileSending(s.store.Data()); err != nil {
+		return err
+	}
 	d := s.store.Data()
 	now := s.Now().UTC()
 	var due []model.Campaign
@@ -302,27 +305,45 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 			return true, err
 		}
 		msgs := make([]mailsend.Message, 0, len(batch))
+		sending := make([]model.RecipientResult, 0, len(batch))
+		at := s.Now().UTC().Format(time.RFC3339)
 		for _, b := range batch {
 			m, err := s.message(d, c, r, snd, b, c.ID)
 			if err != nil {
 				return true, err
 			}
+			m.MessageID = mailsend.StableMessageID(c.ID, b.Email, st.SendingDomain)
 			msgs = append(msgs, m)
+			sending = append(sending, model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at, Status: model.RecipientSending,
+				MessageID: m.MessageID, Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])})
 		}
+		// The batch is recorded as being sent, with its Message-IDs, before
+		// the relay gets it: a crash after this commit leaves the recipients
+		// "sending", and the next round marks them unknown instead of
+		// mailing them again. The suppressed ones go in the same commit.
+		mark := append(append([]model.RecipientResult(nil), suppressed...), sending...)
+		if err := s.store.Apply("campaigns", fmt.Sprintf("campaign %s: sending %d", c.Name, len(sending)),
+			store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: mark}}}}); err != nil {
+			return true, err
+		}
+		results = nil
 		sent := s.Campaigns.Mailer.SendBatch(ctx, msgs)
-		at := s.Now().UTC().Format(time.RFC3339)
-		for i, b := range batch {
-			res := model.RecipientResult{PersonID: b.PersonID, Email: b.Email, At: at,
-				Provider: model.ProviderOf(b.Email, mx[model.EmailDomain(b.Email)])}
+		at = s.Now().UTC().Format(time.RFC3339)
+		for i := range batch {
+			res := sending[i]
+			res.At = at
 			switch err := sent[i].Err; {
 			case err == nil:
-				res.Status, res.MessageID = model.RecipientSent, sent[i].MessageID
+				res.Status = model.RecipientSent
+				if sent[i].MessageID != "" {
+					res.MessageID = sent[i].MessageID
+				}
 			case mailsend.Permanent(err):
 				res.Status, res.Error = model.RecipientFailed, err.Error()
 			default:
-				// A temporary refusal: the recipient stays queued for the next
-				// round.
-				continue
+				// A temporary refusal: the recipient goes back to the queue
+				// for the next round.
+				res.Status, res.MessageID, res.Provider = model.RecipientQueued, "", ""
 			}
 			results = append(results, res)
 		}
@@ -330,8 +351,45 @@ func (s *Service) sendBatch(ctx context.Context, d model.Dataset, c model.Campai
 	if len(results) == 0 {
 		return true, nil
 	}
-	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, len(results)-len(suppressed)),
+	sentN := 0
+	for _, r := range results {
+		if r.Status == model.RecipientSent {
+			sentN++
+		}
+	}
+	return true, s.store.Apply("campaigns", fmt.Sprintf("campaign %s: %d sent", c.Name, sentN),
 		store.Change{CRM: store.CRMChange{CampaignResults: []store.CampaignResults{{CampaignID: c.ID, Results: results}}}})
+}
+
+// reconcileSending settles the recipients a stopped server left "sending":
+// the relay may or may not have taken their messages, so they are marked
+// unknown and never sent again; a relay event matched by the Message-ID
+// recorded with them still moves them on. Called at the start of a round,
+// under the round's lock, when no batch of this process is in flight.
+func (s *Service) reconcileSending(d model.Dataset) error {
+	at := s.stamp()
+	var ch store.CRMChange
+	n := 0
+	for _, c := range d.CRM.Campaigns {
+		var stuck []model.RecipientResult
+		for _, r := range c.Recipients {
+			if r.Status != model.RecipientSending {
+				continue
+			}
+			r.Status, r.EventAt = model.RecipientUnknown, at
+			r.Error = "the server stopped while this message was being handed to the relay; it may have gone and is not sent again"
+			stuck = append(stuck, r)
+		}
+		if len(stuck) > 0 {
+			ch.CampaignResults = append(ch.CampaignResults, store.CampaignResults{CampaignID: c.ID, Results: stuck})
+			n += len(stuck)
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	s.campaignLog().Warn("campaigns: messages were being sent when the server stopped; marked unknown, not sent again", "count", n)
+	return s.store.Apply("campaigns", fmt.Sprintf("campaigns: %d messages of an interrupted batch marked unknown", n), store.Change{CRM: ch})
 }
 
 // ---- the relay's events ----
