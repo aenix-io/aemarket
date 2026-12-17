@@ -76,6 +76,13 @@ type Service struct {
 	// upload.
 	Files *blobstore.Store
 
+	// Campaigns is what the newsletter service sends with; CRMMail the
+	// settings of the mail inside the CRM (campaign.go, mail.go).
+	Campaigns  CampaignDeps
+	CRMMail    MailDeps
+	campaignSt campaignState
+	mail       mailState
+
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState
 
