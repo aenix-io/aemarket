@@ -235,7 +235,7 @@ describe("the dashboards", () => {
   });
 
   it("says how many imported deals the conversion leaves out and why", () => {
-    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out: their stage history is rebuilt from two dates, not recorded");
+    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out, because Pipedrive kept only two dates of their stage history.");
   });
 
   it("offers a CSV export of every block", () => {

@@ -51,11 +51,6 @@ import { privateThreadTitle } from "./records";
 import { useCrm } from "./store";
 import { count, dayOf, formatConverted, formatDateTime, withZone } from "../ui/format";
 
-/** fxDateOf: the day the deal's conversion rate is from, when the server says it. */
-function fxDateOf(d: object): string | undefined {
-  const x = d as { fx_date?: string; closed_fx?: { at?: string; date?: string } };
-  return x.fx_date ?? x.closed_fx?.date ?? x.closed_fx?.at;
-}
 import { userName } from "../users";
 
 /** The fields the card shows but changes elsewhere. */
@@ -408,7 +403,7 @@ function DealHeader({ deal, dialogs, full }: { deal: DealView; dialogs: Dialogs;
         >
           {deal.amount ? formatMoney(deal.amount, deal.currency || deal.report_currency) : "No amount"}
           {deal.amount && deal.currency && deal.currency !== deal.report_currency && !deal.fx_missing ? (
-            <span className="ui-faint"> ({formatConverted(deal.amount_report, deal.report_currency, deal.amount_report && deal.amount ? deal.amount_report / deal.amount : undefined, fxDateOf(deal), crm.today)})</span>
+            <span className="ui-faint"> ({formatConverted(deal.amount_report, deal.report_currency, deal.fx?.rate ?? (deal.amount_report && deal.amount ? deal.amount_report / deal.amount : undefined), deal.fx?.set_on, crm.today)})</span>
           ) : null}
         </span>
         {deal.owner && <span>Owner: {userName(deal.owner)}</span>}

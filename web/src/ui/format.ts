@@ -129,6 +129,16 @@ export function formatDay(iso: string | null | undefined, today?: string, opts: 
 }
 
 /** formatDayLong: "Friday, 15 January 2027", for tooltips. */
+/** formatDayFull: a day for a sentence, the month written out and no
+ *  weekday: "9 April 2026" (en-GB). */
+export function formatDayFull(iso: string | null | undefined): string {
+  const d = iso ? dayDate(iso) : null;
+  if (!iso || !d) {
+    return iso ?? "";
+  }
+  return dtf("dayfull", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+}
+
 export function formatDayLong(iso: string | null | undefined): string {
   if (!iso) {
     return "";
@@ -519,9 +529,9 @@ export function formatConverted(amount: number, report: string, rate?: number | 
   let s = `≈ ${formatMoney(amount, report)}`;
   if (rate && rate !== 1) {
     s += ` at ${formatNumber(rate, rate < 10 ? 4 : 2)}`;
-  }
-  if (fxDate) {
-    s += ` on ${formatDay(dayOf(fxDate), today)}`;
+    if (fxDate) {
+      s += `, the rate of ${formatDay(dayOf(fxDate), today, { year: true })}`;
+    }
   }
   return s;
 }

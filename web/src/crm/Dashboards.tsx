@@ -42,6 +42,7 @@ import {
 import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
 import "./crm.css";
 import { formatNumber, formatPercent } from "../ui/format";
+import { errorText } from "./useLoad";
 import { ownerOptions, userName } from "../users";
 
 export type FilterKey = "pipeline" | "owner" | "segment" | "source";
@@ -1239,7 +1240,7 @@ function ConversionBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
                 })
               }
             >
-              {plural(excluded, "deal")} imported from Pipedrive {excluded === 1 ? "is" : "are"} left out: {excluded === 1 ? "its" : "their"} stage history is rebuilt from two dates, not recorded
+              {plural(excluded, "deal")} imported from Pipedrive {excluded === 1 ? "is" : "are"} left out, because Pipedrive kept only two dates of {excluded === 1 ? "its" : "their"} stage history.
             </button>
           ) : undefined
         }
@@ -1943,7 +1944,7 @@ function CsvButton({ csv }: { csv: CsvExport }) {
     try {
       await exportCsv({ entity: csv.entity ?? "dashboard", name: csv.name, rows: csv.rows(), view: csv.title });
     } catch (e) {
-      toast.toast({ tone: "error", text: `“${csv.title}” was not exported: ${e instanceof Error ? e.message : String(e)}` });
+      toast.toast({ tone: "error", text: `“${csv.title}” was not exported. ${errorText(e)}` });
     }
   };
   return (

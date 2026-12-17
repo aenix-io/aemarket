@@ -10,7 +10,7 @@ import { Link, useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { routeHref } from "../routes";
 import type { Settings } from "../types";
-import { DEFAULT_LOCALE, formatDay, formatNumber, zoneId, zoneName } from "../ui/format";
+import { DEFAULT_LOCALE, formatDayFull, formatNumber, zoneId, zoneName } from "../ui/format";
 
 /** The locales offered in Settings → Dates and numbers, in this order. */
 export const LOCALES: readonly { tag: string; name: string }[] = [
@@ -41,7 +41,7 @@ export function localeSample(tag: string): string {
 }
 
 /** longDay: "9 April 2026". */
-const longDay = (day: string) => formatDay(day, undefined, { year: true });
+const longDay = (day: string) => formatDayFull(day);
 
 export interface FxRow {
   code: string;

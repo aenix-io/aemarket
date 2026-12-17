@@ -184,7 +184,7 @@ describe("numbers and money", () => {
   });
 
   it("says that a converted amount is converted (R9-4)", () => {
-    expect(formatConverted(93733.2, "USD", 0.594, "2026-12-03", TODAY)).toBe("≈ $93,733 at 0.594 on 3 Dec");
+    expect(formatConverted(93733.2, "USD", 0.594, "2026-12-03", TODAY)).toBe("≈ $93,733 at 0.594, the rate of 3 Dec 2026");
     expect(formatConverted(93733.2, "USD", 0.594)).toBe("≈ $93,733 at 0.594");
     expect(formatConverted(100, "USD", 1)).toBe("≈ $100");
   });

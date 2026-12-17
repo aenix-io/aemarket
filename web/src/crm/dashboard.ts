@@ -2,9 +2,9 @@
 // presets and the comparison period, the change of a number against it,
 // labels of months, weeks and buckets, and money in the report currency.
 
-import { addDays, addMonths, formatLong, toDate } from "../ui/dates";
+import { addDays, addMonths, toDate } from "../ui/dates";
 import type { KpiDelta } from "../charts";
-import { count, formatDay, formatMoney, formatMoneyCompact, formatMonth, formatPercent } from "../ui/format";
+import { count, formatDay, formatDayFull, formatMoney, formatMoneyCompact, formatMonth, formatNumber, formatPercent } from "../ui/format";
 
 export type PeriodPreset = "this_week" | "this_month" | "this_quarter" | "this_year" | "last_7" | "last_30" | "last_90" | "last_month" | "last_quarter" | "custom";
 
@@ -274,12 +274,12 @@ interface FxLike {
 
 /** longDay: "9 April 2026" for 2026-04-09. */
 function longDay(day: string): string {
-  return formatLong(day).replace(/^[A-Za-z]+, /, "");
+  return formatDayFull(day);
 }
 
 /** rateNumber: a rate as it was set, without trailing zeros. */
 export function rateNumber(rate: number): string {
-  return String(Math.round(rate * 1e6) / 1e6);
+  return formatNumber(rate, 6);
 }
 
 /** fxText: how a deal's amount went into the report currency, for its money
@@ -289,7 +289,7 @@ export function fxText(fx: FxLike | undefined, status?: string): string | null {
     return null;
   }
   if (fx.missing) {
-    return `There is no rate for ${fx.currency}, so the amount counts at par in ${fx.report}. An admin adds the rate in Settings.`;
+    return `There is no rate for ${fx.currency}, so the amount counts at par in ${fx.report}. An administrator can add the rate in Settings.`;
   }
   const rate = rateNumber(fx.rate ?? 1);
   if (fx.fixed) {
@@ -312,7 +312,7 @@ export function ratesText(rates: readonly { currency: string; rate: number; set_
     parts.push(`Open deals are converted to ${currency} at the rates of the settings: ${list}.`);
   }
   if (fixed > 0) {
-    parts.push(`${fixed === 1 ? "One closed deal is" : `${fixed.toLocaleString("en")} closed deals are`} converted at the rate fixed when ${fixed === 1 ? "it" : "each"} closed.`);
+    parts.push(`${fixed === 1 ? "One closed deal is" : `${formatNumber(fixed)} closed deals are`} converted at the rate fixed when ${fixed === 1 ? "it" : "each"} closed.`);
   }
   return parts.length ? parts.join(" ") : null;
 }

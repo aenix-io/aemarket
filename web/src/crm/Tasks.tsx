@@ -63,7 +63,7 @@ import {
 import "./crm.css";
 import { ownerOptions, userName } from "../users";
 import { kindLabel } from "../kinds";
-import { formatClock, withZone, zoneName } from "../ui/format";
+import { formatClock, formatMoney, withZone, zoneName } from "../ui/format";
 
 export const KIND_ICON: Record<ActivityKind, IconName> = {
   task: "task",
@@ -1708,7 +1708,6 @@ function DealSummary({ id, today }: { id: string; today: string }) {
   if (!deal) {
     return <Skeleton shape="text" count={2} />;
   }
-  const money = new Intl.NumberFormat("en", { style: "currency", currency: deal.report_currency || "USD", maximumFractionDigits: 0 });
   return (
     <section className="crm-deal-sum" aria-label="The deal">
       <div className="crm-label">Deal</div>
@@ -1720,7 +1719,7 @@ function DealSummary({ id, today }: { id: string; today: string }) {
         </span>
       </div>
       <div className="crm-deal-sum-row ui-tnum">
-        <span>{deal.amount_report ? money.format(deal.amount_report) : "No amount"}</span>
+        <span>{deal.amount_report ? formatMoney(deal.amount_report, deal.report_currency || "USD") : "No amount"}</span>
         {deal.expected_close && <span className={deal.past_expected_close ? "ui-danger-text" : "ui-faint"}>closes {formatDate(deal.expected_close, today)}</span>}
         {deal.next_step && <span className="ui-faint">next: {deal.next_step}</span>}
       </div>

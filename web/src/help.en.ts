@@ -248,7 +248,7 @@ export const HELP: Record<string, string> = {
   "settings.research_rules": "The instructions the research agent receives with every batch of companies: what to look for and how to judge what it finds.",
 
   // ---- Access ----
-  "access.users": "Users and their roles. A Viewer only looks, an Editor looks and edits, and an Admin also manages the settings, the access, and the mailboxes.",
+  "access.users": "Users and their roles. A Viewer only looks, an Editor looks and edits, and an Administrator also manages the settings, the access and the mailboxes. A Reviewer sees only the CFP review of the forms that name them.",
   "access.users.identities": "The accounts a person signs in with: a GitHub login or email addresses.",
   "access.users.role": "The user's role: view, edit, administer, or a custom role.",
   "access.groups": "A role for everyone whose email is on the given domain or who belongs to the given GitHub organisation.",
@@ -303,7 +303,6 @@ export const HELP: Record<string, string> = {
   "panel.latest": "The latest touches and signals.",
 
   // ---- dialogs ----
-  "push.people": "The people to put on the deal. Those who replied or gave a commercial answer are selected in advance, and the first of them becomes the deal's main contact.",
   "signal_form.urgency": "“Act now” means write today, “Worth a touch” means a good reason, and “Background” is context. A tender with a close deadline and an upcoming event raise the urgency by themselves.",
   "signal_form.person": "Link the signal to a person on our lists, so that it raises the person's interest and becomes a reason to write. A name without a link is matched automatically when the company has exactly one person of that name.",
   "event_form.role": "When we organise an event, speak at it, or have a booth there, it becomes a reason to write to everyone in touch with us 30 days before it starts. Attending or considering it gives no such reason.",
