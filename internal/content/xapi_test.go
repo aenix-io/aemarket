@@ -251,7 +251,7 @@ func TestXFailures(t *testing.T) {
 
 func TestXCost(t *testing.T) {
 	v := model.Variant{Parts: []model.Part{{Text: "a"}, {Text: "b https://x.io/a"}}}
-	if c := xapiCost(v); math.Abs(c-0.215) > 1e-9 {
+	if c := model.XCost(v); math.Abs(c-0.215) > 1e-9 {
 		t.Errorf("cost %v", c)
 	}
 }

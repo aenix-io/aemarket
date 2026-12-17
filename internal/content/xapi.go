@@ -205,25 +205,6 @@ func (x *X) call(ctx context.Context, token, method, path string, body, out any)
 	return r, nil
 }
 
-// xapiCost is what a variant costs to post: each part $0.015, $0.200 when
-// it carries a URL; the first comment is one more post ([X-PRICE]).
-func xapiCost(v model.Variant) float64 {
-	cents := 0.0
-	post := func(t string) {
-		if len(model.URLs(t)) > 0 {
-			cents += 20
-		} else {
-			cents += 1.5
-		}
-	}
-	for _, p := range v.Parts {
-		post(p.Text)
-	}
-	if strings.TrimSpace(v.FirstComment) != "" {
-		post(v.FirstComment)
-	}
-	return cents / 100
-}
 
 // Publish posts the parts as a thread, each a reply to the one before,
 // then the first comment as a reply to the last.
@@ -295,7 +276,7 @@ func (x *X) Publish(ctx context.Context, req Request) (Published, error) {
 	if user == "" {
 		user = "i/web"
 	}
-	return Published{RemoteID: first, URL: "https://x.com/" + user + "/status/" + first, CostUSD: xapiCost(v)}, nil
+	return Published{RemoteID: first, URL: "https://x.com/" + user + "/status/" + first, CostUSD: model.XCost(v)}, nil
 }
 
 func (x *X) post(ctx context.Context, token string, body map[string]any) (string, error) {
