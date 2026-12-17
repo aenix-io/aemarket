@@ -1,0 +1,58 @@
+[
+ {
+  "id": "lead-a",
+  "title": "Form lead A",
+  "owner_id": 1,
+  "label_ids": [
+   "lab-hot"
+  ],
+  "value": {
+   "amount": 500,
+   "currency": "eur"
+  },
+  "expected_close_date": "2026-09-01",
+  "person_id": 4,
+  "organization_id": 3,
+  "is_archived": false,
+  "archive_time": null,
+  "source_name": "Web forms",
+  "origin": "WebForms",
+  "channel_id": "Cozystack Tour 2026 — Europe — Berlin",
+  "deal_id": null,
+  "add_time": "2026-04-25T13:34:31.335Z",
+  "update_time": "2026-04-26T13:34:31.335Z",
+  "0000000000000000000000000000000000000064": "linkedin",
+  "0000000000000000000000000000000000000071": "France",
+  "0000000000000000000000000000000000000068": "312"
+ },
+ {
+  "id": "lead-b",
+  "title": "Archived lead",
+  "owner_id": 1,
+  "label_ids": [],
+  "value": null,
+  "person_id": 5,
+  "organization_id": null,
+  "is_archived": true,
+  "archive_time": "2026-05-01T00:00:00.000Z",
+  "source_name": "API",
+  "origin": "API",
+  "channel_id": null,
+  "deal_id": null,
+  "add_time": "2026-04-02T00:00:00.000Z",
+  "update_time": "2026-05-01T00:00:00.000Z"
+ },
+ {
+  "id": "lead-c",
+  "title": "Converted",
+  "owner_id": 1,
+  "label_ids": [],
+  "value": null,
+  "person_id": 1,
+  "organization_id": 1,
+  "is_archived": false,
+  "deal_id": 1,
+  "add_time": "2026-03-30T00:00:00.000Z",
+  "update_time": "2026-03-30T00:00:00.000Z"
+ }
+]

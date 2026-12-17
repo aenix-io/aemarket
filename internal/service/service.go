@@ -8,12 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/pipedrive"
 	"github.com/aenix-io/aemarket/internal/store"
@@ -22,28 +27,66 @@ import (
 	"github.com/aenix-io/aeman/pkg/gitstore"
 )
 
-// Error is a refusal the caller can act on: an HTTP status, a stable code
-// and a sentence.
+// Error is a refusal the caller can act on: an HTTP status, a stable code,
+// a sentence for people and, for administrators, the technical details
+// (Go errors, settings and environment variable names) that the sentence
+// leaves out.
 type Error struct {
 	Status int
 	Code   string
 	Detail string
+	Debug  string
 }
 
 func (e *Error) Error() string { return e.Detail }
 
+// errf builds a refusal whose detail is one sentence: a capital letter
+// first and a full stop at the end, whatever the format leaves out.
 func errf(status int, code, format string, a ...any) error {
-	return &Error{Status: status, Code: code, Detail: fmt.Sprintf(format, a...)}
+	return &Error{Status: status, Code: code, Detail: Sentence(fmt.Sprintf(format, a...))}
+}
+
+// Sentence makes a message a sentence: it trims it, capitalises the first
+// letter unless the first word is an address, an identifier or a number,
+// and ends it with a full stop unless it already ends with one, a question
+// mark or an ellipsis.
+func Sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	first := s
+	if i := strings.IndexAny(s, " \t\n"); i >= 0 {
+		first = s[:i]
+	}
+	if !strings.ContainsAny(first, "@/_.:0123456789") {
+		r, n := utf8.DecodeRuneInString(s)
+		if unicode.IsLower(r) {
+			s = string(unicode.ToUpper(r)) + s[n:]
+		}
+	}
+	last, _ := utf8.DecodeLastRuneInString(s)
+	switch last {
+	case '.', '?', '…', '!':
+	case ':', ';', ',':
+		s = strings.TrimRight(s, ":;, ") + "."
+	default:
+		s += "."
+	}
+	return s
 }
 
 var (
 	ErrNotConfigured = &Error{Status: http.StatusPreconditionFailed, Code: "pipedriveNotConfigured",
-		Detail: "Pipedrive is not connected: set AEMARKET_PIPEDRIVE_TOKEN and AEMARKET_PIPEDRIVE_DOMAIN on the server"}
+		Detail: "Pipedrive is not connected to this server. An administrator needs to connect it.",
+		Debug:  "set AEMARKET_PIPEDRIVE_TOKEN and AEMARKET_PIPEDRIVE_DOMAIN on the server"}
 )
 
 // NotFound is the refusal for a record that is not on file.
 func NotFound(kind, id string) error {
-	return errf(http.StatusNotFound, kind+"NotFound", "no %s %q", kind, id)
+	return &Error{Status: http.StatusNotFound, Code: kind + "NotFound",
+		Detail: "This " + kind + " is not on record; it may have been deleted. Reload the page and try again.",
+		Debug:  fmt.Sprintf("no %s %q", kind, id)}
 }
 
 func invalid(format string, a ...any) error {
@@ -71,12 +114,42 @@ type Service struct {
 	// V3 holds the connectors and the sequence executor.
 	V3 V3
 
+	// Files is the blob store of the CRM's file bytes; nil refuses an
+	// upload.
+	Files *blobstore.Store
+
+	// PublicURL is the application's address, for the links in the mail
+	// it sends (reminders, form notifications); empty leaves them out.
+	PublicURL string
+	// StateDir holds the server's own files on the data volume: the queue
+	// of form submissions the store could not take (forms_queue.go) and
+	// the latest backup report (status.go). Empty keeps neither.
+	StateDir string
+	// Ops are the operations settings (status.go).
+	Ops OpsDeps
+	ops opsState
+	// crm holds the reminders loop's and the form engine's state.
+	crm crmState
+	// Campaigns is what the newsletter service sends with; CRMMail the
+	// settings of the mail inside the CRM (campaign.go, mail.go).
+	Campaigns  CampaignDeps
+	CRMMail    MailDeps
+	campaignSt campaignState
+	mail       mailState
+
 	oauthMu sync.Mutex
 	oauth   map[string]oauthState
 
+	// Publish is what the Content section publishes with
+	// (content_publish.go).
+	Publish   PublishDeps
+	publishSt publishState
+
+	// views keeps the derived view per data version (view_cache.go).
+	views viewCache
+
 	reportMu  sync.Mutex
 	report    *model.Report
-	reportAt  time.Time
 	reportTTL time.Duration
 	pushMu    sync.Mutex
 }
@@ -89,6 +162,18 @@ func NewService(st *store.Store, pd Pipedrive) *Service {
 
 // Today is the day key the service is working on.
 func (s *Service) Today() string { return s.Now().In(s.Location).Format("2006-01-02") }
+
+// Locale is the workspace's formatting locale.
+func (s *Service) Locale() string { return s.store.Data().Settings.Normalized().Locale }
+
+// TimeZone is the IANA name of the zone "today" and every time is read
+// in; empty when the server runs in its system zone, which has no name.
+func (s *Service) TimeZone() string {
+	if s.Location == nil || s.Location == time.Local || s.Location.String() == "Local" {
+		return ""
+	}
+	return s.Location.String()
+}
 
 func (s *Service) stamp() string { return s.Now().UTC().Format(time.RFC3339) }
 
@@ -105,16 +190,13 @@ func (s *Service) PipedriveInfo() (bool, string) {
 // Progress rebuilds the last weeks of a segment ("" for all).
 func (s *Service) Progress(segment string, weeks int) (model.Progress, error) {
 	if segment != "" && !model.Segment(segment).Valid() {
-		return model.Progress{}, invalid("unknown segment %q", segment)
+		return model.Progress{}, invalid("unknown segment \"%s\"", segment)
 	}
 	if weeks < 1 || weeks > 52 {
 		weeks = 12
 	}
-	return model.BuildProgress(s.store.Data(), s.Today(), segment, weeks), nil
+	return s.progress(segment, weeks), nil
 }
-
-// View derives today's picture.
-func (s *Service) View() model.View { return model.Derive(s.store.Data(), s.Today()) }
 
 // ---- companies ----
 
@@ -137,6 +219,9 @@ type CompanyInput struct {
 	Country    *string `json:"country,omitempty"`
 	// Integrators replaces the integrators the company bought through.
 	Integrators *[]model.IntegratorLink `json:"integrators,omitempty" jsonschema:"the integrators the company bought through; the list replaces the one on record"`
+	// BaseVersion is the version of the record the edit was made on (the
+	// If-Match header does the same); empty skips the check.
+	BaseVersion string `json:"base_version,omitempty" jsonschema:"the record's version the edit was made on; a field someone else changed since is a conflict"`
 }
 
 func (in CompanyInput) apply(c *model.Company) error {
@@ -179,11 +264,11 @@ func (in CompanyInput) apply(c *model.Company) error {
 	case c.Name == "":
 		return invalid("a company needs a name")
 	case !c.Segment.Valid():
-		return invalid("unknown segment %q (dream100, integrator, industry, science, foundation, community, other)", c.Segment)
+		return invalid("unknown segment \"%s\" (dream100, integrator, industry, science, foundation, community, other)", c.Segment)
 	case c.Tier < 0 || c.Tier > 3:
-		return invalid("tier is 1 to 3, or 0 for none")
+		return invalid("The tier is 1, 2 or 3, or none.")
 	case c.Employees < 0 || c.RevenueUSD < 0:
-		return invalid("a head count or a revenue is not negative")
+		return invalid("The head count and the revenue cannot be negative.")
 	}
 	return nil
 }
@@ -215,20 +300,21 @@ func (s *Service) CreateCompany(actor string, in CompanyInput) (model.Company, e
 	return c, s.store.Apply(actor, "add company "+c.Name, store.Change{Companies: []model.Company{c}})
 }
 
-// UpdateCompany edits a company.
+// UpdateCompany edits a company. An edit made on an older version
+// (in.BaseVersion) is merged field by field or refused with a conflict.
 func (s *Service) UpdateCompany(actor, id string, in CompanyInput) (model.Company, error) {
-	d := s.store.Data()
-	c, err := s.company(d, id)
-	if err != nil {
-		return c, err
-	}
-	if err := in.apply(&c); err != nil {
-		return c, err
-	}
-	if err := checkIntegrators(d, &c); err != nil {
-		return c, err
-	}
-	return c, s.store.Apply(actor, "edit company "+c.Name, store.Change{Companies: []model.Company{c}})
+	c, _, err := editRecord(s, actor, recordEdit[model.Company]{Kind: store.KindCompany, ID: id, Base: in.BaseVersion, Find: s.company,
+		Apply: func(d model.Dataset, c *model.Company) (store.Change, string, error) {
+			if err := in.apply(c); err != nil {
+				return store.Change{}, "", err
+			}
+			if err := checkIntegrators(d, c); err != nil {
+				return store.Change{}, "", err
+			}
+			return store.Change{Companies: []model.Company{*c}}, "edit company " + c.Name, nil
+		}})
+	c.Version = store.Version(c)
+	return c, err
 }
 
 // DeleteCompany removes a company with its touches and signals; its people
@@ -262,7 +348,7 @@ func (s *Service) DeleteCompany(actor, id string) error {
 			ch.DeleteSignals = append(ch.DeleteSignals, x.ID)
 		}
 	}
-	return s.store.Apply(actor, "delete company "+c.Name, ch)
+	return s.applyUndoable(actor, "delete company "+c.Name, undoMeta{model.UndoDelete, "company", id, c.Name}, d, ch)
 }
 
 // Pass records today's pass over a company: the research (an agent's) or
@@ -273,7 +359,7 @@ func (s *Service) Pass(actor, id string, research, people bool, note string) (mo
 		return c, err
 	}
 	if !research && !people {
-		return c, invalid("say which pass: research or people")
+		return c, invalid("Choose which pass to close: research or people.")
 	}
 	today := s.Today()
 	if research {
@@ -292,18 +378,47 @@ func (s *Service) Pass(actor, id string, research, people bool, note string) (mo
 
 // PersonInput is a person's editable fields; nil leaves a field as it is.
 type PersonInput struct {
-	Name      *string `json:"name,omitempty"`
-	Title     *string `json:"title,omitempty"`
-	CompanyID *string `json:"company_id,omitempty" jsonschema:"a tracked company's id"`
-	Employer  *string `json:"employer,omitempty" jsonschema:"an untracked current employer"`
-	Role      *string `json:"role,omitempty" jsonschema:"champion, decision_maker, technical, influencer, user, other"`
-	LinkedIn  *string `json:"linkedin,omitempty"`
-	Email     *string `json:"email,omitempty"`
-	Location  *string `json:"location,omitempty"`
-	Owner     *string `json:"owner,omitempty"`
-	Notes     *string `json:"notes,omitempty"`
-	Seniority *string `json:"seniority,omitempty" jsonschema:"c_suite, vp, head, director, manager, senior, entry; empty infers it from the title"`
-	Segment   *string `json:"segment,omitempty" jsonschema:"the person's own category (dream100, integrator, industry, science, foundation, community, other); empty is their company's"`
+	Name      *string   `json:"name,omitempty"`
+	Title     *string   `json:"title,omitempty"`
+	CompanyID *string   `json:"company_id,omitempty" jsonschema:"a tracked company's id"`
+	Employer  *string   `json:"employer,omitempty" jsonschema:"an untracked current employer"`
+	Role      *string   `json:"role,omitempty" jsonschema:"champion, decision_maker, technical, influencer, user, other"`
+	LinkedIn  *string   `json:"linkedin,omitempty"`
+	Email     *string   `json:"email,omitempty"`
+	Location  *string   `json:"location,omitempty"`
+	Owner     *string   `json:"owner,omitempty"`
+	Notes     *string   `json:"notes,omitempty"`
+	Seniority *string   `json:"seniority,omitempty" jsonschema:"c_suite, vp, head, director, manager, senior, entry; empty infers it from the title"`
+	Segment   *string   `json:"segment,omitempty" jsonschema:"the person's own category (dream100, integrator, industry, science, foundation, community, other); empty is their company's"`
+	Phone     *string   `json:"phone,omitempty"`
+	Tier      *int      `json:"tier,omitempty" jsonschema:"how closely they are watched: 1 daily, 2 weekly, 3 background; 0 clears"`
+	Tags      *[]string `json:"tags,omitempty"`
+	// BaseVersion is the version of the record the edit was made on (the
+	// If-Match header does the same); empty skips the check.
+	BaseVersion string `json:"base_version,omitempty" jsonschema:"the record's version the edit was made on; a field someone else changed since is a conflict"`
+	// LegalBasis records why the person may be mailed; the server stamps
+	// the source (manual:<login>) and the time.
+	LegalBasis *LegalBasisInput `json:"legal_basis,omitempty" jsonschema:"consent, legitimate_interest, contract or none, with a note"`
+}
+
+// setLegalBasis records a legal basis set by hand, stamped with who and
+// when; nil changes nothing.
+func (s *Service) setLegalBasis(p *model.Person, in *LegalBasisInput, actor string) error {
+	if in == nil {
+		return nil
+	}
+	b := model.Basis(strings.TrimSpace(in.Basis))
+	if !b.Valid() {
+		return invalid("Choose a legal basis: consent, legitimate interest, contract or none (\"%s\" is not one of them).", in.Basis)
+	}
+	p.LegalBasis = &model.LegalBasis{Basis: b, Source: "manual:" + actor, At: s.stamp(), Note: strings.TrimSpace(in.Note)}
+	return nil
+}
+
+// LegalBasisInput is a legal basis set by hand.
+type LegalBasisInput struct {
+	Basis string `json:"basis"`
+	Note  string `json:"note,omitempty"`
 }
 
 func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
@@ -333,17 +448,30 @@ func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
 	if in.Segment != nil {
 		p.Segment = model.Segment(strings.TrimSpace(*in.Segment))
 	}
+	set(&p.Phone, in.Phone)
+	if in.Tier != nil {
+		p.Tier = *in.Tier
+	}
+	if in.Tags != nil {
+		p.Tags = model.ApplyTags(*in.Tags, nil, nil)
+		if len(p.Tags) == 0 {
+			p.Tags = nil
+		}
+	}
+	if p.Tier < 0 || p.Tier > 3 {
+		return invalid("The tier is 1, 2 or 3, or none.")
+	}
 	if p.Name == "" {
 		return invalid("a person needs a name")
 	}
 	if !p.Seniority.Valid() {
-		return invalid("unknown seniority %q (c_suite, vp, head, director, manager, senior, entry)", p.Seniority)
+		return invalid("unknown seniority \"%s\" (c_suite, vp, head, director, manager, senior, entry)", p.Seniority)
 	}
 	if p.Segment != "" && !p.Segment.Valid() {
-		return invalid("unknown segment %q", p.Segment)
+		return invalid("unknown segment \"%s\"", p.Segment)
 	}
 	if !p.Role.Valid() {
-		return invalid("unknown role %q", p.Role)
+		return invalid("unknown role \"%s\"", p.Role)
 	}
 	if p.CompanyID != "" {
 		found := false
@@ -377,6 +505,9 @@ func (s *Service) CreatePerson(actor string, in PersonInput) (model.Person, erro
 	if err := in.apply(&p, d); err != nil {
 		return p, err
 	}
+	if err := s.setLegalBasis(&p, in.LegalBasis, actor); err != nil {
+		return p, err
+	}
 	if k := model.LinkedInKey(p.LinkedIn); k != "" {
 		for _, x := range d.People {
 			if model.LinkedInKey(x.LinkedIn) == k {
@@ -389,16 +520,21 @@ func (s *Service) CreatePerson(actor string, in PersonInput) (model.Person, erro
 
 // UpdatePerson edits a person. Changing the company here corrects a
 // mistake; a person who left goes through MovePerson, which keeps history.
+// An edit made on an older version (in.BaseVersion) is merged field by
+// field or refused with a conflict.
 func (s *Service) UpdatePerson(actor, id string, in PersonInput) (model.Person, error) {
-	d := s.store.Data()
-	p, err := s.person(d, id)
-	if err != nil {
-		return p, err
-	}
-	if err := in.apply(&p, d); err != nil {
-		return p, err
-	}
-	return p, s.store.Apply(actor, "edit person "+p.Name, store.Change{People: []model.Person{p}})
+	p, _, err := editRecord(s, actor, recordEdit[model.Person]{Kind: store.KindPerson, ID: id, Base: in.BaseVersion, Find: s.person,
+		Apply: func(d model.Dataset, p *model.Person) (store.Change, string, error) {
+			if err := in.apply(p, d); err != nil {
+				return store.Change{}, "", err
+			}
+			if err := s.setLegalBasis(p, in.LegalBasis, actor); err != nil {
+				return store.Change{}, "", err
+			}
+			return store.Change{People: []model.Person{*p}}, "edit person " + p.Name, nil
+		}})
+	p.Version = store.Version(p)
+	return p, err
 }
 
 // DeletePerson removes a person and their touches; signals naming them keep
@@ -421,7 +557,7 @@ func (s *Service) DeletePerson(actor, id string) error {
 			ch.Signals = append(ch.Signals, x)
 		}
 	}
-	return s.store.Apply(actor, "delete person "+p.Name, ch)
+	return s.applyUndoable(actor, "delete person "+p.Name, undoMeta{model.UndoDelete, "person", id, p.Name}, d, ch)
 }
 
 // MoveInput says where a person went.
@@ -484,12 +620,12 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 	d := s.store.Data()
 	t := model.Touch{ID: newID(s.Now()), Kind: model.TouchKind(in.Kind), By: actor, URL: strings.TrimSpace(in.URL), Note: strings.TrimSpace(in.Note)}
 	if !t.Kind.Valid() {
-		return t, invalid("unknown touch kind %q", in.Kind)
+		return t, invalid("unknown touch kind \"%s\"", in.Kind)
 	}
 	t.At = s.Today()
 	if in.At != "" {
 		if _, ok := model.Day(in.At); !ok {
-			return t, invalid("at is a day, YYYY-MM-DD")
+			return t, invalid("The date is not a date. Pick it again.")
 		}
 		t.At = in.At[:10]
 	}
@@ -529,7 +665,7 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 	}
 	if in.ContentID != "" {
 		if t.Kind != model.TouchContentShared && t.Kind != model.TouchContentEngaged {
-			return t, invalid("only content_shared and content_engaged name a content piece")
+			return t, invalid("Only a shared piece of content or a reaction to it names a piece of content.")
 		}
 		if _, err := s.content(d, in.ContentID); err != nil {
 			return t, err
@@ -584,7 +720,7 @@ func (s *Service) signalFrom(d model.Dataset, actor, source string, in SignalInp
 		CreatedAt: s.stamp(), At: s.Today()}
 	if in.At != "" {
 		if _, ok := model.Day(in.At); !ok {
-			return x, invalid("at is a day, YYYY-MM-DD")
+			return x, invalid("The date is not a date. Pick it again.")
 		}
 		x.At = in.At[:10]
 	}
@@ -616,7 +752,7 @@ func (s *Service) signalFrom(d model.Dataset, actor, source string, in SignalInp
 	case x.Title == "":
 		return x, invalid("a signal needs a title")
 	case !x.Category.Valid():
-		return x, invalid("unknown category %q", x.Category)
+		return x, invalid("unknown category \"%s\"", x.Category)
 	case x.Relevance < 0 || x.Relevance > 3:
 		return x, invalid("relevance is 1 to 3")
 	}
@@ -739,9 +875,10 @@ func (s *Service) UpdateSignal(actor, id string, in SignalInput) (model.Signal, 
 
 // DeleteSignal removes a signal.
 func (s *Service) DeleteSignal(actor, id string) error {
-	for _, x := range s.store.Data().Signals {
+	d := s.store.Data()
+	for _, x := range d.Signals {
 		if x.ID == id {
-			return s.store.Apply(actor, "delete signal "+x.Title, store.Change{DeleteSignals: []string{id}})
+			return s.applyUndoable(actor, "delete signal "+x.Title, undoMeta{model.UndoDelete, "signal", id, x.Title}, d, store.Change{DeleteSignals: []string{id}})
 		}
 	}
 	return NotFound("signal", id)
@@ -787,48 +924,177 @@ func (s *Service) DeleteEvent(actor, id string) error {
 // ---- settings ----
 
 // UpdateSettings replaces the settings; zero values fall back to defaults.
+// A nil FX keeps the table on record as it is; any other FX (an empty one
+// too) replaces it whole, so a currency left out is removed. Every rate must be above 0. The days the
+// rates were set are the service's: a rate that changes, or a new one,
+// takes today; an unchanged one keeps its day.
 func (s *Service) UpdateSettings(actor string, st model.Settings) (model.Settings, error) {
 	old := s.store.Data().Settings
 	st.Extra = old.Extra
+	if st.WeekStart != "" && st.WeekStart != model.WeekMonday && st.WeekStart != model.WeekSunday {
+		return st, invalid("week_start is monday or sunday, not %q", st.WeekStart)
+	}
 	if st.FX == nil {
-		st.FX = old.FX
+		st.FX, st.FXDates = old.FX, old.FXDates
+	} else {
+		fx, dates, err := s.fxTable(st.FX, old)
+		if err != nil {
+			return st, err
+		}
+		st.FX, st.FXDates = fx, dates
+	}
+	// The sending hold is the server's: only the sender loop and an admin's
+	// resume change it.
+	st.Campaigns.State = old.Campaigns.State
+	if err := st.Campaigns.Validate(); err != nil {
+		return st, invalid("%v", err)
 	}
 	st = st.Normalized()
 	return st, s.store.Apply(actor, "edit settings", store.Change{Settings: &st})
+}
+
+// fxTable checks a new fx table and dates its rates against the old one.
+func (s *Service) fxTable(in map[string]float64, old model.Settings) (map[string]float64, map[string]string, error) {
+	fx := map[string]float64{}
+	dates := map[string]string{}
+	codes := make([]string, 0, len(in))
+	for code := range in {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	for _, raw := range codes {
+		rate := in[raw]
+		code := strings.ToUpper(strings.TrimSpace(raw))
+		if !currencyCode(code) {
+			return nil, nil, invalid("fx: %q is not a three-letter currency code", raw)
+		}
+		if _, dup := fx[code]; dup {
+			return nil, nil, invalid("fx: %s is given twice", code)
+		}
+		if !(rate > 0) || math.IsInf(rate, 0) {
+			return nil, nil, invalid("fx: the rate of %s must be a number above 0; leave the currency out to remove it", code)
+		}
+		fx[code] = rate
+		if was, ok := old.FX[code]; ok && was == rate && old.FXDates[code] != "" {
+			dates[code] = old.FXDates[code]
+		} else {
+			dates[code] = s.Today()
+		}
+	}
+	if len(fx) == 0 {
+		return nil, nil, nil
+	}
+	return fx, dates, nil
+}
+
+// currencyCode is three letters A–Z.
+func currencyCode(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- import ----
 
 // Import plans (and unless dryRun, writes) companies and people from Apollo.
 func (s *Service) Import(actor, format string, companies []model.CompanyRecord, people []model.PersonRecord, segment string, tier int, dryRun bool) (model.ImportPlan, error) {
+	return s.ImportWithBasis(actor, format, companies, people, segment, tier, dryRun, nil)
+}
+
+// ImportWithBasis is Import that records the legal basis (with the source
+// "import:<actor>" and the time) on the people it creates, and on the
+// people it updates who have none yet.
+func (s *Service) ImportWithBasis(actor, format string, companies []model.CompanyRecord, people []model.PersonRecord, segment string, tier int, dryRun bool, basis *model.LegalBasis) (model.ImportPlan, error) {
 	seg := model.Segment(segment)
 	if seg == "" {
 		seg = model.SegmentDream100
 	}
 	if !seg.Valid() {
-		return model.ImportPlan{}, invalid("unknown segment %q", segment)
+		return model.ImportPlan{}, invalid("unknown segment \"%s\"", segment)
 	}
 	if tier < 0 || tier > 3 {
-		return model.ImportPlan{}, invalid("tier is 1 to 3, or 0 for none")
+		return model.ImportPlan{}, invalid("The tier is 1, 2 or 3, or none.")
 	}
 	now := s.Now()
 	plan := model.PlanImport(s.store.Data(), format, companies, people, model.ImportOptions{
 		Segment: seg, Tier: tier, By: actor, Now: s.stamp(), NewID: func() string { return newID(now) },
 	})
+	if basis != nil {
+		for i := range plan.People {
+			if plan.People[i].LegalBasis == nil {
+				b := *basis
+				b.Source, b.At = "import:"+actor, s.stamp()
+				plan.People[i].LegalBasis = &b
+			}
+		}
+	}
 	if dryRun || (len(plan.Companies) == 0 && len(plan.People) == 0) {
 		return plan, nil
 	}
-	return plan, s.store.Apply(actor, fmt.Sprintf("import %d companies and %d people", plan.Created.Companies, plan.Created.People),
-		store.Change{Companies: plan.Companies, People: plan.People})
+	// The import is undoable for UndoDays from the activity log: its
+	// entry keeps the records it filled in as they were, and the ones it
+	// wrote, so a revert can tell which it created.
+	ch := store.Change{Companies: plan.Companies, People: plan.People}
+	summary := fmt.Sprintf("import %d companies and %d people", plan.Created.Companies, plan.Created.People)
+	if plan.Updated.Companies+plan.Updated.People > 0 {
+		summary += fmt.Sprintf(", update %d companies and %d people", plan.Updated.Companies, plan.Updated.People)
+	}
+	e := model.UndoEntry{ID: newID(now), Kind: model.UndoImport, Summary: summary, At: s.stamp(), By: actor,
+		Before: recordsOf(s.store.Data(), touchedIDs(ch)), After: afterOf(ch), Count: len(plan.Companies) + len(plan.People)}
+	ch.CRM.Undo = append(ch.CRM.Undo, e)
+	if err := s.store.Apply(actor, summary, ch); err != nil {
+		return plan, err
+	}
+	plan.UndoID = e.ID
+	return plan, nil
 }
 
 // ImportCSV is Import over an Apollo CSV export.
 func (s *Service) ImportCSV(actor, csv, segment string, tier int, dryRun bool) (model.ImportPlan, error) {
+	return s.ImportCSVWithBasis(actor, csv, segment, tier, dryRun, nil)
+}
+
+// ImportCSVWithBasis is ImportCSV that records a legal basis on the people
+// it creates and on those it updates who have none yet.
+func (s *Service) ImportCSVWithBasis(actor, csv, segment string, tier int, dryRun bool, basis *model.LegalBasis) (model.ImportPlan, error) {
 	format, cs, ps, err := model.ParseCSV(csv)
 	if err != nil {
 		return model.ImportPlan{}, invalid("%v", err)
 	}
-	return s.Import(actor, format, cs, ps, segment, tier, dryRun)
+	return s.ImportWithBasis(actor, format, cs, ps, segment, tier, dryRun, basis)
+}
+
+// ImportBasis checks an import's legal basis: one of consent,
+// legitimate_interest, contract or none, which every import of people
+// must name; the note says where the list and its basis come from.
+func ImportBasis(basis, note string) (*model.LegalBasis, error) {
+	b := model.Basis(strings.TrimSpace(basis))
+	if b == "" {
+		return nil, invalid("Choose the legal basis of the people imported: consent, legitimate interest, contract or none.")
+	}
+	if !b.Valid() {
+		return nil, invalid("Choose a legal basis: consent, legitimate interest, contract or none (\"%s\" is not one of them).", basis)
+	}
+	note = strings.TrimSpace(note)
+	if b != model.BasisNone && note == "" {
+		return nil, invalid("Say in the note where the list comes from and why its basis holds.")
+	}
+	return &model.LegalBasis{Basis: b, Note: note}, nil
+}
+
+// SameSendingSettings reports whether two settings agree on the sending
+// part: the newsletter's (campaigns) and the sequences' (mail). The hold
+// state is the server's and not compared.
+func SameSendingSettings(a, b model.Settings) bool {
+	ca, cb := a.Campaigns, b.Campaigns
+	ca.State, cb.State = model.SendingState{}, model.SendingState{}
+	return reflect.DeepEqual(ca.Normalized(), cb.Normalized()) && reflect.DeepEqual(a.Mail, b.Mail)
 }
 
 // ---- Pipedrive ----
@@ -848,7 +1114,7 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 		return res, ErrNotConfigured
 	}
 	if s.PipedriveReadOnly {
-		return res, errf(http.StatusConflict, "pipedriveReadOnly", "Pipedrive is connected read-only on this server: nothing is created there")
+		return res, errf(http.StatusConflict, "pipedriveReadOnly", "Pipedrive is connected for reading only, so nothing can be created there.")
 	}
 	s.pushMu.Lock()
 	defer s.pushMu.Unlock()
@@ -861,27 +1127,10 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 	if !ok {
 		return res, errf(http.StatusConflict, "notReadyForPipedrive", "%s", why)
 	}
-	chosen := map[string]bool{}
-	for _, id := range personIDs {
-		chosen[id] = true
+	people, err := handoverPeople(v, cv, personIDs)
+	if err != nil {
+		return res, err
 	}
-	var people []model.PersonView
-	for _, p := range v.People {
-		if p.CompanyID == companyID && (chosen[p.ID] || (len(personIDs) == 0 && p.Stage.Rank() >= model.StageReplied.Rank())) {
-			people = append(people, p)
-		}
-	}
-	for id := range chosen {
-		found := false
-		for _, p := range people {
-			found = found || p.ID == id
-		}
-		if !found {
-			return res, invalid("person %q does not work at %s", id, cv.Name)
-		}
-	}
-	// The furthest person first: they are the deal's contact.
-	sort.SliceStable(people, func(i, j int) bool { return people[i].Stage.Rank() > people[j].Stage.Rank() })
 
 	orgID, err := s.pd.FindOrCreateOrg(ctx, cv.Name)
 	if err != nil {
@@ -919,7 +1168,7 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 }
 
 func pdErr(err error) error {
-	return errf(http.StatusBadGateway, "pipedriveFailed", "Pipedrive: %v", err)
+	return failed(http.StatusBadGateway, "pipedriveFailed", "Pipedrive did not answer as expected. Try again later.", err)
 }
 
 // historyNote is the note a pushed deal carries: who we talked to, every
@@ -982,45 +1231,19 @@ func historyNote(c model.CompanyView, people []model.PersonView, d model.Dataset
 	return b.String()
 }
 
-// Report reads Pipedrive and derives the pipeline report, cached.
-func (s *Service) Report(ctx context.Context, refresh bool) (model.Report, error) {
-	if s.pd == nil || !s.pd.Configured() {
-		return model.Report{}, ErrNotConfigured
-	}
-	s.reportMu.Lock()
-	defer s.reportMu.Unlock()
-	if !refresh && s.report != nil && s.Now().Sub(s.reportAt) < s.reportTTL {
-		return *s.report, nil
-	}
-	pipelines, err := s.pd.Pipelines(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	stages, err := s.pd.Stages(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	deals, err := s.pd.Deals(ctx)
-	if err != nil {
-		return model.Report{}, pdErr(err)
-	}
-	d := s.store.Data()
-	from := map[int64]string{}
-	for _, c := range d.Companies {
-		if c.Pipedrive != nil && c.Pipedrive.DealID != 0 {
-			from[c.Pipedrive.DealID] = c.ID
-		}
-	}
-	r := model.BuildReport(pipelines, stages, deals, d.Settings.Normalized(), s.Now().UTC(), from, s.pd.DealURL)
-	s.report, s.reportAt = &r, s.Now()
-	return r, nil
-}
-
 // AsError unwraps a refusal of this package.
 func AsError(err error) (*Error, bool) {
 	var e *Error
-	ok := errors.As(err, &e)
-	return e, ok
+	if errors.As(err, &e) {
+		return e, true
+	}
+	// A write to a file of the data repository that did not decode: a
+	// refusal the admin can act on, not a server failure.
+	var b *store.BrokenFileError
+	if errors.As(err, &b) {
+		return &Error{Status: http.StatusConflict, Code: "brokenFile", Detail: b.Error()}, true
+	}
+	return nil, false
 }
 
 // Settings is the module's settings as they stand — what a partial settings
@@ -1028,9 +1251,53 @@ func AsError(err error) (*Error, bool) {
 func (s *Service) Settings() model.Settings { return s.store.Data().Settings }
 
 // Visitor is who calls and what they may do with the sales repository.
+// Reviewer is the reviewer role: without CanRead it reaches only the CFP
+// review of the forms that name the visitor as a reviewer.
 type Visitor struct {
 	Login    string
 	CanRead  bool
 	CanWrite bool
 	CanAdmin bool
+	Reviewer bool
 }
+
+// words writes a stored state such as "handed_off" as words: "handed off".
+func words(v any) string {
+	return strings.ReplaceAll(fmt.Sprint(v), "_", " ")
+}
+
+// dealState says what a deal is in words, for "this one is …".
+func dealState(s model.DealStatus) string {
+	switch s {
+	case model.DealLead:
+		return "a lead"
+	case model.DealOpen:
+		return "still open"
+	}
+	return words(s)
+}
+
+// failed is a refusal caused by another system: people read the sentence,
+// administrators the error behind it.
+func failed(status int, code, detail string, err error) error {
+	return &Error{Status: status, Code: code, Detail: Sentence(detail), Debug: err.Error()}
+}
+
+// Role names the visitor's strongest access: admin, editor, viewer,
+// reviewer or "".
+func (v Visitor) Role() string {
+	switch {
+	case v.CanAdmin:
+		return "admin"
+	case v.CanWrite:
+		return "editor"
+	case v.CanRead:
+		return "viewer"
+	case v.Reviewer:
+		return "reviewer"
+	}
+	return ""
+}
+
+// OnlyReviewer reports a visitor who reaches nothing but the CFP review.
+func (v Visitor) OnlyReviewer() bool { return v.Reviewer && !v.CanRead }

@@ -86,6 +86,9 @@ type ImportPlan struct {
 	Created ImportCounts `json:"created"`
 	Updated ImportCounts `json:"updated"`
 	Skipped int          `json:"skipped"`
+	// UndoID names the activity-log entry that undoes an applied import;
+	// empty for a dry run or an import that wrote nothing.
+	UndoID string `json:"undo_id,omitempty"`
 	// Companies and People are the files to write: new ones and changed ones.
 	Companies []Company `json:"-"`
 	People    []Person  `json:"-"`

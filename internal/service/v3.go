@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -35,10 +34,13 @@ type V3 struct {
 
 var (
 	errNoEnricher = &Error{Status: http.StatusPreconditionFailed, Code: "enricherNotConfigured",
-		Detail: "no enricher is connected: set AEMARKET_APOLLO_KEY or AEMARKET_CLAY_KEY on the server"}
+		Detail: "No service for looking up contact details is connected. An administrator needs to connect Apollo or Clay.",
+		Debug:  "set AEMARKET_APOLLO_KEY or AEMARKET_CLAY_KEY on the server"}
 	errNoMail = &Error{Status: http.StatusPreconditionFailed, Code: "mailNotConfigured",
-		Detail: "mailboxes cannot be connected: set AEMARKET_GOOGLE_CLIENT_ID, AEMARKET_GOOGLE_CLIENT_SECRET and AEMARKET_SECRET_KEY on the server"}
-	errNoSequences = &Error{Status: http.StatusPreconditionFailed, Code: "sequencesOff", Detail: "the sequence executor is not running on this server"}
+		Detail: "Mailboxes cannot be connected on this server yet. An administrator needs to set up the Google sign-in.",
+		Debug:  "set AEMARKET_GOOGLE_CLIENT_ID, AEMARKET_GOOGLE_CLIENT_SECRET and AEMARKET_SECRET_KEY on the server"}
+	errNoSequences = &Error{Status: http.StatusPreconditionFailed, Code: "sequencesOff", Detail: "Sequences are not running on this server. An administrator needs to switch them on.",
+		Debug: "the sequence executor is not running on this server"}
 )
 
 func warmupOf(r *connectors.Registry) connectors.Warmup {
@@ -55,7 +57,7 @@ func (s *Service) enricher(name string) (connectors.Enricher, error) {
 	e := s.V3.Reg.Enricher(name)
 	if e == nil {
 		if name != "" && s.V3.Reg.Enricher("") != nil {
-			return nil, invalid("no enricher %q is connected (%s)", name, strings.Join(s.Connectors().Enrichers, ", "))
+			return nil, invalid("no enricher \"%s\" is connected (%s)", name, strings.Join(s.Connectors().Enrichers, ", "))
 		}
 		return nil, errNoEnricher
 	}
@@ -79,7 +81,7 @@ func (s *Service) credit(actor, source, what string, n int) []model.Credit {
 }
 
 func connErr(err error) error {
-	return errf(http.StatusBadGateway, "connectorFailed", "%v", err)
+	return failed(http.StatusBadGateway, "connectorFailed", "The outside service did not answer as expected. Try again later.", err)
 }
 
 // EnrichCompanyResult is what a company enrichment did or would do.
@@ -293,10 +295,28 @@ func (s *Service) EnrichPeople(ctx context.Context, actor string, personIDs []st
 type oauthState struct {
 	actor, redirect string
 	expires         time.Time
+	// admin may sign in again a mailbox someone else owns.
+	admin bool
 }
 
 // ConnectMailbox starts a mailbox's sign-in: the consent page's address.
+// The actor becomes the owner of a new mailbox; a known one they may sign
+// in again only when it is theirs (ConnectMailboxAs lets admins sign in
+// anyone's).
 func (s *Service) ConnectMailbox(actor, loginHint, redirectURI string) (string, error) {
+	return s.connectMailbox(actor, false, loginHint, redirectURI)
+}
+
+// ConnectMailboxAs starts a mailbox's sign-in for a visitor: an editor
+// connects their own mailbox, an admin any.
+func (s *Service) ConnectMailboxAs(v Visitor, loginHint, redirectURI string) (string, error) {
+	if !v.CanWrite {
+		return "", errf(http.StatusForbidden, "readOnly", "edit access required")
+	}
+	return s.connectMailbox(v.Login, v.CanAdmin, loginHint, redirectURI)
+}
+
+func (s *Service) connectMailbox(actor string, admin bool, loginHint, redirectURI string) (string, error) {
 	if s.V3.Reg == nil || s.V3.Reg.Mail == nil || s.V3.Box == nil {
 		return "", errNoMail
 	}
@@ -315,7 +335,7 @@ func (s *Service) ConnectMailbox(actor, loginHint, redirectURI string) (string, 
 			delete(s.oauth, k)
 		}
 	}
-	s.oauth[state] = oauthState{actor: actor, redirect: redirectURI, expires: now.Add(10 * time.Minute)}
+	s.oauth[state] = oauthState{actor: actor, admin: admin, redirect: redirectURI, expires: now.Add(10 * time.Minute)}
 	s.oauthMu.Unlock()
 	return s.V3.Reg.Mail.AuthURL(state, redirectURI, strings.TrimSpace(loginHint)), nil
 }
@@ -329,7 +349,7 @@ func (s *Service) FinishMailbox(ctx context.Context, actor, state, code string) 
 	delete(s.oauth, state)
 	s.oauthMu.Unlock()
 	if !ok || s.Now().After(st.expires) || st.actor != actor {
-		return model.Mailbox{}, errf(http.StatusBadRequest, "oauthState", "this sign-in has expired or was started by someone else: start it again from the Mailboxes screen")
+		return model.Mailbox{}, errf(http.StatusBadRequest, "oauthState", "This sign-in has expired or was started by someone else. Start it again from the Mailboxes screen.")
 	}
 	if s.V3.Reg == nil || s.V3.Reg.Mail == nil || s.V3.Box == nil {
 		return model.Mailbox{}, errNoMail
@@ -349,7 +369,20 @@ func (s *Service) FinishMailbox(ctx context.Context, actor, state, code string) 
 			m = x
 		}
 	}
+	// A user who signs in an address someone else already connected
+	// would take over their token: only the owner or an admin may.
+	if owner := model.MailboxOwner(m); owner != "" && owner != actor && !st.admin {
+		return model.Mailbox{}, errf(http.StatusForbidden, "notYourMailbox", "%s is connected by %s: only they or an admin sign it in again", m.Email, owner)
+	}
 	m.Token, m.HealthError = sealed, ""
+	// Each user connects their own mailbox; a sign-in again (to widen the
+	// scopes) keeps the owner and records what was granted now.
+	if m.Owner == "" {
+		m.Owner = actor
+	}
+	if len(g.Scopes) > 0 {
+		m.Scopes = g.Scopes
+	}
 	if w := s.V3.Reg.Warmup; w != nil && m.WarmupID == "" {
 		if id, err := w.Register(ctx, m.Email); err != nil {
 			m.WarmupState = "not registered: " + err.Error()
@@ -377,6 +410,41 @@ type MailboxInput struct {
 	Paused   *bool   `json:"paused,omitempty"`
 	DailyCap *int    `json:"daily_cap,omitempty" jsonschema:"emails a day; 0 is the settings' cap"`
 	Name     *string `json:"name,omitempty"`
+	// ShareThreads is the default of the threads synced from now on:
+	// shared with the team or private to the owner.
+	ShareThreads *bool `json:"share_threads,omitempty"`
+}
+
+// ownMailbox is a mailbox the visitor manages: their own, or any for an
+// admin.
+func (s *Service) ownMailbox(v Visitor, id string) error {
+	m, err := s.mailbox(s.store.Data(), id)
+	if err != nil {
+		return err
+	}
+	if !v.CanWrite {
+		return errf(http.StatusForbidden, "readOnly", "edit access required")
+	}
+	if owner := model.MailboxOwner(m); !v.CanAdmin && owner != v.Login {
+		return errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: only they or an admin manage it", m.Email, owner)
+	}
+	return nil
+}
+
+// UpdateMailboxAs edits a mailbox the visitor manages (ownMailbox).
+func (s *Service) UpdateMailboxAs(ctx context.Context, v Visitor, id string, in MailboxInput) (model.Mailbox, error) {
+	if err := s.ownMailbox(v, id); err != nil {
+		return model.Mailbox{}, err
+	}
+	return s.UpdateMailbox(ctx, v.Login, id, in)
+}
+
+// RemoveMailboxAs removes a mailbox the visitor manages (ownMailbox).
+func (s *Service) RemoveMailboxAs(ctx context.Context, v Visitor, id string) error {
+	if err := s.ownMailbox(v, id); err != nil {
+		return err
+	}
+	return s.RemoveMailbox(ctx, v.Login, id)
 }
 
 // UpdateMailbox pauses or resumes a mailbox (its warm-up too) or sets its cap.
@@ -387,12 +455,15 @@ func (s *Service) UpdateMailbox(ctx context.Context, actor, id string, in Mailbo
 	}
 	if in.DailyCap != nil {
 		if *in.DailyCap < 0 || *in.DailyCap > 500 {
-			return m, invalid("a daily cap is 0 (the settings') to 500")
+			return m, invalid("A daily limit is from 1 to 500, or 0 to use the limit in Settings.")
 		}
 		m.DailyCap = *in.DailyCap
 	}
 	if in.Name != nil {
 		m.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.ShareThreads != nil {
+		m.ShareThreads = *in.ShareThreads
 	}
 	if in.Paused != nil && *in.Paused != m.Paused {
 		m.Paused = *in.Paused
@@ -426,34 +497,25 @@ func (s *Service) RemoveMailbox(ctx context.Context, actor, id string) error {
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// PlaybookCheck is a playbook read from YAML, or what is wrong with it.
+// PlaybookCheck is a playbook read from YAML, or what is wrong with it:
+// Problem is the first problem in words, Problems all of them with their
+// lines.
 type PlaybookCheck struct {
-	Playbook *model.Playbook `json:"playbook,omitempty"`
-	Problem  string          `json:"problem,omitempty"`
-	YAML     string          `json:"yaml"`
+	Playbook *model.Playbook         `json:"playbook,omitempty"`
+	Problem  string                  `json:"problem,omitempty"`
+	Problems []model.PlaybookProblem `json:"problems,omitempty"`
+	YAML     string                  `json:"yaml"`
 }
 
-// CheckPlaybook reads and validates a playbook's YAML without storing it.
+// CheckPlaybook reads and validates a playbook's YAML without storing it:
+// a linear playbook (v3) or a graph one (version 2).
 func (s *Service) CheckPlaybook(id, text string) PlaybookCheck {
-	var pb model.Playbook
-	dec := yaml.NewDecoder(strings.NewReader(text))
-	dec.KnownFields(true)
-	if err := dec.Decode(&pb); err != nil {
-		return PlaybookCheck{Problem: "the YAML does not read: " + err.Error(), YAML: text}
+	pb, problems := model.CheckPlaybookText(id, text, templateMap(s.store.Data().Templates))
+	chk := PlaybookCheck{Playbook: pb, Problems: problems, YAML: text}
+	if len(problems) > 0 {
+		chk.Problem = problems[0].String()
 	}
-	pb.ID = id
-	if len(pb.Extra) > 0 {
-		var keys []string
-		for k := range pb.Extra {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		return PlaybookCheck{Problem: "the YAML does not read: unknown keys " + strings.Join(keys, ", "), YAML: text}
-	}
-	if msg := model.ValidatePlaybook(pb, templateMap(s.store.Data().Templates)); msg != "" {
-		return PlaybookCheck{Playbook: &pb, Problem: msg, YAML: text}
-	}
-	return PlaybookCheck{Playbook: &pb, YAML: text}
+	return chk
 }
 
 func templateMap(ts []model.Template) map[string]model.Template {
@@ -481,7 +543,7 @@ func (s *Service) PlaybookYAML(id string) (PlaybookCheck, error) {
 // SavePlaybook stores a playbook from its YAML once it is sound.
 func (s *Service) SavePlaybook(actor, id, text string) (model.Playbook, error) {
 	if !idPattern.MatchString(id) {
-		return model.Playbook{}, invalid("a playbook id is lower-case letters, digits and dashes")
+		return model.Playbook{}, invalid("A playbook's short name may contain only lower-case letters, digits and dashes.")
 	}
 	chk := s.CheckPlaybook(id, text)
 	if chk.Problem != "" {
@@ -517,7 +579,7 @@ type TemplateInput struct {
 // SaveTemplate stores a template; a changed text needs approval again.
 func (s *Service) SaveTemplate(actor, id string, in TemplateInput) (model.Template, error) {
 	if !idPattern.MatchString(id) {
-		return model.Template{}, invalid("a template id is lower-case letters, digits and dashes")
+		return model.Template{}, invalid("A template's short name may contain only lower-case letters, digits and dashes.")
 	}
 	t := model.Template{ID: id}
 	for _, x := range s.store.Data().Templates {
@@ -554,7 +616,7 @@ func (s *Service) DeleteTemplate(actor, id string) error {
 	for _, p := range d.Playbooks {
 		for _, st := range p.Steps {
 			if st.Template == id {
-				return errf(http.StatusConflict, "templateInUse", "the playbook %q uses this template", p.Name)
+				return errf(http.StatusConflict, "templateInUse", "the playbook \"%s\" uses this template", p.Name)
 			}
 		}
 	}
@@ -609,9 +671,20 @@ func (s *Service) StartSequence(actor, companyID, playbookID string) (model.Sequ
 	if has {
 		q.Tried, q.Declined, q.Bounced = old.Tried, old.Declined, old.Bounced
 	}
+	if pb.IsGraph() {
+		q.CompanyID, q.Tried, q.Declined, q.Bounced = companyID, nil, old.Declined, old.Bounced
+		started, ok := model.StartGraph(model.SeqInput{Today: s.Today(), Playbook: *pb, State: q, Company: c, People: s.View().People})
+		if !ok {
+			return q, errf(http.StatusConflict, "nobody", "%s has nobody left to work through.", c.Name)
+		}
+		if err := s.store.Apply(actor, "start a sequence at "+c.Name, store.Change{Sequences: []model.Sequence{started}}); err != nil {
+			return started, err
+		}
+		return started, s.advance(companyID)
+	}
 	r := model.Advance(model.SeqInput{Today: s.Today(), Playbook: *pb, State: model.Sequence{}, Company: c, People: s.View().People})
 	if r.State.PersonID == "" {
-		return q, errf(http.StatusConflict, "nobody", "%s has nobody to work through", c.Name)
+		return q, errf(http.StatusConflict, "nobody", "%s has nobody left to work through.", c.Name)
 	}
 	q.PersonID, q.Step, q.StepSince, q.Status = r.State.PersonID, pb.Steps[0].ID, s.Today(), model.SeqActive
 	q.StartedAt, q.RoundSince = s.Today(), s.Today()
@@ -630,9 +703,9 @@ func (s *Service) SetSequencePaused(actor, companyID string, paused bool, reason
 	reason = strings.TrimSpace(reason)
 	switch {
 	case paused && q.Status != model.SeqActive:
-		return q, errf(http.StatusConflict, "notActive", "the sequence is %s, not running", q.Status)
+		return q, errf(http.StatusConflict, "notActive", "The sequence is %s, not running.", words(q.Status))
 	case !paused && q.Status != model.SeqPaused:
-		return q, errf(http.StatusConflict, "notPaused", "the sequence is %s, not paused", q.Status)
+		return q, errf(http.StatusConflict, "notPaused", "The sequence is %s, not paused.", words(q.Status))
 	}
 	kind := "resume"
 	if paused {
@@ -670,6 +743,28 @@ func (s *Service) SwitchSequence(actor, companyID, personID, reason string) (mod
 		return q, NotFound("playbook", q.Playbook)
 	}
 	people := s.View().People
+	if pb.IsGraph() {
+		c, err := s.company(d, companyID)
+		if err != nil {
+			return q, err
+		}
+		next, gone, msg := model.GraphSwitch(model.SeqInput{Today: s.Today(), Playbook: pb, State: q, Company: c, People: people},
+			personID, strings.TrimSpace(reason), actor)
+		if msg != "" {
+			return q, errf(http.StatusConflict, "nobody", "%s", msg)
+		}
+		ch := store.Change{Sequences: []model.Sequence{next}}
+		for _, dr := range d.Drafts {
+			if dr.CompanyID == companyID && dr.PersonID == gone && dr.Open() {
+				dr.Status, dr.DecidedBy, dr.DecidedAt = model.DraftSkipped, actor, s.stamp()
+				ch.Drafts = append(ch.Drafts, dr)
+			}
+		}
+		if err := s.store.Apply(actor, "switch the sequence of "+companyID, ch); err != nil {
+			return next, err
+		}
+		return next, s.advance(companyID)
+	}
 	order := model.SwitchOrder(pb.Roles, people, companyID, q.Tried, q.Declined, q.Bounced, []string{q.PersonID})
 	var next *model.PersonView
 	for i := range order {
@@ -686,7 +781,7 @@ func (s *Service) SwitchSequence(actor, companyID, personID, reason string) (mod
 		}
 	}
 	if next == nil {
-		return q, errf(http.StatusConflict, "nobody", "nobody else to switch to at this company")
+		return q, errf(http.StatusConflict, "nobody", "There is nobody else at this company to switch to.")
 	}
 	if next.ID == q.PersonID {
 		return q, invalid("%s is the current person already", next.Name)
@@ -725,12 +820,16 @@ func has(xs []string, x string) bool {
 	return false
 }
 
-// TaskDone records a sequence's LinkedIn task as done (its touch) and
-// moves the sequence on.
-func (s *Service) TaskDone(actor, companyID string) (model.Touch, error) {
+// TaskDone records a sequence's manual step as done (its touch, when the
+// step logs one) and moves the sequence on. A graph sequence names the
+// person whose task it is; "" is the first one with a task open.
+func (s *Service) TaskDone(actor, companyID, personID string) (model.Touch, error) {
 	for _, q := range s.View().Sequences {
 		if q.CompanyID != companyID {
 			continue
+		}
+		if q.Graph {
+			return s.graphTaskDone(actor, q, personID)
 		}
 		if q.Task == "" {
 			return model.Touch{}, errf(http.StatusConflict, "noTask", "this sequence has no LinkedIn task open")
@@ -742,6 +841,41 @@ func (s *Service) TaskDone(actor, companyID string) (model.Touch, error) {
 		return t, s.advance(companyID)
 	}
 	return model.Touch{}, NotFound("sequence", companyID)
+}
+
+func (s *Service) graphTaskDone(actor string, q model.SequenceView, personID string) (model.Touch, error) {
+	var task *model.SeqTask
+	for i := range q.Tasks {
+		if personID == "" || q.Tasks[i].PersonID == personID {
+			task = &q.Tasks[i]
+			break
+		}
+	}
+	if task == nil {
+		return model.Touch{}, errf(http.StatusConflict, "noTask", "this sequence has no task open for that person")
+	}
+	var t model.Touch
+	if task.Touch != "" {
+		var err error
+		t, err = s.LogTouch(actor, TouchInput{Kind: string(task.Touch), PersonID: task.PersonID, Note: "Sequence task: " + task.Label})
+		if err != nil {
+			return t, err
+		}
+	}
+	st, ok := s.sequence(s.store.Data(), q.CompanyID)
+	if !ok {
+		return t, NotFound("sequence", q.CompanyID)
+	}
+	marked, ok := model.MarkTaskDone(st, task.PersonID)
+	if !ok {
+		return t, errf(http.StatusConflict, "noTask", "the person is no longer in the work")
+	}
+	marked.History = append(marked.History, model.SeqEvent{At: s.Today(), Kind: "task", Step: task.Step, PersonID: task.PersonID,
+		Reason: task.Label + ": done by hand", By: actor})
+	if err := s.store.Apply(actor, "sequence task done at "+q.CompanyID, store.Change{Sequences: []model.Sequence{marked}}); err != nil {
+		return t, err
+	}
+	return t, s.advance(q.CompanyID)
 }
 
 // Plan is what the sequences will do in the coming days.
@@ -809,7 +943,7 @@ func (s *Service) EditDraft(actor, id string, in DraftInput) (model.Draft, error
 		return x, err
 	}
 	if x.Status != model.DraftWaiting {
-		return x, errf(http.StatusConflict, "draftDecided", "this draft is %s already", x.Status)
+		return x, errf(http.StatusConflict, "draftDecided", "This draft is already %s.", words(x.Status))
 	}
 	in.apply(&x)
 	return x, s.store.Apply(actor, "edit draft "+x.Subject, store.Change{Drafts: []model.Draft{x}})
@@ -833,7 +967,7 @@ func (s *Service) ApproveDraft(ctx context.Context, actor, id string, in DraftIn
 		return SendResult{Draft: x}, err
 	}
 	if x.Status != model.DraftWaiting && x.Status != model.DraftFailed {
-		return SendResult{Draft: x}, errf(http.StatusConflict, "draftDecided", "this draft is %s already", x.Status)
+		return SendResult{Draft: x}, errf(http.StatusConflict, "draftDecided", "This draft is already %s.", words(x.Status))
 	}
 	if len(x.Missing) > 0 && in.Body == nil {
 		return SendResult{Draft: x}, invalid("fill in %s before sending", strings.Join(x.Missing, ", "))
@@ -861,7 +995,7 @@ func (s *Service) SkipDraft(actor, id string) (model.Draft, error) {
 		return x, err
 	}
 	if !x.Open() && x.Status != model.DraftFailed {
-		return x, errf(http.StatusConflict, "draftDecided", "this draft is %s already", x.Status)
+		return x, errf(http.StatusConflict, "draftDecided", "This draft is already %s.", words(x.Status))
 	}
 	x.Status, x.DecidedBy, x.DecidedAt = model.DraftSkipped, actor, s.stamp()
 	if err := s.store.Apply(actor, "skip "+x.Subject, store.Change{Drafts: []model.Draft{x}}); err != nil {
@@ -958,7 +1092,7 @@ func (s *Service) PipedriveWebhook(raw []byte) (bool, error) {
 // fakes are on.
 func (s *Service) FakeReply(ctx context.Context, draftID, kind, text string) (sequences.Result, error) {
 	if s.V3.FakeHub == nil {
-		return sequences.Result{}, errf(http.StatusNotFound, "unknownRoute", "the dev fakes are off")
+		return sequences.Result{}, errf(http.StatusNotFound, "unknownRoute", "This address does not lead anywhere.")
 	}
 	d := s.store.Data()
 	x, err := s.draft(d, draftID)

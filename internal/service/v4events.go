@@ -19,7 +19,7 @@ func fillPresence(d model.Dataset, x *model.Signal, in SignalInput) error {
 	x.EventID, x.Presence = strings.TrimSpace(in.EventID), strings.TrimSpace(in.Presence)
 	if x.EventID == "" {
 		if x.Presence != "" {
-			return invalid("a presence goes with an event_id")
+			return invalid("Choose the event first.")
 		}
 		return nil
 	}
@@ -31,7 +31,7 @@ func fillPresence(d model.Dataset, x *model.Signal, in SignalInput) error {
 		x.Presence = model.PresenceAttending
 	}
 	if !oneOf(x.Presence, model.Presences) {
-		return invalid("unknown presence %q (%s)", x.Presence, strings.Join(model.Presences, ", "))
+		return invalid("unknown presence \"%s\" (%s)", x.Presence, strings.Join(model.Presences, ", "))
 	}
 	x.Category = model.SignalEvent
 	if x.Title == "" {

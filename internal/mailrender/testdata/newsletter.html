@@ -1,0 +1,69 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge" />
+<meta name="x-apple-disable-message-reformatting" />
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no" />
+<meta name="color-scheme" content="light dark" />
+<meta name="supported-color-schemes" content="light dark" />
+<title>Cozystack 1.9: GPU sharing &amp; faster backups</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
+<style type="text/css">
+:root{color-scheme:light dark;supported-color-schemes:light dark;}
+body{margin:0;padding:0;width:100%;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}
+table,td{border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;}
+img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic;}
+a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;}
+@media screen and (max-width:620px){.container{width:100% !important;}.col{display:block !important;max-width:100% !important;width:100% !important;}.px{padding-left:20px !important;padding-right:20px !important;}}
+@media (prefers-color-scheme: dark){.dm-bg{background-color:#111827 !important;}.dm-surface{background-color:#1F2937 !important;}.dm-text{color:#F3F4F6 !important;}.dm-muted{color:#9CA3AF !important;}.dm-link{color:#4D9BF5 !important;}.dm-border{border-color:#374151 !important;}}
+[data-ogsc] .dm-text{color:#F3F4F6 !important;}[data-ogsc] .dm-muted{color:#9CA3AF !important;}[data-ogsc] .dm-link{color:#4D9BF5 !important;}[data-ogsb] .dm-bg{background-color:#111827 !important;}[data-ogsb] .dm-surface{background-color:#1F2937 !important;}
+</style>
+</head>
+<body class="dm-bg" style="margin:0;padding:0;background-color:#F3F4F6;">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#F3F4F6;">What changed in December&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
+<table role="presentation" class="dm-bg" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color:#F3F4F6;">
+<tr><td align="center" style="padding:24px 0;">
+<!--[if mso]><table role="presentation" align="center" width="600" border="0" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+<table role="presentation" class="container" width="600" border="0" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;">
+<tr><td class="px" align="left" style="padding:0 32px 24px 32px;"><a href="https://aenix.io" style="text-decoration:none;"><img src="https://aenix.io/images/logo-full-blue.png" alt="Ænix" width="120" style="display:block;width:120px;max-width:100%;height:auto;border:0;" /></a></td></tr>
+<tr><td class="dm-surface" style="background-color:#FFFFFF;padding:32px 0 16px 0;border-radius:8px;">
+<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">
+<tr><td class="px" style="padding:0 32px 16px 32px;"><h1 class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:28px;line-height:36px;color:#1F2937;font-weight:700;">December in Cozystack</h1></td></tr>
+<tr><td class="px" style="padding:0 32px 16px 32px;"><p class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:16px;">Hello,</p><p class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:16px;">This month <strong>Cozystack 1.9</strong> ships <em>GPU sharing</em> and <a class="dm-link" href="https://cozystack.io/blog/1-9" style="color:#0971EB;text-decoration:underline;">faster backups</a>.</p><ul style="margin:0 0 16px 0;padding:0 0 0 24px;"><li class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:4px;">time-sliced GPUs</li><li class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:4px;">backups to S3</li></ul><ol style="margin:0 0 16px 0;padding:0 0 0 24px;"><li class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:4px;">upgrade</li><li class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;padding-bottom:4px;">enjoy</li></ol><p class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;">Details: <a class="dm-link" href="https://cozystack.io/docs" style="color:#0971EB;text-decoration:underline;">https://cozystack.io/docs</a>. Questions &lt;welcome&gt; &amp; answered.</p></td></tr>
+<tr><td class="px" style="padding:0 32px 16px 32px;"><a href="https://cozystack.io" style="text-decoration:none;"><img src="https://cozystack.io/img/dashboard.png" alt="The new dashboard" width="480" style="display:block;width:100%;max-width:480px;height:auto;border:0;outline:none;text-decoration:none;" /></a></td></tr>
+<tr><td class="px" style="padding:0 32px 16px 32px;"><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#0971EB" style="border-radius:6px;background-color:#0971EB;"><!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="https://cozystack.io/blog/1-9?utm_source=news&amp;utm_medium=email" style="height:44px;v-text-anchor:middle;width:276px;" arcsize="14%" stroke="f" fillcolor="#0971EB"><w:anchorlock/><center style="color:#FFFFFF;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">Read the release notes</center></v:roundrect><![endif]--><!--[if !mso]><!--><a href="https://cozystack.io/blog/1-9?utm_source=news&amp;utm_medium=email" style="display:inline-block;padding:12px 28px;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:6px;background-color:#0971EB;mso-hide:all;">Read the release notes</a><!--<![endif]--></td></tr></table></td></tr>
+<tr><td class="px" style="padding:0 32px 16px 32px;"><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td class="dm-border" style="border-top:1px solid #E5E7EB;font-size:0;line-height:0;height:1px;">&nbsp;</td></tr></table></td></tr>
+<tr><td class="px" style="padding:0 24px;font-size:0;">
+<!--[if mso]><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td width="276" valign="top"><![endif]-->
+<div class="col" style="display:inline-block;width:100%;max-width:276px;vertical-align:top;">
+<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">
+<tr><td style="padding:0 8px 16px 8px;"><h3 class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:18px;line-height:26px;color:#1F2937;font-weight:700;">Webinar</h3></td></tr>
+<tr><td style="padding:0 8px 16px 8px;"><p class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1F2937;">GPU clouds on Cozystack, 20 January.</p></td></tr>
+</table>
+</div>
+<!--[if mso]></td><td width="276" valign="top"><![endif]-->
+<div class="col" style="display:inline-block;width:100%;max-width:276px;vertical-align:top;">
+<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">
+<tr><td style="padding:0 8px 16px 8px;"><img src="https://cozystack.io/img/webinar.png" alt="Webinar cover" width="260" style="display:block;width:100%;max-width:260px;height:auto;border:0;outline:none;text-decoration:none;" /></td></tr>
+<tr><td style="padding:0 8px 16px 8px;"><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#0971EB" style="border-radius:6px;background-color:#0971EB;"><!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="https://aenix.io/webinar" style="height:44px;v-text-anchor:middle;width:160px;" arcsize="14%" stroke="f" fillcolor="#0971EB"><w:anchorlock/><center style="color:#FFFFFF;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">Register</center></v:roundrect><![endif]--><!--[if !mso]><!--><a href="https://aenix.io/webinar" style="display:inline-block;padding:12px 28px;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:6px;background-color:#0971EB;mso-hide:all;">Register</a><!--<![endif]--></td></tr></table></td></tr>
+</table>
+</div>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+<tr><td style="height:16px;line-height:16px;font-size:0;">&nbsp;</td></tr>
+<tr><td class="px" style="padding:0 32px 16px 32px;"><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td class="dm-border" style="border-left:4px solid #0971EB;padding:4px 0 4px 16px;"><p class="dm-text" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:18px;line-height:28px;color:#1F2937;font-style:italic;">Cozystack let us launch a cloud in a month.</p><p class="dm-muted" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:14px;line-height:20px;color:#6B7280;">&mdash; A provider</p></td></tr></table></td></tr>
+</table>
+</td></tr>
+<tr><td class="px" style="padding:24px 32px 0 32px;">
+<p class="dm-muted" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:13px;line-height:20px;color:#6B7280;padding-bottom:8px;">You get this because you subscribed on aenix.io.</p>
+<p class="dm-muted" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:13px;line-height:20px;color:#6B7280;padding-bottom:8px;">Ænix<br />Na Poříčí 1<br />110 00 Praha, Czech Republic</p>
+<p class="dm-muted" style="margin:0;font-family:Lato, 'Helvetica Neue', Helvetica, Arial, sans-serif;font-size:13px;line-height:20px;color:#6B7280;"><a class="dm-link" href="{{unsubscribe_url}}" style="color:#6B7280;text-decoration:underline;">Unsubscribe from these emails.</a></p>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

@@ -1,0 +1,51 @@
+[
+ {
+  "id": 1,
+  "name": "Inbound — Discovery",
+  "order_nr": 2,
+  "active": true,
+  "deal_probability": true
+ },
+ {
+  "id": 2,
+  "name": "Dream 100",
+  "order_nr": 1,
+  "active": true,
+  "deal_probability": true
+ },
+ {
+  "id": 3,
+  "name": "Partner Program",
+  "order_nr": 3,
+  "active": true,
+  "deal_probability": false
+ },
+ {
+  "id": 4,
+  "name": "Course Enrollment",
+  "order_nr": 4,
+  "active": true,
+  "deal_probability": false
+ },
+ {
+  "id": 5,
+  "name": "Cozystack Tour 2026",
+  "order_nr": 5,
+  "active": true,
+  "deal_probability": false
+ },
+ {
+  "id": 6,
+  "name": "Интеграторы",
+  "order_nr": 6,
+  "active": true,
+  "deal_probability": false
+ },
+ {
+  "id": 7,
+  "name": "Worldwide ",
+  "order_nr": 0,
+  "active": false,
+  "deal_probability": false
+ }
+]

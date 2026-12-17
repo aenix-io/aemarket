@@ -4,6 +4,8 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -11,12 +13,15 @@ import {
   type ReactNode,
 } from "react";
 
-import { useSales } from "./context";
+import { Link, useSales } from "./context";
 import { HelpTip } from "./HelpTip";
 import { absoluteDate, relativeDay } from "./format";
 import { attentionLabel, stageLabel } from "./kinds";
 import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from "./tables";
-import type { Attention, CompanyStage, PersonStage } from "./types";
+import { crmHref } from "./routes";
+import { visibleRange } from "./ui/table";
+import type { Attention, Company, CompanyStage, PersonStage } from "./types";
+import { count, formatNumber } from "./ui/format";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
   return (
@@ -313,8 +318,19 @@ export function Field({ label, children, wide, help }: { label: string; children
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="sales-empty">{children}</p>;
+/** Empty: a list's empty text; action is the next step ("Clear filters"). */
+export function Empty({ children, action }: { children: ReactNode; action?: { label: string; run: () => void } }) {
+  if (!action) {
+    return <p className="sales-empty">{children}</p>;
+  }
+  return (
+    <div className="sales-empty">
+      <p>{children}</p>
+      <button type="button" className="btn" onClick={action.run}>
+        {action.label}
+      </button>
+    </div>
+  );
 }
 
 export function Segmented<T extends string>({
@@ -387,6 +403,43 @@ function interactive(target: EventTarget | null, stop: HTMLElement): boolean {
   return false;
 }
 
+/** VIRTUAL_MIN: a table longer than this keeps only the rows in view (and a
+ *  margin) in the page, as the CRM's tables do (crm-ux.md 4.8). */
+export const VIRTUAL_MIN = 200;
+
+/** ROW_H: the height of a row before one is measured. */
+const ROW_H = 37;
+
+/** useVirtualRows: the window of rows to draw in a scrolling table wrapper
+ *  of n rows, or null when the table is short enough to draw whole. */
+function useVirtualRows(n: number) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(800);
+  const [rowH, setRowH] = useState(ROW_H);
+  const on = n > VIRTUAL_MIN;
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!on || !el) {
+      return;
+    }
+    const measure = () => {
+      setViewport(el.clientHeight || window.innerHeight);
+      const row = el.querySelector<HTMLElement>("tbody tr[data-row]");
+      const h = row?.getBoundingClientRect().height;
+      if (h && h > 0) {
+        setRowH(h);
+      }
+    };
+    measure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [on]);
+  const range = on ? visibleRange(scrollTop, viewport, rowH, n) : null;
+  return { wrap, range, rowH, onScroll: on ? (e: { currentTarget: HTMLDivElement }) => setScrollTop(e.currentTarget.scrollTop) : undefined };
+}
+
 function mark(active: boolean, dir: Dir) {
   return (
     <span className="sales-sort-mark" aria-hidden="true">
@@ -419,15 +472,18 @@ export function DataTable<T>({
   className?: string;
 }) {
   const col = sort ? columns.find((c) => c.key === sort.key && c.sort) : undefined;
-  const all = col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows;
+  const all = useMemo(() => (col?.sort && sort ? sortRows(rows, col.sort, sort.dir) : rows), [rows, sort?.key, sort?.dir]);
   const win = page ? pageWindow(all.length, page.index, page.size) : null;
   const sorted = win ? all.slice(win.start, win.end) : all;
+  const virt = useVirtualRows(sorted.length);
   if (rows.length === 0 && empty) {
     return <div className="sales-table-empty">{empty}</div>;
   }
+  const range = virt.range;
+  const drawn = range ? sorted.slice(range.start, range.end) : sorted;
   const table = (
-    <div className={`sales-table-wrap${className ? ` ${className}` : ""}`}>
-      <table className="sales-table">
+    <div className={`sales-table-wrap${className ? ` ${className}` : ""}`} ref={virt.wrap} onScroll={virt.onScroll}>
+      <table className="sales-table" aria-rowcount={range ? sorted.length + 1 : undefined}>
         <thead>
           <tr>
             {columns.map((c) => {
@@ -458,9 +514,12 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r) => (
+          {range && range.start > 0 && <tr aria-hidden="true" className="sales-table-spacer" style={{ height: range.start * virt.rowH }} />}
+          {drawn.map((r, i) => (
             <tr
               key={rowKey(r)}
+              data-row=""
+              aria-rowindex={range ? range.start + i + 2 : undefined}
               className={`${onRowClick ? "sales-row-link " : ""}${rowClass?.(r) ?? ""}`}
               onClick={
                 onRowClick
@@ -479,6 +538,7 @@ export function DataTable<T>({
               ))}
             </tr>
           ))}
+          {range && range.end < sorted.length && <tr aria-hidden="true" className="sales-table-spacer" style={{ height: (sorted.length - range.end) * virt.rowH }} />}
         </tbody>
       </table>
     </div>
@@ -502,7 +562,7 @@ function Pager({ win, total, set }: { win: PageWindow; total: number; set: (inde
         Previous
       </button>
       <span className="sales-muted" aria-live="polite">
-        {(win.start + 1).toLocaleString("en-GB")}–{win.end.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} · page {win.index + 1} of {win.pages}
+        {formatNumber(win.start + 1)}–{formatNumber(win.end)} of {formatNumber(total)} · page {formatNumber(win.index + 1)} of {formatNumber(win.pages)}
       </span>
       <button type="button" className="btn sales-btn-sm" disabled={win.index >= win.pages - 1} onClick={() => set(win.index + 1)}>
         Next
@@ -514,8 +574,30 @@ function Pager({ win, total, set }: { win: PageWindow; total: number; set: (inde
 /** Touches/reactions as "3 / 1", spelled out in the title. */
 export function TouchCount({ ours, theirs }: { ours: number; theirs: number }) {
   return (
-    <span title={`${ours} touches of ours, ${theirs} reactions of theirs`}>
+    <span title={`${count(ours, "touch", "touches")} of ours, ${count(theirs, "reaction")} of theirs`}>
       {ours} / {theirs}
     </span>
   );
+}
+
+/** CompanyDealLink: "In CRM" for a company whose deal is open in the CRM,
+ *  linking the deal; a company handed to Pipedrive before the move links
+ *  its CRM record, where the imported deal is listed. Nothing otherwise. */
+export function CompanyDealLink({ company, className }: { company: Company; className?: string }) {
+  const dealId = company.pipedrive?.crm_deal_id;
+  if (dealId) {
+    return (
+      <Link href={crmHref("deals", dealId)} className={className}>
+        In CRM
+      </Link>
+    );
+  }
+  if (company.pipedrive?.deal_id) {
+    return (
+      <Link href={crmHref("accounts", company.id)} className={className}>
+        In CRM
+      </Link>
+    );
+  }
+  return null;
 }

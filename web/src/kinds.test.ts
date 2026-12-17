@@ -41,6 +41,9 @@ const ALL_KINDS: TouchKind[] = [
   "media_invite",
   "media_accepted",
   "media_published",
+  "profile_view",
+  "inmail",
+  "profile_viewed",
 ];
 
 // The quick log is the most used control: three groups, ours first, every kind
@@ -66,6 +69,8 @@ describe("the quick log's kind groups", () => {
       "connect_sent",
       "message",
       "offer",
+      "profile_view",
+      "inmail",
     ]);
     expect(THEIR_KINDS.map((o) => o.kind)).toEqual([
       "reacted",
@@ -74,6 +79,7 @@ describe("the quick log's kind groups", () => {
       "replied",
       "meeting",
       "commercial_reply",
+      "profile_viewed",
     ]);
   });
 
@@ -139,7 +145,7 @@ describe("attention", () => {
     expect(attentionLabel("news", "company")).toBe("news to act on");
     expect(attentionLabel("research", "company")).toBe("research due");
     expect(attentionLabel("invite_guest")).toBe("invite as a guest");
-    expect(attentionLabel("push")).toBe("push to Pipedrive");
+    expect(attentionLabel("push")).toBe("ready for a deal");
   });
 
   it("ranks by the most urgent code; none ranks last", () => {

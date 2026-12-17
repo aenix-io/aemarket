@@ -31,7 +31,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 		return
 	}
-	if !v.CanRead {
+	if !v.CanRead && !v.Reviewer {
 		api.WriteProblem(w, 403, "noAccess", "view access required")
 		return
 	}

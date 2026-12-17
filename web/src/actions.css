@@ -75,6 +75,26 @@
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--line);
+  container-type: inline-size;
+}
+
+/* A narrow list (a 900 px window with the rail, or a side column) puts
+   the buttons under the post, so the post keeps a readable width. */
+@container (max-width: 860px) {
+  .sales-act-row {
+    grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+  }
+
+  .sales-act-buttons {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 480px) {
+  .sales-act-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .sales-act-row {
@@ -227,4 +247,9 @@
 .sales-act-more {
   list-style: none;
   padding: 6px 0 2px;
+}
+
+/* the help marks keep their full 24 px here: the items wrap onto rows */
+.sales-act-idle .help-tip {
+  margin: 0;
 }

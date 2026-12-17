@@ -2,10 +2,13 @@
 // urgent first (act now, worth a touch, background), the newest within; or
 // by date alone. Each row names its company and the person it is tied to.
 
+import { Icon } from "../ui/icons";
+import { restoreDeleted } from "../crm/opsApi";
+import { usePendingDeletes, useToast } from "../ui/Toast";
 import { useMemo, useState } from "react";
 
 import { salesApi } from "../api";
-import { Chip, ConfirmButton, Empty, ExternalLink, RelDate, Segmented } from "../components";
+import { Chip, Empty, ExternalLink, RelDate, Segmented } from "../components";
 import { Link, useSales } from "../context";
 import { SignalForm } from "../forms";
 import { HelpLegend, HelpTip } from "../HelpTip";
@@ -21,6 +24,7 @@ type UrgencyValue = "all" | "3" | "2" | "1";
 
 function SignalRow({ s, onEdit }: { s: Signal; onEdit: (s: Signal) => void }) {
   const { companies, canWrite, run } = useSales();
+  const toast = useToast();
   const co = s.company_id ? companies.get(s.company_id) : undefined;
   return (
     <li className={`sales-feed-item sales-urg-row-${urgencyOf(s)}`}>
@@ -43,7 +47,24 @@ function SignalRow({ s, onEdit }: { s: Signal; onEdit: (s: Signal) => void }) {
             <button type="button" className="sales-icon-btn" onClick={() => onEdit(s)} title="Edit signal" aria-label="Edit signal">
               ✎
             </button>
-            <ConfirmButton label="×" title="Delete signal" onConfirm={() => run(() => salesApi.deleteSignal(s.id))} />
+            <button
+              type="button"
+              className="sales-icon-btn"
+              title="Delete signal"
+              aria-label="Delete signal"
+              onClick={() =>
+                toast.remove({
+                  name: `Signal “${s.title}”`,
+                  key: `signal:${s.id}`,
+                  hide: () => {},
+                  restore: () => {},
+                  commit: () => salesApi.deleteSignal(s.id).then(() => run(async () => undefined)),
+                  serverUndo: () => restoreDeleted("signal", s.id).then(() => run(async () => undefined)).then(() => undefined),
+                })
+              }
+            >
+              <Icon name="trash" size={14} />
+            </button>
           </span>
         )}
       </div>
@@ -68,7 +89,8 @@ export function SignalsScreen() {
   const period = (["7", "30", "90"].includes(q.period) ? q.period : "all") as PeriodValue;
   const urgency = (["3", "2", "1"].includes(q.u) ? q.u : "all") as UrgencyValue;
   const filters = { ...q, period: period === "all" ? "" : period, u: urgency === "all" ? "" : urgency };
-  const rows = filterSignals(state.signals, filters, today);
+  const gone = usePendingDeletes();
+  const rows = filterSignals(state.signals, filters, today).filter((s) => !gone.has(`signal:${s.id}`));
   const counts = urgencyCounts(state.signals, filters, today);
   const companyList = useMemo(() => [...state.companies].sort((a, b) => a.name.localeCompare(b.name)), [state.companies]);
 

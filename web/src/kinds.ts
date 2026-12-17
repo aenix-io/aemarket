@@ -34,6 +34,8 @@ export const OUR_KINDS: readonly KindOption[] = [
   { kind: "connect_sent", label: "Sent connection request" },
   { kind: "message", label: "Sent a message" },
   { kind: "offer", label: "Sent an offer" },
+  { kind: "profile_view", label: "Viewed their profile" },
+  { kind: "inmail", label: "Sent an InMail" },
 ];
 
 /** What they did — the quick log's second group. */
@@ -44,6 +46,7 @@ export const THEIR_KINDS: readonly KindOption[] = [
   { kind: "replied", label: "Replied" },
   { kind: "meeting", label: "Booked a meeting" },
   { kind: "commercial_reply", label: "Asked for pricing / proposal" },
+  { kind: "profile_viewed", label: "Opened our profile" },
 ];
 
 /** The guest track — our podcast and our media: the quick log's third group. */
@@ -134,7 +137,7 @@ const STAGE_LABEL: Record<string, string> = {
   commercial: "Commercial",
   research: "Not started",
   conversation: "Conversation",
-  pipedrive: "Pipedrive",
+  pipedrive: "In CRM",
   parked: "Parked",
 };
 
@@ -352,7 +355,7 @@ export const PERSON_ATTENTION: readonly Attention[] = ["push", "write", "connect
 export const COMPANY_ATTENTION: readonly Attention[] = ["push", "news", "coverage", "research", "quiet"];
 
 const PERSON_ATTENTION_LABEL: Record<string, string> = {
-  push: "push to Pipedrive",
+  push: "ready for a deal",
   write: "reason to write",
   connect: "ready to connect",
   invite_guest: "invite as a guest",
@@ -360,7 +363,7 @@ const PERSON_ATTENTION_LABEL: Record<string, string> = {
 };
 
 const COMPANY_ATTENTION_LABEL: Record<string, string> = {
-  push: "push to Pipedrive",
+  push: "ready for a deal",
   news: "news to act on",
   coverage: "warm up more people here",
   research: "research due",

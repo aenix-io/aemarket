@@ -24,10 +24,11 @@ import { CategoryBar, useCategory } from "../category";
 import { PERSON_STAGES, ROLES, kindLabel, roleLabel, segmentLabel, stageLabel } from "../kinds";
 import { snoozeLine } from "../prep";
 import { QuickLog } from "../QuickLog";
-import { companyHref, personHref } from "../routes";
+import { companyHref, personHref, routeHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
+import { datesInText, formatMonth } from "../ui/format";
 
 function CompanyCell({ p }: { p: Person }) {
   const { companies } = useSales();
@@ -97,8 +98,8 @@ export function PeopleScreen() {
       render: (p) => <TouchCount ours={p.our_touches} theirs={p.their_reactions} />,
     },
     { key: "last", help: "people.col.last", label: "Last touch", sort: sv("last"), render: (p) => <LastTouchCell p={p} /> },
-    { key: "quiet", help: "people.col.quiet", label: "Quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
-    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => p.next_step },
+    { key: "quiet", help: "people.col.quiet", label: "Days quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
+    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => datesInText(p.next_step) },
     {
       key: "act", help: "people.col.act",
       label: "",
@@ -162,6 +163,11 @@ export function PeopleScreen() {
             </button>
           )}
           <HelpTip id="people.add" />
+          {canWrite && (
+            <Link href={routeHref({ view: "import", query: {} })} className="btn">
+              Import CSV
+            </Link>
+          )}
         </span>
       </div>
       <DataTable
@@ -172,7 +178,17 @@ export function PeopleScreen() {
         className="sales-table-fit"
         page={{ index: pageParam(q.page), size: PEOPLE_PAGE, set: (i) => setRoute({ page: i > 0 ? String(i + 1) : "" }) }}
         onRowClick={(p) => openPanel("person", p.id)}
-        empty={<Empty>{state.people.length === 0 ? "No people yet." : `No people in ${segmentLabel(cat)} match these filters.`}</Empty>}
+        empty={
+          <Empty
+            action={
+              state.people.length === 0
+                ? undefined
+                : { label: "Clear filters", run: () => setQuery({ alumni: "", attn: "", excluded: "", q: "", quiet: "", ready: "", reasons: "", role: "", snoozed: "", stage: "", page: "" }) }
+            }
+          >
+            {state.people.length === 0 ? "No people yet." : `No people in ${segmentLabel(cat)} match these filters.`}
+          </Empty>
+        }
       />
       {adding && <PersonForm onClose={() => setAdding(false)} />}
     </div>
@@ -217,13 +233,13 @@ export function AlumniScreen() {
       sort: sv("left"),
       render: (p) => {
         const until = lastLeft(p)?.until;
-        return until ? <span title={absoluteDate(until)}>{until.slice(0, 7)}</span> : <span className="sales-muted">—</span>;
+        return until ? <span title={absoluteDate(until)}>{formatMonth(until)}</span> : <span className="sales-muted">—</span>;
       },
     },
     { key: "now", help: "alumni.col.now", label: "Now at", sort: (p) => companyName(p, companies), render: (p) => <CompanyCell p={p} /> },
     { key: "stage", help: "alumni.col.stage", label: "Stage", sort: sv("stage"), render: (p) => <StageChip stage={p.stage} /> },
     { key: "last", help: "alumni.col.last", label: "Last touch", sort: sv("last"), render: (p) => <LastTouchCell p={p} /> },
-    { key: "quiet", help: "alumni.col.quiet", label: "Quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
+    { key: "quiet", help: "alumni.col.quiet", label: "Days quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
     {
       key: "act",
       label: "",

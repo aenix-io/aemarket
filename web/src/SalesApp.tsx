@@ -1,37 +1,22 @@
-// The sales module's shell at /: the board's header look with the
-// module's tabs and search, the state from GET /api/state (on load, every
-// minute, on window focus when the last fetch is a minute old, and after
-// every mutation; with a timeout and a retry), the in-module routing through
-// history, and the toasts.
+// The app's shell at /: the UI kit's AppShell (sections in the slide-out
+// sidebar, the section's screens as tabs in the header, the command palette
+// over companies and people), the data the screens read (shellData.ts: who
+// the visitor is, the names, and the whole Dream 100 state only on the
+// Dream 100 routes), the in-module routing through history, and the toasts.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
-import { applyAppearance, readAppearance } from "./theme";
-import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
+import { applyAppearance, persistAppearance, readAppearance, type Appearance } from "./theme";
+import { useShellData } from "./shellData";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
-import { ADMIN_TABS, companyHref, panelValue, parseRoute, SALES_BASE, personHref, routeHref, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
-import { CompaniesScreen } from "./screens/Companies";
-import { CompanyDossier } from "./screens/CompanyDossier";
-import { ImportScreen } from "./screens/Import";
-import { MapScreen } from "./screens/Map";
-import { ProgressScreen } from "./screens/Progress";
-import { AlumniScreen, PeopleScreen } from "./screens/People";
-import { PersonDossier } from "./screens/PersonDossier";
-import { PipelineScreen } from "./screens/Pipeline";
-import { SettingsScreen } from "./screens/Settings";
-import { SignalsScreen } from "./screens/Signals";
-import { EventsScreen } from "./screens/Events";
-import { TodayScreen } from "./screens/Today";
-import { ActionsScreen } from "./screens/Actions";
-import { FeedbackScreen } from "./screens/Feedback";
-import { HelpScreen } from "./screens/Help";
-import { MailboxesScreen } from "./screens/Mailboxes";
-import { SequencesScreen } from "./screens/Sequences";
+import { CrmBell } from "./crm/Bell";
+import { OpsBanner } from "./crm/Ops";
+import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
+import { CONTENT_SCREENS } from "./content/screens";
+import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
+  OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
-import { SidePanel } from "./SidePanel";
-import { searchSales } from "./tables";
 import type { SalesState } from "./types";
 import "./base.css";
 import "./sales.css";
@@ -42,36 +27,89 @@ import "./feedback.css";
 import "./signals.css";
 import "./v3.css";
 import "./help.css";
+import { AccountMenu } from "./ui/AccountMenu";
+import { AppProviders, AppShell, type ShellSection } from "./ui/AppShell";
+import { useCommands } from "./ui/CommandPalette";
+import { useShortcut } from "./ui/Shortcuts";
+import { useLeaveGuard } from "./ui/Unsaved";
+import { AppCommands } from "./crm/commands";
+import type { IconName } from "./ui/icons";
+import type { Command } from "./ui/palette";
+import { EmptyState } from "./ui/primitives";
+import "./ui/ui.css";
 
-const POLL_MS = 60_000;
+/** The Dream 100, Outreach and bottom screens load on demand, each in its
+ *  own chunk, as the CRM's do (crm/screens.ts): the first screen opened
+ *  downloads only its own code. */
+const CompaniesScreen = lazy(() => import("./screens/Companies").then((m) => ({ default: m.CompaniesScreen })));
+const CompanyDossier = lazy(() => import("./screens/CompanyDossier").then((m) => ({ default: m.CompanyDossier })));
+const ImportScreen = lazy(() => import("./screens/Import").then((m) => ({ default: m.ImportScreen })));
+const MapScreen = lazy(() => import("./screens/Map").then((m) => ({ default: m.MapScreen })));
+const ProgressScreen = lazy(() => import("./screens/Progress").then((m) => ({ default: m.ProgressScreen })));
+const PersonDossier = lazy(() => import("./screens/PersonDossier").then((m) => ({ default: m.PersonDossier })));
+const PipelineScreen = lazy(() => import("./screens/Pipeline").then((m) => ({ default: m.PipelineScreen })));
+const SettingsScreen = lazy(() => import("./screens/Settings").then((m) => ({ default: m.SettingsScreen })));
+const SignalsScreen = lazy(() => import("./screens/Signals").then((m) => ({ default: m.SignalsScreen })));
+const EventsScreen = lazy(() => import("./screens/Events").then((m) => ({ default: m.EventsScreen })));
+const TodayScreen = lazy(() => import("./screens/Today").then((m) => ({ default: m.TodayScreen })));
+const ActionsScreen = lazy(() => import("./screens/Actions").then((m) => ({ default: m.ActionsScreen })));
+const FeedbackScreen = lazy(() => import("./screens/Feedback").then((m) => ({ default: m.FeedbackScreen })));
+const HelpScreen = lazy(() => import("./screens/Help").then((m) => ({ default: m.HelpScreen })));
+const MailboxesScreen = lazy(() => import("./screens/Mailboxes").then((m) => ({ default: m.MailboxesScreen })));
+const SequencesScreen = lazy(() => import("./screens/Sequences").then((m) => ({ default: m.SequencesScreen })));
+const AccessScreen = lazy(() => import("./screens/Access").then((m) => ({ default: m.AccessScreen })));
+const PeopleScreen = lazy(() => import("./screens/People").then((m) => ({ default: m.PeopleScreen })));
+const AlumniScreen = lazy(() => import("./screens/People").then((m) => ({ default: m.AlumniScreen })));
+const SidePanel = lazy(() => import("./SidePanel").then((m) => ({ default: m.SidePanel })));
+
+/** The /ui review page loads on demand, outside the main bundle. */
+const UIKitDemo = lazy(() => import("./ui/Demo").then((m) => ({ default: m.UIKitDemo })));
 
 /** MAIN_ID: the id of <main>, where the skip link takes keyboard focus. */
 const MAIN_ID = "sales-main";
-
-type Load = { kind: "loading" } | { kind: "noaccess" } | { kind: "error"; detail: string } | { kind: "ok" };
 
 interface Toast extends ToastInput {
   id: number;
 }
 
-function useAppearance() {
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** useAppearance applies the theme from localStorage (following the OS when
+ *  "system") and returns it with a setter for the account menu. */
+function useAppearance(): [Appearance, (a: Appearance) => void] {
+  const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storage() ?? { getItem: () => null }));
   useEffect(() => {
-    let storage: Storage | null = null;
-    try {
-      storage = window.localStorage;
-    } catch {
-      storage = null;
-    }
-    const appearance = readAppearance(storage ?? { getItem: () => null });
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const apply = () => applyAppearance(document.documentElement, appearance, mq?.matches ?? false);
     apply();
     mq?.addEventListener?.("change", apply);
     return () => mq?.removeEventListener?.("change", apply);
+  }, [appearance]);
+  const set = useCallback((a: Appearance) => {
+    const st = storage();
+    if (st) {
+      persistAppearance(st, a);
+    }
+    setAppearance(a);
   }, []);
+  return [appearance, set];
 }
 
 function Screen({ route }: { route: Route }) {
+  return (
+    <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+      <DreamScreen route={route} />
+    </Suspense>
+  );
+}
+
+function DreamScreen({ route }: { route: Route }) {
   switch (route.view) {
     case "map":
       return <MapScreen />;
@@ -114,104 +152,98 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
-function typing(el: Element | null): boolean {
-  if (!el) {
-    return false;
-  }
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable;
+/** G-chords of the Dream 100, Outreach and bottom screens: "g" then this
+ *  key (crm-ux.md 3.3: T today's work, S sequences). */
+const CHORDS: Partial<Record<Tab, string>> = { actions: "t", sequences: "s", help: "h" };
+
+/** G-chords of the CRM screens (crm-ux.md 3.3). */
+const CRM_CHORDS: Partial<Record<string, string>> = { deals: "d", accounts: "c", contacts: "p", tasks: "i", dashboards: "a" };
+
+/** Icons of the sidebar's bottom items. */
+const BOTTOM_ICONS: Record<string, IconName> = { mailboxes: "inbox", import: "file", settings: "settings", access: "lock", help: "info" };
+
+/** RecordCommands puts every company and person into the command palette
+ *  (what the header's search box did before): Enter opens the dossier,
+ *  ⌘Enter the side panel, Tab lists the record's actions. */
+function RecordCommands({ state, navigate, openPanel }: { state: SalesState; navigate: (href: string) => void; openPanel: (kind: "company" | "person", id: string) => void }) {
+  useCommands((): Command[] => {
+    const byId = new Map(state.companies.map((c) => [c.id, c.name]));
+    const record = (kind: "company" | "person", id: string, label: string, detail: string, keywords: string[]): Command => ({
+      id: `${kind}:${id}`,
+      kind,
+      icon: kind,
+      label,
+      detail,
+      keywords,
+      run: ({ alt }) => (alt ? openPanel(kind, id) : navigate(kind === "company" ? companyHref(id) : personHref(id))),
+      actions: () => [
+        { id: `${kind}:${id}:open`, label: "Open the dossier", icon: "expand", run: () => navigate(kind === "company" ? companyHref(id) : personHref(id)) },
+        { id: `${kind}:${id}:panel`, label: "Open in the side panel", icon: "sidebar", run: () => openPanel(kind, id) },
+      ],
+    });
+    return [
+      ...state.companies.map((c) => record("company", c.id, c.name, c.domain ?? "", [c.domain ?? ""])),
+      ...state.people.map((p) => {
+        const co = p.company_id ? byId.get(p.company_id) : undefined;
+        return record("person", p.id, p.name, [p.title, co].filter(Boolean).join(" · "), [p.title ?? "", co ?? ""]);
+      }),
+    ];
+  });
+  return null;
 }
 
-function Search({ state, navigate }: { state: SalesState; navigate: (href: string) => void }) {
-  const [text, setText] = useState("");
-  const [open, setOpen] = useState(false);
-  const [index, setIndex] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
-  const results = useMemo(() => searchSales(state, text, 10), [state, text]);
-
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(document.activeElement)) {
-        e.preventDefault();
-        input.current?.focus();
-        input.current?.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const pick = (i: number) => {
-    const r = results[i];
-    if (!r) {
-      return;
-    }
-    navigate(r.type === "company" ? companyHref(r.id) : personHref(r.id));
-    setText("");
-    setOpen(false);
-    input.current?.blur();
+/** CrmScreen: the CRM section's screens; each is filled in by its own
+ *  change, and until then the tab says what it will hold. */
+function CrmScreen({ route }: { route: Route }) {
+  const tab = CRM_TABS.find((t) => t.tab === route.crm) ?? CRM_TABS[0];
+  const Built = CRM_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Built route={route} id={route.id} />
+      </Suspense>
+    );
+  }
+  const what: Record<string, string> = {
+    deals: "Deals will be listed here as a table and as a pipeline board.",
+    accounts: "Customer companies with their deals, people and history will be listed here.",
+    contacts: "People with their mail, calls and tasks will be listed here.",
+    tasks: "Tasks and reminders from every deal and contact will be collected here.",
+    mail: "The shared inbox of the connected mailboxes will be shown here.",
+    dashboards: "Dashboards and reports will be shown here.",
   };
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setIndex((i) => Math.min(results.length - 1, i + 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setIndex((i) => Math.max(0, i - 1));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      pick(index);
-    } else if (e.key === "Escape") {
-      setText("");
-      setOpen(false);
-      input.current?.blur();
-    }
-  };
-  const listId = "sales-search-results";
   return (
-    <div className="sales-search">
-      <input
-        ref={input}
-        type="search"
-        placeholder="Search  /"
-        aria-label="Search companies and people"
-        role="combobox"
-        aria-expanded={open && results.length > 0}
-        aria-controls={listId}
-        aria-activedescendant={open && results[index] ? `sales-sr-${index}` : undefined}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setIndex(0);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onKeyDown={onKey}
-      />
-      {open && text.trim() && (
-        <ul id={listId} className="sales-search-results" role="listbox">
-          {results.length === 0 && <li className="sales-muted sales-search-none">Nothing found</li>}
-          {results.map((r, i) => (
-            <li
-              key={`${r.type}-${r.id}`}
-              id={`sales-sr-${i}`}
-              role="option"
-              aria-selected={i === index}
-              className={i === index ? "sales-search-on" : undefined}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pick(i);
-              }}
-              onMouseEnter={() => setIndex(i)}
-            >
-              <span className="sales-search-kind">{r.type === "company" ? "Company" : "Person"}</span>
-              <span className="sales-strong">{r.name}</span>
-              {r.detail && <span className="sales-muted">{r.detail}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+    <div className="sales-page" data-fb={`crm.${tab.tab}`}>
+      <EmptyState icon="deal" text={`${what[tab.tab]} The ${tab.label} screen is not built yet.`} />
+    </div>
+  );
+}
+
+/** SectionScreen: the Email campaigns and Forms sections. */
+function SectionScreen({ route }: { route: Route }) {
+  const Built = SECTION_SCREENS[route.view as "campaigns" | "forms"];
+  return (
+    <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+      <Built route={route} id={route.id} />
+    </Suspense>
+  );
+}
+
+/** ContentScreen: the Content section's screens, drawn as CrmScreen draws
+ *  the CRM's; a tab built elsewhere says what it will hold until then. */
+function ContentScreen({ route }: { route: Route }) {
+  const tab = CONTENT_TABS.find((t) => t.tab === route.content) ?? CONTENT_TABS[0];
+  const Built = CONTENT_SCREENS[tab.tab];
+  if (Built) {
+    return (
+      <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+        <Built route={route} id={route.id} />
+      </Suspense>
+    );
+  }
+  return (
+    <div className="sales-page" data-fb={`content.${tab.tab}`}>
+      <EmptyState icon="text" text={`The ${tab.label} screen is not built yet.`} />
     </div>
   );
 }
@@ -245,10 +277,18 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
 }
 
 export function SalesApp() {
-  useAppearance();
-  const headerRef = useRef<HTMLElement>(null);
+  return (
+    <AppProviders>
+      <SalesShell />
+    </AppProviders>
+  );
+}
+
+function SalesShell() {
+  const [appearance, setAppearance] = useAppearance();
+  const leave = useLeaveGuard();
   useEffect(() => {
-    const header = headerRef.current;
+    const header = document.querySelector<HTMLElement>(".ui-topbar");
     if (!header) return;
     const root = document.documentElement;
     const measure = () => root.style.setProperty("--sales-header-height", `${header.getBoundingClientRect().height}px`);
@@ -263,27 +303,38 @@ export function SalesApp() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const routeRef = useRef(route);
   routeRef.current = route;
-  const [state, setState] = useState<SalesState | null>(null);
-  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const { me, state, load, fullError, retry, afterWrite } = useShellData(route);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const seq = useRef(0);
   const toastSeq = useRef(0);
   const [feedbackMode, setFeedbackMode] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.shiftKey && (e.key === "F" || e.key === "f") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(document.activeElement)) {
-        e.preventDefault();
-        setFeedbackMode((on) => !on);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useShortcut("shift+f", () => setFeedbackMode((on) => !on), { label: "Turn feedback mode on or off", group: "Global" });
 
+  // The URL the app shows now: a Back with unsaved changes returns to it
+  // until the person answers the dialog.
+  const shown = useRef(window.location.pathname + window.location.search);
   useEffect(() => {
-    document.title = "aemarket";
-    const onPop = () => setRoute(parseRoute(window.location.pathname, window.location.search));
+    const onPop = () => {
+      const target = window.location.pathname + window.location.search;
+      if (!leave.dirty()) {
+        shown.current = target;
+        setRoute(parseRoute(window.location.pathname, window.location.search));
+        return;
+      }
+      window.history.pushState(null, "", shown.current);
+      void leave.confirmLeave().then((ok) => {
+        if (ok) {
+          window.history.pushState(null, "", target);
+          shown.current = target;
+          const u = new URL(target, window.location.origin);
+          setRoute(parseRoute(u.pathname, u.search));
+        }
+      });
+    };
+    // Forms and campaigns moved out of CRM: an old address shows the new one.
+    if (isLegacyPath(window.location.pathname)) {
+      window.history.replaceState(null, "", routeHref(parseRoute(window.location.pathname, window.location.search)));
+    }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -298,74 +349,35 @@ export function SalesApp() {
     [dismiss],
   );
 
-  // When the last fetch started and whether one is running: a return to the
-  // window does not download the whole state again within a minute.
-  const lastFetch = useRef<number | null>(null);
-  const inFlight = useRef(false);
-
-  const refresh = useCallback(async () => {
-    const mine = ++seq.current;
-    lastFetch.current = Date.now();
-    inFlight.current = true;
-    try {
-      const s = await salesApi.state();
-      if (mine === seq.current) {
-        setState(s);
-        setLoad({ kind: "ok" });
-      }
-    } catch (e) {
-      if (mine !== seq.current) {
-        return;
-      }
-      if (isNoAccess(e)) {
-        setLoad({ kind: "noaccess" });
-        return;
-      }
-      const detail = e instanceof SalesError ? e.detail : "The sales state could not be loaded.";
-      setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "error", detail }));
-    } finally {
-      if (mine === seq.current) {
-        inFlight.current = false;
-      }
-    }
-  }, []);
-
-  const retry = useCallback(() => {
-    setLoad({ kind: "loading" });
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    void refresh();
-    const onFocus = () => {
-      if (refetchOnFocus(lastFetch.current, inFlight.current, Date.now())) {
-        void refresh();
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") {
-        void refresh();
-      }
-    }, POLL_MS);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.clearInterval(timer);
-    };
-  }, [refresh]);
-
-  const navigate = useCallback((href: string) => {
-    const url = new URL(href, window.location.origin);
+  const go = useCallback((href: string) => {
+    const raw = new URL(href, window.location.origin);
+    const url = isLegacyPath(raw.pathname) ? new URL(routeHref(parseRoute(raw.pathname, raw.search)), window.location.origin) : raw;
     if (url.pathname + url.search !== window.location.pathname + window.location.search) {
       window.history.pushState(null, "", url.pathname + url.search);
     }
+    shown.current = url.pathname + url.search;
     setRoute(parseRoute(url.pathname, url.search));
     window.scrollTo?.(0, 0);
   }, []);
 
+  // navigate asks about unsaved changes when it leaves the screen (a change
+  // of the query alone stays on the screen).
+  const navigate = useCallback(
+    (href: string) => {
+      const next = new URL(href, window.location.origin);
+      if (next.pathname === window.location.pathname || !leave.dirty()) {
+        go(href);
+        return;
+      }
+      void leave.confirmLeave().then((ok) => ok && go(href));
+    },
+    [go, leave],
+  );
+
   const setQuery = useCallback((patch: Record<string, string | undefined>) => {
     const next = withQuery(routeRef.current, patch);
     window.history.replaceState(null, "", routeHref(next));
+    shown.current = window.location.pathname + window.location.search;
     routeRef.current = next;
     setRoute(next);
   }, []);
@@ -374,14 +386,14 @@ export function SalesApp() {
     async <T,>(fn: () => Promise<T>): Promise<RunResult<T>> => {
       try {
         const value = await fn();
-        await refresh();
+        await afterWrite();
         return { ok: true, value };
       } catch (e) {
         toast({ text: e instanceof Error ? e.message : "The request failed.", tone: "error" });
         return { ok: false };
       }
     },
-    [refresh, toast],
+    [afterWrite, toast],
   );
 
   const ctx: SalesCtx | null = useMemo(() => {
@@ -404,71 +416,113 @@ export function SalesApp() {
     };
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
-  const active = tabOf(route.view);
-  const tabLink = (t: { tab: Tab; label: string }) => {
-    const href = routeHref({ view: t.tab, query: {} });
-    return (
-      <a
-        key={t.tab}
-        href={href}
-        className={t.tab === active ? "sales-tab sales-tab-on" : "sales-tab"}
-        data-fb={`tab.${t.tab}`}
-        aria-current={t.tab === active ? "page" : undefined}
-        onClick={(e) => {
-          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-            return;
-          }
-          e.preventDefault();
-          (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
-          navigate(href);
-        }}
-      >
-        {t.label}
-      </a>
-    );
+  const view = route.view;
+  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
+  const section = sectionOf(route);
+  const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!me?.can_write : !!me?.can_admin);
+  // A reviewer sees the CFP review of the forms naming them and nothing else.
+  const reviewer = me?.role === "reviewer";
+  const reviewing = view === "forms" && route.sub === "review" && !route.id;
+  useEffect(() => {
+    if (reviewer && !reviewing) {
+      window.history.replaceState(null, "", sectionHref("forms", "review"));
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    }
+  }, [reviewer, reviewing]);
+  const sections: ShellSection[] =
+    load.kind === "noaccess"
+      ? []
+      : reviewer
+        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }]
+        : [
+          {
+            id: "dream100",
+            label: "Dream 100",
+            icon: "star",
+            href: routeHref({ view: "actions", query: {} }),
+            tabs: DREAM100_TABS.map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+          },
+          {
+            id: "crm",
+            label: "CRM",
+            icon: "deal",
+            href: crmHref("deals"),
+            tabs: CRM_TABS.filter((t) => !CRM_ADMIN_TABS.has(t.tab) || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: crmHref(t.tab), chord: CRM_CHORDS[t.tab] })),
+          },
+          {
+            id: "outreach",
+            label: "Outreach",
+            icon: "sequence",
+            href: routeHref({ view: "sequences", query: {} }),
+            chord: "o",
+            tabs: OUTREACH_TABS.filter((t) => (!t.admin || me?.can_admin) && (!t.write || me?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+          },
+          {
+            id: "campaigns",
+            label: "Email campaigns",
+            icon: "send",
+            href: sectionHref("campaigns"),
+            chord: "n",
+            tabs: CAMPAIGNS_TABS.filter((t) => !t.admin || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("campaigns", t.tab), chord: t.tab === "campaigns" ? "m" : undefined })),
+          },
+          {
+            id: "forms",
+            label: "Forms",
+            icon: "form",
+            href: sectionHref("forms"),
+            chord: "f",
+            tabs: FORMS_TABS.map((t) => ({ id: t.tab, label: t.label, href: sectionHref("forms", t.tab) })),
+          },
+          {
+            id: "content",
+            label: "Content",
+            icon: "text",
+            href: contentHref("articles"),
+            chord: "w",
+            tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
+          },
+          ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
+            id: t,
+            label: TABS.find((x) => x.tab === t)?.label ?? t,
+            icon: BOTTOM_ICONS[t],
+            href: routeHref({ view: t, query: {} }),
+            bottom: true,
+            chord: CHORDS[t],
+            tabs: [],
+          })),
+        ];
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
+  const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
+  const shellSection = sections.find((x) => x.id === section);
+  const shellTab = shellSection?.tabs.find((t) => t.id === activeTab);
+  const pageTitle = view === "ui" ? "UI kit" : shellTab && shellSection ? `${shellTab.label} · ${shellSection.label}` : shellSection?.label;
+  const routeKey = routeHref({ ...route, query: {} });
+
+  const signOut = () => {
+    const f = document.createElement("form");
+    f.method = "post";
+    f.action = "/auth/logout";
+    document.body.appendChild(f);
+    f.submit();
   };
-  const header = (
-    <header ref={headerRef} className="app-header sales-header" data-fb="header">
-      <div className="brand">
-        <a href={`${SALES_BASE}/`} className="sales-brand" onClick={(e) => { e.preventDefault(); navigate(`${SALES_BASE}/`); }}>
-          <Logo className="brand-logo" />
-        </a>
-      </div>
-      {load.kind !== "noaccess" && (
-        <nav className="sales-tabs" aria-label="aemarket" data-fb="tabs">
-          {TABS.filter((t) => !ADMIN_TABS.has(t.tab)).map((t) => tabLink(t))}
-          {(() => {
-            const admin = TABS.filter((t) => ADMIN_TABS.has(t.tab) && (t.tab === "import" ? state?.can_write : state?.can_admin));
-            if (admin.length === 0) {
-              return null;
-            }
-            const on = admin.some((t) => t.tab === active);
-            return (
-              <details className="sales-admin-menu" data-fb="tabs.admin">
-                <summary className={on ? "sales-tab sales-tab-on" : "sales-tab"}>Admin</summary>
-                <div className="sales-admin-list">{admin.map((t) => tabLink(t))}</div>
-              </details>
-            );
-          })()}
-        </nav>
-      )}
-      <div className="account sales-account">
-        {state && load.kind === "ok" && <Search state={state} navigate={navigate} />}
-        {state && load.kind === "ok" && state.can_write && (
-          <button
-            type="button"
-            className={`btn sales-fb-toggle${feedbackMode ? " sales-fb-toggle-on" : ""}`}
-            aria-pressed={feedbackMode}
-            title="Comment on any part of the interface (Shift+F)"
-            onClick={() => setFeedbackMode(!feedbackMode)}
-          >
-            {feedbackMode ? "Leave feedback mode" : "Feedback mode"}
-          </button>
-        )}
-        {state?.aeman_url && <a href={state.aeman_url} className="sales-muted">aeman</a>}
-        <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign out</button></form>
-      </div>
-    </header>
+  const account = (
+    <AccountMenu
+      login={me?.me}
+      theme={appearance.mode}
+      onTheme={(mode) => setAppearance({ ...appearance, mode })}
+      items={[
+        ...(me && load.kind === "ok" && me.can_write
+          ? [{ id: "feedback", label: "Feedback mode", checked: feedbackMode, shortcut: "shift+f", run: () => setFeedbackMode(!feedbackMode) }]
+          : []),
+        ...(me?.aeman_url ? [{ id: "aeman", label: "Open aeman", icon: "external" as const, run: () => window.location.assign(me.aeman_url as string) }] : []),
+      ]}
+      signOut={signOut}
+    />
+  );
+  const brand = (
+    <a href={`${SALES_BASE}/`} className="sales-brand" aria-label="aemarket" onClick={(e) => { e.preventDefault(); navigate(`${SALES_BASE}/`); }}>
+      <Logo className="brand-logo" />
+    </a>
   );
 
   return (
@@ -485,38 +539,88 @@ export function SalesApp() {
       >
         Skip to content
       </a>
-      {header}
-      <main id={MAIN_ID} tabIndex={-1} className="sales-main" data-fb={`screen.${route.view}`}>
-        {load.kind === "loading" && !state && (
-          <p className="sales-center-note sales-muted" role="status">
-            Loading…
-          </p>
-        )}
-        {load.kind === "noaccess" && (
-          <div className="sales-center-note">
-            <p>This account has no access to sales.</p>
-            <p>
-              <a href="/">Back to the board</a>
+      <AppShell
+        brand={brand}
+        sections={sections}
+        activeSection={section}
+        activeTab={activeTab}
+        navigate={navigate}
+        title={view === "ui" ? "UI kit" : undefined}
+        bell={
+          load.kind === "ok" && !reviewer ? (
+            <CrmBell navigate={navigate} today={state?.today.date ?? me?.today ?? new Date().toISOString().slice(0, 10)} />
+          ) : undefined
+        }
+        account={account}
+        mainId={MAIN_ID}
+        pageTitle={pageTitle}
+        routeKey={routeKey}
+        banner={load.kind === "ok" && me?.can_admin ? <OpsBanner onOpen={() => navigate(`${crmHref("settings")}?section=status`)} /> : undefined}
+      >
+        <div className="sales-main" data-fb={`screen.${route.view}`}>
+          {((load.kind === "loading" && !state) || (load.kind === "ok" && !state && !fullError)) && (
+            <p className="sales-center-note sales-muted" role="status">
+              Loading…
             </p>
-          </div>
-        )}
-        {load.kind === "error" && !state && (
-          <div className="sales-center-note" role="alert">
-            <p>The data could not be loaded. {load.detail}</p>
-            <button type="button" className="btn btn-primary" onClick={retry}>
-              Retry
-            </button>
-          </div>
-        )}
-        {ctx && load.kind === "ok" && (
-          <SalesProvider value={ctx}>
-            <Screen route={route} />
-            {route.query.panel && <SidePanel value={route.query.panel} />}
-            {feedbackMode && <FeedbackLayer />}
-            {route.query.fb && <FeedbackHighlight />}
-          </SalesProvider>
-        )}
-      </main>
+          )}
+          {load.kind === "noaccess" && (
+            <div className="sales-center-note">
+              <p>This account has no access to aemarket. Ask an administrator to add it on the Access page.</p>
+              <form method="post" action="/auth/logout"><button className="btn" type="submit">Sign in with another account</button></form>
+            </div>
+          )}
+          {(load.kind === "error" || (load.kind === "ok" && fullError)) && !state && (
+            <div className="sales-center-note" role="alert">
+              <p>The data could not be loaded. {load.kind === "error" ? load.detail : fullError}</p>
+              <button type="button" className="btn btn-primary" onClick={retry}>
+                Retry
+              </button>
+            </div>
+          )}
+          {ctx && state && load.kind === "ok" && reviewer && (
+            <SalesProvider value={ctx}>{reviewing && <SectionScreen route={route} />}</SalesProvider>
+          )}
+          {ctx && state && load.kind === "ok" && !reviewer && (
+            <SalesProvider value={ctx}>
+              <RecordCommands state={state} navigate={navigate} openPanel={openPanel} />
+              <AppCommands navigate={navigate} canWrite={state.can_write} canAdmin={!!state.can_admin} />
+              {view === "crm" ? (
+                <CrmScreen route={route} />
+              ) : view === "content" ? (
+                <ContentScreen route={route} />
+              ) : view === "campaigns" || view === "forms" ? (
+                <SectionScreen route={route} />
+              ) : view === "ui" ? (
+                state.can_admin ? (
+                  <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
+                    <UIKitDemo today={state.today.date} />
+                  </Suspense>
+                ) : (
+                  <div className="sales-center-note">
+                    <p>The UI kit page is open to admins only.</p>
+                  </div>
+                )
+              ) : (
+                <>
+                  {route.missing && (
+                    <p className="sales-center-note sales-muted" role="status">
+                      There is no page at {route.missing}, so today's Actions are shown instead.
+                    </p>
+                  )}
+                  <Screen route={route} />
+                </>
+              )}
+              {route.query.panel && (
+                <Suspense fallback={null}>
+                  <SidePanel value={route.query.panel} />
+                </Suspense>
+              )}
+              {feedbackMode && <FeedbackLayer />}
+              {route.query.fb && <FeedbackHighlight />}
+            </SalesProvider>
+          )}
+        </div>
+      </AppShell>
       <Toasts toasts={toasts} dismiss={dismiss} />
     </div>
   );

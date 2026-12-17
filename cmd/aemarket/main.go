@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/pipedrive"
 	"github.com/aenix-io/aemarket/internal/secretbox"
 	"github.com/aenix-io/aemarket/internal/server"
@@ -42,6 +43,9 @@ func usage(w io.Writer) {
 
 Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
+  aemarket crm <command>    import Pipedrive, load forms: the CRM tools
+  aemarket gdpr purge       rewrite the data history without erased people
+  aemarket content <command>  import the articles, sync them with the project folders
   aemarket version          print the version
 
 Run "aemarket serve -h" for the flags and the environment.
@@ -63,6 +67,12 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 			return err
 		}
 		return serve(cfg)
+	case "crm":
+		return runCRM(args[1:], env, stderr)
+	case "gdpr":
+		return runGDPR(args[1:], stderr)
+	case "content":
+		return runContentCmd(args[1:], env, stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stderr, version)
 		return nil
@@ -77,9 +87,15 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 
 // serveConfig is everything serve needs, flags and environment read.
 type serveConfig struct {
-	Listen    string
-	RepoURL   string
-	DataDir   string
+	Listen  string
+	RepoURL string
+	DataDir string
+	// FilesDir holds the CRM's file bytes, addressed by SHA-256.
+	FilesDir string
+	// TmpDir is where uploads larger than the memory limit are spooled
+	// while they are read: a writable volume, since the root file system
+	// of the container is read-only.
+	TmpDir    string
 	DevLogin  string
 	GitToken  string
 	Auth      server.Config
@@ -106,6 +122,12 @@ type serveConfig struct {
 	// DevFakeConnectors puts the fakes in place of every outside service:
 	// a local demo, loopback only.
 	DevFakeConnectors bool
+	// Campaigns: the newsletter's relay, unsubscribe secret and SNS topics.
+	Campaigns campaignConfig
+	// Content: the publisher's OAuth clients and the browser worker.
+	Content contentConfig
+	// OpsToken authenticates the backup job's reports to POST /hooks/backup.
+	OpsToken string
 }
 
 // parseServe reads the flags, falling back to the environment; the
@@ -138,11 +160,67 @@ Environment (secrets are read from the environment only):
   AEMARKET_AEMAN_URL           aeman's address, for a link in the header (optional)
   AEMARKET_PIPEDRIVE_WEBHOOK_USER, AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD
                             the basic auth of Pipedrive's webhooks to POST /hooks/pipedrive
-
+  AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
+  AEMARKET_TURNSTILE_SITE_KEY, AEMARKET_TURNSTILE_SECRET
+                            Cloudflare Turnstile in every public form (optional)
+  AEMARKET_TRUSTED_PROXIES     the networks of our own proxies (the ingress), comma-separated CIDRs; only
+                            behind them the forms read X-Forwarded-For (default: trust no proxy)
+  AEMARKET_SMTP_HOST, AEMARKET_SMTP_PORT (default 587), AEMARKET_SMTP_USER, AEMARKET_SMTP_PASSWORD
+                            the relay campaigns are sent through, e.g. Amazon SES (optional)
+  AEMARKET_UNSUBSCRIBE_SECRET  signs the unsubscribe links, 32 characters or more
+                            (default: derived from AEMARKET_SECRET_KEY)
+  AEMARKET_OPS_TOKEN           the backup job's bearer token for POST /hooks/backup (optional)
+  AEMARKET_TMP                 where uploads are spooled while read; default <files-dir>/tmp
+  AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
+                            switches POST /hooks/ses on
+` + contentUsage + `
 Flags:
 `
 
 func parseServe(args []string, env func(string) string, stderr io.Writer) (serveConfig, error) {
+	c, committer, err := parseServeFlags(args, env, stderr)
+	if err != nil {
+		return c, err
+	}
+	if c.FilesDir = strings.TrimSpace(c.FilesDir); c.FilesDir == "" {
+		c.FilesDir = filepath.Join(c.DataDir, "files")
+	}
+	if c.TmpDir = strings.TrimSpace(env("AEMARKET_TMP")); c.TmpDir == "" {
+		c.TmpDir = filepath.Join(c.FilesDir, "tmp")
+	}
+	if c.Committer, err = parseCommitter(committer); err != nil {
+		return c, err
+	}
+	c.RepoURL = strings.TrimSpace(c.RepoURL)
+	if c.RepoURL == "" {
+		return c, errors.New("no data repository: set --data-repo or AEMARKET_REPO")
+	}
+	c.DevLogin = strings.TrimSpace(c.DevLogin)
+	if c.DevLogin != "" && !server.IsLoopback(c.Listen) {
+		return c, server.ErrNotLoopback
+	}
+	if err := parseSignIn(&c, env); err != nil {
+		return c, err
+	}
+	if err := parseOutside(&c, env); err != nil {
+		return c, err
+	}
+	if c.Campaigns, err = parseCampaigns(env, c.SecretKey); err != nil {
+		return c, err
+	}
+	c.Content = parseContent(env, c.DataDir)
+	c.Location = time.Local
+	if tz := strings.TrimSpace(env("AEMARKET_TZ")); tz != "" {
+		if c.Location, err = time.LoadLocation(tz); err != nil {
+			return c, fmt.Errorf("AEMARKET_TZ: %w", err)
+		}
+	}
+	return c, nil
+}
+
+// parseServeFlags reads the command line, each flag falling back to its
+// environment variable; it returns the committer still unparsed.
+func parseServeFlags(args []string, env func(string) string, stderr io.Writer) (serveConfig, string, error) {
 	pick := func(k, def string) string {
 		if v := strings.TrimSpace(env(k)); v != "" {
 			return v
@@ -155,6 +233,7 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	fs.StringVar(&c.Listen, "listen", pick("AEMARKET_LISTEN", "127.0.0.1:8790"), "address to listen on (AEMARKET_LISTEN)")
 	fs.StringVar(&c.RepoURL, "data-repo", pick("AEMARKET_REPO", ""), "the private sales data repository, HTTPS clone URL (AEMARKET_REPO)")
 	fs.StringVar(&c.DataDir, "data", pick("AEMARKET_DATA", "data"), "where the clone lives (AEMARKET_DATA)")
+	fs.StringVar(&c.FilesDir, "files-dir", pick("AEMARKET_FILES_DIR", ""), "where the CRM's file bytes live, by SHA-256; default <data>/files (AEMARKET_FILES_DIR)")
 	fs.StringVar(&c.DevLogin, "dev-login", "", "skip sign-in and grant this login admin access (loopback --listen only; a local demo)")
 	committer := fs.String("committer", pick("AEMARKET_COMMITTER", "aemarket <aemarket@localhost>"), "the commits' committer, \"Name <email>\" (AEMARKET_COMMITTER)")
 	fs.StringVar(&c.AuthorEmail, "author-email", pick("AEMARKET_AUTHOR_EMAIL", ""), "a commit author's address, {login} replaced (AEMARKET_AUTHOR_EMAIL)")
@@ -170,23 +249,17 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return c, err
+		return c, "", err
 	}
 	if fs.NArg() > 0 {
-		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
+		return c, "", fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	var err error
-	if c.Committer, err = parseCommitter(*committer); err != nil {
-		return c, err
-	}
-	c.RepoURL = strings.TrimSpace(c.RepoURL)
-	if c.RepoURL == "" {
-		return c, errors.New("no data repository: set --data-repo or AEMARKET_REPO")
-	}
-	c.DevLogin = strings.TrimSpace(c.DevLogin)
-	if c.DevLogin != "" && !server.IsLoopback(c.Listen) {
-		return c, server.ErrNotLoopback
-	}
+	return c, *committer, nil
+}
+
+// parseSignIn reads the data repository's credential and the sign-in
+// providers from the environment.
+func parseSignIn(c *serveConfig, env func(string) string) error {
 	c.GitToken = env("AEMARKET_GIT_TOKEN")
 	c.Auth = server.Config{
 		GitHubClientID: env("AEMARKET_GITHUB_CLIENT_ID"), GitHubClientSecret: env("AEMARKET_GITHUB_CLIENT_SECRET"),
@@ -196,20 +269,25 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		Admins: strings.Split(env("AEMARKET_ADMINS"), ","), AemanURL: env("AEMARKET_AEMAN_URL"),
 	}
 	if c.DevLogin == "" && (c.Auth.SessionKey == "" || (c.Auth.GitHubClientID == "" && c.Auth.OIDCClientID == "")) {
-		return c, errors.New("configure a sign-in provider and AEMARKET_SESSION_KEY")
+		return errors.New("configure a sign-in provider and AEMARKET_SESSION_KEY")
 	}
 	if (c.Auth.GitHubClientID == "") != (c.Auth.GitHubClientSecret == "") {
-		return c, errors.New("configure both GitHub client credentials")
+		return errors.New("configure both GitHub client credentials")
 	}
 	if c.Auth.OIDCClientID != "" && (c.Auth.OIDCClientSecret == "" || c.Auth.OIDCIssuer == "") {
-		return c, errors.New("configure OIDC issuer and client credentials")
+		return errors.New("configure OIDC issuer and client credentials")
 	}
+	return nil
+}
 
+// parseOutside reads the outside services (Pipedrive, the connectors,
+// Google, the webhooks, the forms' protection) and the sealing key.
+func parseOutside(c *serveConfig, env func(string) string) error {
 	c.PipedriveToken = env("AEMARKET_PIPEDRIVE_TOKEN")
 	c.PipedriveDomain = env("AEMARKET_PIPEDRIVE_DOMAIN")
 	c.PipedriveReadOnly = yes(env("AEMARKET_PIPEDRIVE_READONLY"))
 	if c.DevFakeConnectors && !server.IsLoopback(c.Listen) {
-		return c, errors.New("--dev-fake-connectors stands fakes in for every outside service; it is refused unless --listen is a loopback address")
+		return errors.New("--dev-fake-connectors stands fakes in for every outside service; it is refused unless --listen is a loopback address")
 	}
 	c.ApolloKey, c.ClayKey, c.MailReachKey = env("AEMARKET_APOLLO_KEY"), env("AEMARKET_CLAY_KEY"), env("AEMARKET_MAILREACH_KEY")
 	c.MailReachWorkspace = env("AEMARKET_MAILREACH_WORKSPACE")
@@ -218,26 +296,31 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	if c.DevLogin == "" {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-			return c, errors.New("AEMARKET_PUBLIC_URL must be an HTTPS origin")
+			return errors.New("AEMARKET_PUBLIC_URL must be an HTTPS origin")
 		}
 		c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	}
 	c.HookUser, c.HookPassword = env("AEMARKET_PIPEDRIVE_WEBHOOK_USER"), env("AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD")
+	c.OpsToken = strings.TrimSpace(env("AEMARKET_OPS_TOKEN"))
+	c.Auth.FormsKey = env("AEMARKET_FORMS_KEY")
+	c.Auth.TurnstileSiteKey, c.Auth.TurnstileSecret = strings.TrimSpace(env("AEMARKET_TURNSTILE_SITE_KEY")), env("AEMARKET_TURNSTILE_SECRET")
+	if (c.Auth.TurnstileSiteKey == "") != (c.Auth.TurnstileSecret == "") {
+		return errors.New("set both AEMARKET_TURNSTILE_SITE_KEY and AEMARKET_TURNSTILE_SECRET, or neither")
+	}
+	proxies, err := server.ParseTrustedProxies(env("AEMARKET_TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
+	c.Auth.TrustedProxies = proxies
 	if c.SecretKey != "" {
 		if _, err := secretbox.New(c.SecretKey); err != nil {
-			return c, err
+			return err
 		}
 	}
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
-		return c, errors.New("set both AEMARKET_GOOGLE_CLIENT_ID and AEMARKET_GOOGLE_CLIENT_SECRET, or neither")
+		return errors.New("set both AEMARKET_GOOGLE_CLIENT_ID and AEMARKET_GOOGLE_CLIENT_SECRET, or neither")
 	}
-	c.Location = time.Local
-	if tz := strings.TrimSpace(env("AEMARKET_TZ")); tz != "" {
-		if c.Location, err = time.LoadLocation(tz); err != nil {
-			return c, fmt.Errorf("AEMARKET_TZ: %w", err)
-		}
-	}
-	return c, nil
+	return nil
 }
 
 // yes reads a yes/no environment value.
@@ -272,50 +355,41 @@ func gitAuth(repoURL, token string) *gitstore.Remote {
 	return r
 }
 
-func serve(c serveConfig) error {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	opts := gitstore.Options{Committer: c.Committer}
-	if c.AuthorEmail != "" {
-		tpl := c.AuthorEmail
-		opts.AuthorEmail = func(login string) string { return strings.ReplaceAll(tpl, "{login}", login) }
+// useTmpDir makes dir the process's temporary directory: Go's multipart
+// parser spools large parts to os.TempDir, which reads TMPDIR. The
+// directory must be writable, checked by a file written and removed.
+func useTmpDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("AEMARKET_TMP: %w", err)
 	}
-	openCtx, cancelOpen := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancelOpen()
-	st, err := store.Open(openCtx, filepath.Join(c.DataDir, "sales"), *gitAuth(c.RepoURL, c.GitToken), opts, log)
+	f, err := os.CreateTemp(dir, "probe-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("AEMARKET_TMP %s is not writable: %w", dir, err)
 	}
-	var pd service.Pipedrive
-	if c.PipedriveToken != "" {
-		pd = pipedrive.New(c.PipedriveToken, c.PipedriveDomain)
-	}
-	svc := service.NewService(st, pd)
-	svc.Location = c.Location
-	svc.PipedriveReadOnly = c.PipedriveReadOnly
-	if err := wireV3(c, svc, st, pd, log); err != nil {
-		return err
-	}
+	_ = f.Close()
+	_ = os.Remove(f.Name())
+	return os.Setenv("TMPDIR", dir)
+}
 
-	ui, err := web.DistFS()
+func serve(c serveConfig) error {
+	// The store's reports of files that do not decode reach the status.
+	log := slog.New(service.WatchLog(slog.NewTextHandler(os.Stderr, nil)))
+	slog.SetDefault(log)
+	if err := useTmpDir(c.TmpDir); err != nil {
+		return err
+	}
+	st, svc, err := openService(c, log)
 	if err != nil {
 		return err
 	}
-	c.Auth.DevLogin, c.Auth.UI, c.Auth.Health, c.Auth.Logger = c.DevLogin, ui, st.Err, log
-	c.Auth.PublicURL, c.Auth.HookUser, c.Auth.HookPassword = c.PublicURL, c.HookUser, c.HookPassword
-	srv := server.New(c.Auth, svc)
+	srv, err := newServer(c, st, svc, log)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	syncDone := make(chan struct{})
-	go func() {
-		defer close(syncDone)
-		st.Run(ctx, c.SyncInterval)
-	}()
-	seqDone := make(chan struct{})
-	go func() {
-		defer close(seqDone)
-		svc.V3.Exec.Run(ctx, c.SequenceInterval)
-	}()
+	waitLoops := runLoops(ctx, c, st, svc)
 
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
@@ -336,14 +410,106 @@ func serve(c serveConfig) error {
 		return err
 	case <-ctx.Done():
 	}
+	srv.SetDraining()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = hs.Shutdown(shutCtx)
-	<-syncDone
-	<-seqDone
-	// Push what was written before going.
+	waitLoops()
+	// Push what the other loops wrote after the sync loop's own last push.
 	if err := st.Sync(shutCtx); err != nil {
 		log.Warn("the last push failed; the commits stay in the clone", "err", err)
 	}
 	return nil
+}
+
+// openService opens the data repository and wires the service with every
+// connector the configuration names.
+func openService(c serveConfig, log *slog.Logger) (*store.Store, *service.Service, error) {
+	opts := gitstore.Options{Committer: c.Committer}
+	if c.AuthorEmail != "" {
+		tpl := c.AuthorEmail
+		opts.AuthorEmail = func(login string) string { return strings.ReplaceAll(tpl, "{login}", login) }
+	}
+	openCtx, cancelOpen := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancelOpen()
+	st, err := store.Open(openCtx, filepath.Join(c.DataDir, "sales"), *gitAuth(c.RepoURL, c.GitToken), opts, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	var pd service.Pipedrive
+	if c.PipedriveToken != "" {
+		pd = pipedrive.New(c.PipedriveToken, c.PipedriveDomain)
+	}
+	svc := service.NewService(st, pd)
+	svc.Location = c.Location
+	if svc.Files, err = blobstore.New(c.FilesDir); err != nil {
+		return nil, nil, err
+	}
+	svc.PipedriveReadOnly = c.PipedriveReadOnly
+	svc.PublicURL = c.PublicURL
+	svc.StateDir = filepath.Join(c.DataDir, "state")
+	svc.Ops = service.OpsDeps{Token: c.OpsToken, Admins: c.Auth.Admins}
+	if err := wireV3(c, svc, st, pd, log); err != nil {
+		return nil, nil, err
+	}
+	wireCampaigns(c, svc, log)
+	wireContent(c, svc, log)
+	return st, svc, nil
+}
+
+// newServer builds the HTTP server over the service: the UI, the health
+// and the sign-in configuration.
+func newServer(c serveConfig, st *store.Store, svc *service.Service, log *slog.Logger) (*server.Server, error) {
+	ui, err := web.DistFS()
+	if err != nil {
+		return nil, err
+	}
+	c.Auth.DevLogin, c.Auth.UI, c.Auth.Health, c.Auth.Logger = c.DevLogin, ui, st.Err, log
+	c.Auth.BrokenFiles = func() []string {
+		var out []string
+		for _, b := range st.BrokenFiles() {
+			out = append(out, b.Path)
+		}
+		return out
+	}
+	c.Auth.PublicURL, c.Auth.HookUser, c.Auth.HookPassword = c.PublicURL, c.HookUser, c.HookPassword
+	return server.New(c.Auth, svc), nil
+}
+
+// runLoops starts the background loops (sync, sequences, campaigns,
+// content, status, reminders) and returns a wait for all of them to end
+// once ctx is done.
+func runLoops(ctx context.Context, c serveConfig, st *store.Store, svc *service.Service) func() {
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		st.Run(ctx, c.SyncInterval)
+	}()
+	seqDone := make(chan struct{})
+	go func() {
+		defer close(seqDone)
+		svc.V3.Exec.Run(ctx, c.SequenceInterval)
+	}()
+	campaignsDone := runCampaigns(ctx, c, svc)
+	contentDone := runContent(ctx, svc)
+
+	statusDone := make(chan struct{})
+	go func() {
+		defer close(statusDone)
+		svc.RunStatus(ctx, 15*time.Second)
+	}()
+	remindDone := make(chan struct{})
+	go func() {
+		defer close(remindDone)
+		svc.RunReminders(ctx, time.Minute)
+	}()
+
+	return func() {
+		<-statusDone
+		<-syncDone
+		<-seqDone
+		<-remindDone
+		<-campaignsDone
+		<-contentDone
+	}
 }

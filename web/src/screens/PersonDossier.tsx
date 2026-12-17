@@ -6,7 +6,6 @@ import { useState } from "react";
 import { salesApi } from "../api";
 import { AsyncButton, Chip, Empty, ExternalLink, Quiet, RelDate, linkedinUrl } from "../components";
 import { Link, useSales } from "../context";
-import { absoluteDate } from "../format";
 import { ExcludeForm, MoveForm, PersonForm, SnoozeForm } from "../forms";
 import { ContentSection, ScoresSection } from "../DossierParts";
 import { EventsSection } from "../DossierV4";
@@ -15,9 +14,11 @@ import { PERSON_STAGES, roleLabel, segmentLabel, seniorityLabel, stageLabel } fr
 import { QuickLog } from "../QuickLog";
 import { exclusionLabel, snoozeLine } from "../prep";
 import { PostEditor } from "../PrepParts";
-import { companyHref, routeHref } from "../routes";
+import { companyHref, crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { PersonStage } from "../types";
+import { datesInText, dayOf, formatDay, formatDayLong, formatPartialDay } from "../ui/format";
+import { userName } from "../users";
 
 export function StageStepper({ stage }: { stage: PersonStage }) {
   const at = PERSON_STAGES.indexOf(stage);
@@ -87,7 +88,8 @@ export function PersonDossier({ id }: { id: string }) {
           {person.location && <span className="sales-muted">{person.location}</span>}
           {person.linkedin && <ExternalLink href={linkedinUrl(person.linkedin)}>LinkedIn</ExternalLink>}
           {person.email && <a href={`mailto:${person.email}`}>{person.email}</a>}
-          {person.owner && <span className="sales-muted">Owner: {person.owner}</span>}
+          <Link href={crmHref("contacts", person.id)}>CRM record</Link>
+          {person.owner && <span className="sales-muted">Owner: {userName(person.owner)}</span>}
         </div>
         {person.history && person.history.length > 0 && (
           <div className="sales-dossier-meta">
@@ -96,14 +98,14 @@ export function PersonDossier({ id }: { id: string }) {
               <HelpTip id="person.history" />
             </span>
             {person.history.map((h, i) => (
-              <span key={i} title={h.until ? `Until ${absoluteDate(h.until)}` : undefined}>
+              <span key={i} title={h.until ? `Until ${formatDayLong(h.until)}` : undefined}>
                 {h.company_id && companies.has(h.company_id) ? (
                   <Link href={companyHref(h.company_id)}>{h.company_name}</Link>
                 ) : (
                   h.company_name
                 )}
                 {h.title && <span className="sales-muted"> · {h.title}</span>}
-                {h.until && <span className="sales-muted"> · until {h.until.slice(0, 7)}</span>}
+                {h.until && <span className="sales-muted"> · until {formatPartialDay(h.until.length > 7 ? h.until.slice(0, 7) : h.until)}</span>}
               </span>
             ))}
           </div>
@@ -115,7 +117,7 @@ export function PersonDossier({ id }: { id: string }) {
               {person.excluded.note && ` · ${person.excluded.note}`}
             </span>
             <span className="sales-muted">
-              {[person.excluded.by && `by ${person.excluded.by}`, person.excluded.at && `on ${absoluteDate(person.excluded.at.slice(0, 10))}`].filter(Boolean).join(" ")}
+              {[person.excluded.by && `by ${person.excluded.by}`, person.excluded.at && `on ${formatDay(dayOf(person.excluded.at), state.today.date)}`].filter(Boolean).join(" ")}
             </span>
             {canWrite && (
               <AsyncButton
@@ -197,7 +199,7 @@ export function PersonDossier({ id }: { id: string }) {
             Next step
             <HelpTip id="person.next_step" />
           </span>
-          <p>{person.next_step || "—"}</p>
+          <p>{datesInText(person.next_step) || "—"}</p>
         </div>
         {BEFORE_CONNECTED.has(person.stage) && (
           <div className="sales-thresholds">

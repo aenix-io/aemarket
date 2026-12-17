@@ -1,0 +1,90 @@
+[
+ {
+  "id": 101,
+  "subject": "Platform question",
+  "parties": {
+   "from": [
+    {
+     "email_address": "alice@acme.io",
+     "name": "Alice",
+     "linked_person_id": 1,
+     "linked_organization_id": 1
+    }
+   ],
+   "to": [
+    {
+     "email_address": "owner@example.com",
+     "name": "Owner",
+     "linked_person_id": null,
+     "linked_organization_id": null
+    }
+   ],
+   "cc": [],
+   "bcc": []
+  },
+  "folders": [
+   "inbox",
+   "sent"
+  ],
+  "deal_id": 1,
+  "lead_id": null,
+  "first_message_timestamp": "2026-05-01T08:00:00.000Z",
+  "last_message_timestamp": "2026-05-02T08:00:00.000Z",
+  "add_time": "2026-05-01T08:00:00.000Z",
+  "deleted_flag": 0
+ },
+ {
+  "id": 102,
+  "subject": "Not downloaded",
+  "parties": {
+   "from": [
+    {
+     "email_address": "dan@initech.example",
+     "name": "Dan",
+     "linked_person_id": 4,
+     "linked_organization_id": null
+    }
+   ],
+   "to": [],
+   "cc": [],
+   "bcc": []
+  },
+  "folders": [
+   "inbox"
+  ],
+  "deal_id": null,
+  "first_message_timestamp": "2026-05-03T08:00:00.000Z",
+  "last_message_timestamp": "2026-05-03T08:00:00.000Z",
+  "deleted_flag": 0
+ },
+ {
+  "id": 103,
+  "subject": "Half written",
+  "parties": {
+   "from": [],
+   "to": [],
+   "cc": [],
+   "bcc": []
+  },
+  "folders": [
+   "sent"
+  ],
+  "first_message_timestamp": "2026-05-04T08:00:00.000Z",
+  "last_message_timestamp": "2026-05-04T08:00:00.000Z",
+  "deleted_flag": 0
+ },
+ {
+  "id": 104,
+  "subject": "Deleted",
+  "parties": {
+   "from": [],
+   "to": [],
+   "cc": [],
+   "bcc": []
+  },
+  "folders": [
+   "inbox"
+  ],
+  "deleted_flag": 1
+ }
+]

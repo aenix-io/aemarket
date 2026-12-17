@@ -12,6 +12,7 @@ import { attentionLabel, COMPANY_ATTENTION, COMPANY_STAGES, PERSON_ATTENTION, ki
 import { companyHref, routeHref } from "../routes";
 import { companySortValue, filterCompanies } from "../tables";
 import type { Company } from "../types";
+import { count } from "../ui/format";
 
 export function Toggle({ label, on, onChange, help }: { label: string; on: boolean; onChange: (on: boolean) => void; help?: string }) {
   return (
@@ -50,8 +51,11 @@ export function CompaniesScreen() {
     () => [...new Set(state.companies.map((c) => c.owner).filter((o): o is string => !!o))].sort(),
     [state.companies],
   );
-  const rows = filterCompanies(state.companies, { ...q, segment: cat }, stale);
-  const counts = Object.fromEntries(state.segments.map((x) => [x.id, state.companies.filter((c) => c.segment === x.id).length]));
+  const rows = useMemo(() => filterCompanies(state.companies, { ...q, segment: cat }, stale), [state.companies, q, cat, stale]);
+  const counts = useMemo(
+    () => Object.fromEntries(state.segments.map((x) => [x.id, state.companies.filter((c) => c.segment === x.id).length])),
+    [state.segments, state.companies],
+  );
 
   const columns: Column<Company>[] = [
     {
@@ -103,7 +107,7 @@ export function CompaniesScreen() {
       numeric: true,
       sort: (c) => companySortValue(c, "coverage"),
       render: (c) => (
-        <span title={`${c.covered} of ${c.coverage_target} people engaged`} className={c.attention.includes("coverage") ? "sales-quiet-stale" : undefined}>
+        <span title={`${c.covered} of ${count(c.coverage_target, "person")} engaged`} className={c.attention.includes("coverage") ? "sales-quiet-stale" : undefined}>
           {c.covered}/{c.coverage_target}
         </span>
       ),
@@ -177,7 +181,7 @@ export function CompaniesScreen() {
         <AttentionFilter value={q.attn ?? ""} of="company" onChange={(v) => setQuery({ attn: v })} />
         <HelpTip id="companies.filter.attention" />
         <Toggle label="Due today" help="companies.filter.due" on={q.due === "1"} onChange={(on) => setQuery({ due: on ? "1" : "" })} />
-        <Toggle label={`Quiet ${stale}+ d`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
+        <Toggle label={`Gone quiet for ${stale}+ days`} help="companies.filter.quiet" on={q.quiet === "1"} onChange={(on) => setQuery({ quiet: on ? "1" : "" })} />
         <input
           type="search"
           className="sales-filter-text"
@@ -197,6 +201,11 @@ export function CompaniesScreen() {
             </button>
           )}
           <HelpTip id="companies.add" />
+          {canWrite && (
+            <Link href={routeHref({ view: "import", query: {} })} className="btn">
+              Import CSV
+            </Link>
+          )}
         </span>
       </div>
       {state.companies.length === 0 ? (
@@ -216,7 +225,11 @@ export function CompaniesScreen() {
           sort={sort}
           onRowClick={(c) => openPanel("company", c.id)}
           rowClass={(c) => (c.parked ? "sales-row-dim" : undefined)}
-          empty={<Empty>{filtered ? "No companies match these filters." : `No companies in ${segmentLabel(cat)}.`}</Empty>}
+          empty={
+            <Empty action={filtered ? { label: "Clear filters", run: () => setQuery({ attn: "", due: "", owner: "", q: "", quiet: "", stage: "" }) } : undefined}>
+              {filtered ? "No companies match these filters." : `No companies in ${segmentLabel(cat)}.`}
+            </Empty>
+          }
         />
       )}
       {adding && <CompanyForm onClose={() => setAdding(false)} />}

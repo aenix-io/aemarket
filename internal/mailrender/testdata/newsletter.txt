@@ -1,0 +1,41 @@
+December in Cozystack
+=====================
+
+Hello,
+
+This month Cozystack 1.9 ships GPU sharing and faster backups
+(https://cozystack.io/blog/1-9).
+
+- time-sliced GPUs
+- backups to S3
+
+1. upgrade
+2. enjoy
+
+Details: https://cozystack.io/docs. Questions <welcome> & answered.
+
+[The new dashboard] (https://cozystack.io)
+
+Read the release notes: https://cozystack.io/blog/1-9?utm_source=news&utm_medium=email
+
+--------------------
+
+Webinar
+-------
+
+GPU clouds on Cozystack, 20 January.
+
+[Webinar cover]
+
+Register: https://aenix.io/webinar
+
+> Cozystack let us launch a cloud in a month.
+> -- A provider
+
+--
+You get this because you subscribed on aenix.io.
+Ænix
+Na Poříčí 1
+110 00 Praha, Czech Republic
+
+Unsubscribe from these emails: {{unsubscribe_url}}

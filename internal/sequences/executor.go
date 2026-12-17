@@ -32,6 +32,27 @@ const Actor = "aemarket"
 // are read.
 const healthEvery = time.Hour
 
+// Hooks are what the executor asks of the rest of the system when a
+// sequence's decision carries an intent: the CRM service creates the deal
+// when a graph playbook says create_deal on a meeting.
+type Hooks interface {
+	CreateDeal(ctx context.Context, in model.Intent) error
+}
+
+// FooterHooks add the compliance part of a sequence email: the footer
+// with the opt-out line and the postal address, and the List-Unsubscribe
+// headers. The executor uses them when its Hooks implement them; the CRM
+// service's do.
+type FooterHooks interface {
+	SequenceFooter(d model.Dataset, dr model.Draft, mailbox string) (footer string, headers map[string]string)
+}
+
+// NoHooks does nothing with the intents.
+type NoHooks struct{}
+
+// CreateDeal does nothing.
+func (NoHooks) CreateDeal(context.Context, model.Intent) error { return nil }
+
 // Executor runs the sequences.
 type Executor struct {
 	Store    *store.Store
@@ -40,6 +61,8 @@ type Executor struct {
 	Now      func() time.Time
 	Location *time.Location
 	Log      *slog.Logger
+	// Hooks receive the intents of the decisions (NoHooks by default).
+	Hooks Hooks
 
 	mu         sync.Mutex
 	lastHealth time.Time
@@ -47,7 +70,7 @@ type Executor struct {
 
 // New is an executor over a store and the connectors.
 func New(st *store.Store, reg *connectors.Registry, box *secretbox.Box) *Executor {
-	return &Executor{Store: st, Reg: reg, Box: box, Now: time.Now, Location: time.Local, Log: slog.Default()}
+	return &Executor{Store: st, Reg: reg, Box: box, Now: time.Now, Location: time.Local, Log: slog.Default(), Hooks: NoHooks{}}
 }
 
 // Today is the day the executor works on.
@@ -89,6 +112,9 @@ func (e *Executor) Tick(ctx context.Context) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	res := Result{Sent: []string{}, Held: map[string]string{}}
+	if err := e.settleInterrupted(); err != nil {
+		return res, err
+	}
 	if e.Now().Sub(e.lastHealth) >= healthEvery {
 		e.lastHealth = e.Now()
 		if err := e.refreshMailboxes(ctx); err != nil {
@@ -131,6 +157,9 @@ func (e *Executor) Advance(companyID string) error {
 func (e *Executor) Send(ctx context.Context, draftID string) (bool, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.settleInterrupted(); err != nil {
+		return false, "", err
+	}
 	sent, held, err := e.sendDue(ctx, draftID)
 	if err != nil {
 		return false, "", err
@@ -159,12 +188,18 @@ func (e *Executor) advance(only string) (int, int, error) {
 		tpls[t.ID] = t
 	}
 	vars := map[string]string{"sender_name": d.Settings.Mail.SenderName}
+	optedOut := suppressedPeople(d)
 	var ch store.Change
+	var intents []model.Intent
 	for _, c := range d.Companies {
 		if only != "" && c.ID != only {
 			continue
 		}
 		st, has := states[c.ID]
+		marked := false
+		if has {
+			st, marked = markDeclined(st, optedOut[c.ID], today)
+		}
 		pb, ok := books[st.Playbook]
 		if !has {
 			pb, ok = model.PlaybookFor(d.Playbooks, c)
@@ -173,30 +208,97 @@ func (e *Executor) advance(only string) (int, int, error) {
 			continue
 		}
 		r := model.Advance(model.SeqInput{Today: today, Playbook: pb, State: st, Company: c, People: people, Touches: d.Touches,
-			Signals: d.Signals, Drafts: d.Drafts, Templates: tpls, Vars: vars})
+			Signals: d.Signals, Drafts: d.Drafts, Templates: tpls, Vars: vars, Now: e.Now(), Location: e.Location})
 		if !has && r.State.Status == model.SeqDone {
 			continue // nobody to work through yet: enrol when someone is added
 		}
-		if r.Draft != nil {
-			dr := *r.Draft
+		linked := map[int]bool{}
+		for _, dr := range r.AllDrafts() {
 			dr.ID, dr.CreatedAt = gitstore.NewID(e.Now()), e.stamp()
-			dr.ThreadOf = threadOf(d.Drafts, c.ID, dr.PersonID)
+			if !pb.IsGraph() {
+				dr.ThreadOf = threadOf(d.Drafts, c.ID, dr.PersonID)
+			}
 			for i := len(r.State.History) - 1; i >= 0; i-- {
-				if r.State.History[i].Kind == "draft" {
+				h := r.State.History[i]
+				if h.Kind == "draft" && !linked[i] && h.PersonID == dr.PersonID && h.Step == dr.Step {
 					r.State.History[i].DraftID = dr.ID
+					linked[i] = true
 					break
 				}
 			}
 			ch.Drafts = append(ch.Drafts, dr)
 		}
-		if r.Changed || r.Draft != nil {
+		intents = append(intents, r.Intents...)
+		if r.Changed || marked || len(r.AllDrafts()) > 0 {
 			ch.Sequences = append(ch.Sequences, r.State)
 		}
 	}
 	if len(ch.Sequences) == 0 {
 		return 0, 0, nil
 	}
-	return len(ch.Sequences), len(ch.Drafts), e.Store.Apply(Actor, fmt.Sprintf("sequences: %d advanced, %d drafts", len(ch.Sequences), len(ch.Drafts)), ch)
+	if err := e.Store.Apply(Actor, fmt.Sprintf("sequences: %d advanced, %d drafts", len(ch.Sequences), len(ch.Drafts)), ch); err != nil {
+		return 0, 0, err
+	}
+	e.hand(intents)
+	return len(ch.Sequences), len(ch.Drafts), nil
+}
+
+// optOut is a person of a company whose address is suppressed.
+type optOut struct {
+	personID string
+	reason   model.SuppressionReason
+}
+
+// suppressedPeople are, by company, the people whose address is on the
+// suppression list (an unsubscribe, a complaint, a bounce, an opt-out
+// reply): no sequence mails them again.
+func suppressedPeople(d model.Dataset) map[string][]optOut {
+	ix := model.IndexSuppressions(d.CRM.Suppressions)
+	out := map[string][]optOut{}
+	for _, p := range d.People {
+		e, ok := model.NormalizeEmail(p.Email)
+		if !ok || p.CompanyID == "" {
+			continue
+		}
+		if r, sup := ix.Suppressed(e); sup {
+			out[p.CompanyID] = append(out[p.CompanyID], optOut{personID: p.ID, reason: r})
+		}
+	}
+	return out
+}
+
+// markDeclined adds the suppressed people to a sequence's declined list,
+// with an event saying why; changed is false when all were there.
+func markDeclined(st model.Sequence, people []optOut, today string) (model.Sequence, bool) {
+	changed := false
+	for _, o := range people {
+		if has(st.Declined, o.personID) {
+			continue
+		}
+		st.Declined = append(append([]string(nil), st.Declined...), o.personID)
+		st.History = append(append([]model.SeqEvent(nil), st.History...), model.SeqEvent{At: today, Kind: "suppressed", PersonID: o.personID,
+			Reason: "the address is on the suppression list (" + string(o.reason) + ")"})
+		changed = true
+	}
+	return st, changed
+}
+
+// hand gives the intents of the decisions just stored to the hooks; a
+// failure is logged, the decision stays (it is in the history).
+func (e *Executor) hand(intents []model.Intent) {
+	hooks := e.Hooks
+	if hooks == nil {
+		hooks = NoHooks{}
+	}
+	for _, in := range intents {
+		var err error
+		if in.Kind == model.IntentCreateDeal {
+			err = hooks.CreateDeal(context.Background(), in)
+		}
+		if err != nil {
+			e.Log.Warn("sequences: intent failed", "kind", in.Kind, "company", in.CompanyID, "err", err)
+		}
+	}
 }
 
 // threadOf is the thread of our latest email to the person at the company:
@@ -211,8 +313,43 @@ func threadOf(drafts []model.Draft, companyID, personID string) string {
 	return last.ThreadID
 }
 
+// interruptedSend is the error of a draft that was being sent when the
+// server stopped.
+const interruptedSend = "the server stopped while this email was being sent, so it may have gone: check the Sent folder of %s before approving it again"
+
+// settleInterrupted marks failed the drafts a stopped server left
+// "sending": the mailbox may have sent them, so they are not sent again
+// unless the owner approves them again. Called under e.mu, when no send
+// of this process is in flight.
+func (e *Executor) settleInterrupted() error {
+	d := e.Store.Data()
+	boxes := map[string]string{}
+	for _, m := range d.Mailboxes {
+		boxes[m.ID] = m.Email
+	}
+	var stuck []model.Draft
+	for _, dr := range d.Drafts {
+		if dr.Status != model.DraftSending {
+			continue
+		}
+		box := boxes[dr.MailboxID]
+		if box == "" {
+			box = "the mailbox"
+		}
+		dr.Status, dr.Error = model.DraftFailed, fmt.Sprintf(interruptedSend, box)
+		stuck = append(stuck, dr)
+	}
+	if len(stuck) == 0 {
+		return nil
+	}
+	e.Log.Warn("sequences: emails were being sent when the server stopped; marked failed, not sent again", "count", len(stuck))
+	return e.Store.Apply(Actor, fmt.Sprintf("%d interrupted sends marked failed", len(stuck)), store.Change{Drafts: stuck})
+}
+
 // sendDue sends the approved drafts (only: one of them) and the auto ones,
-// oldest first, each in its own commit so a crash never sends twice.
+// oldest first. Each is marked sending in a commit before the mailbox
+// gets it and recorded as sent in another right after, so a crash never
+// sends twice (settleInterrupted).
 func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[string]string, error) {
 	sent, held := []string{}, map[string]string{}
 	d := e.Store.Data()
@@ -224,6 +361,16 @@ func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[stri
 	sort.Slice(drafts, func(i, j int) bool { return drafts[i].ID < drafts[j].ID })
 	all := append([]model.Draft(nil), d.Drafts...)
 	st := d.Settings.Normalized()
+	books := map[string]model.Playbook{}
+	for _, p := range d.Playbooks {
+		if p.IsGraph() {
+			books[p.ID] = p
+		}
+	}
+	persons := map[string]model.Person{}
+	for _, p := range d.People {
+		persons[p.ID] = p
+	}
 	today := e.Today()
 	for _, dr := range drafts {
 		if only != "" && dr.ID != only {
@@ -233,11 +380,30 @@ func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[stri
 		if !due {
 			continue
 		}
+		// The suppression list is read before every send: an unsubscribe, a
+		// complaint, a hard bounce or an opt-out reply stops sales mail too.
+		if why, sup := model.Suppressed(e.Store.Data().CRM.Suppressions, dr.To); sup {
+			dr.Status, dr.Error = model.DraftSkipped, "not sent: "+dr.To+" is on the suppression list ("+string(why)+")"
+			if err := e.Store.Apply(Actor, "skip draft to a suppressed address", store.Change{Drafts: []model.Draft{dr}}); err != nil {
+				return sent, held, err
+			}
+			held[dr.ID] = dr.Error
+			continue
+		}
 		if e.Reg == nil || e.Reg.Mail == nil {
 			held[dr.ID] = "no mailbox provider is configured"
 			continue
 		}
-		mbID, why := model.PickMailbox(d.Mailboxes, all, dr.CompanyID, today, st.Mail)
+		sched := books[dr.Playbook].Schedule
+		if ok, why := model.ScheduleAllows(sched, model.PersonZone(persons[dr.PersonID], e.Location), e.Now(), today, true); !ok {
+			held[dr.ID] = why
+			continue
+		}
+		limit := 0
+		if sched != nil {
+			limit = sched.MailboxCap
+		}
+		mbID, why := model.PickMailboxCapped(d.Mailboxes, all, dr.CompanyID, today, st.Mail, limit)
 		if mbID == "" {
 			held[dr.ID] = why
 			continue
@@ -269,8 +435,20 @@ func (e *Executor) sendOne(ctx context.Context, dr model.Draft, mb model.Mailbox
 		return dr, e.Store.Apply(Actor, "draft failed", store.Change{Drafts: []model.Draft{dr}})
 	}
 	box := e.Reg.Mail.Open(mb.Email, token)
-	s, err := box.Send(ctx, connectors.Message{FromName: st.Mail.SenderName, To: dr.To, Subject: dr.Subject, Body: model.RenderDraft(dr), ThreadOf: dr.ThreadOf})
-	dr.MailboxID = mb.ID
+	body := model.RenderDraft(dr)
+	var headers map[string]string
+	if fh, ok := e.Hooks.(FooterHooks); ok {
+		footer, h := fh.SequenceFooter(e.Store.Data(), dr, mb.Email)
+		if footer != "" {
+			body = strings.TrimRight(body, "\n") + "\n\n" + footer + "\n"
+		}
+		headers = h
+	}
+	dr.Status, dr.MailboxID = model.DraftSending, mb.ID
+	if err := e.Store.Apply(Actor, "sending "+dr.Subject+" to "+dr.To, store.Change{Drafts: []model.Draft{dr}}); err != nil {
+		return dr, err
+	}
+	s, err := box.Send(ctx, connectors.Message{FromName: st.Mail.SenderName, To: dr.To, Subject: dr.Subject, Body: body, ThreadOf: dr.ThreadOf, Headers: headers})
 	if err != nil {
 		dr.Status, dr.Error = model.DraftFailed, connectors.Redact(err.Error(), token)
 		e.Log.Warn("sequences: send failed", "draft", dr.ID, "mailbox", mb.Email, "err", dr.Error)
@@ -343,18 +521,17 @@ func address(s string) string {
 // replies turns incoming messages into a change.
 func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.Incoming) store.Change {
 	var ch store.Change
-	seqs := map[string]model.Sequence{}
+	st := &replyState{seqs: map[string]model.Sequence{}, changed: map[string]bool{}, drafts: map[string]model.Draft{},
+		list: append([]model.Suppression(nil), d.CRM.Suppressions...)}
 	for _, s := range d.Sequences {
-		seqs[s.CompanyID] = s
+		st.seqs[s.CompanyID] = s
 	}
-	changed := map[string]bool{}
-	drafts := map[string]model.Draft{}
 	for _, msg := range in {
 		dr, ok := matchDraft(d.Drafts, mb.ID, msg)
 		if !ok {
 			continue
 		}
-		if x, seen := drafts[dr.ID]; seen {
+		if x, seen := st.drafts[dr.ID]; seen {
 			dr = x
 		}
 		kind := model.ClassifyReply(msg.From, msg.Subject, msg.Snippet, msg.AutoSubmitted)
@@ -363,8 +540,8 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 			day = t.In(e.Location).Format("2006-01-02")
 		}
 		dr.Reply, dr.ReplyAt = kind, day
-		drafts[dr.ID] = dr
-		s, hasSeq := seqs[dr.CompanyID]
+		st.drafts[dr.ID] = dr
+		s, hasSeq := st.seqs[dr.CompanyID]
 		event := model.SeqEvent{At: day, PersonID: dr.PersonID, DraftID: dr.ID}
 		switch kind {
 		case model.ReplyReply, model.ReplyNegative:
@@ -373,6 +550,15 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 				note = "Email reply (negative): " + msg.Subject
 				if hasSeq && !has(s.Declined, dr.PersonID) {
 					s.Declined = append(s.Declined, dr.PersonID)
+				}
+			}
+			if model.IsOptOutReply(msg.Subject, msg.Snippet) {
+				// An opt-out reply is the person's word for all our mail:
+				// see optOut.
+				note = "Email reply (asked not to be mailed): " + msg.Subject
+				e.optOut(st, d, dr, msg, day)
+				if s2, ok := st.seqs[dr.CompanyID]; ok {
+					s, hasSeq = s2, true
 				}
 			}
 			ch.Touches = append(ch.Touches, model.Touch{ID: gitstore.NewID(e.Now()), At: day, Kind: model.TouchReplied, PersonID: dr.PersonID,
@@ -388,19 +574,68 @@ func (e *Executor) replies(d model.Dataset, mb model.Mailbox, in []connectors.In
 		}
 		if hasSeq {
 			s.History = append(s.History, event)
-			seqs[dr.CompanyID] = s
-			changed[dr.CompanyID] = true
+			st.seqs[dr.CompanyID] = s
+			st.changed[dr.CompanyID] = true
 		}
 	}
-	for id := range changed {
-		ch.Sequences = append(ch.Sequences, seqs[id])
+	for id := range st.changed {
+		ch.Sequences = append(ch.Sequences, st.seqs[id])
 	}
-	for _, dr := range drafts {
+	if st.listChanged {
+		ch.CRM.EditSuppressions = model.SuppressionAdds(st.list[len(d.CRM.Suppressions):])
+	}
+	for _, dr := range st.drafts {
 		ch.Drafts = append(ch.Drafts, dr)
 	}
 	sort.Slice(ch.Sequences, func(i, j int) bool { return ch.Sequences[i].CompanyID < ch.Sequences[j].CompanyID })
 	sort.Slice(ch.Drafts, func(i, j int) bool { return ch.Drafts[i].ID < ch.Drafts[j].ID })
 	return ch
+}
+
+// replyState is what reading a mailbox's replies changes: the sequences,
+// the drafts and the suppression list.
+type replyState struct {
+	seqs        map[string]model.Sequence
+	changed     map[string]bool
+	drafts      map[string]model.Draft
+	list        []model.Suppression
+	listChanged bool
+}
+
+// optOut records an opt-out reply, the person's word for all our mail: the
+// address (and the one they wrote from) goes on the suppression list,
+// every sequence stops for them, and their open drafts are skipped.
+func (e *Executor) optOut(st *replyState, d model.Dataset, dr model.Draft, msg connectors.Incoming, day string) {
+	evidence := strings.TrimSpace(msg.Subject + ": " + msg.Snippet)
+	if len([]rune(evidence)) > 300 {
+		evidence = string([]rune(evidence)[:300])
+	}
+	for _, a := range []string{dr.To, address(msg.From)} {
+		var added bool
+		st.list, added = model.AddSuppression(st.list, model.Suppression{Email: a, Reason: model.SuppressReplyOptOut,
+			At: e.stamp(), Source: "reply:" + dr.ID, Note: evidence})
+		st.listChanged = st.listChanged || added
+	}
+	for id, sq := range st.seqs {
+		if id == dr.CompanyID || involves(sq, dr.PersonID) {
+			if !has(sq.Declined, dr.PersonID) {
+				sq.Declined = append(sq.Declined, dr.PersonID)
+				sq.History = append(sq.History, model.SeqEvent{At: day, Kind: "opt_out", PersonID: dr.PersonID, DraftID: dr.ID,
+					Reason: "asked not to be mailed: " + msg.Subject})
+				st.seqs[id] = sq
+				st.changed[id] = true
+			}
+		}
+	}
+	for _, o := range d.Drafts {
+		if o.Open() && o.ID != dr.ID && (o.PersonID == dr.PersonID || strings.EqualFold(o.To, dr.To)) {
+			if x, seen := st.drafts[o.ID]; seen {
+				o = x
+			}
+			o.Status, o.Error = model.DraftSkipped, "not sent: the person asked not to be mailed"
+			st.drafts[o.ID] = o
+		}
+	}
 }
 
 // matchDraft is the sent draft a message answers: the same thread, else
@@ -423,6 +658,19 @@ func matchDraft(drafts []model.Draft, mailboxID string, msg connectors.Incoming)
 		}
 	}
 	return best, best.ID != ""
+}
+
+// involves reports a sequence that works or worked on the person.
+func involves(sq model.Sequence, personID string) bool {
+	if sq.PersonID == personID || has(sq.Tried, personID) {
+		return true
+	}
+	for _, p := range sq.People {
+		if p.PersonID == personID {
+			return true
+		}
+	}
+	return false
 }
 
 func has(xs []string, x string) bool {

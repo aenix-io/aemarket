@@ -74,7 +74,7 @@
 }
 
 .sales-app a {
-  color: var(--accent);
+  color: var(--accent-fg);
   text-decoration: none;
 }
 
@@ -246,10 +246,11 @@
 
 /* The first stop of the keyboard: hidden until focused, then over the header. */
 .sales-skip {
-  position: absolute;
+  /* above the top bar (700) and the sidebar (800), below dialogs */
+  position: fixed;
   left: 8px;
   top: -48px;
-  z-index: 100;
+  z-index: 900;
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--bg-raised);
@@ -448,7 +449,7 @@
 .sales-link-btn {
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-fg);
   cursor: pointer;
   font-size: 12px;
   padding: 0;
@@ -676,7 +677,7 @@
 }
 
 .sales-li:hover {
-  color: var(--accent) !important;
+  color: var(--accent-fg) !important;
 }
 
 .sales-li-none {
@@ -2452,3 +2453,262 @@ span.sales-fill-2 {
 .sales-table-fit .sales-th-btn {
   white-space: nowrap;
 }
+
+/* ---- chart additions (charts.tsx): slots 3 and 4, the comparison ghost,
+   lines, funnel bars, KPI tiles, inline bars, drill-down hit areas ---- */
+
+.sales-fill-3 {
+  fill: var(--chart-3);
+}
+
+.sales-fill-4 {
+  fill: var(--chart-4);
+}
+
+span.sales-fill-3,
+.sales-stroke-3,
+.sales-bg-3 {
+  background: var(--chart-3);
+}
+
+span.sales-fill-4,
+.sales-stroke-4,
+.sales-bg-4 {
+  background: var(--chart-4);
+}
+
+.sales-bg-1 {
+  background: var(--sales-series-1);
+}
+
+.sales-bg-2 {
+  background: var(--sales-series-2);
+}
+
+/* The comparison period: the same hue at 30%, outlined. */
+path.sales-ghost,
+.sales-swatch.sales-ghost,
+.sales-key.sales-ghost {
+  opacity: 0.3;
+}
+
+/* A total behind a solid part (value behind weighted): 45% with a 1px
+   outline in the same hue (crm-ux.md 2.4). */
+path.sales-outer {
+  fill-opacity: 0.45;
+  stroke: var(--sales-series-1);
+  stroke-width: 1;
+}
+
+span.sales-outer {
+  opacity: 0.45;
+  box-shadow: inset 0 0 0 1px var(--sales-series-1);
+}
+
+.sales-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sales-stroke-line-1 {
+  stroke: var(--sales-series-1);
+}
+
+.sales-stroke-line-2 {
+  stroke: var(--sales-series-2);
+}
+
+.sales-stroke-line-3 {
+  stroke: var(--chart-3);
+}
+
+.sales-stroke-line-4 {
+  stroke: var(--chart-4);
+}
+
+.sales-line-ghost {
+  stroke-dasharray: 4 3;
+  opacity: 0.45;
+}
+
+.sales-dot {
+  stroke: var(--bg-raised, var(--bg));
+  stroke-width: 2;
+}
+
+.sales-crosshair {
+  stroke: var(--line-strong, var(--line));
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sales-hit-pick {
+  cursor: pointer;
+}
+
+.sales-chart-body {
+  position: relative;
+}
+
+.sales-chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--fg-muted, var(--muted));
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.sales-chart-foot {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fg-muted, var(--muted));
+}
+
+.sales-spark {
+  display: block;
+  overflow: visible;
+}
+
+.sales-kpi {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2, 6px);
+  background: var(--bg-raised, var(--bg));
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+
+.sales-kpi-open {
+  cursor: pointer;
+}
+
+.sales-kpi-open:hover {
+  background: var(--bg-hover);
+}
+
+.sales-kpi-open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.sales-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--fg-muted, var(--muted));
+}
+
+.sales-kpi-value {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sales-kpi-sub {
+  font-size: 12px;
+  color: var(--fg-muted, var(--muted));
+}
+
+.sales-kpi-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-top: 4px;
+}
+
+.sales-kpi-delta {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sales-kpi-good {
+  color: var(--success);
+}
+
+.sales-kpi-bad {
+  color: var(--danger);
+}
+
+.sales-kpi-flat {
+  color: var(--fg-muted, var(--muted));
+}
+
+.sales-kpi-cmp {
+  font-weight: 400;
+  color: var(--fg-muted, var(--muted));
+}
+
+.sales-inline-bar {
+  display: inline-block;
+  width: 64px;
+  height: 8px;
+  margin-left: 6px;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.sales-inline-fill {
+  display: block;
+  height: 100%;
+  border-radius: 0 2px 2px 0;
+}
+
+/* A chart without data keeps its size; its empty plot fades behind the sentence. */
+.sales-chart-blank {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.sales-chart-blank text {
+  visibility: hidden;
+}
+
+/* the chart's Table/Chart switch: a 24 px target (WCAG 2.5.8) */
+.sales-chart-head .sales-link-btn {
+  min-height: 24px;
+  padding: 0 4px;
+}
+
+/* links inside running text are underlined, not told apart by colour alone (WCAG 1.4.1) */
+.sales-tl-body a,
+.sales-app p a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The empty rows that stand for the rows of a long table out of view. */
+.sales-table-spacer,
+.sales-table-spacer:hover {
+  border: 0;
+  background: none;
+}
+.access-new-role { min-width: 200px; max-width: 280px; }
+.access-role-hint { margin-top: 4px !important; font-size: 12px; white-space: normal; }
+.sales-seq-stops { flex-basis: 100%; margin: 0; font-size: 12px; max-width: 64ch; }
+.sales-import-lead { margin: 8px 0 12px; max-width: 72ch; }
+.sales-import-rules { margin: 0 0 16px; max-width: 80ch; }
+.sales-import-rules h2 { margin: 0 0 6px; font-size: 14px; }
+.sales-import-rules p { margin: 0 0 6px; font-size: 13px; }
+.sales-import-after { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

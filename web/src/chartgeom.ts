@@ -90,3 +90,46 @@ export function stack(values: readonly number[]): { y0: number; y1: number }[] {
     return { y0, y1: acc };
   });
 }
+
+/** linePath: an SVG path through the points, broken where a point is
+ *  missing (a month without the data to compute it). */
+export function linePath(points: readonly ({ x: number; y: number } | null)[]): string {
+  let d = "";
+  let pen = false;
+  for (const p of points) {
+    if (!p) {
+      pen = false;
+      continue;
+    }
+    d += `${pen ? "L" : "M"}${n(p.x)},${n(p.y)}`;
+    pen = true;
+  }
+  return d;
+}
+
+/** sparkPoints: the points of a sparkline of `values` in a w×h box, the
+ *  lowest value at the bottom; a flat series lies in the middle. */
+export function sparkPoints(values: readonly number[], w: number, h: number, pad = 2): { x: number; y: number }[] {
+  if (values.length === 0) {
+    return [];
+  }
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const step = values.length > 1 ? (w - pad * 2) / (values.length - 1) : 0;
+  return values.map((v, i) => ({
+    x: pad + i * step,
+    y: hi === lo ? h / 2 : pad + (h - pad * 2) * (1 - (v - lo) / (hi - lo)),
+  }));
+}
+
+/** shortLabel: a label cut to max characters in the middle, so two long
+ *  names that start alike stay apart ("Договор на…равлен" and "Договор
+ *  по…дписан", not "Догово…" twice); the full name goes into a tooltip. */
+export function shortLabel(label: string, max: number): string {
+  if (label.length <= max) {
+    return label;
+  }
+  const tail = Math.max(3, Math.floor((max - 1) * 0.4));
+  const head = max - 1 - tail;
+  return `${label.slice(0, head).trimEnd()}…${label.slice(label.length - tail).trimStart()}`;
+}

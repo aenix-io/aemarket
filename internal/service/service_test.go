@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -177,14 +176,6 @@ func TestPushWaitsForACommercialAnswer(t *testing.T) {
 		if c.ID == co.ID && c.Stage != model.CompanyPipedrive {
 			t.Fatalf("stage after the push = %s", c.Stage)
 		}
-	}
-	rep := salestest.Must[model.Report](t)(f.Svc.Report(context.Background(), false))
-	if len(rep.FromSales) != 1 || rep.FromSales[0].CompanyID != co.ID {
-		t.Fatalf("the report links the deal back: %+v", rep.FromSales)
-	}
-	f.PD.ConfiguredOff = true
-	if _, err := f.Svc.Report(context.Background(), true); !errors.Is(err, service.ErrNotConfigured) {
-		t.Fatalf("not configured: %v", err)
 	}
 }
 

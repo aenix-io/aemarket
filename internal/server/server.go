@@ -3,6 +3,8 @@ package server
 
 import (
 	"context"
+	"net/netip"
+	"sync/atomic"
 
 	"encoding/json"
 	"errors"
@@ -38,7 +40,10 @@ type Config struct {
 	UI fs.FS
 	// Health reports the store's last sync failure, nil when in step.
 	Health func() error
-	Logger *slog.Logger
+	// BrokenFiles lists the data repository's files that did not decode;
+	// /healthz names them.
+	BrokenFiles func() []string
+	Logger      *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// PublicURL is the standalone HTTPS origin used for callbacks and CSRF.
@@ -47,15 +52,26 @@ type Config struct {
 	// webhook HTTP basic auth); without a password the route is off.
 	HookUser     string
 	HookPassword string
+	// FormsKey signs the public forms' tokens (AEMARKET_FORMS_KEY); empty
+	// derives it from SessionKey. TurnstileSiteKey and TurnstileSecret
+	// switch on Cloudflare Turnstile in every form.
+	FormsKey                          string
+	TurnstileSiteKey, TurnstileSecret string
+	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
+	// only behind them do the forms read X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 // Server serves aemarket.
 type Server struct {
-	cfg     Config
-	svc     *service.Service
-	handler http.Handler
-	auth    *authManager
-	oauth   *oauthServer
+	// draining is set when the server stops taking traffic (SIGTERM):
+	// /readyz then answers 503 so the load balancer moves on.
+	draining atomic.Bool
+	cfg      Config
+	svc      *service.Service
+	handler  http.Handler
+	auth     *authManager
+	oauth    *oauthServer
 }
 
 // New builds the server over the service.
@@ -79,17 +95,30 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerOAuth(mux)
 	s.registerAccess(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("POST /hooks/backup", s.backupHook)
 	mux.HandleFunc("GET /.well-known/", http.NotFound)
 	h := api.NewHandler(svc, s.visitor)
 	h.PublicURL = cfg.PublicURL
 	h.AemanURL = cfg.AemanURL
 	h.Register(mux)
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
+	s.registerForms(mux)
+	s.registerCampaigns(mux)
+	s.registerFonts(mux)
+	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
 	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r)
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			limit := int64(maxBody)
+			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
+				limit = api.MaxUploadBody // a file or a picture upload
+			} else if r.Method == http.MethodPost && screenshotPath(r.URL.Path) {
+				limit = service.MaxScreenshot + 1 // a browser step's screenshot
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && !s.guardAPI(w, r) {
 			return
@@ -109,15 +138,41 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// healthz answers 200 whenever the server serves, so the readiness probe
+// keeps it in the service; what is wrong is said in the body. A file of the
+// data repository that did not decode makes the status "degraded" and is
+// named in broken_files: its record or configuration is missing from the
+// screens and writes to it are refused until it is fixed.
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
-	out := map[string]string{"status": "ok"}
+	out := map[string]any{"status": "ok"}
 	if s.cfg.Health != nil {
 		if err := s.cfg.Health(); err != nil {
 			// The clone still serves; the sync retries. Said, not failed.
 			out["sync"] = "synchronization pending"
 		}
 	}
+	if s.cfg.BrokenFiles != nil {
+		if files := s.cfg.BrokenFiles(); len(files) > 0 {
+			out["status"] = "degraded"
+			out["broken_files"] = files
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// SetDraining marks the server as stopping: /readyz answers 503.
+func (s *Server) SetDraining() { s.draining.Store(true) }
+
+// readyz is the readiness probe: the store is open and the journals were
+// read before the server listens, so it is ready until it drains. The
+// operations status (what an admin must act on) is /api/status; nothing
+// in it takes the only instance out of service.
+func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
+	if s.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 // mcpHandler serves stateless tools to an authenticated bearer principal.

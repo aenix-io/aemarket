@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bandLayout, columnPath, hbarPath, labelEvery, ticks } from "./chartgeom";
+import { bandLayout, columnPath, hbarPath, labelEvery, linePath, shortLabel, sparkPoints, ticks } from "./chartgeom";
 
 // The chart marks: bars grow from one baseline, square there and rounded
 // (4px) at the data end; a bar never exceeds 24px across, the rest of the band
@@ -66,5 +66,40 @@ describe("labelEvery", () => {
     expect(labelEvery(60, 44)).toBe(1);
     expect(labelEvery(30, 44)).toBe(2);
     expect(labelEvery(15, 44)).toBe(3);
+  });
+});
+
+// A line breaks where a month has no value, rather than drawing through it.
+describe("linePath", () => {
+  it("moves the pen after a gap", () => {
+    expect(linePath([{ x: 0, y: 10 }, { x: 5, y: 4 }, null, { x: 15, y: 2.5 }, { x: 20, y: 1 }])).toBe("M0,10L5,4M15,2.5L20,1");
+  });
+
+  it("draws nothing for no points", () => {
+    expect(linePath([null, null])).toBe("");
+  });
+});
+
+describe("sparkPoints", () => {
+  it("puts the lowest value at the bottom and the highest at the top, inside the padding", () => {
+    expect(sparkPoints([0, 5, 10], 104, 24)).toEqual([
+      { x: 2, y: 22 },
+      { x: 52, y: 12 },
+      { x: 102, y: 2 },
+    ]);
+  });
+
+  it("lays a flat series in the middle", () => {
+    expect(sparkPoints([3, 3], 40, 20).map((p) => p.y)).toEqual([10, 10]);
+  });
+});
+
+describe("shortLabel (R9-21)", () => {
+  it("keeps two long names that start alike apart", () => {
+    const a = shortLabel("Договор направлен клиенту", 14);
+    const b = shortLabel("Договор подписан клиентом", 14);
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(14);
+    expect(shortLabel("Short", 14)).toBe("Short");
   });
 });

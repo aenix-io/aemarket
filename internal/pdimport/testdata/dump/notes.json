@@ -1,0 +1,62 @@
+[
+ {
+  "id": 1,
+  "content": "<div>First line<br>second &amp; third</div><ul><li>one</li><li>two</li></ul>",
+  "user_id": 1,
+  "deal_id": 1,
+  "person_id": 1,
+  "org_id": 1,
+  "lead_id": null,
+  "add_time": "2026-04-05 18:24:58",
+  "active_flag": true,
+  "pinned_to_deal_flag": true,
+  "pinned_to_person_flag": false,
+  "pinned_to_organization_flag": false,
+  "pinned_to_lead_flag": false
+ },
+ {
+  "id": 2,
+  "content": "<p><br></p>",
+  "user_id": 1,
+  "deal_id": null,
+  "person_id": null,
+  "org_id": 2,
+  "lead_id": null,
+  "add_time": "2026-04-05 18:24:58",
+  "active_flag": true,
+  "pinned_to_deal_flag": false,
+  "pinned_to_person_flag": false,
+  "pinned_to_organization_flag": false,
+  "pinned_to_lead_flag": false
+ },
+ {
+  "id": 3,
+  "content": "inactive",
+  "user_id": 1,
+  "deal_id": null,
+  "person_id": null,
+  "org_id": null,
+  "lead_id": null,
+  "add_time": "2026-04-05 18:24:58",
+  "active_flag": false,
+  "pinned_to_deal_flag": false,
+  "pinned_to_person_flag": false,
+  "pinned_to_organization_flag": false,
+  "pinned_to_lead_flag": false
+ },
+ {
+  "id": 4,
+  "content": "On a lead",
+  "user_id": 1,
+  "deal_id": null,
+  "person_id": null,
+  "org_id": null,
+  "lead_id": "lead-a",
+  "add_time": "2026-04-05 18:24:58",
+  "active_flag": true,
+  "pinned_to_deal_flag": false,
+  "pinned_to_person_flag": false,
+  "pinned_to_organization_flag": false,
+  "pinned_to_lead_flag": false
+ }
+]

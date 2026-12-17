@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # 1. Build the UI into web/dist (arch-independent; built on the host arch).
-FROM --platform=$BUILDPLATFORM node:20-alpine AS web
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci

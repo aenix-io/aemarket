@@ -27,6 +27,9 @@ func (s *Server) visitor(r *http.Request) (service.Visitor, error) {
 	if s.cfg.DevLogin != "" {
 		return service.Visitor{Login: s.cfg.DevLogin, CanRead: true, CanWrite: true, CanAdmin: true}, nil
 	}
+	if contentBearer(r) {
+		return s.bearerVisitor(r)
+	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return service.Visitor{}, errors.New("sign-in required")
@@ -39,7 +42,7 @@ func (s *Server) visitor(r *http.Request) (service.Visitor, error) {
 	if err != nil {
 		return service.Visitor{}, errors.New("access unavailable")
 	}
-	return service.Visitor{Login: g.User, CanRead: g.View, CanWrite: g.Edit, CanAdmin: g.Admin}, nil
+	return service.Visitor{Login: g.User, CanRead: g.View, CanWrite: g.Edit, CanAdmin: g.Admin, Reviewer: g.Review}, nil
 }
 func (s *Server) registerAccess(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/access/policy", s.accessPolicy)
@@ -167,9 +170,41 @@ func (s *Server) accessReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"users": review, "principals": rows, "bindings": bindings, "bootstrap_admins": bootstrap})
 }
 
+// adminPath reports the routes for admins alone, whatever the handler
+// checks besides. GET /api/access (the visitor's own access) is for
+// everyone signed in; the policy under /api/access/ is the admins'. The
+// mailboxes are each user's own: the service checks the owner, and only
+// the refresh of every mailbox's warm-up is the admins'.
 func adminPath(path string) bool {
-	part := strings.Split(strings.TrimPrefix(path, "/api/"), "/")[0]
-	return slices.Contains([]string{"settings", "mailboxes", "connectors", "access"}, part) || strings.HasSuffix(path, "/approve")
+	rest := strings.TrimPrefix(path, "/api/")
+	part := strings.Split(rest, "/")[0]
+	switch rest {
+	case "access":
+		return false
+	case "mailboxes/refresh":
+		return true
+	}
+	return slices.Contains([]string{"settings", "connectors", "access"}, part) || strings.HasSuffix(path, "/approve")
+}
+
+// reviewerRoute reports the routes a visitor with only the reviewer role
+// reaches: their own access, the state (empty for them), the forms they
+// review, those forms' submissions, and their scores. The handlers narrow
+// each to the forms that name the reviewer.
+func reviewerRoute(method, path string) bool {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/"), "/"), "/")
+	switch method {
+	case http.MethodGet, http.MethodHead:
+		switch {
+		case len(parts) == 1 && (parts[0] == "access" || parts[0] == "state"):
+			return true
+		case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "crm" && (parts[1] == "forms" || parts[1] == "submissions"):
+			return true
+		}
+	case http.MethodPost:
+		return len(parts) == 4 && parts[0] == "crm" && parts[1] == "submissions" && parts[3] == "review"
+	}
+	return false
 }
 
 func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
@@ -178,16 +213,20 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		api.WriteProblem(w, 401, "notAuthenticated", "sign-in required")
 		return false
 	}
-	if !v.CanRead {
+	if r.URL.Path == "/api/access" && r.Method == http.MethodGet {
+		return true // the visitor's own access, for anyone signed in
+	}
+	reviewing := !v.CanRead && v.Reviewer && reviewerRoute(r.Method, r.URL.Path)
+	if !v.CanRead && !reviewing {
 		api.WriteProblem(w, 403, "noAccess", "view access required")
 		return false
 	}
 	write := r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS"
-	if write && s.cfg.DevLogin == "" && !s.sameOrigin(r) {
+	if write && s.cfg.DevLogin == "" && !s.sameOrigin(r) && !contentBearer(r) {
 		api.WriteProblem(w, 403, "originRefused", "origin refused")
 		return false
 	}
-	if write && !v.CanWrite {
+	if write && !v.CanWrite && !reviewing {
 		api.WriteProblem(w, 403, "readOnly", "edit access required")
 		return false
 	}
@@ -196,4 +235,14 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// contentBearer reports a request to the Content section's routes that
+// carries a bearer token: the projects dashboard and the sync bridge call
+// them with the token they got through aemarket's OAuth, as MCP clients
+// do. A browser never sends that header on its own, so such a request
+// needs no same-origin check.
+func contentBearer(r *http.Request) bool {
+	scheme, _, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(r.URL.Path, api.ContentPrefix)
 }

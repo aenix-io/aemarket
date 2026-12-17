@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
+import { Select, type Option } from "../ui";
 import {
   addIdentity,
   emptyPolicy,
@@ -15,6 +16,87 @@ import {
   type Review,
   type Verb,
 } from "../access";
+
+/** roleWords: how a role reads in the interface; a custom role keeps its name. */
+export function roleWords(role: string): string {
+  if (role === "viewer") return "Viewer";
+  if (role === "editor") return "Editor";
+  if (role === "admin") return "Administrator";
+  if (role === "reviewer") return "Reviewer";
+  return role;
+}
+
+const verbWords: Record<Verb, string> = {
+  view: "view",
+  edit: "edit",
+  admin: "administer",
+  review: "review CFP submissions",
+};
+
+/** canWords: what a person may do, as a phrase: "View and edit". */
+export function canWords(verbs: Verb[]): string {
+  const words = verbs.map((v) => verbWords[v]);
+  if (!words.length) return "No access";
+  const text =
+    words.length === 1
+      ? words[0]
+      : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** roleHint: one line on what a role allows, for the role choices. */
+export function roleHint(role: string, policy?: Policy): string {
+  if (role === "viewer")
+    return "Looks at all sales, CRM and content data and changes nothing.";
+  if (role === "editor")
+    return "Looks at everything and makes changes, but not to settings or access.";
+  if (role === "reviewer")
+    return "Scores only the calls for papers that name them, with the speakers hidden, and sees nothing else.";
+  if (role === "admin")
+    return "Does everything, including settings, access and mailboxes.";
+  const verbs = policy?.roles[role]?.verbs ?? [];
+  return `A custom role: ${canWords(verbs).toLowerCase()}.`;
+}
+
+/** roleChoices: the roles a new person can get, each with what it allows:
+ *  the built-in roles first, then the custom ones. "admin" is the full
+ *  administrator; a role of the policy is "role:<name>". */
+export function roleChoices(policy: Policy): Option[] {
+  const custom = Object.keys(policy.roles).filter(
+    (r) => !["viewer", "editor", "reviewer"].includes(r),
+  );
+  return [
+    ...["viewer", "editor", "reviewer"].map((r) => ({
+      value: `role:${r}`,
+      label: roleWords(r),
+      hint: roleHint(r, policy),
+    })),
+    { value: "admin", label: "Administrator", hint: roleHint("admin") },
+    ...custom.map((r) => ({
+      value: `role:${r}`,
+      label: r === "admin" ? "Administrator (custom role)" : roleWords(r),
+      hint: roleHint(r, policy),
+    })),
+  ];
+}
+
+/** identityWords: how a sign-in identity reads: "GitHub: tym83", or the email. */
+export function identityWords(principal: string): string {
+  if (principal.startsWith("github:"))
+    return `GitHub: ${principal.slice("github:".length)}`;
+  if (principal.startsWith("oidc:")) return principal.slice("oidc:".length);
+  if (principal.startsWith("email:")) return principal.slice("email:".length);
+  return principal;
+}
+
+/** groupWords: how a group reads: "Email domain: aenix.io". */
+export function groupWords(group: string): string {
+  if (group.startsWith("domain:"))
+    return `Email domain: ${group.slice("domain:".length)}`;
+  if (group.startsWith("github-org:"))
+    return `GitHub organization: ${group.slice("github-org:".length)}`;
+  return group;
+}
 
 function IdentityInput({
   user,
@@ -60,7 +142,7 @@ function IdentityInput({
       </div>
       <div className="access-inline">
         <input
-          aria-label="GitHub login or email"
+          aria-label="GitHub login or email to add"
           placeholder="GitHub login or email"
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -74,11 +156,11 @@ function IdentityInput({
               setValue("");
               setError("");
             } catch (e) {
-              setError(String(e));
+              setError(e instanceof Error ? e.message : String(e));
             }
           }}
         >
-          Add identity
+          Add sign-in
         </button>
       </div>
       {error && (
@@ -91,7 +173,7 @@ function IdentityInput({
 }
 
 export function AccessScreen() {
-  const { state } = useSales();
+  const { state, route } = useSales();
   const [policy, setPolicy] = useState<Policy>(emptyPolicy);
   const [review, setReview] = useState<Review>({
     principals: [],
@@ -104,7 +186,13 @@ export function AccessScreen() {
   const [confirm, setConfirm] = useState(false);
   const [lost, setLost] = useState(false);
   const [id, setId] = useState("");
+  const [name, setName] = useState("");
   const [identity, setIdentity] = useState("");
+  // A form's Settings opens Access with ?role=reviewer to add a committee
+  // member; otherwise the role is chosen on purpose, never defaulted.
+  const [newRole, setNewRole] = useState<string | null>(
+    route.query.role ? `role:${route.query.role}` : null,
+  );
   const [group, setGroup] = useState("");
   const [groupKind, setGroupKind] = useState("domain");
   const [groupRole, setGroupRole] = useState("viewer");
@@ -115,7 +203,9 @@ export function AccessScreen() {
     void Promise.all([fetch("/api/access/policy"), fetch("/api/access/review")])
       .then(async (responses) => {
         if (responses.some((r) => !r.ok))
-          throw new Error("Could not load access.");
+          throw new Error(
+            "The access settings could not be loaded. Reload the page to try again.",
+          );
         const p: Policy = await responses[0].json();
         const r: Review = await responses[1].json();
         if (active) {
@@ -125,7 +215,7 @@ export function AccessScreen() {
         }
       })
       .catch((e) => {
-        if (active) setMessage(String(e));
+        if (active) setMessage(e instanceof Error ? e.message : String(e));
       });
     return () => {
       active = false;
@@ -140,18 +230,19 @@ export function AccessScreen() {
   const roles = [
     "viewer",
     "editor",
+    "reviewer",
     ...Object.keys(policy.roles).filter(
-      (r) => !["viewer", "editor"].includes(r),
+      (r) => !["viewer", "editor", "reviewer"].includes(r),
     ),
   ];
   const options = roles.map((role) => (
     <option key={role} value={role}>
-      {role}
+      {roleWords(role)}
     </option>
   ));
   const userOptions = roles.map((role) => (
     <option key={role} value={`role:${role}`}>
-      {role === "admin" ? "admin (custom)" : role}
+      {role === "admin" ? "Administrator (custom role)" : roleWords(role)}
     </option>
   ));
   const errors = (path: string) =>
@@ -185,35 +276,43 @@ export function AccessScreen() {
           return;
         }
         setProblems(problem.problems ?? []);
-        setMessage(problem.detail ?? "Could not save policy.");
+        setMessage(
+          problem.detail ??
+            "The access settings could not be saved. Try again.",
+        );
         return;
       }
       saved = true;
       const p: Policy = await response.json();
       setPolicy(normalizePolicy(p));
       setConfirm(false);
-      setMessage("Access policy saved.");
+      setMessage("The access settings are saved.");
       const result = await fetch("/api/access/review");
       if (result.ok) {
         const r: Review = await result.json();
         setReview(r);
       } else if (result.status === 403) {
         setLost(true);
-        setMessage("Access policy saved. Your admin access was removed.");
+        setMessage(
+          "The access settings are saved. You are no longer an administrator.",
+        );
       } else {
-        setMessage("Access policy saved. Could not refresh the review.");
+        setMessage(
+          "The access settings are saved, but the list of who can do what could not be refreshed. Reload the page to see it.",
+        );
       }
     } catch {
       setMessage(
         saved
-          ? "Access policy saved. Could not refresh the review."
-          : "Could not save policy. Check your connection and retry.",
+          ? "The access settings are saved, but the list of who can do what could not be refreshed. Reload the page to see it."
+          : "The access settings could not be saved. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
     }
   }
-  if (!state.can_admin) return <p>Admin access required.</p>;
+  if (!state.can_admin)
+    return <p>Only an administrator can manage access.</p>;
   return (
     <section className="sales-page access-screen" data-fb="access">
       <div className="sales-page-head">
@@ -222,7 +321,7 @@ export function AccessScreen() {
           <HelpTip id="nav.access" />
         </h1>
         <p className="sales-muted">
-          Manage who can sign in and what they can do.
+          Choose who can sign in and what each person can do.
         </p>
       </div>
       <fieldset
@@ -234,15 +333,20 @@ export function AccessScreen() {
           <HelpTip id="access.users" />
         </h2>
         <p className="sales-muted">
-          Viewer: read. Editor: read and edit. Admin: full access.
+          A viewer can look at everything, an editor can also make changes,
+          and an administrator can also manage settings, access and
+          mailboxes. A reviewer sees only the calls for papers whose
+          Settings name them and scores those talks with the speakers
+          hidden.
         </p>
         <div className="sales-table-wrap">
           <table className="sales-table">
             <thead>
               <tr>
-                <th>User ID</th>
+                <th>Sign-in name</th>
+                <th>Name</th>
                 <th>
-                  Identities
+                  Signs in with
                   <HelpTip id="access.users.identities" />
                 </th>
                 <th>
@@ -273,6 +377,26 @@ export function AccessScreen() {
                       {errors(`users/${userId}`)}
                     </td>
                     <td>
+                      <input
+                        aria-label={`Name of ${userId}`}
+                        placeholder="Full name"
+                        maxLength={80}
+                        value={user.name ?? ""}
+                        onChange={(e) =>
+                          change({
+                            ...policy,
+                            users: {
+                              ...policy.users,
+                              [userId]: {
+                                ...user,
+                                name: e.target.value || undefined,
+                              },
+                            },
+                          })
+                        }
+                      />
+                    </td>
+                    <td>
                       <IdentityInput
                         user={user}
                         onChange={(u) =>
@@ -298,14 +422,14 @@ export function AccessScreen() {
                           )
                         }
                       >
-                        <option value="">No permissions</option>
+                        <option value="">No access</option>
                         {assigned.length > 1 && (
                           <option value="multiple">
                             {assigned.join(" + ")}
                           </option>
                         )}
                         {userOptions}
-                        <option value="admin">admin</option>
+                        <option value="admin">Administrator</option>
                       </select>
                     </td>
                     <td>
@@ -313,7 +437,7 @@ export function AccessScreen() {
                         className="btn"
                         onClick={() => change(removeUser(policy, userId))}
                       >
-                        Remove user
+                        Remove
                       </button>
                     </td>
                   </tr>
@@ -321,36 +445,66 @@ export function AccessScreen() {
               })}
               {!Object.keys(policy.users).length && (
                 <tr>
-                  <td colSpan={4} className="sales-muted">
-                    No users yet. Add a user below.
+                  <td colSpan={5} className="sales-muted">
+                    Nobody is on the list yet. Add a person below.
                   </td>
                 </tr>
               )}
               <tr>
                 <td>
                   <input
-                    aria-label="New user ID"
-                    placeholder="User ID"
+                    aria-label="New person's sign-in name"
+                    placeholder="Sign-in name"
                     value={id}
                     onChange={(e) => setId(e.target.value)}
                   />
                 </td>
                 <td>
                   <input
-                    aria-label="New user identity"
+                    aria-label="New person's name"
+                    placeholder="Full name"
+                    maxLength={80}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </td>
+                <td>
+                  <input
+                    aria-label="New person's GitHub login or email"
                     placeholder="GitHub login or email"
                     value={identity}
                     onChange={(e) => setIdentity(e.target.value)}
                   />
                 </td>
-                <td>viewer</td>
+                <td className="access-new-role">
+                  <Select
+                    label="New person's role"
+                    placeholder="Choose a role"
+                    options={roleChoices(policy)}
+                    value={newRole}
+                    onChange={setNewRole}
+                  />
+                  <p className="sales-muted access-role-hint">
+                    {newRole
+                      ? roleHint(newRole.replace(/^role:/, ""), policy)
+                      : "Choose what the person may do."}
+                  </p>
+                </td>
                 <td>
                   <button
                     className="btn"
                     onClick={() => {
                       const key = id.trim();
                       if (!key || Object.hasOwn(policy.users, key)) {
-                        setMessage("Enter a unique user ID.");
+                        setMessage(
+                          "Enter a sign-in name that nobody else on the list has.",
+                        );
+                        return;
+                      }
+                      if (!newRole) {
+                        setMessage(
+                          "Choose the new person's role: Viewer, Editor, Reviewer or Administrator.",
+                        );
                         return;
                       }
                       try {
@@ -360,21 +514,26 @@ export function AccessScreen() {
                               ...policy,
                               users: {
                                 ...policy.users,
-                                [key]: addIdentity({}, identity),
+                                [key]: addIdentity(
+                                  name.trim() ? { name: name.trim() } : {},
+                                  identity,
+                                ),
                               },
                             },
                             key,
-                            "viewer",
+                            newRole.replace(/^role:/, ""),
+                            newRole.startsWith("role:"),
                           ),
                         );
                         setId("");
+                        setName("");
                         setIdentity("");
                       } catch (e) {
-                        setMessage(String(e));
+                        setMessage(e instanceof Error ? e.message : String(e));
                       }
                     }}
                   >
-                    Add user
+                    Add person
                   </button>
                 </td>
               </tr>
@@ -386,7 +545,8 @@ export function AccessScreen() {
           <HelpTip id="access.groups" />
         </h2>
         <p className="sales-muted">
-          Match verified email domains or GitHub organizations.
+          Give a role to everyone with a verified email address on a domain
+          or to everyone in a GitHub organization.
         </p>
         <div className="sales-table-wrap">
           <table className="sales-table">
@@ -402,12 +562,12 @@ export function AccessScreen() {
                 binding.groups?.map((g) => (
                   <tr key={`${index}/${g}`}>
                     <td>
-                      <span className="access-chip">{g}</span>
+                      <span className="access-chip">{groupWords(g)}</span>
                       {errors(`bindings/${index}`)}
                     </td>
                     <td>
                       <select
-                        aria-label={`Role for ${g}`}
+                        aria-label={`Role for ${groupWords(g)}`}
                         value={binding.role}
                         onChange={(e) =>
                           change({
@@ -442,7 +602,7 @@ export function AccessScreen() {
               {!policy.bindings.some((b) => b.groups?.length) && (
                 <tr>
                   <td colSpan={3} className="sales-muted">
-                    No group access.
+                    No group has access.
                   </td>
                 </tr>
               )}
@@ -508,16 +668,15 @@ export function AccessScreen() {
             problems.some((p) => p.path.startsWith("roles/")) ? true : undefined
           }
         >
-          <summary>
-            Advanced: custom roles
-            <HelpTip id="access.custom_roles" />
-          </summary>
+          {/* a summary holds no other control (the help mark sits below it) */}
+          <summary>Advanced: custom roles</summary>
           <p className="sales-muted">
-            Permissions add together. Assign custom roles using the role
-            selectors above.
+            What several roles allow adds up. Give a custom role to a person
+            or a group with the role lists above.
+            <HelpTip id="access.custom_roles" />
           </p>
           {Object.entries(policy.roles)
-            .filter(([name]) => !["viewer", "editor"].includes(name))
+            .filter(([name]) => !["viewer", "editor", "reviewer"].includes(name))
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>
@@ -540,7 +699,7 @@ export function AccessScreen() {
                         })
                       }
                     />
-                    {verb}
+                    {canWords([verb])}
                   </label>
                 ))}
                 <button
@@ -599,49 +758,60 @@ export function AccessScreen() {
             disabled={confirm}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : "Save policy"}
+            {busy ? "Saving…" : "Save access settings"}
           </button>
         </div>
       </fieldset>
-      <p role="status">{message || (!loaded ? "Loading access…" : "")}</p>
+      <p role="status">
+        {message || (!loaded ? "Loading the access settings…" : "")}
+      </p>
       <h2>
         Who can do what
         <HelpTip id="access.review" />
       </h2>
       <p className="sales-muted">
-        Saved permissions. Group permissions depend on verified sign-in details
-        and add to user permissions.
+        What each person can do under the saved settings. Access through a
+        group depends on the verified sign-in details and adds to the
+        person's own access.
       </p>
       <div className="sales-table-wrap">
         <table className="sales-table">
           <thead>
             <tr>
-              <th>Principal</th>
-              <th>User</th>
-              <th>Verbs</th>
+              <th>Signs in as</th>
+              <th>Person</th>
+              <th>Can</th>
             </tr>
           </thead>
           <tbody>
             {review.principals.map((row) => (
               <tr key={row.principal}>
                 <td>
-                  {row.principal}{" "}
+                  {identityWords(row.principal)}{" "}
                   {row.bootstrap && (
-                    <span className="access-chip">Bootstrap admin</span>
+                    <span className="access-chip">
+                      Administrator set on the server
+                    </span>
                   )}
                 </td>
-                <td>{row.user || "—"}</td>
                 <td>
-                  {(["view", "edit", "admin"] as const)
-                    .filter((v) => row[v])
-                    .join(", ") || "None"}
+                  {row.user
+                    ? (policy.users[row.user]?.name ??
+                      state.user_names?.[row.user] ??
+                      row.user)
+                    : "—"}
+                </td>
+                <td>
+                  {canWords(
+                    (["view", "edit", "admin", "review"] as const).filter((v) => row[v]),
+                  )}
                 </td>
               </tr>
             ))}
             {!review.principals.length && (
               <tr>
                 <td colSpan={3} className="sales-muted">
-                  No saved principals.
+                  Nobody has access yet.
                 </td>
               </tr>
             )}

@@ -30,7 +30,11 @@ export type TouchKind =
   | "media_published"
   // content made for a target
   | "content_shared"
-  | "content_engaged";
+  | "content_engaged"
+  // the outreach sequences' LinkedIn steps
+  | "profile_view"
+  | "inmail"
+  | "profile_viewed";
 export type SignalCategory =
   | "news"
   | "funding"
@@ -72,6 +76,8 @@ export interface PipedriveLink {
   stage_id?: number;
   status?: string;
   stage_changed_at?: string;
+  /** crm_deal_id: the deal "Create deal" opened in aemarket's own CRM. */
+  crm_deal_id?: string;
 }
 
 /** Where an enriched field came from. */
@@ -342,7 +348,13 @@ export interface Settings {
   event_lookahead_days: number;
   research_rules: string;
   currency: string;
+  /** locale: the BCP 47 tag dates, times, numbers and money are written in; en-GB by default. */
+  locale?: string;
   fx?: Record<string, number>;
+  /** fx_dates: the day each rate was set, stamped by the server. */
+  fx_dates?: Record<string, string>;
+  /** week_start: the day the dashboards' weeks begin on. */
+  week_start?: "monday" | "sunday";
   pipedrive: {
     pipeline_id?: number;
     stage_id?: number;
@@ -355,6 +367,18 @@ export interface Settings {
   people_batch_size?: number; // people without a company in the day's Start warming
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
+  /** campaigns: the sending rules of campaigns and of sequence email; only
+   *  the sequence footer switch is read outside the Email campaigns section. */
+  campaigns?: { sequence_footer?: boolean | null };
+  /** k8s_blog: the owner's details for Kubernetes blog submissions. */
+  k8s_blog?: {
+    authors?: { name: string; github?: string; affiliation: string }[];
+    git_name?: string;
+    git_email?: string;
+    cla_email?: string;
+    products?: string[];
+    fork?: string;
+  };
 }
 
 export type ContentKind = "article" | "post" | "episode" | "webinar" | "video";
@@ -409,6 +433,7 @@ export type ActionKind =
   | "push"
   | "approve"
   | "linkedin_task"
+  | "sequence_task"
   | "write"
   | "connect"
   | "invite_guest"
@@ -435,6 +460,9 @@ export interface ActionItem {
   people?: boolean;
   draft_id?: string; // an approve row's draft
   sequence?: string; // a task row's company
+  step_kind?: "linkedin" | "task"; // a graph sequence's manual step
+  action?: string; // view_profile … inmail, or call, meeting, other
+  text?: string; // the text ready to paste
   event_id?: string; // a CFP row's event
   prepared?: Prep; // today's mark: the person's, else the company's
   post?: PostPick; // the post picked for the row's person
@@ -485,6 +513,15 @@ export interface SalesState {
   segments: SegmentInfo[];
   today: Today;
   me: string; // the visitor's login
+  /** locale and time_zone: what dates, times and numbers are written in (ui/format.ts). */
+  locale?: string;
+  time_zone?: string;
+  /** user_names: the display name of each login that has one (Access screen). */
+  user_names?: Record<string, string>;
+  /** users: the logins who can work on the data (editors and admins). */
+  users?: string[];
+  /** role: admin, editor, viewer, or reviewer (sees only the CFP review of the forms naming them; the state is empty). */
+  role?: string;
   can_write: boolean;
  can_admin?: boolean;
  aeman_url?: string;
@@ -496,7 +533,35 @@ export interface SalesState {
   drafts: Draft[];
   mailboxes: MailboxView[];
   credits: { budget: number; spent: number; left: number };
+  variants?: VariantStat[]; // the A/B results of the graph playbooks' email steps
   connectors: Connectors;
+}
+
+/** Me is GET /api/me: who the visitor is and what the server has switched
+ *  on, what the shell draws before any screen loads its data. */
+export interface Me {
+  me: string;
+  can_admin: boolean;
+  can_write: boolean;
+  aeman_url?: string;
+  pipedrive: SalesState["pipedrive"];
+  connectors: Connectors;
+  today: string;
+  role?: SalesState["role"];
+  locale?: string;
+  time_zone?: string;
+  user_names?: Record<string, string>;
+  /** users: the logins who can work on the data (editors and admins). */
+  users?: string[];
+  /** settings: the workspace settings, as the state carries them. */
+  settings?: SalesState["settings"];
+}
+
+/** Directory is GET /api/directory: every company and person by name, for
+ *  the screens outside Dream 100 and the command palette. */
+export interface Directory {
+  companies: { id: string; name: string; domain?: string; segment?: Segment }[];
+  people: { id: string; name: string; title?: string; email?: string; company_id?: string; alumni?: boolean; excluded?: boolean }[];
 }
 
 // ---- v3: connectors, mailboxes, sequences (pkg/sales/v3model.go, v3derive.go) ----
@@ -519,6 +584,10 @@ export interface MailboxView {
   paused: boolean;
   connected_at: string;
   connected_by?: string;
+  /** owner: whose mailbox it is; only they and admins manage it. */
+  owner?: string;
+  /** share_threads: the threads synced from it are shared with the team by default. */
+  share_threads?: boolean;
   warmup_id?: string;
   warmup_state?: string;
   warmup_score?: number;
@@ -541,6 +610,18 @@ export interface Condition {
   person_left?: boolean;
   any?: Condition[];
   all?: Condition[];
+  // graph playbooks (version 2)
+  connected?: boolean;
+  accepted?: boolean;
+  opened_profile?: boolean;
+  no_change_after?: string;
+  signal?: number;
+  not?: Condition;
+}
+
+export interface BranchArm {
+  when: Condition;
+  goto: string;
 }
 
 export interface Step {
@@ -556,6 +637,23 @@ export interface Step {
   task?: string;
   touch?: TouchKind;
   note?: string;
+  // graph playbooks (version 2)
+  linkedin?: "view_profile" | "comment_post" | "connect" | "message" | "inmail";
+  email?: string;
+  variants?: string[];
+  thread?: string;
+  branch?: BranchArm[];
+  goto?: string;
+  next?: string;
+  after?: string;
+}
+
+export interface AccountReaction {
+  stop_all?: boolean;
+  create_deal?: boolean;
+  relevance_at_least?: number;
+  restart_at?: string;
+  reason?: string;
 }
 
 export interface Reaction {
@@ -573,11 +671,16 @@ export interface Playbook {
   roles: Role[];
   steps: Step[];
   on: { replied?: Reaction; meeting?: Reaction; signal?: Reaction };
+  version?: number;
+  people?: { roles?: Role[]; max_parallel?: number; stagger?: string; min_seniority?: Seniority };
+  schedule?: { days?: string[]; window?: string; mailbox_cap?: number };
+  on_account?: { replied?: AccountReaction; meeting?: AccountReaction; signal?: AccountReaction };
 }
 
 export interface PlaybookCheck {
   playbook?: Playbook;
   problem?: string;
+  problems?: { line?: number; message: string }[];
   yaml: string;
 }
 
@@ -621,6 +724,52 @@ export interface SequenceView {
   task?: string;
   task_touch?: TouchKind;
   draft_id?: string;
+  // graph playbooks: each person's position and the manual steps waiting
+  graph?: boolean;
+  positions?: SeqPersonView[];
+  tasks?: SeqTask[];
+}
+
+export type SeqPersonStatus = "scheduled" | "active" | "done" | "switched" | "stopped" | "bounced" | "left" | "declined";
+
+export interface SeqTask {
+  person_id: string;
+  step: string;
+  kind: "linkedin" | "task";
+  action: string;
+  label: string;
+  text: string;
+  touch?: TouchKind;
+  missing?: string[];
+}
+
+export interface SeqPersonView {
+  person_id: string;
+  status: SeqPersonStatus;
+  reason?: string;
+  start_at?: string;
+  started_at?: string;
+  step?: string;
+  step_since?: string;
+  visit: number;
+  last_sent_at?: string;
+  variants?: Record<string, string>;
+  // derived
+  name: string;
+  role?: Role;
+  step_kind?: string;
+  step_label?: string;
+  waiting?: string;
+  task?: SeqTask;
+}
+
+export interface VariantStat {
+  playbook: string;
+  step: string;
+  variant: string;
+  sent: number;
+  replied: number;
+  rate: number;
 }
 
 export interface SequenceBrief {
@@ -631,7 +780,7 @@ export interface SequenceBrief {
   waiting?: string;
 }
 
-export type DraftStatus = "waiting" | "approved" | "sent" | "skipped" | "failed";
+export type DraftStatus = "waiting" | "approved" | "sent" | "skipped" | "failed" | "sending";
 
 export interface Draft {
   id: string;
@@ -774,6 +923,9 @@ export interface ImportInput {
   segment: Segment;
   tier?: number;
   dry_run: boolean;
+  /** legal_basis: why the imported people may be mailed; required. */
+  legal_basis?: "consent" | "legitimate_interest" | "contract" | "none";
+  legal_note?: string;
 }
 export interface ImportRow {
   action: "create" | "update" | "skip";
@@ -789,6 +941,8 @@ export interface ImportResult {
   created: { companies: number; people: number };
   updated: { companies: number; people: number };
   skipped: number;
+  /** undo_id: the activity-log entry that undoes an applied import. */
+  undo_id?: string;
 }
 export interface PushInput {
   person_ids: string[];
@@ -799,7 +953,7 @@ export interface PushResult {
   deal_url?: string;
 }
 
-// The Pipedrive report (GET /api/pipeline).
+// The pipeline report (GET /api/pipeline), computed from the CRM's deals; url is the deal's page in the CRM (/crm/deals/<id>).
 export interface ReportDeal {
   id: number;
   title: string;

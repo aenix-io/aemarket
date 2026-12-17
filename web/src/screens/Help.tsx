@@ -1,11 +1,11 @@
-// Help: the longer guide to the console — a table of contents, then one
-// section per screen and per idea, from help-page.ru.ts. Sections not yet
-// written are left out.
+// Help: the longer guide to aemarket — a table of contents, then one
+// section per screen and per idea, from help.ts (the English guide).
+// Sections not yet written are left out.
 
 import { useEffect } from "react";
 
 import { Empty } from "../components";
-import { HELP_PAGE, type HelpSection } from "../help-page.ru";
+import { HELP_PAGE, type HelpSection } from "../help";
 import { HelpTip, helpParagraphs } from "../HelpTip";
 
 /** writtenSections: the sections with a title or a body, trimmed, in order. Pure. */

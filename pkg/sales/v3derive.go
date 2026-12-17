@@ -25,6 +25,23 @@ type SequenceView struct {
 	TaskTouch TouchKind `json:"task_touch,omitempty"`
 	// DraftID is the draft of the current step, when there is one open.
 	DraftID string `json:"draft_id,omitempty"`
+	// Graph playbooks: each person's position and the manual steps
+	// waiting, with their text ready.
+	Graph     bool            `json:"graph,omitempty"`
+	Positions []SeqPersonView `json:"positions,omitempty"`
+	Tasks     []SeqTask       `json:"tasks,omitempty"`
+}
+
+// SeqPersonView is one person's position in a graph sequence as the UI
+// draws it.
+type SeqPersonView struct {
+	SeqPerson
+	Name      string   `json:"name"`
+	Role      Role     `json:"role,omitempty"`
+	StepKind  string   `json:"step_kind,omitempty"`
+	StepLabel string   `json:"step_label,omitempty"`
+	Waiting   string   `json:"waiting,omitempty"`
+	Task      *SeqTask `json:"task,omitempty"`
 }
 
 // SequenceBrief is what a company's row and the map show of its sequence.
@@ -111,6 +128,10 @@ func deriveSequences(d Dataset, people []PersonView, today string) []SequenceVie
 		v.PlaybookName = pb.Name
 		r := Advance(SeqInput{Today: today, Playbook: pb, State: s, Company: companies[s.CompanyID], People: people,
 			Touches: d.Touches, Signals: d.Signals, Drafts: d.Drafts, Templates: tpls, Vars: seqVars(d.Settings)})
+		if pb.IsGraph() {
+			out = append(out, graphView(v, pb, r, people))
+			continue
+		}
 		v.Waiting = r.Waiting
 		if r.Draft != nil {
 			v.Waiting = "a draft to " + nameOf(people, r.Draft.PersonID) + " is made on the next run"
@@ -141,6 +162,61 @@ func deriveSequences(d Dataset, people []PersonView, today string) []SequenceVie
 	return out
 }
 
+// graphView fills a graph sequence's view from a dry Advance: each
+// person's position, what they wait for and their open task.
+func graphView(v SequenceView, pb Playbook, r SeqResult, people []PersonView) SequenceView {
+	s := v.Sequence
+	v.Graph = true
+	v.Waiting = r.Waiting
+	if r.State.Status != s.Status && s.Status == SeqActive {
+		v.Waiting = "on the next run: " + r.State.StatusReason
+	}
+	v.PersonName = nameOf(people, s.PersonID)
+	if _, step := pb.step(s.Step); step != nil {
+		v.StepKind, v.StepLabel = step.GraphKind(), GraphStepLabel(*step)
+	}
+	drafted := map[string]bool{}
+	for _, dr := range r.Drafts {
+		drafted[dr.PersonID] = true
+	}
+	tasks := map[string]SeqTask{}
+	if s.Status == SeqActive && r.State.Status == SeqActive {
+		for _, t := range r.Tasks {
+			// Only a task of the step the person stands at now: a dry run
+			// that moved them on shows nothing to do yet.
+			for _, p := range s.People {
+				if p.PersonID == t.PersonID && p.Step == t.Step {
+					tasks[t.PersonID] = t
+					v.Tasks = append(v.Tasks, t)
+				}
+			}
+		}
+	}
+	v.Positions = []SeqPersonView{}
+	for _, p := range s.People {
+		pv := SeqPersonView{SeqPerson: p, Name: nameOf(people, p.PersonID)}
+		if x, ok := personView(people, p.PersonID); ok {
+			pv.Role = x.Role
+		}
+		if _, step := pb.step(p.Step); step != nil {
+			pv.StepKind, pv.StepLabel = step.GraphKind(), GraphStepLabel(*step)
+		}
+		if p.Live() {
+			pv.Waiting = r.PersonWaiting[p.PersonID]
+			if drafted[p.PersonID] {
+				pv.Waiting = "a draft to " + pv.Name + " is made on the next run"
+			}
+		} else {
+			pv.Waiting = p.Reason
+		}
+		if t, ok := tasks[p.PersonID]; ok {
+			pv.Task = &t
+		}
+		v.Positions = append(v.Positions, pv)
+	}
+	return v
+}
+
 func deriveMailboxes(d Dataset, st Settings, today string) []MailboxView {
 	out := make([]MailboxView, 0, len(d.Mailboxes))
 	for _, m := range d.Mailboxes {
@@ -169,6 +245,7 @@ func deriveV3(v *View, d Dataset, st Settings, today string, now time.Time) {
 	v.Playbooks = orEmpty(d.Playbooks)
 	v.Templates = orEmpty(d.Templates)
 	v.Sequences = deriveSequences(d, v.People, today)
+	v.Variants = VariantReport(d.Drafts)
 	v.Drafts = draftsShown(d.Drafts, now)
 	v.Mailboxes = deriveMailboxes(d, st, today)
 	spent := CreditsSpent(d.Credits, today)
@@ -233,6 +310,11 @@ func PlanWeek(d Dataset, today string, days int) []PlanItem {
 			}
 			r := Advance(SeqInput{Today: day, Playbook: pb, State: st, Company: c, People: people, Touches: d.Touches,
 				Signals: d.Signals, Drafts: drafts, Templates: tpls, Vars: seqVars(d.Settings)})
+			if pb.IsGraph() {
+				out = append(out, planGraphDay(day, c, st, &r, people, &drafts)...)
+				states[c.ID] = r.State
+				continue
+			}
 			task := r.Draft == nil && strings.HasPrefix(r.Waiting, "a LinkedIn task for")
 			if task && (i == 0 || r.Changed) {
 				out = append(out, PlanItem{Date: day, CompanyID: c.ID, PersonID: r.State.PersonID, Kind: "task", Text: r.Waiting})
@@ -255,6 +337,29 @@ func PlanWeek(d Dataset, today string, days int) []PlanItem {
 			}
 			states[c.ID] = r.State
 		}
+	}
+	return out
+}
+
+// planGraphDay is one day of a graph sequence in the week ahead: the
+// decisions, each email (approved and sent the day it is made) and each
+// task (done the day it appears).
+func planGraphDay(day string, c Company, before Sequence, r *SeqResult, people []PersonView, drafts *[]Draft) []PlanItem {
+	var out []PlanItem
+	for _, e := range r.State.History[min(len(before.History), len(r.State.History)):] {
+		if e.Kind == "draft" || e.Kind == "task" {
+			continue
+		}
+		out = append(out, PlanItem{Date: day, CompanyID: c.ID, PersonID: e.PersonID, Kind: e.Kind, Text: e.Reason})
+	}
+	for _, dr := range r.Drafts {
+		dr.ID, dr.Status, dr.SentAt, dr.CreatedAt = "plan-"+c.ID+"-"+day+"-"+dr.PersonID+"-"+dr.Step, DraftSent, day, day
+		*drafts = append(*drafts, dr)
+		out = append(out, PlanItem{Date: day, CompanyID: c.ID, PersonID: dr.PersonID, Kind: "email", Text: dr.Subject + " → " + nameOf(people, dr.PersonID)})
+	}
+	for _, t := range r.Tasks {
+		out = append(out, PlanItem{Date: day, CompanyID: c.ID, PersonID: t.PersonID, Kind: "task", Text: t.Label + " — " + nameOf(people, t.PersonID)})
+		r.State, _ = MarkTaskDone(r.State, t.PersonID)
 	}
 	return out
 }
