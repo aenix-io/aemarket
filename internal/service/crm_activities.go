@@ -244,11 +244,13 @@ func (s *Service) CompleteActivity(actor, id string, done bool, note string) (mo
 // DeleteActivity removes an activity; the touches its completion logged
 // stay, as they happened.
 func (s *Service) DeleteActivity(actor, id string) error {
-	a, err := s.activity(s.store.Data(), id)
+	d := s.store.Data()
+	a, err := s.activity(d, id)
 	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete "+string(a.Kind)+" "+a.Subject, store.Change{CRM: store.CRMChange{DeleteActivities: []string{id}}})
+	return s.applyUndoable(actor, "delete "+string(a.Kind)+" "+a.Subject, undoMeta{model.UndoDelete, "activity", id, a.Subject}, d,
+		store.Change{CRM: store.CRMChange{DeleteActivities: []string{id}}})
 }
 
 // MarkReminded records that the owner saw (or was mailed) an activity's
@@ -411,8 +413,11 @@ func (s *Service) UpdateNote(actor, id string, in NoteInput) (model.Note, error)
 
 // DeleteNote removes a note.
 func (s *Service) DeleteNote(actor, id string) error {
-	if _, err := s.note(s.store.Data(), id); err != nil {
+	d := s.store.Data()
+	n, err := s.note(d, id)
+	if err != nil {
 		return err
 	}
-	return s.store.Apply(actor, "delete note", store.Change{CRM: store.CRMChange{DeleteNotes: []string{id}}})
+	return s.applyUndoable(actor, "delete note", undoMeta{model.UndoDelete, "note", id, noteTitle(n)}, d,
+		store.Change{CRM: store.CRMChange{DeleteNotes: []string{id}}})
 }

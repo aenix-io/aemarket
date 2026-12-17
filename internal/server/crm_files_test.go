@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -46,5 +47,28 @@ func TestAFileUploadTakesMoreThanTheBodyLimit(t *testing.T) {
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusCreated || out.Size != 20<<20 {
 		t.Fatalf("a 20 MB file: %d %s", resp.StatusCode, raw)
+	}
+
+	// With a temporary directory that cannot be written (the container's
+	// read-only root without AEMARKET_TMP), a large upload is refused as
+	// the server's failure, without the server's paths in the answer.
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", ro)
+	buf.Reset()
+	mw = multipart.NewWriter(&buf)
+	part, _ = mw.CreateFormFile("file", "big.bin")
+	_, _ = part.Write(make([]byte, 9<<20))
+	_ = mw.Close()
+	resp, err = http.Post(srv.URL+"/api/files", mw.FormDataContentType(), &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || bytes.Contains(raw, []byte(ro)) || !bytes.Contains(raw, []byte("uploadNotStored")) {
+		t.Fatalf("an unwritable temporary directory: %d %s", resp.StatusCode, raw)
 	}
 }

@@ -1288,6 +1288,7 @@ function ResultsTab({ c }: { c: Campaign }) {
     ["Bounced", s.bounced_hard + s.bounced_soft, pct(s.bounced_hard + s.bounced_soft, s.sent)],
     ["Complained", s.complained, pct(s.complained, s.sent)],
     ["Unsubscribed", s.unsubscribed, pct(s.unsubscribed, s.delivered)],
+    ...(s.unknown ? [["May have gone", s.unknown, "not sent again"] as [string, number, string]] : []),
   ];
   return (
     <div className="cm-results">
@@ -1340,7 +1341,7 @@ function ResultsTab({ c }: { c: Campaign }) {
               <tr key={r.email}>
                 <td>{r.email}</td>
                 <td>
-                  <StatusDot status={r.status === "delivered" || r.status === "sent" ? "ok" : r.status === "queued" ? "pending" : "failed"} label={`${RECIPIENT_LABEL[r.status] ?? r.status}${r.error ? `: ${r.error}` : ""}`} />
+                  <StatusDot status={r.status === "delivered" || r.status === "sent" ? "ok" : r.status === "queued" || r.status === "sending" || r.status === "unknown" ? "pending" : "failed"} label={`${RECIPIENT_LABEL[r.status] ?? r.status}${r.error ? `: ${r.error}` : ""}`} />
                 </td>
                 <td className="fm-muted">{when(r.at)}</td>
                 <td>{r.clicked ? <Icon name="check" size={14} /> : ""}</td>

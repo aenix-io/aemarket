@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,9 +30,21 @@ func TestServeNeedsARepositoryAndASecret(t *testing.T) {
 	if c.FilesDir != filepath.Join("data", "files") {
 		t.Fatalf("the files live under the data directory by default: %s", c.FilesDir)
 	}
+	if c.TmpDir != filepath.Join("data", "files", "tmp") {
+		t.Fatalf("uploads spool under the files directory by default: %s", c.TmpDir)
+	}
 	c, err = parseServe([]string{"--data-repo", "/tmp/sales.git", "--dev-login", "tim", "--files-dir", "/srv/files"}, envOf(map[string]string{"AEMARKET_FILES_DIR": "/elsewhere"}), io.Discard)
 	if err != nil || c.FilesDir != "/srv/files" {
 		t.Fatalf("the flag wins: %+v %v", c.FilesDir, err)
+	}
+	c, err = parseServe([]string{"--data-repo", "/tmp/sales.git", "--dev-login", "tim"}, envOf(map[string]string{"AEMARKET_TMP": "/scratch"}), io.Discard)
+	if err != nil || c.TmpDir != "/scratch" {
+		t.Fatalf("AEMARKET_TMP: %+v %v", c.TmpDir, err)
+	}
+	spool := filepath.Join(t.TempDir(), "spool")
+	t.Setenv("TMPDIR", os.Getenv("TMPDIR")) // restored after the test
+	if err := useTmpDir(spool); err != nil || !strings.HasSuffix(os.TempDir(), "spool") {
+		t.Fatalf("useTmpDir: %v %s", err, os.TempDir())
 	}
 }
 

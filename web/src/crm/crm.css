@@ -1040,6 +1040,9 @@ span.crm-c4 {
   .crm-set-table { display: block; overflow-x: auto; }
 }
 
+/* The admins' bar while the operations status has a red line (Ops.tsx). */
+.ops-banner { display: flex; gap: var(--s-2); align-items: center; justify-content: space-between; flex-wrap: wrap; padding: var(--s-1) var(--s-3); background: var(--danger-soft); color: var(--fg); border-bottom: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); font: var(--t-ui); }
+
 /* The CSV export under a block, and the notes about the rates. */
 .crm-widget-foot {
   display: flex;

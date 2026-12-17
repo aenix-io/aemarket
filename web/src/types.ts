@@ -748,7 +748,7 @@ export interface SequenceBrief {
   waiting?: string;
 }
 
-export type DraftStatus = "waiting" | "approved" | "sent" | "skipped" | "failed";
+export type DraftStatus = "waiting" | "approved" | "sent" | "skipped" | "failed" | "sending";
 
 export interface Draft {
   id: string;

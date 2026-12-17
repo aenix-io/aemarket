@@ -104,6 +104,9 @@ func (e *Executor) Tick(ctx context.Context) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	res := Result{Sent: []string{}, Held: map[string]string{}}
+	if err := e.settleInterrupted(); err != nil {
+		return res, err
+	}
 	if e.Now().Sub(e.lastHealth) >= healthEvery {
 		e.lastHealth = e.Now()
 		if err := e.refreshMailboxes(ctx); err != nil {
@@ -146,6 +149,9 @@ func (e *Executor) Advance(companyID string) error {
 func (e *Executor) Send(ctx context.Context, draftID string) (bool, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.settleInterrupted(); err != nil {
+		return false, "", err
+	}
 	sent, held, err := e.sendDue(ctx, draftID)
 	if err != nil {
 		return false, "", err
@@ -255,8 +261,43 @@ func threadOf(drafts []model.Draft, companyID, personID string) string {
 	return last.ThreadID
 }
 
+// interruptedSend is the error of a draft that was being sent when the
+// server stopped.
+const interruptedSend = "the server stopped while this email was being sent, so it may have gone: check the Sent folder of %s before approving it again"
+
+// settleInterrupted marks failed the drafts a stopped server left
+// "sending": the mailbox may have sent them, so they are not sent again
+// unless the owner approves them again. Called under e.mu, when no send
+// of this process is in flight.
+func (e *Executor) settleInterrupted() error {
+	d := e.Store.Data()
+	boxes := map[string]string{}
+	for _, m := range d.Mailboxes {
+		boxes[m.ID] = m.Email
+	}
+	var stuck []model.Draft
+	for _, dr := range d.Drafts {
+		if dr.Status != model.DraftSending {
+			continue
+		}
+		box := boxes[dr.MailboxID]
+		if box == "" {
+			box = "the mailbox"
+		}
+		dr.Status, dr.Error = model.DraftFailed, fmt.Sprintf(interruptedSend, box)
+		stuck = append(stuck, dr)
+	}
+	if len(stuck) == 0 {
+		return nil
+	}
+	e.Log.Warn("sequences: emails were being sent when the server stopped; marked failed, not sent again", "count", len(stuck))
+	return e.Store.Apply(Actor, fmt.Sprintf("%d interrupted sends marked failed", len(stuck)), store.Change{Drafts: stuck})
+}
+
 // sendDue sends the approved drafts (only: one of them) and the auto ones,
-// oldest first, each in its own commit so a crash never sends twice.
+// oldest first. Each is marked sending in a commit before the mailbox
+// gets it and recorded as sent in another right after, so a crash never
+// sends twice (settleInterrupted).
 func (e *Executor) sendDue(ctx context.Context, only string) ([]string, map[string]string, error) {
 	sent, held := []string{}, map[string]string{}
 	d := e.Store.Data()
@@ -332,8 +373,11 @@ func (e *Executor) sendOne(ctx context.Context, dr model.Draft, mb model.Mailbox
 		return dr, e.Store.Apply(Actor, "draft failed", store.Change{Drafts: []model.Draft{dr}})
 	}
 	box := e.Reg.Mail.Open(mb.Email, token)
+	dr.Status, dr.MailboxID = model.DraftSending, mb.ID
+	if err := e.Store.Apply(Actor, "sending "+dr.Subject+" to "+dr.To, store.Change{Drafts: []model.Draft{dr}}); err != nil {
+		return dr, err
+	}
 	s, err := box.Send(ctx, connectors.Message{FromName: st.Mail.SenderName, To: dr.To, Subject: dr.Subject, Body: model.RenderDraft(dr), ThreadOf: dr.ThreadOf})
-	dr.MailboxID = mb.ID
 	if err != nil {
 		dr.Status, dr.Error = model.DraftFailed, connectors.Redact(err.Error(), token)
 		e.Log.Warn("sequences: send failed", "draft", dr.ID, "mailbox", mb.Email, "err", dr.Error)

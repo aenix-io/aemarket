@@ -34,6 +34,10 @@ type MailDeps struct {
 	// 90 days.
 	BackfillQuery string
 	Log           *slog.Logger
+	// JournalDir keeps the held messages on disk (mail_journal.go), so a
+	// restart sends them after their undo window instead of losing them;
+	// empty keeps them in memory only (tests).
+	JournalDir string
 }
 
 // mailState is the sync's and the undo queue's memory.
@@ -41,6 +45,10 @@ type mailState struct {
 	syncMu  sync.Mutex
 	mu      sync.Mutex
 	pending map[string]*pendingMail
+	// inflight counts the messages being handed to Gmail; stopped is set
+	// on shutdown, after which no held message starts going.
+	inflight sync.WaitGroup
+	stopped  bool
 }
 
 // The sync's limits.

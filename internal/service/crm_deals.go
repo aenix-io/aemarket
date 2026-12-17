@@ -602,7 +602,7 @@ func (s *Service) DeleteDeal(actor, id string) error {
 			ch.Companies = append(ch.Companies, c)
 		}
 	}
-	return s.store.Apply(actor, "delete deal "+x.Title, ch)
+	return s.applyUndoable(actor, "delete deal "+x.Title, undoMeta{model.UndoDelete, "deal", id, x.Title}, d, ch)
 }
 
 // DealFilter narrows the deal list; empty fields match everything.

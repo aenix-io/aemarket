@@ -132,6 +132,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerCRM(mux)
 	h.registerContent(mux)
 	h.registerPublish(mux)
+	h.registerOps(mux)
 	h.registerAudit(mux)
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblemDebug(w, http.StatusNotFound, "unknownRoute", "This address does not lead anywhere. Go back and try again.", "no such route: "+r.Method+" "+r.URL.Path)

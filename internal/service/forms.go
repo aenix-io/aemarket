@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -42,7 +43,36 @@ func (s *Service) FormBySlug(slug string) (model.Form, bool) {
 // touch logged, the submission kept with the ids, and the form's notify
 // logins get a notification — all in one commit. The notifications are
 // mailed from the service mailbox by the reminders loop, which this kicks.
+//
+// When the store cannot write (a full volume, a broken clone), the
+// submission goes to a durable queue on the data volume instead and the
+// visitor sees the usual thank-you; the queue is applied when writing
+// works again (forms_queue.go).
 func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any, meta forms.SubmissionMeta) (model.Submission, error) {
+	if meta.At.IsZero() {
+		meta.At = s.Now()
+	}
+	sub, err := s.submit(f, answers, meta, "")
+	var we writeFailed
+	if errors.As(err, &we) && s.StateDir != "" {
+		if qerr := s.queueSubmission(f, answers, meta, sub.ID, we.err); qerr != nil {
+			slog.Error("forms: a submission could neither be stored nor queued", "form", f.Slug, "err", err, "queue_err", qerr)
+			return sub, err
+		}
+		return sub, nil
+	}
+	return sub, err
+}
+
+// writeFailed is a store write that failed, as opposed to a submission
+// the rules refused.
+type writeFailed struct{ err error }
+
+func (e writeFailed) Error() string { return e.err.Error() }
+func (e writeFailed) Unwrap() error { return e.err }
+
+// submit stores a submission under id (a new one when empty).
+func (s *Service) submit(f model.Form, answers map[string]any, meta forms.SubmissionMeta, id string) (model.Submission, error) {
 	now := meta.At
 	if now.IsZero() {
 		now = s.Now()
@@ -50,12 +80,18 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 	if answers == nil {
 		answers = map[string]any{}
 	}
-	sub := model.Submission{ID: newID(now), FormID: f.ID, At: now.UTC().Format(time.RFC3339), Answers: answers, UTM: meta.UTM,
+	if id == "" {
+		id = newID(now)
+	}
+	sub := model.Submission{ID: id, FormID: f.ID, At: now.UTC().Format(time.RFC3339), Answers: answers, UTM: meta.UTM,
 		Page: meta.Page, Referrer: meta.Referrer, IP: meta.IP, UserAgent: meta.UserAgent, Origin: meta.Origin, Note: meta.Note,
 		Status: model.SubmissionNew}
 	if meta.Spam {
 		sub.Status, sub.SpamReason = model.SubmissionSpam, meta.SpamReason
-		return sub, s.store.Apply(model.FormBy, "form "+f.Slug+": spam", store.Change{CRM: store.CRMChange{Submissions: []model.Submission{sub}}})
+		if err := s.store.Apply(model.FormBy, "form "+f.Slug+": spam", store.Change{CRM: store.CRMChange{Submissions: []model.Submission{sub}}}); err != nil {
+			return sub, writeFailed{err}
+		}
+		return sub, nil
 	}
 
 	s.crm.submitMu.Lock()
@@ -110,7 +146,7 @@ func (s *Service) Submit(_ context.Context, f model.Form, answers map[string]any
 		who = "someone"
 	}
 	if err := s.store.Apply(model.FormBy, "form "+f.Slug+": submission from "+who, ch); err != nil {
-		return sub, err
+		return sub, writeFailed{err}
 	}
 	s.kickNotifier()
 	return sub, nil
