@@ -97,6 +97,19 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/crm/config", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.CRMConfiguration())
 	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/views/{entity}", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		x, err := h.svc.Views(r.PathValue("entity"), v.Login)
+		reply(w, http.StatusOK, x, err)
+	}))
+	mux.HandleFunc("PUT "+Prefix+"/crm/views/{entity}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Views []model.SavedView `json:"views"`
+		}
+		if decode(w, r, &in) {
+			x, err := h.svc.PutViews(v.Login, r.PathValue("entity"), in.Views)
+			reply(w, http.StatusOK, x, err)
+		}
+	}))
 	mux.HandleFunc("GET "+Prefix+"/crm/companies", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		lq, bad := listQuery(r.URL.Query())
 		if bad != "" {

@@ -55,6 +55,7 @@ crm/pipelines.yaml                  pipelines and their stages
 crm/fields.yaml                     custom field definitions for company, person and deal
 crm/layouts.yaml                    the order and sections of fields on each card
 crm/lists.yaml                      managed value lists: lost reasons, deal types, sources, products
+crm/views.yaml                      the saved views of the record lists, shared or personal
 deals/<id>.yaml                     one deal or lead
 activities/<yyyy>/<mm>/<id>.yaml    one task, call, meeting or deadline
 notes/<yyyy>/<mm>/<id>.yaml         one note
@@ -357,6 +358,8 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `PUT /api/crm/layouts/{entity}` | write | the card: `sections` with `title`, `collapsed`, `fields` and `hidden`, each key once |
 | `PATCH /api/crm/values/{entity}/{id}` | write | custom field values of a company, a person or a deal: `{"fields": {"budget": 5000, "region": null}}`, checked by type (options, numbers, days, emails, URLs, phones, record ids) |
 | `GET /api/crm/config` | read | the configuration without deals or activities: `config`, the resolved `layouts`, `report_currency`, `targets`, the mail `settings`, `segments`, the `owners` on record, `deal_counts` per pipeline and stage (`""` is the pipeline's total), and per entity `field_use` (records filling each custom field) and `option_use` (records holding each option) |
+| `GET /api/crm/views/{entity}` | read | the saved views of a list (`company`, `person`, `deal`, `task`, `submission`) the caller sees: the shared ones and their own personal ones (`crm/views.yaml`) |
+| `PUT /api/crm/views/{entity}` | write | `views`: replaces what the caller sees of the list's views (each `id`, `name`, `shared`, `columns` with `key` and `width`, `filters`, `sorts`, `aggregates`, `isDefault`); other people's personal views stay |
 | `GET /api/crm/companies` | read | one page of company rows (`total`, `offset`, `limit`, `items`): each with its people and alumni counts, open deals and amount and won amount in the report currency, leads, the last activity (touch, done activity, note or mail on it, its people or its deals) and the next open task. Filters, each repeated or comma-separated for "any of": `q` (name, domain), `segment`, `tier` (0 is none), `owner`, `country`, `industry`, `tag`, `open_deal=1\|0`, `field.<key>=` (a custom field's value; empty asks for an empty field), `active_since=`, `inactive_since=` (days); `sort=` a column, `-` first for descending; `offset`, `limit` (5000 at most) |
 | `GET /api/crm/companies/{id}` | read | a company's record page: `company`, its `row`, the buying committee `people` (rows with role and outreach stage), `alumni`, `deals` (open first) and `partner_deals` |
 | `POST /api/crm/companies/bulk` | write | one edit to many companies in one commit: `ids`, `owner`, `segment`, `tier`, `add_tags`, `remove_tags`; answers `changed`; an unknown id refuses the whole edit |

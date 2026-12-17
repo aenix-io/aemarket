@@ -399,3 +399,27 @@ func (s *Service) BulkPeople(actor string, in BulkInput) (BulkResult, error) {
 	}
 	return BulkResult{Changed: len(ch.People)}, s.store.Apply(actor, "edit "+plural(len(ch.People), "person", "people"), ch)
 }
+
+// Views are the saved views of a list the login sees: the shared ones and
+// their own.
+func (s *Service) Views(entity, login string) ([]model.SavedView, error) {
+	if !slices.Contains(model.ViewEntities, entity) {
+		return nil, invalid("unknown list %q (%s)", entity, strings.Join(model.ViewEntities, ", "))
+	}
+	return model.ViewsFor(s.store.Data().CRM.Views, entity, login), nil
+}
+
+// PutViews replaces what the login sees of a list's views (the shared
+// ones and their own) with the given ones; other people's personal views
+// stay.
+func (s *Service) PutViews(actor, entity string, views []model.SavedView) ([]model.SavedView, error) {
+	if problems := model.ValidateViews(entity, views); len(problems) > 0 {
+		return nil, invalid("%s", strings.Join(problems, "; "))
+	}
+	d := s.store.Data()
+	all := model.ReplaceViews(d.CRM.Views, entity, actor, views)
+	if err := s.store.Apply(actor, "edit the saved views of "+entity+" lists", store.Change{CRM: store.CRMChange{Views: &all}}); err != nil {
+		return nil, err
+	}
+	return model.ViewsFor(all, entity, actor), nil
+}

@@ -707,4 +707,6 @@ type CRMData struct {
 	// MailSync is where the sync of each connected mailbox stands
 	// (crm/mailsync.yaml).
 	MailSync []MailboxSync
+	// Views are the saved views of the record lists (crm/views.yaml).
+	Views []SavedView
 }

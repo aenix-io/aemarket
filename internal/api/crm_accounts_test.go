@@ -136,3 +136,37 @@ func TestCRMAccountsOverHTTP(t *testing.T) {
 		t.Fatalf("the configuration carries no deals")
 	}
 }
+
+func TestCRMViewsOverHTTP(t *testing.T) {
+	f := salestest.New(t)
+	tim := serve(t, f, service.Visitor{Login: "tim", CanRead: true, CanWrite: true})
+	kvaps := serve(t, f, service.Visitor{Login: "kvaps", CanRead: true, CanWrite: true})
+	reader := serve(t, f, service.Visitor{Login: "ro", CanRead: true})
+	views := map[string]any{"views": []any{
+		map[string]any{"id": "all", "name": "All", "shared": true, "columns": []any{map[string]any{"key": "name", "width": 240}}, "filters": []any{}, "sorts": []any{}},
+		map[string]any{"id": "mine", "name": "Mine", "shared": false, "columns": []any{map[string]any{"key": "name", "width": 240}},
+			"filters": []any{map[string]any{"field": "owner", "op": "any_of", "values": []any{"tim"}}}, "sorts": []any{map[string]any{"field": "name", "dir": "desc"}}, "isDefault": true},
+	}}
+	if code, out := call(t, reader, "PUT", "/api/crm/views/company", views); code != http.StatusForbidden {
+		t.Fatalf("a reader saves no view: %d %v", code, out)
+	}
+	code, list := callList(t, tim, "/api/crm/views/company")
+	if code != http.StatusOK || len(list) != 0 {
+		t.Fatalf("no views yet: %d %v", code, list)
+	}
+	if code, out := call(t, tim, "PUT", "/api/crm/views/company", views); code != http.StatusOK {
+		t.Fatalf("put: %d %v", code, out)
+	}
+	if code, list := callList(t, tim, "/api/crm/views/company"); code != http.StatusOK || len(list) != 2 || list[1].(map[string]any)["owner"] != "tim" {
+		t.Fatalf("tim's views: %d %v", code, list)
+	}
+	if code, list := callList(t, kvaps, "/api/crm/views/company"); code != http.StatusOK || len(list) != 1 {
+		t.Fatalf("kvaps sees the shared one only: %d %v", code, list)
+	}
+	if code, out := call(t, tim, "PUT", "/api/crm/views/company", map[string]any{"views": []any{map[string]any{"id": "x", "name": "", "columns": []any{}}}}); code != http.StatusBadRequest {
+		t.Fatalf("a bad view: %d %v", code, out)
+	}
+	if code, out := call(t, tim, "GET", "/api/crm/views/planet", nil); code != http.StatusBadRequest {
+		t.Fatalf("an unknown list: %d %v", code, out)
+	}
+}
