@@ -894,7 +894,15 @@ func peopleBatch(companies []CompanyView, people []PersonView, size int) []strin
 	return out
 }
 
-func lessName(a, b string) bool { return strings.ToLower(a) < strings.ToLower(b) }
+// lessName orders names as people read them: folded (İnan with Igor,
+// Ärzte with Arzt), the original breaking a tie.
+func lessName(a, b string) bool {
+	fa, fb := Fold(a), Fold(b)
+	if fa != fb {
+		return fa < fb
+	}
+	return a < b
+}
 
 // orEmpty keeps a list a list on the wire: a client maps over it.
 func orEmpty[T any](xs []T) []T {

@@ -186,7 +186,7 @@ func (s *Service) submissionNotifications(d model.Dataset, f model.Form, sub mod
 		return nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "A new submission of the form %q.\n\n", f.Title)
+	fmt.Fprintf(&b, "Someone has filled in the form “%s” at %s.\n\n", f.Title, s.mailMoment(now))
 	for _, ff := range f.Fields {
 		v, ok := sub.Answers[ff.Key]
 		if !ok || ff.Type == model.FieldHidden {
@@ -361,7 +361,7 @@ func checkForm(d model.Dataset, f *model.Form) error {
 	}
 	for _, o := range d.CRM.Forms {
 		if o.Slug == f.Slug && o.ID != f.ID {
-			return errf(http.StatusConflict, "slugTaken", "the slug %q is taken by the form %q", f.Slug, o.Title)
+			return errf(http.StatusConflict, "slugTaken", "The address \"%s\" is already used by the form \"%s\". Choose another address.", f.Slug, o.Title)
 		}
 	}
 	return nil
@@ -417,7 +417,7 @@ func (s *Service) DeleteForm(actor, ref string) error {
 		}
 	}
 	if n > 0 {
-		return errf(http.StatusConflict, "formHasSubmissions", "the form %q has %s: switch it off (active: false) instead", f.Title,
+		return errf(http.StatusConflict, "formHasSubmissions", "The form \"%s\" has %s, so it cannot be deleted. Switch the form off instead.", f.Title,
 			countOf(n, "submission", "submissions"))
 	}
 	return s.store.Apply(actor, "delete form "+f.Slug, store.Change{CRM: store.CRMChange{DeleteForms: []string{f.ID}}})
@@ -446,7 +446,7 @@ func (s *Service) LoadForms(actor string, fs []model.Form, files []string, dryRu
 			r.File = files[i]
 		}
 		if j, dup := bySlug[f.Slug]; dup && f.Slug != "" {
-			r.Action, r.Problem = "invalid", "the slug is loaded twice (also "+out[j].File+")"
+			r.Action, r.Problem = "invalid", "Another form in "+out[j].File+" has the same address."
 			out = append(out, r)
 			continue
 		}
@@ -560,15 +560,15 @@ func (s *Service) Submissions(login string, q SubmissionFilter) ([]SubmissionVie
 	switch model.SubmissionStatus(q.Status) {
 	case "", model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam:
 	default:
-		return nil, invalid("unknown status %q (new, processed, spam)", q.Status)
+		return nil, invalid("A submission is new, processed or spam; \"%s\" is not one of these.", q.Status)
 	}
 	if q.Since != "" && !isDay(q.Since) {
-		return nil, invalid("since is a day, YYYY-MM-DD")
+		return nil, invalid("The start date is not a date. Pick it again.")
 	}
 	if q.Sort != "" && q.Sort != "new" && q.Sort != "score" {
-		return nil, invalid("sort is new or score")
+		return nil, invalid("Submissions can be sorted by date or by score.")
 	}
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	needle := model.Fold(strings.TrimSpace(q.Query))
 	out := []SubmissionView{}
 	for _, x := range d.CRM.Submissions {
 		switch {
@@ -584,7 +584,7 @@ func (s *Service) Submissions(login string, q SubmissionFilter) ([]SubmissionVie
 		if needle != "" {
 			hit := false
 			for _, v := range x.Answers {
-				if strings.Contains(strings.ToLower(answerText(v)), needle) {
+				if strings.Contains(model.Fold(answerText(v)), needle) {
 					hit = true
 					break
 				}
@@ -644,7 +644,7 @@ func (s *Service) SetSubmissionStatus(actor, id, status string) (SubmissionView,
 	switch st {
 	case model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam:
 	default:
-		return SubmissionView{}, invalid("the status is new, processed or spam")
+		return SubmissionView{}, invalid("A submission is new, processed or spam.")
 	}
 	d := s.store.Data()
 	x, err := s.submission(d, id)
@@ -675,9 +675,9 @@ const maxReviewComment = 10000
 func (s *Service) ReviewSubmission(actor, id string, in ReviewInput) (SubmissionView, error) {
 	switch {
 	case in.Score < 1 || in.Score > 5:
-		return SubmissionView{}, invalid("the score is 1 to 5")
+		return SubmissionView{}, invalid("The score must be from 1 to 5.")
 	case len(in.Comment) > maxReviewComment:
-		return SubmissionView{}, invalid("a comment is at most %d bytes", maxReviewComment)
+		return SubmissionView{}, invalid("A comment can be at most %d bytes long. Shorten it.", maxReviewComment)
 	}
 	d := s.store.Data()
 	x, err := s.submission(d, id)
@@ -686,10 +686,10 @@ func (s *Service) ReviewSubmission(actor, id string, in ReviewInput) (Submission
 	}
 	f, ok := formByRef(d, x.FormID)
 	if !ok || !f.Review {
-		return SubmissionView{}, errf(http.StatusConflict, "reviewOff", "the form of this submission takes no reviews")
+		return SubmissionView{}, errf(http.StatusConflict, "reviewOff", "The form of this submission does not take reviews.")
 	}
 	if x.Status == model.SubmissionSpam {
-		return SubmissionView{}, errf(http.StatusConflict, "spamSubmission", "a spam submission is not reviewed")
+		return SubmissionView{}, errf(http.StatusConflict, "spamSubmission", "A submission marked as spam cannot be reviewed.")
 	}
 	x.Reviews = model.UpsertReview(x.Reviews, model.Review{By: actor, Score: in.Score, Comment: strings.TrimSpace(in.Comment), At: s.stamp()})
 	if err := s.store.Apply(actor, fmt.Sprintf("review %d of %s", in.Score, f.Slug), store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}); err != nil {

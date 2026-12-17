@@ -27,7 +27,7 @@ func (s *Service) History(companyID, personID string, weeks int) ([]model.ScoreP
 			return nil, err
 		}
 	default:
-		return nil, invalid("give company_id or person_id")
+		return nil, invalid("Choose a company or a person.")
 	}
 	if weeks < 1 || weeks > 52 {
 		weeks = model.HistoryWeeks
@@ -78,11 +78,11 @@ func (in ContentInput) apply(c *model.Content, d model.Dataset) error {
 		kindOK = kindOK || c.Kind == k
 	}
 	if !kindOK {
-		return invalid("unknown content kind %q (article, post, episode, webinar, video)", c.Kind)
+		return invalid("unknown content kind \"%s\" (article, post, episode, webinar, video)", c.Kind)
 	}
 	if c.PublishedAt != "" {
 		if _, ok := model.Day(c.PublishedAt); !ok {
-			return invalid("published_at is a day, YYYY-MM-DD")
+			return invalid("The publishing date is not a date. Pick it again.")
 		}
 		c.PublishedAt = c.PublishedAt[:10]
 	}
@@ -93,7 +93,7 @@ func (in ContentInput) apply(c *model.Content, d model.Dataset) error {
 			ok = ok || ch == c.Channel
 		}
 		if !ok {
-			return invalid("unknown channel %q (habr, blog, linkedin, youtube, podcast)", c.Channel)
+			return invalid("unknown channel \"%s\" (habr, blog, linkedin, youtube, podcast)", c.Channel)
 		}
 	}
 	known := map[string]bool{}
@@ -236,7 +236,7 @@ func (s *Service) SetFeedbackStatus(actor, id, status, reply string) (model.Feed
 	switch status {
 	case model.FeedbackOpen, model.FeedbackDone, model.FeedbackWontfix:
 	default:
-		return f, invalid("status is open, done or wontfix")
+		return f, invalid("A comment is open, done or will not be done.")
 	}
 	f.Status = status
 	if r := strings.TrimSpace(reply); r != "" {
@@ -250,7 +250,7 @@ func (s *Service) FeedbackList(status string) ([]model.Feedback, error) {
 	switch status {
 	case "", model.FeedbackOpen, model.FeedbackDone, model.FeedbackWontfix:
 	default:
-		return nil, errf(http.StatusBadRequest, "invalid", "status is open, done or wontfix")
+		return nil, errf(http.StatusBadRequest, "invalid", "A comment is open, done or will not be done.")
 	}
 	out := []model.Feedback{}
 	for _, f := range s.store.Data().Feedback {

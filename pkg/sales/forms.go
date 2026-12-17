@@ -90,13 +90,13 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	if !ValidSlug(f.Slug) {
-		add("slug %q: use lower-case letters, digits and dashes, starting with a letter or digit", f.Slug)
+		add("The address \"%s\" may contain only lower-case letters, digits and dashes, and must start with a letter or a digit.", f.Slug)
 	}
 	if strings.TrimSpace(f.Title) == "" {
-		add("the title is empty")
+		add("The form needs a title.")
 	}
 	if len(f.Fields) == 0 {
-		add("the form has no fields")
+		add("The form needs at least one field.")
 	}
 	defs := map[string]FieldDef{}
 	for _, d := range cfg.Fields {
@@ -106,54 +106,57 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 	mapped := map[string]string{}
 	identity := false
 	for i, ff := range f.Fields {
-		name := fmt.Sprintf("field %d (%s)", i+1, ff.Key)
+		name := fmt.Sprintf("Field %d", i+1)
+		if l := strings.TrimSpace(ff.Label); l != "" {
+			name = fmt.Sprintf("Field %d (%s)", i+1, l)
+		}
 		switch {
 		case !formKeyRe.MatchString(ff.Key):
-			add("%s: the key must start with a letter and hold lower-case letters, digits and underscores", name)
+			add("%s: its short name must start with a letter and may contain only lower-case letters, digits and underscores.", name)
 		case keys[ff.Key]:
-			add("%s: the key is used twice", name)
+			add("%s: its short name is already used by another field.", name)
 		}
 		keys[ff.Key] = true
 		if !formFieldTypes[ff.Type] {
-			add("%s: a form cannot have a field of type %q", name, ff.Type)
+			add("%s: a form cannot have a field of the type \"%s\".", name, ff.Type)
 		}
 		if ff.Type != FieldHidden && strings.TrimSpace(ff.Label) == "" {
-			add("%s: the label is empty", name)
+			add("%s needs a label.", name)
 		}
 		if ff.Type == FieldSelect || ff.Type == FieldMultiselect {
 			if len(ff.Options) == 0 {
-				add("%s: a select needs options", name)
+				add("%s: a list needs options.", name)
 			}
 			seen := map[string]bool{}
 			for _, o := range ff.Options {
 				if strings.TrimSpace(o.Value) == "" {
-					add("%s: an option has no value", name)
+					add("%s: an option has no value.", name)
 				} else if seen[o.Value] {
-					add("%s: the option %q is listed twice", name, o.Value)
+					add("%s: the option \"%s\" is listed twice.", name, o.Value)
 				}
 				seen[o.Value] = true
 			}
 		} else if len(ff.Options) > 0 {
-			add("%s: only a select has options", name)
+			add("%s: only a list has options.", name)
 		}
 		if ff.Default != "" && ff.Type != FieldHidden {
-			add("%s: only a hidden field has a default", name)
+			add("%s: only a hidden field has a default value.", name)
 		}
 		if ff.MapsTo == "" {
 			continue
 		}
 		if prev, ok := mapped[ff.MapsTo]; ok {
-			add("%s: %s is already filled by the field %s", name, ff.MapsTo, prev)
+			add("%s: %s is already filled by %s.", name, ff.MapsTo, prev)
 			continue
 		}
 		mapped[ff.MapsTo] = ff.Key
 		entity, key, _ := strings.Cut(ff.MapsTo, ".")
 		if builtinMapsTo[ff.MapsTo] {
 			if ok := builtinMapsToTypes[ff.MapsTo]; ok != nil && !hasType(ok, ff.Type) {
-				add("%s: %s cannot take a field of type %s", name, ff.MapsTo, ff.Type)
+				add("%s: %s cannot take a field of the type %s.", name, ff.MapsTo, ff.Type)
 			}
 			if ff.Type == FieldConsent || ff.Type == FieldCheckbox || ff.Type == FieldMultiselect {
-				add("%s: %s takes text, not a field of type %s", name, ff.MapsTo, ff.Type)
+				add("%s: %s takes text, not a field of the type %s.", name, ff.MapsTo, ff.Type)
 			}
 			switch ff.MapsTo {
 			case "person.name", "person.first_name", "person.last_name", "person.email", "company.name":
@@ -165,18 +168,18 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 				d, ok := defs[ff.MapsTo]
 				switch {
 				case !ok || key == "":
-					add("%s: maps to %s, but there is no %s field %q", name, ff.MapsTo, entity, key)
+					add("%s goes to %s, but there is no %s field \"%s\".", name, ff.MapsTo, entity, key)
 				case d.Archived:
-					add("%s: maps to %s, which is archived", name, ff.MapsTo)
+					add("%s goes to %s, which is archived.", name, ff.MapsTo)
 				case !customTypeAccepts(d.Type, ff.Type):
-					add("%s: the %s field %q is of type %s and cannot take a field of type %s", name, entity, key, d.Type, ff.Type)
+					add("%s: the %s field \"%s\" is of the type %s and cannot take a field of the type %s.", name, entity, key, d.Type, ff.Type)
 				}
 			default:
-				add("%s: maps to %q: use person.*, company.* or deal.*", name, ff.MapsTo)
+				add("%s goes to \"%s\", which is not a field of a person, a company or a deal.", name, ff.MapsTo)
 			}
 		}
 		if entity == string(EntityDeal) && (f.Target.Kind == TargetNone || f.Target.Kind == "") {
-			add("%s: maps to %s, but the form creates no deal", name, ff.MapsTo)
+			add("%s goes to %s, but the form creates no deal.", name, ff.MapsTo)
 		}
 	}
 	t := f.Target
@@ -185,65 +188,65 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 		p, ok := cfg.Pipeline(t.PipelineID)
 		switch {
 		case t.PipelineID == "":
-			add("target: a deal needs a pipeline")
+			add("Choose the pipeline the new deals go to.")
 		case !ok:
-			add("target: there is no pipeline %q", t.PipelineID)
+			add("The pipeline \"%s\" does not exist any more. Choose another one.", t.PipelineID)
 		case p.Archived:
-			add("target: the pipeline %q is archived", t.PipelineID)
+			add("The pipeline \"%s\" is archived. Choose another one.", t.PipelineID)
 		default:
 			s, _, ok := p.Stage(t.StageID)
 			switch {
 			case t.StageID == "":
-				add("target: a deal needs a stage")
+				add("Choose the stage the new deals start in.")
 			case !ok:
-				add("target: the pipeline %q has no stage %q", t.PipelineID, t.StageID)
+				add("The pipeline \"%s\" has no stage \"%s\". Choose another stage.", t.PipelineID, t.StageID)
 			case !s.IsKind(StageOpen):
-				add("target: the stage %q closes the deal; pick a working stage", t.StageID)
+				add("The stage \"%s\" closes the deal. Choose a stage for deals in progress.", t.StageID)
 			}
 		}
 	case TargetLead:
 		if t.StageID != "" {
-			add("target: a lead stands outside the pipelines and has no stage")
+			add("A lead is not on a pipeline, so it has no stage.")
 		}
 		if t.PipelineID != "" {
 			if _, ok := cfg.Pipeline(t.PipelineID); !ok {
-				add("target: there is no pipeline %q", t.PipelineID)
+				add("The pipeline \"%s\" does not exist any more. Choose another one.", t.PipelineID)
 			}
 		}
 	case TargetNone:
 	default:
-		add("target: the kind must be lead, deal or none, not %q", t.Kind)
+		add("A form creates a lead, a deal or nothing, not \"%s\".", t.Kind)
 	}
 	if t.Kind == TargetLead || t.Kind == TargetDeal {
 		if !identity {
-			add("target: a %s needs someone: map a field to person.email, person.name, person.first_name, person.last_name or company.name", t.Kind)
+			add("A %s needs someone to belong to: let a field fill in the person's email, the person's name or the company's name.", t.Kind)
 		}
 		if t.Source != "" && len(cfg.Lists.Sources) > 0 && !hasString(cfg.Lists.Sources, t.Source) {
-			add("target: the source %q is not in the list of sources", t.Source)
+			add("The source \"%s\" is not in the list of sources.", t.Source)
 		}
 		if t.DealType != "" && len(cfg.Lists.DealTypes) > 0 && !hasString(cfg.Lists.DealTypes, t.DealType) {
-			add("target: the deal type %q is not in the list of deal types", t.DealType)
+			add("The deal type \"%s\" is not in the list of deal types.", t.DealType)
 		}
 		for _, ph := range placeholderRe.FindAllString(t.TitleTemplate, -1) {
 			if !titlePlaceholders[ph] {
-				add("target: the title template has an unknown placeholder %s; use {company}, {person} or {form}", ph)
+				add("The deal title uses %s, which it cannot fill in. Use {company}, {person} or {form}.", ph)
 			}
 		}
 	}
 	if t.Segment != "" && !t.Segment.Valid() {
-		add("target: unknown segment %q", t.Segment)
+		add("The category \"%s\" does not exist.", t.Segment)
 	}
 	if f.RedirectURL != "" && !httpURL(f.RedirectURL) {
-		add("redirect_url %q: use an absolute http or https address", f.RedirectURL)
+		add("The page after sending, \"%s\", must be a full address starting with http:// or https://.", f.RedirectURL)
 	}
 	for _, o := range f.AllowedOrigins {
 		if !ValidOrigin(o) {
-			add("allowed_origins: %q is not an origin like https://aenix.io", o)
+			add("\"%s\" is not a site address such as https://aenix.io.", o)
 		}
 	}
 	for _, n := range f.Notify {
 		if strings.TrimSpace(n) == "" {
-			add("notify: an empty login")
+			add("One of the people to notify is empty.")
 		}
 	}
 	return errors.Join(errs...)
@@ -305,6 +308,8 @@ func (e FieldErrors) Error() string {
 // The messages a visitor sees, in the form's language.
 const (
 	MsgRequired = "required"
+	// MsgChoose is a required list of options left without a choice.
+	MsgChoose   = "choose"
 	MsgTooLong  = "too_long"
 	MsgNumber   = "number"
 	MsgPercent  = "percent"
@@ -323,6 +328,7 @@ const (
 var formMessages = map[string]map[string]string{
 	"en": {
 		MsgRequired: "Please fill in this field.",
+		MsgChoose:   "Choose an option.",
 		MsgTooLong:  "This answer is too long.",
 		MsgNumber:   "Please enter a number.",
 		MsgPercent:  "Please enter a number from 0 to 100.",
@@ -339,6 +345,7 @@ var formMessages = map[string]map[string]string{
 	},
 	"ru": {
 		MsgRequired: "Заполните это поле.",
+		MsgChoose:   "Выберите вариант.",
 		MsgTooLong:  "Ответ слишком длинный.",
 		MsgNumber:   "Введите число.",
 		MsgPercent:  "Введите число от 0 до 100.",
@@ -355,6 +362,7 @@ var formMessages = map[string]map[string]string{
 	},
 	"de": {
 		MsgRequired: "Bitte füllen Sie dieses Feld aus.",
+		MsgChoose:   "Bitte wählen Sie eine Option.",
 		MsgTooLong:  "Diese Antwort ist zu lang.",
 		MsgNumber:   "Bitte geben Sie eine Zahl ein.",
 		MsgPercent:  "Bitte geben Sie eine Zahl von 0 bis 100 ein.",
@@ -457,7 +465,9 @@ func NormalizeSubmission(f Form, raw map[string]any) (map[string]any, FieldError
 			continue
 		}
 		if len(vals) == 0 {
-			if ff.Required {
+			if ff.Required && (ff.Type == FieldSelect || ff.Type == FieldMultiselect) {
+				fail(ff.Key, MsgChoose)
+			} else if ff.Required {
 				fail(ff.Key, MsgRequired)
 			}
 			continue

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 
 	"github.com/aenix-io/aemarket/pkg/sales"
@@ -12,9 +13,12 @@ import (
 
 // The words of the form's own interface, in the form's language.
 var uiWords = map[string]map[string]string{
-	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you! We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional"},
-	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо! Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно"},
-	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank! Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional"},
+	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you. We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
+		"honeypot": "Leave this field empty"},
+	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо. Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
+		"honeypot": "Оставьте это поле пустым"},
+	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank. Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
+		"honeypot": "Lassen Sie dieses Feld leer"},
 }
 
 func word(lang, key string) string {
@@ -38,6 +42,36 @@ func thankYou(f sales.Form) string {
 		return f.ThankYou
 	}
 	return word(f.Language, "thanks")
+}
+
+// unavailableLanguage is the language of the page for a form that is
+// switched off or unknown: the form's when it exists, else the first
+// language of the visitor's browser the forms speak, else English.
+func unavailableLanguage(f sales.Form, found bool, acceptLanguage string) string {
+	if found {
+		if _, ok := uiWords[strings.ToLower(f.Language)]; ok {
+			return strings.ToLower(f.Language)
+		}
+		return "en"
+	}
+	best, bestQ := "en", 0.0
+	for _, part := range strings.Split(acceptLanguage, ",") {
+		tag, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		q := 1.0
+		if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			if x, err := strconv.ParseFloat(v, 64); err == nil {
+				q = x
+			}
+		}
+		base := strings.ToLower(tag)
+		if i := strings.IndexAny(base, "-_"); i >= 0 {
+			base = base[:i]
+		}
+		if _, ok := uiWords[base]; ok && q > bestQ {
+			best, bestQ = base, q
+		}
+	}
+	return best
 }
 
 func lang(f sales.Form) string {
@@ -75,6 +109,15 @@ textarea.aemarket-form__input{min-height:120px;resize:vertical}
 .aemarket-form__thanks{font-size:1.125em;margin:0}
 .aemarket-form__hp{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}
 @media (max-width:480px){.aemarket-form__submit{align-self:stretch}}`
+
+// fontCSS loads the self-hosted Lato 2.0, which has Cyrillic (the Google
+// build is version 1 and has none), from the server's /fonts/ for the
+// form's own page. An embedded form uses the site's fonts.
+const fontCSS = `@font-face{font-family:Lato;font-style:normal;font-weight:400;font-display:swap;src:url("/fonts/Lato-Regular.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:italic;font-weight:400;font-display:swap;src:url("/fonts/Lato-Italic.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:normal;font-weight:600;font-display:swap;src:url("/fonts/Lato-Semibold.woff2") format("woff2")}
+@font-face{font-family:Lato;font-style:normal;font-weight:700;font-display:swap;src:url("/fonts/Lato-Bold.woff2") format("woff2")}
+`
 
 const pageCSS = `html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--aemarket-form-page-bg,#f4f6fa)}
 .aemarket-form-page{display:flex;justify-content:center;padding:32px 16px}
@@ -167,10 +210,12 @@ type pageData struct {
 	Submit    string
 	Hidden    map[string]string // the guard's and the visit's fields
 	Honeypot  string
-	SiteKey   string
-	ThankYou  string
-	Message   string // a page with a message only (unavailable)
-	CSS       template.CSS
+	// HoneypotLabel names the trap field for screen readers that expose it.
+	HoneypotLabel string
+	SiteKey       string
+	ThankYou      string
+	Message       string // a page with a message only (unavailable)
+	CSS           template.CSS
 }
 
 var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
@@ -180,8 +225,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{if .Form.Title}}{{.Form.Title}}{{else}}{{.Message}}{{end}}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&display=swap">
+<link rel="preload" href="/fonts/Lato-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <style>{{.CSS}}</style>
 {{- if .SiteKey}}
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
@@ -242,7 +286,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 </div>
 {{- end}}
 {{- end}}
-<div class="aemarket-form__hp" aria-hidden="true"><label for="aemarket-hp">Website</label><input type="text" id="aemarket-hp" name="{{.Honeypot}}" tabindex="-1" autocomplete="off" value=""></div>
+<div class="aemarket-form__hp" aria-hidden="true"><label for="aemarket-hp">{{.HoneypotLabel}}</label><input type="text" id="aemarket-hp" name="{{.Honeypot}}" tabindex="-1" autocomplete="off" value=""></div>
 {{- range $k, $v := .Hidden}}
 <input type="hidden" name="{{$k}}" value="{{$v}}">
 {{- end}}
@@ -262,7 +306,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 // errors of a failed submission when there are any.
 func renderPage(f sales.Form, values map[string][]string, errs sales.FieldErrors, hidden map[string]string, siteKey string) ([]byte, error) {
 	d := pageData{Form: f, Lang: lang(f), Action: "/f/" + f.Slug, Submit: submitLabel(f), Hidden: hidden,
-		Honeypot: HoneypotField, SiteKey: siteKey, CSS: template.CSS(FormCSS + "\n" + pageCSS)}
+		Honeypot: HoneypotField, HoneypotLabel: word(f.Language, "honeypot"), SiteKey: siteKey, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)}
 	d.FormError = errs[sales.FormErrorKey]
 	for _, ff := range f.Fields {
 		pf := pageField{FormField: ff, ID: "aemarket-" + f.Slug + "-" + ff.Key, Error: errs[ff.Key], Values: map[string]bool{}}
@@ -288,7 +332,7 @@ func renderPage(f sales.Form, values map[string][]string, errs sales.FieldErrors
 
 // renderThanks writes the thank-you page of a form.
 func renderThanks(f sales.Form) ([]byte, error) {
-	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: template.CSS(FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
 }
 
 // renderMessage writes a page with a message only.
@@ -296,7 +340,7 @@ func renderMessage(language, msg string) ([]byte, error) {
 	if language == "" {
 		language = "en"
 	}
-	return execPage(pageData{Lang: language, Message: msg, CSS: template.CSS(FormCSS + "\n" + pageCSS)})
+	return execPage(pageData{Lang: language, Message: msg, CSS: template.CSS(fontCSS + FormCSS + "\n" + pageCSS)})
 }
 
 func execPage(d pageData) ([]byte, error) {
@@ -347,6 +391,7 @@ func renderScript(f sales.Form, token, siteKey string) ([]byte, error) {
 			"thanks":   thankYou(f),
 			"optional": word(f.Language, "optional"),
 			"failed":   sales.FormMessage(f.Language, sales.MsgFailed),
+			"honeypot": word(f.Language, "honeypot"),
 		}}
 	for _, ff := range f.Fields {
 		pf := pageField{FormField: ff}
@@ -478,7 +523,7 @@ const embedJS = `function (cfg) {
 
     var widget = null;
     var hp = el("div", { "class": "aemarket-form__hp", "aria-hidden": "true" });
-    hp.appendChild(el("input", { type: "text", name: cfg.honeypot, tabindex: "-1", autocomplete: "off", "aria-hidden": "true" }));
+    hp.appendChild(el("input", { type: "text", name: cfg.honeypot, tabindex: "-1", autocomplete: "off", "aria-hidden": "true", "aria-label": cfg.words.honeypot }));
     form.appendChild(hp);
     if (cfg.site_key) {
       addTurnstile();

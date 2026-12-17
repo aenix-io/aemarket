@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/connectors"
@@ -23,28 +25,66 @@ import (
 	"github.com/aenix-io/aeman/pkg/gitstore"
 )
 
-// Error is a refusal the caller can act on: an HTTP status, a stable code
-// and a sentence.
+// Error is a refusal the caller can act on: an HTTP status, a stable code,
+// a sentence for people and, for administrators, the technical details
+// (Go errors, settings and environment variable names) that the sentence
+// leaves out.
 type Error struct {
 	Status int
 	Code   string
 	Detail string
+	Debug  string
 }
 
 func (e *Error) Error() string { return e.Detail }
 
+// errf builds a refusal whose detail is one sentence: a capital letter
+// first and a full stop at the end, whatever the format leaves out.
 func errf(status int, code, format string, a ...any) error {
-	return &Error{Status: status, Code: code, Detail: fmt.Sprintf(format, a...)}
+	return &Error{Status: status, Code: code, Detail: Sentence(fmt.Sprintf(format, a...))}
+}
+
+// Sentence makes a message a sentence: it trims it, capitalises the first
+// letter unless the first word is an address, an identifier or a number,
+// and ends it with a full stop unless it already ends with one, a question
+// mark or an ellipsis.
+func Sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	first := s
+	if i := strings.IndexAny(s, " \t\n"); i >= 0 {
+		first = s[:i]
+	}
+	if !strings.ContainsAny(first, "@/_.:0123456789") {
+		r, n := utf8.DecodeRuneInString(s)
+		if unicode.IsLower(r) {
+			s = string(unicode.ToUpper(r)) + s[n:]
+		}
+	}
+	last, _ := utf8.DecodeLastRuneInString(s)
+	switch last {
+	case '.', '?', '…', '!':
+	case ':', ';', ',':
+		s = strings.TrimRight(s, ":;, ") + "."
+	default:
+		s += "."
+	}
+	return s
 }
 
 var (
 	ErrNotConfigured = &Error{Status: http.StatusPreconditionFailed, Code: "pipedriveNotConfigured",
-		Detail: "Pipedrive is not connected: set AEMARKET_PIPEDRIVE_TOKEN and AEMARKET_PIPEDRIVE_DOMAIN on the server"}
+		Detail: "Pipedrive is not connected to this server. An administrator needs to connect it.",
+		Debug:  "set AEMARKET_PIPEDRIVE_TOKEN and AEMARKET_PIPEDRIVE_DOMAIN on the server"}
 )
 
 // NotFound is the refusal for a record that is not on file.
 func NotFound(kind, id string) error {
-	return errf(http.StatusNotFound, kind+"NotFound", "no %s %q", kind, id)
+	return &Error{Status: http.StatusNotFound, Code: kind + "NotFound",
+		Detail: "This " + kind + " is not on record; it may have been deleted. Reload the page and try again.",
+		Debug:  fmt.Sprintf("no %s %q", kind, id)}
 }
 
 func invalid(format string, a ...any) error {
@@ -139,7 +179,7 @@ func (s *Service) PipedriveInfo() (bool, string) {
 // Progress rebuilds the last weeks of a segment ("" for all).
 func (s *Service) Progress(segment string, weeks int) (model.Progress, error) {
 	if segment != "" && !model.Segment(segment).Valid() {
-		return model.Progress{}, invalid("unknown segment %q", segment)
+		return model.Progress{}, invalid("unknown segment \"%s\"", segment)
 	}
 	if weeks < 1 || weeks > 52 {
 		weeks = 12
@@ -213,11 +253,11 @@ func (in CompanyInput) apply(c *model.Company) error {
 	case c.Name == "":
 		return invalid("a company needs a name")
 	case !c.Segment.Valid():
-		return invalid("unknown segment %q (dream100, integrator, industry, science, foundation, community, other)", c.Segment)
+		return invalid("unknown segment \"%s\" (dream100, integrator, industry, science, foundation, community, other)", c.Segment)
 	case c.Tier < 0 || c.Tier > 3:
-		return invalid("tier is 1 to 3, or 0 for none")
+		return invalid("The tier is 1, 2 or 3, or none.")
 	case c.Employees < 0 || c.RevenueUSD < 0:
-		return invalid("a head count or a revenue is not negative")
+		return invalid("The head count and the revenue cannot be negative.")
 	}
 	return nil
 }
@@ -307,7 +347,7 @@ func (s *Service) Pass(actor, id string, research, people bool, note string) (mo
 		return c, err
 	}
 	if !research && !people {
-		return c, invalid("say which pass: research or people")
+		return c, invalid("Choose which pass to close: research or people.")
 	}
 	today := s.Today()
 	if research {
@@ -381,19 +421,19 @@ func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
 		}
 	}
 	if p.Tier < 0 || p.Tier > 3 {
-		return invalid("tier is 1 to 3, or 0 for none")
+		return invalid("The tier is 1, 2 or 3, or none.")
 	}
 	if p.Name == "" {
 		return invalid("a person needs a name")
 	}
 	if !p.Seniority.Valid() {
-		return invalid("unknown seniority %q (c_suite, vp, head, director, manager, senior, entry)", p.Seniority)
+		return invalid("unknown seniority \"%s\" (c_suite, vp, head, director, manager, senior, entry)", p.Seniority)
 	}
 	if p.Segment != "" && !p.Segment.Valid() {
-		return invalid("unknown segment %q", p.Segment)
+		return invalid("unknown segment \"%s\"", p.Segment)
 	}
 	if !p.Role.Valid() {
-		return invalid("unknown role %q", p.Role)
+		return invalid("unknown role \"%s\"", p.Role)
 	}
 	if p.CompanyID != "" {
 		found := false
@@ -534,12 +574,12 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 	d := s.store.Data()
 	t := model.Touch{ID: newID(s.Now()), Kind: model.TouchKind(in.Kind), By: actor, URL: strings.TrimSpace(in.URL), Note: strings.TrimSpace(in.Note)}
 	if !t.Kind.Valid() {
-		return t, invalid("unknown touch kind %q", in.Kind)
+		return t, invalid("unknown touch kind \"%s\"", in.Kind)
 	}
 	t.At = s.Today()
 	if in.At != "" {
 		if _, ok := model.Day(in.At); !ok {
-			return t, invalid("at is a day, YYYY-MM-DD")
+			return t, invalid("The date is not a date. Pick it again.")
 		}
 		t.At = in.At[:10]
 	}
@@ -579,7 +619,7 @@ func (s *Service) LogTouch(actor string, in TouchInput) (model.Touch, error) {
 	}
 	if in.ContentID != "" {
 		if t.Kind != model.TouchContentShared && t.Kind != model.TouchContentEngaged {
-			return t, invalid("only content_shared and content_engaged name a content piece")
+			return t, invalid("Only a shared piece of content or a reaction to it names a piece of content.")
 		}
 		if _, err := s.content(d, in.ContentID); err != nil {
 			return t, err
@@ -634,7 +674,7 @@ func (s *Service) signalFrom(d model.Dataset, actor, source string, in SignalInp
 		CreatedAt: s.stamp(), At: s.Today()}
 	if in.At != "" {
 		if _, ok := model.Day(in.At); !ok {
-			return x, invalid("at is a day, YYYY-MM-DD")
+			return x, invalid("The date is not a date. Pick it again.")
 		}
 		x.At = in.At[:10]
 	}
@@ -666,7 +706,7 @@ func (s *Service) signalFrom(d model.Dataset, actor, source string, in SignalInp
 	case x.Title == "":
 		return x, invalid("a signal needs a title")
 	case !x.Category.Valid():
-		return x, invalid("unknown category %q", x.Category)
+		return x, invalid("unknown category \"%s\"", x.Category)
 	case x.Relevance < 0 || x.Relevance > 3:
 		return x, invalid("relevance is 1 to 3")
 	}
@@ -856,10 +896,10 @@ func (s *Service) Import(actor, format string, companies []model.CompanyRecord, 
 		seg = model.SegmentDream100
 	}
 	if !seg.Valid() {
-		return model.ImportPlan{}, invalid("unknown segment %q", segment)
+		return model.ImportPlan{}, invalid("unknown segment \"%s\"", segment)
 	}
 	if tier < 0 || tier > 3 {
-		return model.ImportPlan{}, invalid("tier is 1 to 3, or 0 for none")
+		return model.ImportPlan{}, invalid("The tier is 1, 2 or 3, or none.")
 	}
 	now := s.Now()
 	plan := model.PlanImport(s.store.Data(), format, companies, people, model.ImportOptions{
@@ -898,7 +938,7 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 		return res, ErrNotConfigured
 	}
 	if s.PipedriveReadOnly {
-		return res, errf(http.StatusConflict, "pipedriveReadOnly", "Pipedrive is connected read-only on this server: nothing is created there")
+		return res, errf(http.StatusConflict, "pipedriveReadOnly", "Pipedrive is connected for reading only, so nothing can be created there.")
 	}
 	s.pushMu.Lock()
 	defer s.pushMu.Unlock()
@@ -952,7 +992,7 @@ func (s *Service) Push(ctx context.Context, actor, companyID string, personIDs [
 }
 
 func pdErr(err error) error {
-	return errf(http.StatusBadGateway, "pipedriveFailed", "Pipedrive: %v", err)
+	return failed(http.StatusBadGateway, "pipedriveFailed", "Pipedrive did not answer as expected. Try again later.", err)
 }
 
 // historyNote is the note a pushed deal carries: who we talked to, every
@@ -1032,4 +1072,26 @@ type Visitor struct {
 	CanRead  bool
 	CanWrite bool
 	CanAdmin bool
+}
+
+// words writes a stored state such as "handed_off" as words: "handed off".
+func words(v any) string {
+	return strings.ReplaceAll(fmt.Sprint(v), "_", " ")
+}
+
+// dealState says what a deal is in words, for "this one is …".
+func dealState(s model.DealStatus) string {
+	switch s {
+	case model.DealLead:
+		return "a lead"
+	case model.DealOpen:
+		return "still open"
+	}
+	return words(s)
+}
+
+// failed is a refusal caused by another system: people read the sentence,
+// administrators the error behind it.
+func failed(status int, code, detail string, err error) error {
+	return &Error{Status: status, Code: code, Detail: Sentence(detail), Debug: err.Error()}
 }

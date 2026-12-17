@@ -85,6 +85,10 @@ func TestSubmissionsAndBlindReviews(t *testing.T) {
 	if b := f.Svc.Notifications("tim", false); b.Unseen != 2 || b.Notifications[0].Mail {
 		t.Fatalf("each notify login once per submission, no mail without a service mailbox: %+v", b)
 	}
+	if b := f.Svc.Notifications("tim", false); !strings.HasPrefix(b.Notifications[0].Body, "Someone has filled in the form “Call for papers” at ") ||
+		!strings.Contains(b.Notifications[0].Body, " UTC.") || strings.Contains(b.Notifications[0].Body, `\"`) {
+		t.Fatalf("the notification names the form in plain quotes and the time with its zone: %s", b.Notifications[0].Body)
+	}
 
 	// Blind: kvaps sees no score until he reviews.
 	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("tim", ann.ID, service.ReviewInput{Score: 5, Comment: "great"}))
@@ -168,7 +172,7 @@ func TestLoadForms(t *testing.T) {
 	dup := cfpForm(p)
 	report, err := f.Svc.LoadForms("tim", []model.Form{good, bad, dup}, []string{"cfp.yaml", "bad.yaml", "dup.yaml"}, true)
 	if err != nil || len(report) != 3 || report[0].Action != "created" || report[1].Action != "invalid" ||
-		!strings.Contains(report[1].Problem, `no pipeline "pd-5"`) || report[2].Action != "invalid" {
+		!strings.Contains(report[1].Problem, `The pipeline "pd-5" does not exist`) || report[2].Action != "invalid" {
 		t.Fatalf("%+v %v", report, err)
 	}
 	if len(f.Store.Data().CRM.Forms) != 0 {

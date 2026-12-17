@@ -282,16 +282,16 @@ type BulkResult struct {
 func (in BulkInput) check(person bool) error {
 	switch {
 	case len(in.IDs) == 0:
-		return invalid("name at least one id")
+		return invalid("Choose at least one record.")
 	case in.Owner == nil && in.Segment == nil && in.Tier == nil && len(in.AddTags) == 0 && len(in.RemoveTags) == 0:
-		return invalid("say what to change: owner, segment, tier, add_tags or remove_tags")
+		return invalid("Choose what to change: the owner, the category, the tier or the tags.")
 	case in.Tier != nil && (*in.Tier < 0 || *in.Tier > 3):
-		return invalid("tier is 1 to 3, or 0 for none")
+		return invalid("The tier is 1, 2 or 3, or none.")
 	}
 	if in.Segment != nil {
 		seg := model.Segment(strings.TrimSpace(*in.Segment))
 		if !(person && seg == "") && !seg.Valid() {
-			return invalid("unknown segment %q (dream100, integrator, industry, science, foundation, community, other)", seg)
+			return invalid("unknown segment \"%s\" (dream100, integrator, industry, science, foundation, community, other)", seg)
 		}
 	}
 	return nil
@@ -404,7 +404,7 @@ func (s *Service) BulkPeople(actor string, in BulkInput) (BulkResult, error) {
 // their own.
 func (s *Service) Views(entity, login string) ([]model.SavedView, error) {
 	if !slices.Contains(model.ViewEntities, entity) {
-		return nil, invalid("unknown list %q (%s)", entity, strings.Join(model.ViewEntities, ", "))
+		return nil, invalid("There is no list \"%s\" (the lists are %s).", entity, strings.Join(model.ViewEntities, ", "))
 	}
 	return model.ViewsFor(s.store.Data().CRM.Views, entity, login), nil
 }
