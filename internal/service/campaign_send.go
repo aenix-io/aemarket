@@ -440,7 +440,12 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 	}
 	n, err := s.Campaigns.SNS.Parse(ctx, body)
 	if err != nil {
-		return "", errf(http.StatusBadRequest, "badNotification", "%v", err)
+		// The reason goes to our log only: the answer to an
+		// unauthenticated caller is the same for every failure and
+		// carries nothing of our network (a resolver's address, a
+		// topic's existence).
+		s.campaignLog().Warn("campaigns: SNS notification refused", "err", err, "reason", errors.Unwrap(err))
+		return "", errf(http.StatusBadRequest, "badNotification", "%s", mailsend.ErrNotVerified.Error())
 	}
 	if n.SubscribeURL != "" {
 		if n.Type != mailsend.SNSSubscriptionConfirmation {
@@ -456,7 +461,8 @@ func (s *Service) HandleSNS(ctx context.Context, body []byte) (string, error) {
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			return "", errf(http.StatusBadGateway, "snsConfirm", "confirming the subscription failed: %v", err)
+			s.campaignLog().Warn("campaigns: SNS subscription confirmation failed", "err", err)
+			return "", errf(http.StatusBadGateway, "snsConfirm", "confirming the subscription failed")
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		_ = resp.Body.Close()

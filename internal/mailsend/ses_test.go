@@ -125,18 +125,32 @@ func TestSNSParse(t *testing.T) {
 
 	tampered := signedEnvelope(t, key, base)
 	tampered = []byte(strings.Replace(string(tampered), "Gone@Example.com", "boss@example.com", 1))
-	if _, err := v.Parse(ctx, tampered); err == nil || !strings.Contains(err.Error(), "does not match") {
+	if _, err := v.Parse(ctx, tampered); err == nil || !strings.Contains(errors.Unwrap(err).Error(), "does not match") {
 		t.Fatalf("a changed message: %v", err)
 	}
 	evil := base
 	evil.SigningCertURL = "https://evil.example.com/cert.pem"
-	if _, err := v.Parse(ctx, signedEnvelope(t, key, evil)); err == nil || !strings.Contains(err.Error(), "amazonaws.com") {
+	if _, err := v.Parse(ctx, signedEnvelope(t, key, evil)); err == nil || !strings.Contains(errors.Unwrap(err).Error(), "SNS host") {
 		t.Fatalf("a certificate outside amazonaws.com: %v", err)
+	}
+	// An S3 bucket is on amazonaws.com too, and anyone can own one.
+	bucket := base
+	bucket.SigningCertURL = "https://attacker-bucket.s3.amazonaws.com/cert.pem"
+	_, bucketErr := v.Parse(ctx, signedEnvelope(t, key, bucket))
+	if bucketErr == nil || !strings.Contains(errors.Unwrap(bucketErr).Error(), "SNS host") {
+		t.Fatalf("a certificate from an S3 bucket: %v", bucketErr)
 	}
 	topic := base
 	topic.TopicArn = "arn:aws:sns:eu-central-1:2:other"
-	if _, err := v.Parse(ctx, signedEnvelope(t, key, topic)); err == nil || !strings.Contains(err.Error(), "topic") {
-		t.Fatalf("another topic: %v", err)
+	_, topicErr := v.Parse(ctx, signedEnvelope(t, key, topic))
+	if topicErr == nil || !strings.Contains(errors.Unwrap(topicErr).Error(), "topic") {
+		t.Fatalf("another topic: %v", topicErr)
+	}
+	// An unknown topic and a bad signature answer alike: the caller cannot
+	// tell which topics exist.
+	_, sigErr := v.Parse(ctx, tampered)
+	if topicErr.Error() != sigErr.Error() || topicErr.Error() != bucketErr.Error() || !errors.Is(topicErr, ErrNotVerified) {
+		t.Fatalf("the failures read differently: %q, %q, %q", topicErr, sigErr, bucketErr)
 	}
 	badConf := conf
 	badConf.SubscribeURL = "https://evil.example.com/confirm"
@@ -167,6 +181,11 @@ func TestValidCertURL(t *testing.T) {
 		"https://sns.us-east-1.amazonaws.com.evil.io/a.pem":        false,
 		"https://evilamazonaws.com/a.pem":                          false,
 		"https://sns.us-east-1.amazonaws.com/a.txt":                false,
+		"https://sns.cn-north-1.amazonaws.com.cn/a.pem":            true,
+		"https://bucket.s3.amazonaws.com/a.pem":                    false,
+		"https://s3.amazonaws.com/bucket/a.pem":                    false,
+		"https://sns.eu-west-1.amazonaws.com.cn.evil.io/a.pem":     false,
+		"https://x.sns.eu-west-1.amazonaws.com/a.pem":              false,
 		"https://sns.us-east-1.amazonaws.com:8443/a.pem":           false,
 		"https://user@sns.us-east-1.amazonaws.com/a.pem":           false,
 		"https://sns.us-east-1.amazonaws.com/a.pem?x=https://e.io": false,
