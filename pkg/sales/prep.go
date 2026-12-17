@@ -75,7 +75,8 @@ const DefaultPrepFor = "tym83"
 
 // Prep marks a person's or a company's row of the Actions as prepared for
 // someone on a day. A mark counts only on its day: yesterday's simply stops
-// applying.
+// applying, except on a person with a post picked, where it holds until the
+// comment is logged.
 type Prep struct {
 	For  string `yaml:"for" json:"for"`
 	Date string `yaml:"date" json:"date"`
@@ -137,6 +138,11 @@ func (b *actionBuilder) attachPrep() {
 			it := &items[i]
 			if p, ok := b.people[it.PersonID]; ok && it.PersonID != "" {
 				it.Prepared, it.Post = p.Prepared.On(b.today), p.Post
+				// A mark on a person with a post holds until the comment
+				// is logged, which clears the post.
+				if p.Post != nil && p.Prepared != nil {
+					it.Prepared = p.Prepared
+				}
 				continue
 			}
 			if it.PersonID == "" && it.CompanyID != "" {

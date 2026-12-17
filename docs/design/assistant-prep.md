@@ -59,6 +59,8 @@ It means: comment on this post next.
 - the `about` text in the reason column;
 - the activity link only as a secondary link.
 
+A person with a `post` keeps a row until the comment is logged, even after today's batch has moved on to other companies: a cold person in Start warming, anyone else in Engage, the oldest pick first. A person listed in an earlier group keeps that row, which carries the post too.
+
 Logging a comment touch on the person clears `post`. The touch keeps the URL in its `url` field when the touch model has one; add it if it does not.
 
 **Setting it**
@@ -80,7 +82,7 @@ An editor marks rows of today's Actions as prepared for a given person, by defau
   - `by`;
   - `at`.
 
-A mark counts only on its date, so yesterday's marks simply stop applying and nothing has to be cleaned up.
+A mark counts only on its date, so yesterday's marks simply stop applying and nothing has to be cleaned up. The one exception is a person with a `post`: their mark holds until the comment is logged, so a prepared person stays in "Prepared for me" on the following days.
 
 **Actions**
 - *Marking.* Every row (person rows and company rows: news, update data, act now signals tied to a company or person) gets a "Ready" toggle for editors.
