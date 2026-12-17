@@ -53,6 +53,9 @@ type Message struct {
 	// Headers are extra headers (X-Campaign-ID); their names must start
 	// with "X-".
 	Headers map[string]string
+	// Transactional marks a message the person asked for (the double
+	// opt-in confirmation): no unsubscribe link, no bulk headers.
+	Transactional bool
 }
 
 // Personalize puts the recipient's unsubscribe URL where the renderer left
@@ -122,9 +125,11 @@ func (m Message) Validate() error {
 	if strings.Contains(m.HTML, sales.UnsubscribePlaceholder) || strings.Contains(m.Text, sales.UnsubscribePlaceholder) {
 		return fmt.Errorf("the unsubscribe link is not filled in")
 	}
-	u, err := url.Parse(m.ListUnsubscribeURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(m.ListUnsubscribeURL, " <>,\r\n") {
-		return fmt.Errorf("the one-click unsubscribe URL %q is not an https URL", m.ListUnsubscribeURL)
+	if !m.Transactional {
+		u, err := url.Parse(m.ListUnsubscribeURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(m.ListUnsubscribeURL, " <>,\r\n") {
+			return fmt.Errorf("the one-click unsubscribe URL %q is not an https URL", m.ListUnsubscribeURL)
+		}
 	}
 	if m.ListUnsubscribeMailto != "" {
 		if !strings.HasPrefix(m.ListUnsubscribeMailto, "mailto:") || strings.ContainsAny(m.ListUnsubscribeMailto, " <>,\r\n") {
@@ -183,16 +188,20 @@ func Build(m Message) ([]byte, string, error) {
 	h("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
 	h("Message-ID", id)
 	h("MIME-Version", "1.0")
-	lu := "<" + m.ListUnsubscribeURL + ">"
-	if m.ListUnsubscribeMailto != "" {
-		lu = "<" + m.ListUnsubscribeMailto + ">,\r\n " + lu
+	if !m.Transactional {
+		lu := "<" + m.ListUnsubscribeURL + ">"
+		if m.ListUnsubscribeMailto != "" {
+			lu = "<" + m.ListUnsubscribeMailto + ">,\r\n " + lu
+		}
+		h("List-Unsubscribe", lu)
+		h("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
 	}
-	h("List-Unsubscribe", lu)
-	h("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
 	if m.FeedbackID != "" {
 		h("Feedback-ID", m.FeedbackID)
 	}
-	h("Precedence", "bulk")
+	if !m.Transactional {
+		h("Precedence", "bulk")
+	}
 	keys := make([]string, 0, len(m.Headers))
 	for k := range m.Headers {
 		keys = append(keys, k)

@@ -35,6 +35,19 @@ export const CODE_TEXT: Record<string, string> = {
   mailNotHeld: "The server could not keep the message for sending, so nothing was sent. Try again.",
   noStateDir: "The server has no place to keep this history. Ask an administrator to set it up.",
   publicURLMissing: "The server does not know its public address, so unsubscribe links cannot be built. An administrator needs to configure it.",
+  notHeld: "Sending is not on hold, so there is nothing to resume.",
+  noSeeds: "No seed inboxes are set yet. An administrator adds them in Sending settings.",
+  erased: "This address belongs to a person erased on a data subject request, so its suppression stays.",
+};
+
+/** CODE_FALLBACK: the sentence for codes whose detail people read (it
+ *  names the reason or the address), used when the detail is missing or
+ *  technical. */
+export const CODE_FALLBACK: Record<string, string> = {
+  adminRequired: "Only an administrator can do this. Ask an administrator.",
+  sendingHeld: "Campaign sending is on hold because too many messages bounced or were marked as spam. An administrator resumes it on the Deliverability screen.",
+  alreadySuppressed: "This address is already on the suppression list.",
+  badToken: "The link is not valid. Open it again from the email.",
 };
 
 /** looksTechnical: text a person should not read — environment variables,
@@ -65,6 +78,9 @@ export function humanError(status: number, code: string, detail: string): string
   }
   if (status === 0) {
     return CODE_TEXT.network;
+  }
+  if ((!detail || looksTechnical(detail)) && CODE_FALLBACK[code]) {
+    return CODE_FALLBACK[code];
   }
   if (!detail || looksTechnical(detail)) {
     if (status === 404) {

@@ -135,6 +135,9 @@ async function upload(file: File, links: { company_id?: string; deal_id?: string
   return JSON.parse(text) as FileRec;
 }
 
+/** ErasureResult: what an erasure removed, by kind. */
+export type ErasureResult = Record<string, number | string>;
+
 export const crmApi = {
   config: () => request<CRMConfigView>("GET", "/api/crm/config"),
   companies: (p: ListParams) => request<Page<AccountRow>>("GET", `/api/crm/companies${listQuery(p)}`),
@@ -147,6 +150,9 @@ export const crmApi = {
   createPerson: (body: Record<string, unknown>) => request<{ id: string }>("POST", "/api/people", body),
   updateCompany: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/companies/${enc(id)}`, body),
   updatePerson: (id: string, body: Record<string, unknown>) => request<unknown>("PATCH", `/api/people/${enc(id)}`, body),
+  /** personExportUrl: the address of a person's data export (a zip). */
+  personExportUrl: (id: string) => `/api/people/${enc(id)}/export`,
+  erasePerson: (id: string, reason: string) => request<ErasureResult>("POST", `/api/people/${enc(id)}/erase`, { reason, confirm: true }),
   setValues: (entity: string, id: string, fields: Record<string, unknown>, base_version?: string) =>
     request<{ fields: Record<string, unknown>; version?: string }>("PATCH", `/api/crm/values/${enc(entity)}/${enc(id)}`, base_version ? { fields, base_version } : { fields }),
 

@@ -333,7 +333,11 @@ func (s *Service) OpsStatus() Status {
 			sending++
 		}
 	}
-	switch {
+	switch held := d.Settings.Campaigns.State; {
+	case held.Held():
+		add(StatusItem{Key: "sending", Title: "Campaign sending on hold", State: StatusRed,
+			Detail: "Sending is on hold because " + held.HeldReason + ". No campaign email goes out until an admin resumes sending on the Deliverability screen.",
+			At:     held.HeldAt})
 	case cErr != "" && sending > 0:
 		add(StatusItem{Key: "sending", Title: "Campaign sending paused", State: StatusRed,
 			Detail: fmt.Sprintf("%d campaigns wait to send, and the last sending round failed: %s", sending, cErr), At: stamp(cAt)})

@@ -539,6 +539,12 @@ func (a *advancer) email(i int, step *Step, cur PersonView, left bool) bool {
 		a.next(i, nameOf(a.in.People, a.st.PersonID)+" left the company")
 		return true
 	}
+	// A person who asked not to be mailed (an opt-out reply, an
+	// unsubscribe, a complaint: the executor marks them declined) gets
+	// nothing more; the sequence moves to the next person.
+	if contains(a.st.Declined, a.st.PersonID) {
+		return a.switchPerson(cur.Name + " asked not to be mailed")
+	}
 	var mine *Draft
 	for j := range a.in.Drafts {
 		d := &a.in.Drafts[j]
@@ -903,6 +909,9 @@ func ClassifyReply(from, subject, snippet, autoSubmitted string) string {
 		if strings.Contains(b, w) || strings.Contains(s, w) {
 			return ReplyNegative
 		}
+	}
+	if IsOptOutReply(subject, snippet) {
+		return ReplyNegative
 	}
 	return ReplyReply
 }

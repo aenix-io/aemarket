@@ -40,7 +40,11 @@ export interface Audience {
   tags?: string[];
   person_ids?: string[];
   form_ids?: string[];
+  /** require_consent: absent is true on the server. */
   require_consent?: boolean;
+  /** legitimate_interest: also people whose legal basis is a business
+   *  relationship; only admins may set it. */
+  legitimate_interest?: boolean;
 }
 
 export type CampaignStatus = "draft" | "test" | "scheduled" | "sending" | "sent" | "cancelled";
@@ -80,6 +84,18 @@ export interface Campaign {
   created_by?: string;
   updated_at?: string;
   sender_name?: string;
+  click_tracking?: boolean;
+  seeds?: SeedResult[];
+}
+
+export interface SeedResult {
+  email: string;
+  message_id?: string;
+  sent_at?: string;
+  status: "sent" | "delivered" | "bounced_hard" | "bounced_soft" | "complained" | "failed" | string;
+  event_at?: string;
+  error?: string;
+  clicked?: boolean;
 }
 
 export interface CampaignInput {
@@ -90,6 +106,7 @@ export interface CampaignInput {
   language?: string;
   blocks?: Block[];
   audience?: Audience;
+  click_tracking?: boolean;
 }
 
 export interface Sender {
@@ -100,11 +117,11 @@ export interface Sender {
   postal_address: string;
 }
 
-export type SkipReason = "excluded" | "alumni" | "no_email" | "invalid_email" | "suppressed" | "no_consent" | "duplicate";
+export type SkipReason = "excluded" | "alumni" | "no_email" | "invalid_email" | "suppressed" | "no_consent" | "no_legal_basis" | "duplicate";
 
 export interface AudiencePreview {
   total: number;
-  recipients: { person_id: string; name: string; email: string; company_id?: string }[];
+  recipients: { person_id: string; name: string; email: string; company_id?: string; basis?: "consent" | "legitimate_interest" | "service" }[];
   skipped: { person_id: string; name?: string; email?: string; reason: SkipReason; detail?: string }[];
   skipped_by: Partial<Record<SkipReason, number>>;
   providers: Record<string, number>;
@@ -194,6 +211,63 @@ export interface Deliverability {
   relay: boolean;
   bounce_hook: boolean;
   ramp: RampSettings;
+  /** blocking_checks: how many checks block sending (status fail). */
+  blocking_checks?: number;
+  hold?: SendingHold;
+  settings?: CampaignSettings;
+}
+
+export interface HoldWindow {
+  sent: number;
+  bounced: number;
+  complained: number;
+  bounce_rate: number;
+  complaint_rate: number;
+}
+
+/** SendingHold: whether the sender loop holds every campaign because the
+ *  bounce or complaint rate passed its limit. */
+export interface SendingHold {
+  held: boolean;
+  held_at?: string;
+  reason?: string;
+  warn?: boolean;
+  warn_reason?: string;
+  resumed_at?: string;
+  resumed_by?: string;
+  window?: HoldWindow;
+}
+
+export interface HoldSettings {
+  window_sends?: number;
+  warn_bounce_rate?: number;
+  hold_bounce_rate?: number;
+  warn_complaint_rate?: number;
+  hold_complaint_rate?: number;
+}
+
+/** CampaignSettings: the campaigns part of the settings (sales.yaml). */
+export interface CampaignSettings {
+  sending_domain: string;
+  main_domain: string;
+  return_path_domain?: string;
+  dkim_selectors?: string[] | null;
+  relay_spf_include?: string;
+  unsubscribe_base_url?: string;
+  unsubscribe_mailbox?: string;
+  ramp: RampSettings;
+  provider_per_hour?: Record<string, number> | null;
+  engaged_days: number;
+  click_tracking: boolean;
+  click_tracking_host?: string;
+  postal_address?: string;
+  privacy_url?: string;
+  sequence_footer?: boolean | null;
+  sequence_opt_out_line?: string;
+  hold?: HoldSettings;
+  soft_bounce_limit?: number;
+  seed_addresses?: string[] | null;
+  state?: Record<string, string>;
 }
 
 export const campaignsApi = {
@@ -219,6 +293,11 @@ export const campaignsApi = {
   deleteSender: (id: string) => request<unknown>("DELETE", `/api/crm/senders/${enc(id)}`),
   suppressions: () => request<Suppression[]>("GET", "/api/crm/suppressions"),
   suppress: (email: string) => request<Suppression>("POST", "/api/crm/suppressions", { email }),
-  unsuppress: (email: string) => request<unknown>("DELETE", `/api/crm/suppressions/${enc(email)}`),
+  /** unsuppress: takes an address off the list; the entry stays as history
+   *  with who removed it, when and why. */
+  unsuppress: (email: string, reason: string) => request<unknown>("DELETE", `/api/crm/suppressions/${enc(email)}`, { reason, confirm: true }),
   deliverability: (refresh = false) => request<Deliverability>("GET", `/api/crm/deliverability${refresh ? "?refresh=1" : ""}`),
+  resumeSending: (reason: string) => request<Deliverability>("POST", "/api/crm/deliverability/resume", { reason }),
+  seedTest: (id: string) => request<{ seeds: SeedResult[] }>("POST", `/api/crm/campaigns/${enc(id)}/seed-test`),
+  saveCampaignSettings: (campaigns: CampaignSettings) => request<unknown>("PATCH", "/api/settings", { campaigns }),
 };

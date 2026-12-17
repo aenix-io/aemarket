@@ -3,7 +3,9 @@ package sales
 // AuditKind is what an audit record is about. Data changes need no record
 // of their own: every write is a git commit with its actor as the author.
 // The audit log keeps what leaves no commit: who signed in or out, and
-// who took data out of the CRM.
+// who took data out of the CRM; and the data subject requests (a person's
+// data exported for them, a person erased), which an auditor looks for in
+// one place.
 type AuditKind string
 
 // The audit kinds.
@@ -11,6 +13,7 @@ const (
 	AuditSignIn  AuditKind = "sign_in"
 	AuditSignOut AuditKind = "sign_out"
 	AuditExport  AuditKind = "export"
+	AuditErase   AuditKind = "erase"
 )
 
 // AuditEvent is one record of the audit log

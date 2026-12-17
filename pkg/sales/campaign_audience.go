@@ -13,7 +13,22 @@ const (
 	SkipInvalidEmail SkipReason = "invalid_email"
 	SkipSuppressed   SkipReason = "suppressed"
 	SkipNoConsent    SkipReason = "no_consent"
+	// SkipNoLegalBasis: the person's recorded legal basis is none; they
+	// are never mailed.
+	SkipNoLegalBasis SkipReason = "no_legal_basis"
 	SkipDuplicate    SkipReason = "duplicate"
+)
+
+// The grounds a recipient is mailed on (AudienceMember.Basis).
+const (
+	// GroundConsent: marketing consent.
+	GroundConsent = "consent"
+	// GroundLegitimateInterest: a legitimate interest or a contract, on a
+	// campaign an admin opened to them.
+	GroundLegitimateInterest = "legitimate_interest"
+	// GroundService: a service notice (consent not required) to a person
+	// who gave consent to be contacted about a request, or a customer.
+	GroundService = "service"
 )
 
 // AudienceMember is one recipient of a campaign.
@@ -22,6 +37,9 @@ type AudienceMember struct {
 	Name      string `json:"name"`
 	Email     string `json:"email"`
 	CompanyID string `json:"company_id,omitempty"`
+	// Basis is the ground the person is mailed on: consent,
+	// legitimate_interest or service; the footer says it.
+	Basis string `json:"basis,omitempty"`
 }
 
 // AudienceSkip is a selected person left out, and why.
@@ -91,14 +109,7 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 			}
 		}
 	}
-	suppressed := map[string]SuppressionReason{}
-	for _, s := range ds.CRM.Suppressions {
-		if e, ok := NormalizeEmail(s.Email); ok {
-			if _, seen := suppressed[e]; !seen {
-				suppressed[e] = s.Reason
-			}
-		}
-	}
+	suppressed := IndexSuppressions(ds.CRM.Suppressions)
 	hasTag := func(list []string) bool {
 		for _, t := range list {
 			if tags[strings.ToLower(strings.TrimSpace(t))] {
@@ -149,12 +160,13 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 			skip(SkipInvalidEmail, p.Email, "")
 			continue
 		}
-		if r, ok := suppressed[e]; ok {
+		if r, ok := suppressed.Suppressed(e); ok {
 			skip(SkipSuppressed, e, string(r))
 			continue
 		}
-		if a.ConsentRequired() && !p.MarketingConsent() {
-			skip(SkipNoConsent, e, "")
+		ground, why := MailGround(p, a)
+		if ground == "" {
+			skip(why, e, "")
 			continue
 		}
 		if seen[e] {
@@ -162,7 +174,36 @@ func BuildAudience(c Campaign, ds Dataset) AudienceResult {
 			continue
 		}
 		seen[e] = true
-		res.Recipients = append(res.Recipients, AudienceMember{PersonID: p.ID, Name: p.Name, Email: e, CompanyID: p.CompanyID})
+		res.Recipients = append(res.Recipients, AudienceMember{PersonID: p.ID, Name: p.Name, Email: e, CompanyID: p.CompanyID, Basis: ground})
 	}
 	return res
+}
+
+// MailGround is the ground a person may get a campaign of the audience on,
+// or why they may not:
+//
+//   - marketing consent is always a ground;
+//   - a recorded basis of none never is, whatever the campaign;
+//   - a legitimate interest or a contract is one when an admin opened the
+//     campaign to them (Audience.LegitimateInterest);
+//   - a campaign that does not require consent (a service notice) also
+//     reaches people who consented to be contacted about a request, and
+//     customers under contract;
+//   - nobody else is mailed: a person with no recorded basis has none.
+func MailGround(p Person, a Audience) (string, SkipReason) {
+	if p.MarketingConsent() {
+		return GroundConsent, ""
+	}
+	basis := p.EffectiveBasis()
+	switch {
+	case p.LegalBasis != nil && p.LegalBasis.Basis == BasisNone:
+		return "", SkipNoLegalBasis
+	case basis == BasisConsent && p.LegalBasis != nil:
+		return GroundConsent, ""
+	case a.LegitimateInterest && (basis == BasisLegitimateInterest || basis == BasisContract):
+		return GroundLegitimateInterest, ""
+	case !a.ConsentRequired() && (p.Consent != nil || basis == BasisContract):
+		return GroundService, ""
+	}
+	return "", SkipNoConsent
 }

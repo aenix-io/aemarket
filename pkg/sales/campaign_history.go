@@ -113,11 +113,50 @@ func Suppressed(list []Suppression, email string) (SuppressionReason, bool) {
 		return "", false
 	}
 	for _, s := range list {
-		if strings.EqualFold(s.Email, e) {
+		if s.Active() && s.Matches(e) {
 			return s.Reason, true
 		}
 	}
 	return "", false
+}
+
+// SuppressionSet answers Suppressed for many addresses at once: the
+// active entries by address and by hash.
+type SuppressionSet struct {
+	byEmail map[string]SuppressionReason
+	byHash  map[string]SuppressionReason
+}
+
+// IndexSuppressions indexes the active entries of a list.
+func IndexSuppressions(list []Suppression) SuppressionSet {
+	ix := SuppressionSet{byEmail: map[string]SuppressionReason{}, byHash: map[string]SuppressionReason{}}
+	for _, s := range list {
+		if !s.Active() {
+			continue
+		}
+		if e, ok := NormalizeEmail(s.Email); ok {
+			if _, seen := ix.byEmail[e]; !seen {
+				ix.byEmail[e] = s.Reason
+			}
+		} else if s.Hash != "" {
+			if _, seen := ix.byHash[s.Hash]; !seen {
+				ix.byHash[s.Hash] = s.Reason
+			}
+		}
+	}
+	return ix
+}
+
+// Suppressed reports the reason a normalized address is suppressed.
+func (ix SuppressionSet) Suppressed(email string) (SuppressionReason, bool) {
+	if r, ok := ix.byEmail[email]; ok {
+		return r, true
+	}
+	if len(ix.byHash) == 0 {
+		return "", false
+	}
+	r, ok := ix.byHash[HashEmail(email)]
+	return r, ok
 }
 
 // PersonCampaign is one campaign message a person got, for their timeline.

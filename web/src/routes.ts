@@ -84,11 +84,12 @@ const CRM_ALIASES: Record<string, CrmTab> = { companies: "accounts", people: "co
 
 /** The Email campaigns section (/campaigns/<tab>[/<id>]); a campaign opens
  *  at /campaigns/<id>. */
-export type CampaignsTab = "campaigns" | "deliverability" | "suppressions";
+export type CampaignsTab = "campaigns" | "deliverability" | "sending" | "suppressions";
 
 export const CAMPAIGNS_TABS: readonly { tab: CampaignsTab; label: string; admin?: boolean }[] = [
   { tab: "campaigns", label: "Campaigns" },
   { tab: "deliverability", label: "Deliverability" },
+  { tab: "sending", label: "Sending settings" },
   { tab: "suppressions", label: "Suppressions", admin: true },
 ];
 

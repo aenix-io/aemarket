@@ -132,6 +132,8 @@ type Message struct {
 	// FooterNote says why the reader gets the mail ("You subscribed on
 	// aenix.io"); optional.
 	FooterNote string
+	// PrivacyURL is the privacy notice the footer links to; optional.
+	PrivacyURL string
 	// Lang is the document language; empty is "en".
 	Lang string
 }
@@ -272,8 +274,12 @@ func (r *renderer) footer(m Message) {
 	}
 	addr := strings.ReplaceAll(esc(strings.TrimSpace(m.PostalAddress)), "\n", "<br />")
 	r.w(`<p class="dm-muted" style="`, style, `padding-bottom:8px;">`, esc(t.CompanyName), "<br />", addr, "</p>\n")
+	privacy := ""
+	if u := strings.TrimSpace(m.PrivacyURL); u != "" && sales.ValidURL(u) {
+		privacy = ` · <a class="dm-link" href="` + esc(u) + `" style="color:` + t.Muted + `;text-decoration:underline;">` + esc(footerOf(m.Lang).Privacy) + `</a>`
+	}
 	r.w(`<p class="dm-muted" style="`, style, `"><a class="dm-link" href="`, sales.UnsubscribePlaceholder, `" style="color:`, t.Muted,
-		`;text-decoration:underline;">`, esc(footerOf(m.Lang).Unsubscribe), `</a></p>`, "\n")
+		`;text-decoration:underline;">`, esc(footerOf(m.Lang).Unsubscribe), `</a>`, privacy, `</p>`, "\n")
 	r.w("</td></tr>\n")
 }
 

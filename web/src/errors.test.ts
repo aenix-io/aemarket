@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CODE_TEXT, humanError, looksTechnical, sentence } from "./errors";
+import { CODE_FALLBACK, CODE_TEXT, humanError, looksTechnical, sentence } from "./errors";
 
 describe("error sentences (R9-8, R9-9)", () => {
   it("maps codes whose detail is not for people", () => {
@@ -33,5 +33,17 @@ describe("the reliability codes", () => {
     expect(humanError(503, "mailNotHeld", "mail journal: open /var/x: permission denied")).toBe("The server could not keep the message for sending, so nothing was sent. Try again.");
     expect(humanError(503, "noStateDir", "the server keeps no state directory")).toMatch(/^The server has no place/);
     expect(humanError(410, "undoExpired", "This change is older than 7 days and can no longer be undone.")).toBe("This change is older than 7 days and can no longer be undone.");
+  });
+});
+
+describe("sending and data subject request codes", () => {
+  it("keep the server's sentence and fall back to their own", () => {
+    expect(humanError(409, "sendingHeld", "Sending is on hold because complaints are at 50%. An admin resumes it on the Deliverability screen.")).toContain("complaints are at 50%");
+    expect(humanError(409, "sendingHeld", "")).toBe(CODE_FALLBACK.sendingHeld);
+    expect(humanError(403, "adminRequired", "")).toBe(CODE_FALLBACK.adminRequired);
+    expect(humanError(409, "notHeld", "sending is not on hold")).toBe(CODE_TEXT.notHeld);
+    for (const t of [...Object.values(CODE_FALLBACK), CODE_TEXT.noSeeds, CODE_TEXT.erased]) {
+      expect(t).toBe(sentence(t));
+    }
   });
 });

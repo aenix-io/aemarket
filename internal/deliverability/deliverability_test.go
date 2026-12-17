@@ -177,9 +177,9 @@ func TestFailures(t *testing.T) {
 			}
 			d.txt["s1._domainkey.news.aenix.io"] = []string{"v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(der)}
 		}, "dkim:s1", Fail, ""},
-		{"dkim 1024 is accepted", func(d *fakeDNS, _ *Params) {
+		{"dkim 1024 is a warning", func(d *fakeDNS, _ *Params) {
 			d.txt["s1._domainkey.news.aenix.io"] = []string{"v=DKIM1; k=rsa; p=" + weak}
-		}, "dkim:s1", OK, ""},
+		}, "dkim:s1", Warn, ""},
 		{"dkim garbage", func(d *fakeDNS, _ *Params) { d.txt["s1._domainkey.news.aenix.io"] = []string{"v=DKIM1; p=!!!"} }, "dkim:s1", Fail, ""},
 		{"no dmarc anywhere", func(d *fakeDNS, _ *Params) {
 			delete(d.txt, "_dmarc.news.aenix.io")
@@ -286,5 +286,15 @@ func TestFoundRecords(t *testing.T) {
 	delete(weak.txt, "_dmarc.news.aenix.io")
 	if f := byID(Run(context.Background(), weak, params()))["dmarc"].Found; f == nil || f.Name != "_dmarc.aenix.io" || f.Value != "v=DMARC1; p=none" {
 		t.Errorf("inherited dmarc found %+v", f)
+	}
+}
+
+func TestPassingResolver(t *testing.T) {
+	p := params()
+	r := &PassingResolver{ReturnPath: func() (string, string) { return p.ReturnPathDomain, p.ReturnPathMX }}
+	for _, c := range Run(context.Background(), r, p) {
+		if c.Status != OK {
+			t.Errorf("the demo DNS passes every check: %s %s — %s", c.ID, c.Status, c.Explanation)
+		}
 	}
 }

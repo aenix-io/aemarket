@@ -84,6 +84,9 @@ export interface Form {
    *  reviewer role sees only the forms naming them, with speakers hidden. */
   reviewers?: string[];
   marketing?: boolean;
+  /** double_opt_in: absent or null is on; marketing consent then counts
+   *  only after the confirmation link. */
+  double_opt_in?: boolean | null;
   pipedrive_id?: string;
   created_at?: string;
   created_by?: string;

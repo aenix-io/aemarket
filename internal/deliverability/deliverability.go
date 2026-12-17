@@ -446,8 +446,8 @@ func checkDKIM(ctx context.Context, r Resolver, p Params) []Check {
 			c.Status, c.Record = Fail, addRec
 			c.Explanation = fmt.Sprintf("The DKIM key at %s has %d bits; receivers ignore RSA keys under 1024 bits. Have the relay issue a 2048-bit key.", name, bits)
 		case k == "rsa" && bits < 2048:
-			c.Status = OK
-			c.Explanation = fmt.Sprintf("The DKIM key at %s is a %d-bit RSA key; it is accepted, and 2048 bits is the stronger choice when the relay rotates it.", name, bits)
+			c.Status = Warn
+			c.Explanation = fmt.Sprintf("The DKIM key at %s is a %d-bit RSA key. Receivers still accept it, but Gmail and Yahoo expect 2048 bits from bulk senders: have the relay issue a 2048-bit key at a new selector, then switch to it.", name, bits)
 		default:
 			c.Status = OK
 			c.Explanation = fmt.Sprintf("The DKIM key at %s is a %d-bit %s key.", name, bits, strings.ToUpper(k))

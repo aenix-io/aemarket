@@ -1,8 +1,10 @@
 package sales
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // CampaignSettings are the sending rules of the newsletter service; the
@@ -36,8 +38,71 @@ type CampaignSettings struct {
 	EngagedDays int `yaml:"engaged_days" json:"engaged_days"`
 	// ClickTracking rewrites links through the branded link domain; open
 	// tracking does not exist (pixels hurt inbox placement).
+	// ClickTracking is the default of a new campaign's click tracking
+	// (Campaign.ClickTracking); ClickTrackingHost is the https origin of the
+	// /c/<token> redirects, empty is the server's public URL.
 	ClickTracking     bool   `yaml:"click_tracking" json:"click_tracking"`
 	ClickTrackingHost string `yaml:"click_tracking_host,omitempty" json:"click_tracking_host,omitempty"`
+	// PostalAddress is the company's postal address for the footer of
+	// sequence emails and the default of new senders (ValidatePostalAddress).
+	PostalAddress string `yaml:"postal_address,omitempty" json:"postal_address"`
+	// PrivacyURL is the privacy notice the footers link to.
+	PrivacyURL string `yaml:"privacy_url,omitempty" json:"privacy_url"`
+	// SequenceFooter adds the opt-out line, the postal address and the
+	// List-Unsubscribe headers to every sequence email; unset is on.
+	SequenceFooter *bool `yaml:"sequence_footer,omitempty" json:"sequence_footer"`
+	// SequenceOptOutLine is the footer's opt-out line; empty is
+	// DefaultOptOutLine.
+	SequenceOptOutLine string `yaml:"sequence_opt_out_line,omitempty" json:"sequence_opt_out_line"`
+	// Hold are the rates that warn and that hold all sending.
+	Hold HoldSettings `yaml:"hold" json:"hold"`
+	// SoftBounceLimit is how many soft bounces in a row suppress an
+	// address; 0 is DefaultSoftBounceLimit.
+	SoftBounceLimit int `yaml:"soft_bounce_limit,omitempty" json:"soft_bounce_limit"`
+	// SeedAddresses are the owner's test inboxes (Gmail, Outlook, Yahoo,
+	// Microsoft 365) a seed test goes to.
+	SeedAddresses []string `yaml:"seed_addresses,omitempty" json:"seed_addresses"`
+	// State is the sender's hold; the server keeps it and ignores what an
+	// edit of the settings sends.
+	State SendingState `yaml:"state,omitempty" json:"state"`
+}
+
+// SequenceFooterOn reports whether sequence emails get the footer.
+func (s CampaignSettings) SequenceFooterOn() bool {
+	return s.SequenceFooter == nil || *s.SequenceFooter
+}
+
+// Validate checks the settings an admin edits: the postal address when
+// set, https addresses for the privacy notice and the unsubscribe base,
+// valid seed addresses.
+func (s CampaignSettings) Validate() error {
+	if strings.TrimSpace(s.PostalAddress) != "" {
+		if err := ValidatePostalAddress(s.PostalAddress); err != nil {
+			return fmt.Errorf("postal address: %v", err)
+		}
+	}
+	for name, u := range map[string]string{"privacy notice URL": s.PrivacyURL, "unsubscribe base URL": s.UnsubscribeBaseURL, "click tracking host": s.ClickTrackingHost} {
+		if u = strings.TrimSpace(u); u != "" && (!strings.HasPrefix(strings.ToLower(u), "https://") || !ValidURL(u)) {
+			return fmt.Errorf("the %s must be an https address", name)
+		}
+	}
+	if len(s.SeedAddresses) > MaxSeeds {
+		return fmt.Errorf("at most %d seed addresses", MaxSeeds)
+	}
+	for _, a := range s.SeedAddresses {
+		if _, ok := NormalizeEmail(a); !ok {
+			return fmt.Errorf("seed address %q is not an email address", a)
+		}
+	}
+	for _, sel := range s.DKIMSelectors {
+		if sel = strings.TrimSpace(sel); sel == "" || strings.ContainsAny(sel, " ./\\@") {
+			return fmt.Errorf("DKIM selector %q is not a selector (letters, digits, dashes)", sel)
+		}
+	}
+	if s.SoftBounceLimit < 0 {
+		return fmt.Errorf("the soft-bounce limit cannot be negative")
+	}
+	return nil
 }
 
 // RampSettings is how a new sending domain warms up.
@@ -115,6 +180,13 @@ func (s CampaignSettings) Normalized() CampaignSettings {
 		s.EngagedDays = d.EngagedDays
 	}
 	s.Ramp = s.Ramp.Normalized()
+	s.Hold = s.Hold.Normalized()
+	if s.SoftBounceLimit <= 0 {
+		s.SoftBounceLimit = DefaultSoftBounceLimit
+	}
+	if strings.TrimSpace(s.SequenceOptOutLine) == "" {
+		s.SequenceOptOutLine = DefaultOptOutLine
+	}
 	return s
 }
 

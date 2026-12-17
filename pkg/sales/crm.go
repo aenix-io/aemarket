@@ -691,6 +691,9 @@ type Form struct {
 	// marketing mail (a newsletter sign-up); otherwise only a consent field
 	// keyed marketing_consent is (ConsentFromSubmission).
 	Marketing bool `yaml:"marketing,omitempty" json:"marketing,omitempty"`
+	// DoubleOptIn makes a marketing consent count only after the person
+	// opens the confirmation link mailed to them; unset is on.
+	DoubleOptIn *bool `yaml:"double_opt_in,omitempty" json:"double_opt_in"`
 	// Deadline closes the form (RFC 3339, a call for papers states it in
 	// AoE, UTC-12): after it the form shows ClosedMessage and takes no
 	// submissions. Until it, every submission gets a private edit link.

@@ -21,6 +21,7 @@ func (s *Server) registerCampaigns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /u", s.unsubscribe)
 	mux.HandleFunc("POST /u/{token}", s.unsubscribe)
 	mux.HandleFunc("POST /hooks/ses", s.sesHook)
+	s.registerCompliance(mux)
 }
 
 func unsubscribeToken(r *http.Request) string {
@@ -54,6 +55,9 @@ type unsubscribeWords struct {
 	Test                      string
 	ErrorTitle, ErrorHeading  string
 	ErrorBody                 string
+	// The Anon forms serve an opaque link that names no address (a
+	// sequence email): the page cannot say which address it is.
+	BodyAnon, DoneBodyAnon string
 }
 
 var unsubscribeLanguages = map[string]unsubscribeWords{
@@ -67,6 +71,7 @@ var unsubscribeLanguages = map[string]unsubscribeWords{
 		Test:       "This was a test message, so nothing has changed.",
 		ErrorTitle: "Unsubscribe", ErrorHeading: "This link does not work",
 		ErrorBody: "The link is damaged or incomplete. Reply to the email you received and ask to be taken off the list.",
+		BodyAnon:  "The address this email went to will no longer receive these emails.", DoneBodyAnon: "You will no longer receive these emails.",
 	},
 	"de": {
 		Title: "Abmelden", DoneTitle: "Abgemeldet",
@@ -78,6 +83,7 @@ var unsubscribeLanguages = map[string]unsubscribeWords{
 		Test:       "Dies war eine Testnachricht, daher hat sich nichts geändert.",
 		ErrorTitle: "Abmelden", ErrorHeading: "Dieser Link funktioniert nicht",
 		ErrorBody: "Der Link ist beschädigt oder unvollständig. Antworten Sie auf die E-Mail, die Sie erhalten haben, und bitten Sie darum, aus dem Verteiler genommen zu werden.",
+		BodyAnon:  "An die Adresse, an die diese E-Mail ging, werden diese E-Mails nicht mehr geschickt.", DoneBodyAnon: "Sie erhalten diese E-Mails nicht mehr.",
 	},
 	"ru": {
 		Title: "Отписка от рассылки", DoneTitle: "Вы отписались",
@@ -89,6 +95,19 @@ var unsubscribeLanguages = map[string]unsubscribeWords{
 		Test:       "Это было тестовое письмо, поэтому ничего не изменилось.",
 		ErrorTitle: "Отписка от рассылки", ErrorHeading: "Ссылка не работает",
 		ErrorBody: "Ссылка повреждена или неполная. Ответьте на полученное письмо и попросите исключить вас из рассылки.",
+		BodyAnon:  "На адрес, на который пришло это письмо, такие письма больше приходить не будут.", DoneBodyAnon: "Вы больше не будете получать эти письма.",
+	},
+	"fr": {
+		Title: "Désabonnement", DoneTitle: "Désabonné",
+		Heading: "Se désabonner de %[2]s", HeadingNeutral: "Se désabonner de ces e-mails",
+		Body: "%[1]s ne recevra plus d'e-mails de %[2]s.", BodyNeutral: "%[1]s ne recevra plus ces e-mails.",
+		Button:      "Se désabonner",
+		DoneHeading: "Vous êtes désabonné",
+		DoneBody:    "%[1]s ne recevra plus d'e-mails de %[2]s.", DoneBodyNeutral: "Vous ne recevrez plus ces e-mails.",
+		Test:       "Il s'agissait d'un message de test : rien n'a changé.",
+		ErrorTitle: "Désabonnement", ErrorHeading: "Ce lien ne fonctionne pas",
+		ErrorBody: "Le lien est endommagé ou incomplet. Répondez à l'e-mail reçu et demandez à être retiré de la liste.",
+		BodyAnon:  "L'adresse à laquelle cet e-mail a été envoyé ne recevra plus ces e-mails.", DoneBodyAnon: "Vous ne recevrez plus ces e-mails.",
 	},
 }
 
@@ -140,6 +159,15 @@ func (s *Server) renderUnsubscribe(w http.ResponseWriter, r *http.Request, statu
 	company := strings.TrimSpace(info.Company)
 	fill := strings.NewReplacer("%[1]s", info.Email, "%[2]s", company)
 	pick := func(withCompany, neutral string) string {
+		if info.Email == "" {
+			// An opaque link that names no address.
+			if withCompany == t.DoneBody {
+				return t.DoneBodyAnon
+			}
+			if withCompany == t.Body {
+				return t.BodyAnon
+			}
+		}
 		if company == "" {
 			return fill.Replace(neutral)
 		}

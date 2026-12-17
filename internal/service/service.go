@@ -10,6 +10,7 @@ import (
 	"html"
 	"math"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -396,6 +397,29 @@ type PersonInput struct {
 	// BaseVersion is the version of the record the edit was made on (the
 	// If-Match header does the same); empty skips the check.
 	BaseVersion string `json:"base_version,omitempty" jsonschema:"the record's version the edit was made on; a field someone else changed since is a conflict"`
+	// LegalBasis records why the person may be mailed; the server stamps
+	// the source (manual:<login>) and the time.
+	LegalBasis *LegalBasisInput `json:"legal_basis,omitempty" jsonschema:"consent, legitimate_interest, contract or none, with a note"`
+}
+
+// setLegalBasis records a legal basis set by hand, stamped with who and
+// when; nil changes nothing.
+func (s *Service) setLegalBasis(p *model.Person, in *LegalBasisInput, actor string) error {
+	if in == nil {
+		return nil
+	}
+	b := model.Basis(strings.TrimSpace(in.Basis))
+	if !b.Valid() {
+		return invalid("Choose a legal basis: consent, legitimate interest, contract or none (\"%s\" is not one of them).", in.Basis)
+	}
+	p.LegalBasis = &model.LegalBasis{Basis: b, Source: "manual:" + actor, At: s.stamp(), Note: strings.TrimSpace(in.Note)}
+	return nil
+}
+
+// LegalBasisInput is a legal basis set by hand.
+type LegalBasisInput struct {
+	Basis string `json:"basis"`
+	Note  string `json:"note,omitempty"`
 }
 
 func (in PersonInput) apply(p *model.Person, d model.Dataset) error {
@@ -482,6 +506,9 @@ func (s *Service) CreatePerson(actor string, in PersonInput) (model.Person, erro
 	if err := in.apply(&p, d); err != nil {
 		return p, err
 	}
+	if err := s.setLegalBasis(&p, in.LegalBasis, actor); err != nil {
+		return p, err
+	}
 	if k := model.LinkedInKey(p.LinkedIn); k != "" {
 		for _, x := range d.People {
 			if model.LinkedInKey(x.LinkedIn) == k {
@@ -500,6 +527,9 @@ func (s *Service) UpdatePerson(actor, id string, in PersonInput) (model.Person, 
 	p, _, err := editRecord(s, actor, recordEdit[model.Person]{Kind: store.KindPerson, ID: id, Base: in.BaseVersion, Find: s.person,
 		Apply: func(d model.Dataset, p *model.Person) (store.Change, string, error) {
 			if err := in.apply(p, d); err != nil {
+				return store.Change{}, "", err
+			}
+			if err := s.setLegalBasis(p, in.LegalBasis, actor); err != nil {
 				return store.Change{}, "", err
 			}
 			return store.Change{People: []model.Person{*p}}, "edit person " + p.Name, nil
@@ -914,6 +944,12 @@ func (s *Service) UpdateSettings(actor string, st model.Settings) (model.Setting
 		}
 		st.FX, st.FXDates = fx, dates
 	}
+	// The sending hold is the server's: only the sender loop and an admin's
+	// resume change it.
+	st.Campaigns.State = old.Campaigns.State
+	if err := st.Campaigns.Validate(); err != nil {
+		return st, invalid("%v", err)
+	}
 	st = st.Normalized()
 	return st, s.store.Apply(actor, "edit settings", store.Change{Settings: &st})
 }
@@ -969,6 +1005,13 @@ func currencyCode(s string) bool {
 
 // Import plans (and unless dryRun, writes) companies and people from Apollo.
 func (s *Service) Import(actor, format string, companies []model.CompanyRecord, people []model.PersonRecord, segment string, tier int, dryRun bool) (model.ImportPlan, error) {
+	return s.ImportWithBasis(actor, format, companies, people, segment, tier, dryRun, nil)
+}
+
+// ImportWithBasis is Import that records the legal basis (with the source
+// "import:<actor>" and the time) on the people it creates, and on the
+// people it updates who have none yet.
+func (s *Service) ImportWithBasis(actor, format string, companies []model.CompanyRecord, people []model.PersonRecord, segment string, tier int, dryRun bool, basis *model.LegalBasis) (model.ImportPlan, error) {
 	seg := model.Segment(segment)
 	if seg == "" {
 		seg = model.SegmentDream100
@@ -983,6 +1026,15 @@ func (s *Service) Import(actor, format string, companies []model.CompanyRecord, 
 	plan := model.PlanImport(s.store.Data(), format, companies, people, model.ImportOptions{
 		Segment: seg, Tier: tier, By: actor, Now: s.stamp(), NewID: func() string { return newID(now) },
 	})
+	if basis != nil {
+		for i := range plan.People {
+			if plan.People[i].LegalBasis == nil {
+				b := *basis
+				b.Source, b.At = "import:"+actor, s.stamp()
+				plan.People[i].LegalBasis = &b
+			}
+		}
+	}
 	if dryRun || (len(plan.Companies) == 0 && len(plan.People) == 0) {
 		return plan, nil
 	}
@@ -992,11 +1044,44 @@ func (s *Service) Import(actor, format string, companies []model.CompanyRecord, 
 
 // ImportCSV is Import over an Apollo CSV export.
 func (s *Service) ImportCSV(actor, csv, segment string, tier int, dryRun bool) (model.ImportPlan, error) {
+	return s.ImportCSVWithBasis(actor, csv, segment, tier, dryRun, nil)
+}
+
+// ImportCSVWithBasis is ImportCSV that records a legal basis on the people
+// it creates and on those it updates who have none yet.
+func (s *Service) ImportCSVWithBasis(actor, csv, segment string, tier int, dryRun bool, basis *model.LegalBasis) (model.ImportPlan, error) {
 	format, cs, ps, err := model.ParseCSV(csv)
 	if err != nil {
 		return model.ImportPlan{}, invalid("%v", err)
 	}
-	return s.Import(actor, format, cs, ps, segment, tier, dryRun)
+	return s.ImportWithBasis(actor, format, cs, ps, segment, tier, dryRun, basis)
+}
+
+// ImportBasis checks an import's legal basis: one of consent,
+// legitimate_interest, contract or none, which every import of people
+// must name; the note says where the list and its basis come from.
+func ImportBasis(basis, note string) (*model.LegalBasis, error) {
+	b := model.Basis(strings.TrimSpace(basis))
+	if b == "" {
+		return nil, invalid("Choose the legal basis of the people imported: consent, legitimate interest, contract or none.")
+	}
+	if !b.Valid() {
+		return nil, invalid("Choose a legal basis: consent, legitimate interest, contract or none (\"%s\" is not one of them).", basis)
+	}
+	note = strings.TrimSpace(note)
+	if b != model.BasisNone && note == "" {
+		return nil, invalid("Say in the note where the list comes from and why its basis holds.")
+	}
+	return &model.LegalBasis{Basis: b, Note: note}, nil
+}
+
+// SameSendingSettings reports whether two settings agree on the sending
+// part: the newsletter's (campaigns) and the sequences' (mail). The hold
+// state is the server's and not compared.
+func SameSendingSettings(a, b model.Settings) bool {
+	ca, cb := a.Campaigns, b.Campaigns
+	ca.State, cb.State = model.SendingState{}, model.SendingState{}
+	return reflect.DeepEqual(ca.Normalized(), cb.Normalized()) && reflect.DeepEqual(a.Mail, b.Mail)
 }
 
 // ---- Pipedrive ----

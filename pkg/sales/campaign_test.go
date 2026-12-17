@@ -110,7 +110,7 @@ func TestNormalizeEmailAndValidURL(t *testing.T) {
 }
 
 func TestSenderIdentityValidate(t *testing.T) {
-	good := SenderIdentity{ID: "news", FromName: "Ænix", FromEmail: "news@news.aenix.io", ReplyTo: "hello@aenix.io", PostalAddress: "Prague"}
+	good := SenderIdentity{ID: "news", FromName: "Ænix", FromEmail: "news@news.aenix.io", ReplyTo: "hello@aenix.io", PostalAddress: "Ænix s.r.o.\nNa Poříčí 1\n110 00 Prague\nCzech Republic"}
 	if err := good.Validate("news.aenix.io"); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestBuildAudience(t *testing.T) {
 		Companies: []Company{co, sci, conf},
 		People: []Person{
 			consented(withEmail(person("a", "acme"), "A@Acme.io")),
-			withEmail(person("noconsent", "acme"), "nc@acme.io"),
+			requestOnly(withEmail(person("noconsent", "acme"), "nc@acme.io")),
 			excluded, alum,
 			consented(person("noemail", "acme")),
 			consented(withEmail(person("bad", "acme"), "bad@")),
@@ -230,7 +230,7 @@ func TestBuildAudience(t *testing.T) {
 	no := false
 	c.Audience.RequireConsent = &no
 	res = BuildAudience(c, ds)
-	if len(res.Recipients) != 6 || res.Recipients[1].PersonID != "noconsent" {
+	if len(res.Recipients) != 6 || res.Recipients[1].PersonID != "noconsent" || res.Recipients[1].Basis != GroundService {
 		t.Fatalf("without the consent rule: %+v", res.Recipients)
 	}
 	if r := BuildAudience(Campaign{}, ds); len(r.Recipients) != 0 || len(r.Skipped) != 0 {
@@ -410,4 +410,9 @@ func TestLintCampaign(t *testing.T) {
 	if l := MarkdownLinks("[a](https://a.io) and https://b.io/x."); !reflect.DeepEqual(l, []string{"https://a.io", "https://b.io/x"}) {
 		t.Fatalf("%v", l)
 	}
+}
+
+func requestOnly(p Person) Person {
+	p.Consent = &Consent{Source: "form:contact", At: "2026-12-01T10:00:00Z"}
+	return p
 }

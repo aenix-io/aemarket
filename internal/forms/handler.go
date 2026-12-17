@@ -405,6 +405,13 @@ func (h *Handler) trusted(a netip.Addr) bool {
 	return false
 }
 
+// ClientIP is the visitor's address by the same rule as the forms' (see
+// clientIP), for the other public pages that record it, such as the
+// double opt-in confirmation.
+func ClientIP(r *http.Request, proxies []netip.Prefix) string {
+	return (&Handler{c: Config{TrustedProxies: proxies}}).clientIP(r)
+}
+
 // clientIP is the visitor's address. A peer that is not one of our
 // proxies is the visitor, whatever headers it sends. Behind our proxies
 // the X-Forwarded-For hops are read from the right, each appended by the

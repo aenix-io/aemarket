@@ -208,6 +208,22 @@ export interface Consent {
   at: string;
   ip?: string;
   marketing: boolean;
+  form_id?: string;
+  /** form_version: a hash of the consent text the person saw. */
+  form_version?: string;
+  /** confirmed_at: when the person opened the double opt-in link. */
+  confirmed_at?: string;
+  confirm_ip?: string;
+}
+
+export type LegalBasisKind = "consent" | "legitimate_interest" | "contract" | "none";
+
+/** LegalBasis: why the person may be mailed, where it came from and when. */
+export interface LegalBasis {
+  basis: LegalBasisKind;
+  source?: string;
+  at?: string;
+  note?: string;
 }
 
 export interface PersonRecord {
@@ -232,6 +248,8 @@ export interface PersonRecord {
   notes?: string;
   alumni?: boolean;
   consent?: Consent;
+  pending_consent?: Consent;
+  legal_basis?: LegalBasis;
   fields?: Record<string, unknown>;
   pipedrive_id?: number;
   created_at?: string;
@@ -247,10 +265,14 @@ export interface AccountDetail {
 }
 
 export interface Suppression {
+  /** email: empty for an erased person, whose entry keeps only the hash. */
   email: string;
-  reason: "unsubscribed" | "hard_bounce" | "complaint" | "manual";
+  hash?: string;
+  reason: "unsubscribed" | "hard_bounce" | "soft_bounce" | "complaint" | "reply_opt_out" | "erased" | "manual";
   at: string;
   source?: string;
+  note?: string;
+  removed?: { by: string; at: string; reason: string };
 }
 
 export interface PersonCampaign {

@@ -230,6 +230,12 @@ type Person struct {
 	// Consent is the person's recorded consent to mail; campaigns that
 	// require consent leave out people without consent for marketing.
 	Consent *Consent `yaml:"consent,omitempty" json:"consent,omitempty"`
+	// PendingConsent is a marketing consent given on a double opt-in form
+	// and not yet confirmed by the link mailed to the person.
+	PendingConsent *Consent `yaml:"pending_consent,omitempty" json:"pending_consent,omitempty"`
+	// LegalBasis is why we may mail the person at all, with where it came
+	// from (import, Pipedrive, a form, by hand) and when.
+	LegalBasis *LegalBasis `yaml:"legal_basis,omitempty" json:"legal_basis,omitempty"`
 	// Fields are the CRM's custom fields' values by key.
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
 	// PipedriveID is the Pipedrive person the person was imported from or
