@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { columnsOf, columnTotals, kbdMove, kbdPick, moveCard, rotting, announce, type BoardCard, type Stage } from "./board";
 import { addDays, daysBetween, formatDate, monthGrid, parseDate, relativeDate } from "./dates";
 import { COLUMNS, DEAL_LAYOUT, demoRows, ENV } from "./demoData";
-import { displayText, parseInput } from "./fields";
+import { displayText, parseInput, type FieldEnv } from "./fields";
 import { addField, hiddenFields, hideField, hopField, locate, moveField, moveSection, nudgeField, optionsFromText, showField, uniqueKey } from "./layout";
 import { formatMoney, parseAmount } from "./money";
 import { fuzzyScore, paletteReducer, PALETTE_START, rank, rankStep, remember, type Command } from "./palette";
-import { aggregate, clickSort, filterRows, gridReducer, GRID_START, isDirty, parseFilters, planPaste, serializeFilters, sortRows, stateOf, visibleRange, type Row } from "./table";
+import { aggregate, clickSort, filterRows, gridReducer, GRID_START, isDirty, parseFilters, planPaste, serializeFilters, sortRows, stateOf, toCSV, visibleRange, type Column, type Row } from "./table";
 import { groupTimeline, parseTaskLine } from "./timeline";
 import { fieldKey } from "./types";
 
@@ -264,5 +264,31 @@ describe("command palette ranking", () => {
     s = paletteReducer(s, { type: "back" });
     expect(s).toMatchObject({ query: "move", stack: [] });
     expect(remember(["a", "b"], "b")).toEqual(["b", "a"]);
+  });
+});
+
+describe("CSV export (R9-7)", () => {
+  const cols: Column[] = [
+    { key: "name", label: "Name", type: "text" },
+    { key: "amount", label: "Revenue", type: "money" },
+    { key: "n", label: "Employees", type: "number" },
+    { key: "d", label: "Created", type: "date" },
+  ];
+  const rows: Row[] = [
+    { id: "1", values: { name: "АльфаБанк; Jülich \"Research\"", amount: { amount: 157800.5, currency: "EUR" }, n: 1600, d: "2026-12-11" } },
+    { id: "2", values: { name: "Plain", amount: null, n: null, d: null } },
+  ];
+  const env = { today: TODAY, currency: "USD", records: [] } as unknown as FieldEnv;
+
+  it("starts with a byte order mark and writes numbers as numbers", () => {
+    const csv = toCSV(rows, cols, env, ",");
+    expect(csv.startsWith("\ufeff")).toBe(true);
+    expect(csv).toBe('\ufeffName,Revenue,"Revenue, currency",Employees,Created\r\n"АльфаБанк; Jülich ""Research""",157800.5,EUR,1600,2026-12-11\r\nPlain,,,,\r\n');
+  });
+
+  it("uses a decimal comma with semicolons", () => {
+    const csv = toCSV(rows, cols, env, ";");
+    expect(csv.split("\r\n")[1]).toBe('"АльфаБанк; Jülich ""Research""";157800,5;EUR;1600;2026-12-11');
+    expect(csv.split("\r\n")[0]).toBe("\ufeffName;Revenue;Revenue, currency;Employees;Created");
   });
 });

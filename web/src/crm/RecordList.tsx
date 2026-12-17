@@ -8,7 +8,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import { useSales } from "../context";
 import { crmHref, type CrmTab } from "../routes";
 import { DataTable, type BulkAction } from "../ui/DataTable";
-import { toTSV, type Row } from "../ui/table";
+import { toCSV, type Row } from "../ui/table";
+import { csvSeparator } from "../ui/format";
 import { Modal } from "../ui/Overlay";
 import { ErrorState, Skeleton } from "../ui/primitives";
 import { MultiSelect, Select } from "../ui/Select";
@@ -235,10 +236,6 @@ function NewRecordDialog({ entity, companies, onCreated, onClose }: { entity: En
   );
 }
 
-function csvCell(s: string): string {
-  return /[",\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 /** RecordList is the Companies or the People screen. */
 export function RecordList({ entity }: { entity: Entity }) {
   const { state, route, setQuery, navigate, today } = useSales();
@@ -408,13 +405,12 @@ export function RecordList({ entity }: { entity: Entity }) {
     }
   };
 
-  const exportCSV = (sel: string[]) => {
+  const exportCSV = (sel: string[], sep: "," | ";" = csvSeparator()) => {
     const view = views.find((v) => v.id === viewId);
     const keys = view?.columns.map((c) => c.key) ?? ["name"];
     const cols = keys.map((k) => columns.find((c) => c.key === k)).filter((c): c is (typeof columns)[number] => !!c);
     const chosen = rows.filter((r) => sel.includes(r.id));
-    const tsv = toTSV(chosen, cols, env);
-    const csv = [cols.map((c) => csvCell(c.label)).join(","), ...tsv.split("\n").map((line) => line.split("\t").map(csvCell).join(","))].join("\n");
+    const csv = toCSV(chosen, cols, env, sep);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -423,6 +419,14 @@ export function RecordList({ entity }: { entity: Entity }) {
     URL.revokeObjectURL(a.href);
   };
 
+  // Export CSV writes the separator the workspace's locale expects in a
+  // spreadsheet; the other one is offered next to it.
+  const sepDefault = csvSeparator();
+  const sepOther: "," | ";" = sepDefault === "," ? ";" : ",";
+  const csvActions: BulkAction[] = [
+    { id: "csv", label: "Export CSV", icon: "file", run: (sel) => exportCSV(sel, sepDefault) },
+    { id: "csv-other", label: sepOther === ";" ? "Export CSV with semicolons" : "Export CSV with commas", icon: "file", run: (sel) => exportCSV(sel, sepOther) },
+  ];
   const bulkActions: BulkAction[] = canWrite
     ? [
         {
@@ -455,9 +459,9 @@ export function RecordList({ entity }: { entity: Entity }) {
           icon: "x",
           run: (sel) => setBulk({ kind: "remove_tags", ids: sel }),
         },
-        { id: "csv", label: "Export CSV", icon: "file", run: exportCSV },
+        ...csvActions,
       ]
-    : [{ id: "csv", label: "Export CSV", icon: "file", run: exportCSV }];
+    : csvActions;
 
   const tagOptions = useMemo(() => optionsOf(((list.rows ?? []) as (AccountRow | ContactRow)[]).flatMap((r) => r.tags)), [list.rows]);
   const ownerOptions = useMemo(() => optionsOf(owners), [owners]);

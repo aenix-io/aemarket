@@ -489,6 +489,54 @@ export function toTSV(rows: Row[], columns: Column[], env: FieldEnv): string {
   return rows.map((r) => columns.map((c) => displayText(c, r.values[c.key], env).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
 }
 
+/** CSV_BOM: the byte order mark that makes Excel read a CSV file as UTF-8
+ *  (without it Cyrillic and umlauts open as mojibake). */
+export const CSV_BOM = "\ufeff";
+
+function csvCell(s: string, sep: string): string {
+  return s.includes(sep) || /["\n\r\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function csvNumber(n: number, sep: "," | ";"): string {
+  // no grouping; a decimal comma where the separator is a semicolon
+  const t = String(Math.round(n * 100) / 100);
+  return sep === ";" ? t.replace(".", ",") : t;
+}
+
+/** toCSV: rows of the given columns as a CSV file for a spreadsheet, with a
+ *  byte order mark and the separator chosen (a semicolon where the locale
+ *  writes a decimal comma). Numbers are numbers, not formatted text: a money
+ *  column becomes its amount and a column of its currency; dates stay ISO
+ *  days, which every spreadsheet reads as dates. */
+export function toCSV(rows: Row[], columns: Column[], env: FieldEnv, sep: "," | ";"): string {
+  const head: string[] = [];
+  for (const c of columns) {
+    head.push(c.label);
+    if (c.type === "money") {
+      head.push(`${c.label}, currency`);
+    }
+  }
+  const lines = [head.map((h) => csvCell(h, sep)).join(sep)];
+  for (const r of rows) {
+    const cells: string[] = [];
+    for (const c of columns) {
+      const v = r.values[c.key];
+      if (c.type === "money") {
+        const m = v && typeof v === "object" && !Array.isArray(v) ? (v as Money) : typeof v === "number" ? { amount: v, currency: env.currency } : null;
+        cells.push(m && typeof m.amount === "number" && Number.isFinite(m.amount) ? csvNumber(m.amount, sep) : "", m ? m.currency : "");
+      } else if ((c.type === "number" || c.type === "percent") && typeof v === "number") {
+        cells.push(csvNumber(v, sep));
+      } else if (c.type === "date" && typeof v === "string") {
+        cells.push(v.slice(0, 10));
+      } else {
+        cells.push(displayText(c, v, env));
+      }
+    }
+    lines.push(cells.map((x) => csvCell(x, sep)).join(sep));
+  }
+  return CSV_BOM + lines.join("\r\n") + "\r\n";
+}
+
 /** parseTSV splits pasted text into lines and cells. */
 export function parseTSV(text: string): string[][] {
   return text
