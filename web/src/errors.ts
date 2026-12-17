@@ -55,7 +55,7 @@ export function sentence(s: string): string {
 
 /** humanError: the sentence a failed request shows. */
 export function humanError(status: number, code: string, detail: string): string {
-  if (code === "timeout" && detail) {
+  if (code === "timeout" && detail && !looksTechnical(detail)) {
     return sentence(detail);
   }
   if (CODE_TEXT[code]) {
