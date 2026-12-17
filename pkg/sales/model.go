@@ -180,6 +180,7 @@ type Person struct {
 	Source    string       `yaml:"source,omitempty" json:"source,omitempty"`
 	LinkedIn  string       `yaml:"linkedin,omitempty" json:"linkedin,omitempty"`
 	Email     string       `yaml:"email,omitempty" json:"email,omitempty"`
+	Phone     string       `yaml:"phone,omitempty" json:"phone,omitempty"`
 	Location  string       `yaml:"location,omitempty" json:"location,omitempty"`
 	ApolloID  string       `yaml:"apollo_id,omitempty" json:"apollo_id,omitempty"`
 	Owner     string       `yaml:"owner,omitempty" json:"owner,omitempty"`
