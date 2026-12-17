@@ -1,0 +1,58 @@
+[
+ {
+  "id": 1,
+  "name": "Acme Corporation",
+  "website": "https://www.acme.io/about",
+  "linkedin": null,
+  "industry": "Software",
+  "employee_count": 250,
+  "address": {
+   "value": "Main 1",
+   "country": "Germany"
+  },
+  "add_time": "2026-03-02T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "000000000000000000000000000000000000012c": "https://map.example/acme",
+   "000000000000000000000000000000000000012e": 42,
+   "000000000000000000000000000000000000012f": "Long summary"
+  }
+ },
+ {
+  "id": 2,
+  "name": "Globex GmbH",
+  "website": null,
+  "add_time": "2026-03-03T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "000000000000000000000000000000000000012d": "https://t.me/globex"
+  }
+ },
+ {
+  "id": 3,
+  "name": "Initech",
+  "website": "initech.example",
+  "linkedin": "https://www.linkedin.com/company/initech",
+  "address": null,
+  "add_time": "2026-03-04T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "0000000000000000000000000000000000000130": "Met twice"
+  }
+ },
+ {
+  "id": 4,
+  "name": "Gone Inc",
+  "add_time": "2026-03-04T10:00:00Z",
+  "is_deleted": true,
+  "custom_fields": {}
+ },
+ {
+  "id": 5,
+  "name": "Umbrella",
+  "website": "https://linkedin.com/company/umbrella",
+  "add_time": "2026-03-05T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": null
+ }
+]

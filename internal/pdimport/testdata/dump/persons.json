@@ -1,0 +1,105 @@
+[
+ {
+  "id": 1,
+  "name": "Alice Known",
+  "emails": [
+   {
+    "label": "work",
+    "value": "Alice@Acme.io",
+    "primary": true
+   }
+  ],
+  "phones": [],
+  "org_id": 1,
+  "add_time": "2026-03-06T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "00000000000000000000000000000000000000c8": "CTO",
+   "00000000000000000000000000000000000000c9": "https://www.linkedin.com/in/alice/",
+   "00000000000000000000000000000000000000ca": "Alice summary"
+  }
+ },
+ {
+  "id": 2,
+  "name": "Bob Linked",
+  "emails": [],
+  "phones": null,
+  "org_id": 2,
+  "add_time": "2026-03-06T11:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "00000000000000000000000000000000000000c9": "linkedin.com/in/bob"
+  }
+ },
+ {
+  "id": 3,
+  "name": "Carol Named",
+  "emails": [
+   {
+    "label": "work",
+    "value": "carol@globex.example",
+    "primary": true
+   }
+  ],
+  "org_id": 2,
+  "add_time": "2026-03-06T12:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {}
+ },
+ {
+  "id": 4,
+  "name": "Dan New",
+  "emails": [
+   {
+    "label": "home",
+    "value": "dan@home.example",
+    "primary": false
+   },
+   {
+    "label": "work",
+    "value": "dan@initech.example",
+    "primary": true
+   }
+  ],
+  "phones": [
+   {
+    "label": "work",
+    "value": "+49 30 1234",
+    "primary": true
+   }
+  ],
+  "org_id": 3,
+  "add_time": "2026-03-07T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {
+   "00000000000000000000000000000000000000c8": "Engineer",
+   "00000000000000000000000000000000000000cb": "Germany",
+   "00000000000000000000000000000000000000cc": "github.com/dan"
+  }
+ },
+ {
+  "id": 5,
+  "name": "",
+  "first_name": "Eve",
+  "last_name": "Solo",
+  "emails": [
+   {
+    "label": "work",
+    "value": "eve@solo.example",
+    "primary": true
+   }
+  ],
+  "org_id": null,
+  "add_time": "2026-03-08T10:00:00Z",
+  "is_deleted": false,
+  "custom_fields": {}
+ },
+ {
+  "id": 6,
+  "name": "Deleted Person",
+  "emails": [],
+  "add_time": "2026-03-08T10:00:00Z",
+  "is_deleted": true,
+  "custom_fields": {}
+ }
+]

@@ -1,0 +1,156 @@
+[
+ {
+  "id": 10,
+  "pipeline_id": 1,
+  "name": "New lead",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 11,
+  "pipeline_id": 1,
+  "name": "Qualified",
+  "order_nr": 1,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 12,
+  "pipeline_id": 1,
+  "name": "Old",
+  "order_nr": 2,
+  "deal_probability": 100,
+  "active_flag": false,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 21,
+  "pipeline_id": 2,
+  "name": "Встреча назначена",
+  "order_nr": 1,
+  "deal_probability": 20,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 20,
+  "pipeline_id": 2,
+  "name": "Контакт",
+  "order_nr": 0,
+  "deal_probability": 10,
+  "active_flag": true,
+  "rotten_flag": true,
+  "rotten_days": 14,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 22,
+  "pipeline_id": 2,
+  "name": "Переговоры",
+  "order_nr": 2,
+  "deal_probability": 60,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 30,
+  "pipeline_id": 3,
+  "name": "New application",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 31,
+  "pipeline_id": 3,
+  "name": "Declined",
+  "order_nr": 1,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 40,
+  "pipeline_id": 4,
+  "name": "New enrollment",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 41,
+  "pipeline_id": 4,
+  "name": "Completed",
+  "order_nr": 1,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 50,
+  "pipeline_id": 5,
+  "name": "New registration",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 60,
+  "pipeline_id": 6,
+  "name": "Демонстрация запланирована",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 70,
+  "pipeline_id": 7,
+  "name": "Клиент",
+  "order_nr": 0,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ },
+ {
+  "id": 71,
+  "pipeline_id": 7,
+  "name": "Lost",
+  "order_nr": 1,
+  "deal_probability": 100,
+  "active_flag": true,
+  "rotten_flag": false,
+  "rotten_days": null,
+  "add_time": "2026-02-01 10:00:00"
+ }
+]

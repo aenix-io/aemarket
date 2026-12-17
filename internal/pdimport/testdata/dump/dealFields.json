@@ -1,0 +1,268 @@
+[
+ {
+  "id": 1,
+  "key": "title",
+  "name": "Title",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 2,
+  "key": "label",
+  "name": "Label",
+  "field_type": "set",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 5,
+    "label": "Hot",
+    "color": "red"
+   },
+   {
+    "id": 6,
+    "label": "Outbound",
+    "color": "blue"
+   }
+  ]
+ },
+ {
+  "id": 3,
+  "key": "status",
+  "name": "Status",
+  "field_type": "status",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": "open",
+    "label": "Open"
+   },
+   {
+    "id": "won",
+    "label": "Won"
+   }
+  ]
+ },
+ {
+  "id": 100,
+  "key": "0000000000000000000000000000000000000064",
+  "name": "UTM Source",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 101,
+  "key": "0000000000000000000000000000000000000065",
+  "name": "UTM Medium",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 102,
+  "key": "0000000000000000000000000000000000000066",
+  "name": "UTM Campaign",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 103,
+  "key": "0000000000000000000000000000000000000067",
+  "name": "Company Size",
+  "field_type": "enum",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 301,
+    "label": "1–50"
+   },
+   {
+    "id": 302,
+    "label": "51&ndash;500"
+   }
+  ]
+ },
+ {
+  "id": 104,
+  "key": "0000000000000000000000000000000000000068",
+  "name": "Topic area",
+  "field_type": "set",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 311,
+    "label": "Storage"
+   },
+   {
+    "id": 312,
+    "label": "Networking"
+   },
+   {
+    "id": 313,
+    "label": "GPU"
+   }
+  ]
+ },
+ {
+  "id": 105,
+  "key": "0000000000000000000000000000000000000069",
+  "name": "Talk abstract",
+  "field_type": "text",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 106,
+  "key": "000000000000000000000000000000000000006a",
+  "name": "Workshop day",
+  "field_type": "date",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 107,
+  "key": "000000000000000000000000000000000000006b",
+  "name": "Seats",
+  "field_type": "double",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 108,
+  "key": "000000000000000000000000000000000000006c",
+  "name": "Budget",
+  "field_type": "monetary",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 109,
+  "key": "000000000000000000000000000000000000006d",
+  "name": "Contact phone",
+  "field_type": "phone",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 110,
+  "key": "000000000000000000000000000000000000006e",
+  "name": "Reseller",
+  "field_type": "org",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 111,
+  "key": "000000000000000000000000000000000000006f",
+  "name": "Referrer",
+  "field_type": "people",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 112,
+  "key": "0000000000000000000000000000000000000070",
+  "name": "Account manager",
+  "field_type": "user",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 113,
+  "key": "0000000000000000000000000000000000000071",
+  "name": "Страна (workshop online)",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 114,
+  "key": "0000000000000000000000000000000000000072",
+  "name": "Должность (workshop online)",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 115,
+  "key": "0000000000000000000000000000000000000073",
+  "name": "Workshop city",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 116,
+  "key": "0000000000000000000000000000000000000074",
+  "name": "Workshop City",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 117,
+  "key": "0000000000000000000000000000000000000075",
+  "name": "Tour region (unused select — safe to delete)",
+  "field_type": "enum",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 321,
+    "label": "EU"
+   }
+  ]
+ },
+ {
+  "id": 118,
+  "key": "0000000000000000000000000000000000000076",
+  "name": "Empty question",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 119,
+  "key": "0000000000000000000000000000000000000077",
+  "name": "Form only question",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 120,
+  "key": "0000000000000000000000000000000000000078",
+  "name": "Q&amp;A topic",
+  "field_type": "varchar",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ },
+ {
+  "id": 121,
+  "key": "0000000000000000000000000000000000000079",
+  "name": "GDPR Consent",
+  "field_type": "enum",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00",
+  "options": [
+   {
+    "id": 331,
+    "label": "I agree"
+   }
+  ]
+ },
+ {
+  "id": 122,
+  "key": "000000000000000000000000000000000000007a",
+  "name": "Strange",
+  "field_type": "weird_type",
+  "active_flag": true,
+  "add_time": "2026-03-01 09:00:00"
+ }
+]

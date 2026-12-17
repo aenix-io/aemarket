@@ -140,6 +140,9 @@ type Company struct {
 	Prepared *Prep `yaml:"prepared,omitempty" json:"prepared,omitempty"`
 	// Fields are the CRM's custom fields' values by key.
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
+	// PipedriveID is the Pipedrive organization the company was imported
+	// from or matched to.
+	PipedriveID int `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	// Extra keeps the keys this version does not know, so a rewrite by an
 	// older server never drops a newer writer's fields.
 	Extra map[string]any `yaml:",inline" json:"-"`
@@ -216,7 +219,10 @@ type Person struct {
 	Consent *Consent `yaml:"consent,omitempty" json:"consent,omitempty"`
 	// Fields are the CRM's custom fields' values by key.
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
-	Extra  map[string]any `yaml:",inline" json:"-"`
+	// PipedriveID is the Pipedrive person the person was imported from or
+	// matched to.
+	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.
