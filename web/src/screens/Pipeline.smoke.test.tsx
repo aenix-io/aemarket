@@ -19,7 +19,7 @@ function draw(report = pipelineReport()) {
 describe("the Pipeline screen", () => {
   it("leads with the open pipeline, compact, the exact value in its title", () => {
     const html = draw();
-    expect(html).toContain('title="€1,234,567">€1.2M</span>');
+    expect(html).toContain('title="€1,234,567">€1.2m</span>');
     expect(html).toContain("18 deals");
   });
 

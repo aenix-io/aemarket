@@ -3,11 +3,11 @@
 // a week, and the month grid. Dates are ISO "YYYY-MM-DD" strings computed in
 // UTC, so the result does not depend on the browser's time zone. Pure.
 
+import { formatDay, formatDayLong, formatMonth, formatRelativeDay } from "./format";
+
 const DAY = 86_400_000;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const MONTH_LABEL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAY_LABEL = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function toDate(iso: string): Date {
@@ -148,40 +148,21 @@ export function parseDate(input: string, today: string): string | null {
   return null;
 }
 
-/** formatDate: "15 Jan", with the year when it differs from today's. */
+/** formatDate: "15 Jan", with the year when it differs from today's
+ *  (written in the workspace's locale by ui/format.ts). */
 export function formatDate(iso: string, today: string): string {
-  const d = toDate(iso);
-  const sameYear = d.getUTCFullYear() === toDate(today).getUTCFullYear();
-  return `${d.getUTCDate()} ${MONTH_LABEL[d.getUTCMonth()]}${sameYear ? "" : ` ${d.getUTCFullYear()}`}`;
+  return formatDay(iso, today);
 }
 
-/** formatLong: "Friday, 15 January 2027", for tooltips. */
+/** formatLong: "Friday 15 January 2027", for tooltips. */
 export function formatLong(iso: string): string {
-  const d = toDate(iso);
-  const wd = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getUTCDay()];
-  return `${wd}, ${d.getUTCDate()} ${MONTH_FULL[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return formatDayLong(iso);
 }
 
 /** relativeDate: "today", "tomorrow", "in 3 days", "yesterday", "2 days ago"
  *  within a week; the absolute date otherwise. */
 export function relativeDate(iso: string, today: string): string {
-  const n = daysBetween(today, iso);
-  if (n === 0) {
-    return "today";
-  }
-  if (n === 1) {
-    return "tomorrow";
-  }
-  if (n === -1) {
-    return "yesterday";
-  }
-  if (n > 1 && n < 7) {
-    return `in ${n} days`;
-  }
-  if (n < -1 && n > -7) {
-    return `${-n} days ago`;
-  }
-  return formatDate(iso, today);
+  return formatRelativeDay(iso, today);
 }
 
 export function weekdayLabel(i: number): string {
@@ -189,7 +170,7 @@ export function weekdayLabel(i: number): string {
 }
 
 export function monthTitle(year: number, month: number): string {
-  return `${MONTH_FULL[month]} ${year}`;
+  return formatMonth(`${year}-${String(month + 1).padStart(2, "0")}`, true);
 }
 
 /** monthGrid: six weeks of ISO dates starting on Monday, covering the month. */

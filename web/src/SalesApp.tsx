@@ -10,6 +10,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AccessScreen } from "./screens/Access";
 import { Logo } from "./Logo";
 import { applyAppearance, readAppearance } from "./theme";
+import { configureFormat } from "./ui/format";
 import { isNoAccess, refetchOnFocus, salesApi, SalesError } from "./api";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
@@ -332,6 +333,7 @@ function SalesShell() {
     try {
       const s = await salesApi.state();
       if (mine === seq.current) {
+        configureFormat({ locale: s.locale ?? s.settings?.locale, timeZone: s.time_zone });
         setState(s);
         setLoad({ kind: "ok" });
       }

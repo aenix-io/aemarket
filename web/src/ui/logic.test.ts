@@ -50,8 +50,9 @@ describe("money", () => {
     expect(parseAmount("abc")).toBeNull();
   });
 
-  it("formats with the currency symbol and narrow grouping spaces", () => {
-    expect(formatMoney(24000, "EUR")).toBe("€24\u202f000");
+  it("formats the whole amount with the currency symbol in the workspace's locale", () => {
+    expect(formatMoney(24000, "EUR")).toBe("€24,000");
+    expect(formatMoney(24000.5, "EUR")).toBe("€24,001");
   });
 });
 

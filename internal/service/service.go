@@ -112,6 +112,18 @@ func NewService(st *store.Store, pd Pipedrive) *Service {
 // Today is the day key the service is working on.
 func (s *Service) Today() string { return s.Now().In(s.Location).Format("2006-01-02") }
 
+// Locale is the workspace's formatting locale.
+func (s *Service) Locale() string { return s.store.Data().Settings.Normalized().Locale }
+
+// TimeZone is the IANA name of the zone "today" and every time is read
+// in; empty when the server runs in its system zone, which has no name.
+func (s *Service) TimeZone() string {
+	if s.Location == nil || s.Location == time.Local || s.Location.String() == "Local" {
+		return ""
+	}
+	return s.Location.String()
+}
+
 func (s *Service) stamp() string { return s.Now().UTC().Format(time.RFC3339) }
 
 func newID(now time.Time) string { return gitstore.NewID(now) }

@@ -348,6 +348,8 @@ export interface Settings {
   event_lookahead_days: number;
   research_rules: string;
   currency: string;
+  /** locale: the BCP 47 tag dates, times, numbers and money are written in; en-GB by default. */
+  locale?: string;
   fx?: Record<string, number>;
   pipedrive: {
     pipeline_id?: number;
@@ -504,6 +506,9 @@ export interface SalesState {
   segments: SegmentInfo[];
   today: Today;
   me: string; // the visitor's login
+  /** locale and time_zone: what dates, times and numbers are written in (ui/format.ts). */
+  locale?: string;
+  time_zone?: string;
   can_write: boolean;
  can_admin?: boolean;
  aeman_url?: string;
