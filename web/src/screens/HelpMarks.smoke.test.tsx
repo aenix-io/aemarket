@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SalesProvider } from "../context";
 import { salesCtx, salesState, v4State } from "../fixture";
-import { HELP } from "../help.ru";
+import { HELP } from "../help";
 import type { Route } from "../routes";
 import type { SalesState } from "../types";
 import { ActionsScreen } from "./Actions";

@@ -1,5 +1,5 @@
 // The help mark: a small circled "?" next to an element that shows a short
-// explanation from help.ru.ts on hover, on keyboard focus and on click.
+// explanation from help.ts (the English texts) on hover, on keyboard focus and on click.
 // Hover and focus show it while they last; a click pins it open until a
 // second click, Escape or a click elsewhere. A key without text draws
 // nothing, so a mark can be placed before its text is written.
@@ -14,7 +14,7 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 
-import { HELP } from "./help.ru";
+import { HELP } from "./help";
 
 /** helpText: the text of a key, trimmed; "" when the key is missing or empty. Pure. */
 export function helpText(id: string, table: Readonly<Record<string, string>> = HELP): string {
