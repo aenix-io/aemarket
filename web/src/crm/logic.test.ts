@@ -5,6 +5,8 @@ import type { CampaignCheck, DnsCheck } from "./campaignsApi";
 import type { Form, FormField } from "./formsApi";
 import { blocked, blocksKey, checklist, claudePrompt, dnsRows, emailDoc, filterBlockKinds, imagesOff, moveBlock, newBlock, pct, rampPlan, rates, zoneFile } from "./campaignlogic";
 import {
+  answerText,
+  aoeInput,
   customAccepts,
   duplicate,
   embedSnippet,
@@ -80,8 +82,19 @@ describe("form builder rules", () => {
     expect(mapsToOptions("text", defs, "lead").map((o) => o.value)).not.toContain("company.old");
     expect(mapsToOptions("consent", defs, "deal").map((o) => o.value)).toEqual(["person.gdpr"]);
     expect(mapsToOptions("consent", defs, "deal", "deal.gone").map((o) => o.value)).toContain("deal.gone");
+    const coc = { key: "coc", entity: "deal", label: "CoC", type: "select", options: [{ value: "Yes", label: "Yes" }] } as (typeof defs)[number];
+    expect(mapsToOptions("consent", [...defs, coc], "deal").map((o) => o.value)).toEqual(["person.gdpr", "deal.coc"]);
+    expect(mapsToOptions("speakers", defs, "deal")).toEqual([]);
     expect(customAccepts("textarea", "text")).toBe(true);
     expect(customAccepts("person", "hidden")).toBe(false);
+  });
+
+  it("writes co-speakers and deadlines", () => {
+    expect(answerText([{ name: "Lin Wu", email: "lin@example.org" }, { name: "Max" }])).toBe("Lin Wu (lin@example.org), Max");
+    expect(aoeInput("2027-03-01T23:59:00-12:00")).toBe("2027-03-01T23:59");
+    expect(aoeInput("2027-03-02T11:59:00Z")).toBe("2027-03-01T23:59");
+    expect(aoeInput("")).toBe("");
+    expect(isIdentityField({ key: "co", label: "Co", type: "speakers" })).toBe(true);
   });
 
   it("places the server's problems on their fields", () => {

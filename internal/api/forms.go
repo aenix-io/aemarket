@@ -60,29 +60,85 @@ func (h *Handler) registerForms(mux *http.ServeMux) {
 		if form == "" {
 			form = q.Get("form_id")
 		}
-		list, err := h.svc.Submissions(v.Login, service.SubmissionFilter{Form: form, Status: q.Get("status"), Query: q.Get("q"),
+		list, err := h.svc.Submissions(v, service.SubmissionFilter{Form: form, Status: q.Get("status"), Query: q.Get("q"),
 			Since: q.Get("since"), Sort: q.Get("sort"), Limit: limit})
 		reply(w, http.StatusOK, list, err)
 	}))
 	mux.HandleFunc("GET "+Prefix+"/crm/submissions/{id}", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		x, err := h.svc.Submission(v.Login, r.PathValue("id"))
+		x, err := h.svc.Submission(v, r.PathValue("id"))
 		reply(w, http.StatusOK, x, err)
+	}))
+	mux.HandleFunc("DELETE "+Prefix+"/crm/submissions/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		replyEmpty(w, h.svc.DeleteSubmission(v.Login, r.PathValue("id")))
 	}))
 	mux.HandleFunc("POST "+Prefix+"/crm/submissions/{id}/status", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			Status string `json:"status"`
+			// Undo removes what the submission created when it is
+			// marked spam (GET …/undo lists it).
+			Undo bool `json:"undo,omitempty"`
 		}
 		if decode(w, r, &in) {
-			x, err := h.svc.SetSubmissionStatus(v.Login, r.PathValue("id"), in.Status)
+			x, err := h.svc.SetSubmissionStatus(v, r.PathValue("id"), in.Status, in.Undo)
 			reply(w, http.StatusOK, x, err)
 		}
+	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/submissions/{id}/undo", read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		u, err := h.svc.SubmissionUndo(v, r.PathValue("id"))
+		reply(w, http.StatusOK, u, err)
 	}))
 	mux.HandleFunc("POST "+Prefix+"/crm/submissions/{id}/review", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.ReviewInput
 		if decode(w, r, &in) {
-			x, err := h.svc.ReviewSubmission(v.Login, r.PathValue("id"), in)
+			x, err := h.svc.ReviewSubmission(v, r.PathValue("id"), in)
 			reply(w, http.StatusOK, x, err)
 		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/submissions/{id}/conflict", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		if decode(w, r, &in) {
+			replyEmpty(w, h.svc.DeclareConflict(v, r.PathValue("id"), in.Reason))
+		}
+	}))
+	mux.HandleFunc("DELETE "+Prefix+"/crm/submissions/{id}/conflict", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		replyEmpty(w, h.svc.WithdrawConflict(v, r.PathValue("id")))
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/submissions/{id}/decision", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Decision string `json:"decision"`
+		}
+		if decode(w, r, &in) {
+			x, err := h.svc.SetDecision(v, r.PathValue("id"), in.Decision)
+			reply(w, http.StatusOK, x, err)
+		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/review", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Closed bool `json:"closed"`
+		}
+		if decode(w, r, &in) {
+			f, err := h.svc.CloseReview(v.Login, r.PathValue("id"), in.Closed)
+			reply(w, http.StatusOK, f, err)
+		}
+	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/decisions", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+		list, err := h.svc.DecisionMails(r.PathValue("id"))
+		reply(w, http.StatusOK, list, err)
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/decisions/send", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			IDs []string `json:"ids,omitempty"`
+		}
+		if decode(w, r, &in) {
+			res, err := h.svc.SendDecisions(r.Context(), v.Login, r.PathValue("id"), in.IDs)
+			reply(w, http.StatusOK, res, err)
+		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/waitlist/promote", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		x, err := h.svc.PromoteWaitlist(v, r.PathValue("id"))
+		reply(w, http.StatusOK, x, err)
 	}))
 
 	mux.HandleFunc("GET "+Prefix+"/crm/dashboard", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

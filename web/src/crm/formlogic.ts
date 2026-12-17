@@ -37,6 +37,7 @@ export const PALETTE: readonly PaletteItem[] = [
   { id: "url", group: "Text", label: "Link", icon: "url", field: { label: "Link", type: "url" } },
   { id: "consent", group: "Special", label: "Consent", icon: "check", field: { label: "I agree to the privacy policy", type: "consent", required: true }, keywords: ["gdpr", "privacy", "agree"] },
   { id: "marketing_consent", group: "Special", label: "Newsletter consent", icon: "mail", field: { label: "Send me the Ænix newsletter", type: "consent" }, keywords: ["marketing", "newsletter"] },
+  { id: "co_speakers", group: "Special", label: "Co-speakers", icon: "people", field: { label: "Co-speakers", type: "speakers", help: "Up to four people who give the talk with you." }, keywords: ["cfp", "panel", "speaker"] },
   { id: "hidden", group: "Special", label: "Hidden value", icon: "eye-off", field: { label: "", type: "hidden", default: "" }, keywords: ["utm", "routing"] },
 ];
 
@@ -156,7 +157,10 @@ export function customAccepts(ct: string, ft: FormFieldType): boolean {
     case "percent":
       return ft === "number";
     case "multiselect":
-      return ft === "select";
+      return ft === "select" || ft === "checkbox" || ft === "consent";
+    case "select":
+      // A tick fills a select of a single option (such as "Yes").
+      return ft === "checkbox" || ft === "consent";
   }
   return false;
 }
@@ -168,6 +172,10 @@ const ENTITY_LABEL: Record<string, string> = { person: "Person", company: "Compa
  *  a lead, archived fields never. The current value stays listed. */
 export function mapsToOptions(type: FormFieldType, defs: readonly FieldDef[], target: TargetKind, current?: string): Option[] {
   const out: Option[] = [];
+  if (type === "speakers") {
+    // Co-speakers become people of the deal; they fill no field.
+    return out;
+  }
   const deals = target === "deal" || target === "lead";
   for (const b of BUILTIN_TARGETS) {
     if (b.value.startsWith("deal.") && !deals) {
@@ -180,6 +188,10 @@ export function mapsToOptions(type: FormFieldType, defs: readonly FieldDef[], ta
   }
   for (const d of defs) {
     if (d.archived || (d.entity === "deal" && !deals) || !customAccepts(d.type, type)) {
+      continue;
+    }
+    // A tick fills a select only when it has a single option (such as "Yes").
+    if ((type === "checkbox" || type === "consent") && (d.type === "select" || d.type === "multiselect") && (d.options ?? []).length !== 1) {
       continue;
     }
     out.push({ value: `${d.entity}.${d.key}`, label: `${ENTITY_LABEL[d.entity] ?? d.entity}: ${d.label}` });
@@ -338,6 +350,11 @@ export function answerText(v: unknown): string {
     return v ? "Yes" : "No";
   }
   if (typeof v === "object") {
+    // A co-speaker: { name, email, bio }.
+    const o = v as Record<string, unknown>;
+    if (typeof o.name === "string") {
+      return typeof o.email === "string" && o.email ? `${o.name} (${o.email})` : o.name;
+    }
     return JSON.stringify(v);
   }
   return String(v);
@@ -384,7 +401,7 @@ export function isIdentityField(f: FormField): boolean {
   if (f.maps_to && IDENTITY_PREFIXES.some((p) => f.maps_to?.startsWith(p))) {
     return true;
   }
-  if (f.type === "email" || f.type === "phone") {
+  if (f.type === "email" || f.type === "phone" || f.type === "speakers") {
     return true;
   }
   return /(name|email|linkedin|company|bio|twitter|github|phone|previous|speaker|co_speaker)/.test(f.key);
@@ -412,3 +429,15 @@ export function titleOf(form: Form, s: Pick<Submission, "answers">): string {
 
 /** SCORE_LABEL: what each score means to a reviewer. */
 export const SCORE_LABEL: Record<number, string> = { 1: "Reject", 2: "Weak", 3: "Maybe", 4: "Good", 5: "Must have" };
+
+/** aoeInput: a deadline as the datetime-local value of Anywhere on Earth (UTC−12). */
+export function aoeInput(deadline?: string): string {
+  if (!deadline) {
+    return "";
+  }
+  if (deadline.endsWith("-12:00")) {
+    return deadline.slice(0, 16);
+  }
+  const t = Date.parse(deadline);
+  return Number.isNaN(t) ? "" : new Date(t - 12 * 3600_000).toISOString().slice(0, 16);
+}

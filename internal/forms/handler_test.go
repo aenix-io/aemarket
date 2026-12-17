@@ -30,6 +30,26 @@ type fakeBackend struct {
 	forms map[string]sales.Form
 	got   []submitted
 	err   error
+	// edits are the submissions by edit token; edited the answers saved.
+	edits  map[string]sales.Submission
+	edited []map[string]any
+}
+
+func (b *fakeBackend) EditableSubmission(_ sales.Form, token string) (sales.Submission, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	x, ok := b.edits[token]
+	return x, ok
+}
+
+func (b *fakeBackend) EditSubmission(_ context.Context, _ sales.Form, token string, answers map[string]any) (sales.Submission, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	x := b.edits[token]
+	x.Answers = answers
+	b.edits[token] = x
+	b.edited = append(b.edited, answers)
+	return x, nil
 }
 
 func (b *fakeBackend) FormBySlug(slug string) (sales.Form, bool) {
@@ -44,7 +64,15 @@ func (b *fakeBackend) Submit(_ context.Context, f sales.Form, answers map[string
 		return sales.Submission{}, b.err
 	}
 	b.got = append(b.got, submitted{f, answers, meta})
-	return sales.Submission{ID: "s1", FormID: f.ID, Answers: answers}, nil
+	sub := sales.Submission{ID: "s1", FormID: f.ID, Answers: answers}
+	if sales.FormEditable(f, meta.At) && !meta.Spam {
+		sub.EditToken = "tok-" + f.Slug
+		if b.edits == nil {
+			b.edits = map[string]sales.Submission{}
+		}
+		b.edits[sub.EditToken] = sub
+	}
+	return sub, nil
 }
 
 func testForm() sales.Form {
@@ -307,16 +335,19 @@ func TestSubmitBackendErrors(t *testing.T) {
 }
 
 func TestSubmitSpam(t *testing.T) {
+	fast := func(hs *harness, b map[string]any) { b[TokenField] = hs.guard.Token("demo", hs.now.Add(-time.Second)) }
+	honeypot := func(_ *harness, b map[string]any) { b[HoneypotField] = "http://spam.example" }
 	cases := []struct {
 		name, reason string
+		spam         bool
 		change       func(hs *harness, b map[string]any)
 	}{
-		{"honeypot", "honeypot", func(_ *harness, b map[string]any) { b[HoneypotField] = "http://spam.example" }},
-		{"too fast", "too fast", func(hs *harness, b map[string]any) { b[TokenField] = hs.guard.Token("demo", hs.now.Add(-time.Second)) }},
-		{"too fast with invalid answers", "too fast", func(hs *harness, b map[string]any) {
-			b[TokenField] = hs.guard.Token("demo", hs.now)
-			b["email"] = "x"
-		}},
+		{"honeypot", "honeypot", true, honeypot},
+		{"honeypot and too fast", "honeypot, too fast", true, func(hs *harness, b map[string]any) { honeypot(hs, b); fast(hs, b) }},
+		{"honeypot with invalid answers", "honeypot", true, func(hs *harness, b map[string]any) { honeypot(hs, b); b["email"] = "x" }},
+		// Too fast alone is a browser's autofill as often as a bot: the
+		// service holds it for review.
+		{"too fast", "", false, fast},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -325,14 +356,26 @@ func TestSubmitSpam(t *testing.T) {
 			c.change(hs, body)
 			w := hs.do(jsonPost("demo", body, ""))
 			m := decode(t, w)
-			if w.Code != 200 || m["ok"] != true || m["submission_id"] != nil {
+			if w.Code != 200 || m["ok"] != true || (c.spam && m["submission_id"] != nil) {
 				t.Fatalf("%d %v", w.Code, m)
 			}
-			if len(hs.b.got) != 1 || !hs.b.got[0].meta.Spam || hs.b.got[0].meta.SpamReason != c.reason {
+			if len(hs.b.got) != 1 || hs.b.got[0].meta.Spam != c.spam || hs.b.got[0].meta.SpamReason != c.reason {
 				t.Fatalf("stored %+v", hs.b.got)
+			}
+			if !c.spam && (len(hs.b.got[0].meta.Signals) != 1 || hs.b.got[0].meta.Signals[0] != sales.SignalTooFast) {
+				t.Fatalf("the signal goes to the service: %+v", hs.b.got[0].meta)
 			}
 		})
 	}
+	t.Run("too fast with invalid answers", func(t *testing.T) {
+		hs := newHarness(t, nil)
+		body := hs.validJSON("demo")
+		fast(hs, body)
+		body["email"] = "x"
+		if w := hs.do(jsonPost("demo", body, "")); w.Code != http.StatusUnprocessableEntity || len(hs.b.got) != 0 {
+			t.Fatalf("a person may be fast: the errors are shown: %d %s", w.Code, w.Body)
+		}
+	})
 }
 
 func TestSubmitBadToken(t *testing.T) {
@@ -549,4 +592,120 @@ func TestNewHandlerNeedsGuard(t *testing.T) {
 		}
 	}()
 	NewHandler(Config{Backend: &fakeBackend{}})
+}
+
+// cfpForm is a call for papers with co-speakers and a deadline a day after
+// the harness's clock.
+func cfpForm() sales.Form {
+	f := testForm()
+	f.Slug, f.Title, f.ThankYou = "cfp", "Call for papers", ""
+	f.Fields = append(f.Fields, sales.FormField{Key: "co", Label: "Co-speakers", Type: sales.FieldSpeakers})
+	f.Deadline = t0.Add(24 * time.Hour).Format(time.RFC3339)
+	return f
+}
+
+func TestClosedForm(t *testing.T) {
+	hs := newHarness(t, nil)
+	f := cfpForm()
+	f.Deadline = t0.Add(-time.Hour).Format(time.RFC3339)
+	hs.b.forms["cfp"] = f
+	w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "This form closed on") || strings.Contains(w.Body.String(), "<form") {
+		t.Fatalf("a closed form shows its message, no form: %d %s", w.Code, w.Body)
+	}
+	w = hs.do(jsonPost("cfp", hs.validJSON("cfp"), ""))
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "closed") || len(hs.b.got) != 0 {
+		t.Fatalf("a closed form takes nothing: %d %s", w.Code, w.Body)
+	}
+	w = hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp.js", nil))
+	if !strings.Contains(w.Body.String(), `"closed":true`) {
+		t.Fatalf("the script knows: %s", w.Body)
+	}
+	f.ClosedMessage = "The CFP is over."
+	hs.b.forms["cfp"] = f
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil)); !strings.Contains(w.Body.String(), "The CFP is over.") {
+		t.Fatalf("its own message: %s", w.Body)
+	}
+}
+
+func TestEditLink(t *testing.T) {
+	hs := newHarness(t, nil)
+	hs.b.forms["cfp"] = cfpForm()
+	body := hs.validJSON("cfp")
+	body["co"] = []any{map[string]any{"name": "Bo Li", "email": "BO@Example.org", "bio": "SRE"}}
+	w := hs.do(jsonPost("cfp", body, ""))
+	m := decode(t, w)
+	if w.Code != 200 || m["edit_url"] != "http://forms.example/f/cfp/edit/tok-cfp" || !strings.Contains(m["edit_text"].(string), "AoE") {
+		t.Fatalf("the speaker gets the private link: %d %v", w.Code, m)
+	}
+	if co := hs.b.got[0].answers["co"].([]map[string]any); len(co) != 1 || co[0]["email"] != "bo@example.org" {
+		t.Fatalf("co-speakers are normalized: %+v", hs.b.got[0].answers)
+	}
+
+	// The edit page is the form with the answers, posting back to the link.
+	w = hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/tok-cfp", nil))
+	page := w.Body.String()
+	for _, want := range []string{`action="/f/cfp/edit/tok-cfp"`, `value="Anna Berg"`, `name="co.0.name" value="Bo Li"`, `>Save changes</button>`, "You are changing your answers."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("edit page lacks %q", want)
+		}
+	}
+	if w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Error("the link does not leak through the referrer")
+	}
+	tok := between(page, `name="`+TokenField+`" value="`, `"`)
+	form := url.Values{TokenField: {tok}, "name": {"Anna Berg"}, "email": {"anna@acme.com"}, "consent": {"true"},
+		"message": {"A better abstract"}, "co.0.name": {"Bo Li"}, "co.1.name": {"Cy Tan"}, "co.1.email": {"cy@example.org"}}
+	r := httptest.NewRequest(http.MethodPost, "http://forms.example/f/cfp/edit/tok-cfp", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = hs.do(r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Your changes are saved.") || len(hs.b.edited) != 1 {
+		t.Fatalf("saved: %d %s", w.Code, w.Body)
+	}
+	if e := hs.b.edited[0]; e["message"] != "A better abstract" || len(e["co"].([]map[string]any)) != 2 {
+		t.Fatalf("the edited answers: %+v", e)
+	}
+	// An invalid edit shows the page again.
+	form.Set("email", "nope")
+	r = httptest.NewRequest(http.MethodPost, "http://forms.example/f/cfp/edit/tok-cfp", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if w = hs.do(r); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "valid email") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/wrong", nil)); w.Code != 404 || !strings.Contains(w.Body.String(), "edit link does not work") {
+		t.Fatalf("a wrong token: %d %s", w.Code, w.Body)
+	}
+	// After the deadline the link is closed.
+	hs.now = t0.Add(25 * time.Hour)
+	if w := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp/edit/tok-cfp", nil)); w.Code != http.StatusGone {
+		t.Fatalf("closed: %d", w.Code)
+	}
+}
+
+func TestCoSpeakersOnThePage(t *testing.T) {
+	hs := newHarness(t, nil)
+	hs.b.forms["cfp"] = cfpForm()
+	page := hs.do(httptest.NewRequest(http.MethodGet, "/f/cfp", nil)).Body.String()
+	for _, want := range []string{`<legend>Co-speaker 1</legend>`, `name="co.3.bio"`, `name="co.0.email"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	body := hs.validJSON("cfp")
+	body["co"] = []any{map[string]any{"email": "x@example.org"}}
+	if w := hs.do(jsonPost("cfp", body, "")); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "co-speaker a name") {
+		t.Fatalf("a co-speaker needs a name: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestScriptRefusesOtherSites(t *testing.T) {
+	hs := newHarness(t, nil)
+	w := hs.do(httptest.NewRequest(http.MethodGet, "http://forms.example/f/demo.js", nil))
+	js := w.Body.String()
+	for _, want := range []string{`"server":"http://forms.example"`, `"allowed":["https://aenix.io"]`, `This form is not set up for this site.`,
+		`is not set up for `, `console.error`, `allowedHere()`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
 }
