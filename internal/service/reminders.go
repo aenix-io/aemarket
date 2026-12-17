@@ -491,3 +491,13 @@ func (s *Service) mailMoment(t time.Time) string {
 	t = t.In(loc)
 	return t.Format("Monday, 2 January 2006") + " at " + s.mailTime(t.Format("15:04"))
 }
+
+// UserNames maps each login to the display name the access policy gives
+// it, for the logins that have one.
+func (s *Service) UserNames() map[string]string {
+	p, err := s.store.Policy()
+	if err != nil {
+		return map[string]string{}
+	}
+	return p.DisplayNames()
+}

@@ -509,6 +509,8 @@ export interface SalesState {
   /** locale and time_zone: what dates, times and numbers are written in (ui/format.ts). */
   locale?: string;
   time_zone?: string;
+  /** user_names: the display name of each login that has one (Access screen). */
+  user_names?: Record<string, string>;
   can_write: boolean;
  can_admin?: boolean;
  aeman_url?: string;

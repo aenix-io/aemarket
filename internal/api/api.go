@@ -103,6 +103,9 @@ type StateResponse struct {
 	TimeZone string `json:"time_zone,omitempty"`
 	// Connectors says which outside services are switched on.
 	Connectors connectors.Capabilities `json:"connectors"`
+	// UserNames maps a login to the display name the access policy gives
+	// it; a login without one is shown as is.
+	UserNames map[string]string `json:"user_names"`
 }
 
 // PipedriveInfo says whether Pipedrive is connected and where.
@@ -159,7 +162,7 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/state", read(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
 		ok, url := h.svc.PipedriveInfo()
 		writeJSON(w, http.StatusOK, StateResponse{View: h.svc.View(), Me: v.Login, CanAdmin: v.CanAdmin, AemanURL: h.AemanURL, CanWrite: v.CanWrite, Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly},
-			Connectors: h.svc.Connectors(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone()})
+			Connectors: h.svc.Connectors(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames()})
 	}))
 	mux.HandleFunc("GET "+Prefix+"/progress", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		weeks, _ := strconv.Atoi(r.URL.Query().Get("weeks"))

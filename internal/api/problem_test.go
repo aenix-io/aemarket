@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 )
@@ -42,5 +43,19 @@ func TestProblemsAreSentencesWithDetailsForAdministrators(t *testing.T) {
 	code, out = call(t, nobody, "GET", "/api/state", nil)
 	if code != http.StatusForbidden || out["code"] != "noSalesAccess" || strings.Contains(strings.ToLower(out["detail"].(string)), "sales") {
 		t.Fatalf("no access: %d %v", code, out)
+	}
+}
+
+func TestStateCarriesDisplayNames(t *testing.T) {
+	f := salestest.New(t)
+	pol := access.Policy{Users: map[string]access.User{"tim": {Name: "Timur Tukaev", GitHub: "tym83"}, "leo": {Emails: []string{"leo@x.io"}}}, Admins: []string{"tim"}}
+	if err := f.Store.SetPolicy("tim", pol); err != nil {
+		t.Fatal(err)
+	}
+	srv := serve(t, f, service.Visitor{Login: "tim", CanRead: true})
+	_, st := call(t, srv, "GET", "/api/state", nil)
+	names, ok := st["user_names"].(map[string]any)
+	if !ok || names["tim"] != "Timur Tukaev" || names["leo"] != nil {
+		t.Fatalf("user_names: %v", st["user_names"])
 	}
 }

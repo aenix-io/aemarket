@@ -1,5 +1,7 @@
 export type Verb = "view" | "edit" | "admin";
 export interface AccessUser {
+  /** name: how the interface shows the person; empty shows the sign-in name. */
+  name?: string;
   github?: string;
   emails?: string[];
 }
