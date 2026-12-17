@@ -22,7 +22,7 @@ export default function CfpReview({ form, route, config }: { form: FormView; rou
     return <EmptyState icon="star" text="Reviews are off for this form. Switch on scoring by the program committee in Settings and publish." secondary={{ label: "Open Settings", run: () => setQuery({ tab: "settings" }) }} />;
   }
   if (subs.error && !subs.data) {
-    return <ErrorState text={`The submissions could not be loaded: ${subs.error.detail}`} code={subs.error.code} onRetry={() => void subs.reload()} />;
+    return <ErrorState text={`The submissions could not be loaded. ${subs.error.detail}`} code={subs.error.code} details={subs.error.debug || subs.error.raw} onRetry={() => void subs.reload()} />;
   }
   return (
     <div className="cfp">

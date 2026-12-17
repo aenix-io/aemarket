@@ -496,7 +496,11 @@ function ThreadPane({ id, own, boxes, onClose, onLinked, onSent }: { id: string;
   useShortcut("f", () => canWrite && setReply("forward"), { label: "Forward", group: "Mail", enabled: canWrite });
 
   if (th.error) {
-    return <ErrorState text={th.error.status === 404 ? "There is no such thread. It may have been removed by the sync." : `The thread could not be loaded: ${th.error.detail}`} onRetry={() => void th.reload()} />;
+    return th.error.status === 404 ? (
+      <ErrorState text="This conversation was not found. The mailbox sync may have removed it." />
+    ) : (
+      <ErrorState text={`The conversation could not be loaded. ${th.error.detail}`} code={th.error.code} details={th.error.debug || th.error.raw} onRetry={() => void th.reload()} />
+    );
   }
   if (!t) {
     return <Skeleton shape="text" count={10} />;

@@ -156,7 +156,7 @@ function CampaignList() {
           </button>
         )}
       </div>
-      {list.error && !list.data && <ErrorState text={`The campaigns could not be loaded: ${list.error.detail}`} code={list.error.code} onRetry={() => void list.reload()} />}
+      {list.error && !list.data && <ErrorState text={`The campaigns could not be loaded. ${list.error.detail}`} code={list.error.code} details={list.error.debug || list.error.raw} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Skeleton shape="row" columns={7} />}
       {list.data && list.data.length === 0 && (
         <EmptyState icon="send" text="There are no campaigns yet. A campaign is one email to a chosen audience, written as blocks and sent through the warm-up." primary={canWrite ? { label: "New campaign", run: () => void create() } : undefined} />
@@ -272,7 +272,11 @@ function CampaignEditor({ id, route }: { id: string; route: Route }) {
   if (camp.error && !c) {
     return (
       <div className="sales-page">
-        <ErrorState text={camp.error.status === 404 ? "There is no such campaign. It may have been deleted." : `The campaign could not be loaded: ${camp.error.detail}`} code={camp.error.code} onRetry={() => void camp.reload()} />
+        {camp.error.status === 404 ? (
+          <ErrorState text="This campaign was not found. It may have been deleted, or the address is wrong." back={{ label: "Back to campaigns", href: sectionHref("campaigns"), onClick: (e) => { e.preventDefault(); navigate(sectionHref("campaigns")); } }} />
+        ) : (
+          <ErrorState text={`The campaign could not be loaded. ${camp.error.detail}`} code={camp.error.code} details={camp.error.debug || camp.error.raw} onRetry={() => void camp.reload()} />
+        )}
       </div>
     );
   }
@@ -1302,7 +1306,7 @@ function ResultsTab({ c }: { c: Campaign }) {
         <IconButton icon="chevron-left" label="Previous page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - page))} />
         <IconButton icon="chevron-right" label="Next page" disabled={!rec.data || offset + page >= rec.data.total} onClick={() => setOffset(offset + page)} />
       </div>
-      {rec.error && <ErrorState text={`The recipients could not be loaded: ${rec.error.detail}`} onRetry={() => void rec.reload()} />}
+      {rec.error && <ErrorState text={`The recipients could not be loaded. ${rec.error.detail}`} onRetry={() => void rec.reload()} />}
       {!rec.data && !rec.error && <Skeleton shape="row" />}
       {rec.data && rec.data.recipients.length > 0 && (
         <table className="fm-table">
@@ -1383,7 +1387,7 @@ function SendingSetup() {
   };
 
   if (dlv.error && !dlv.data) {
-    return <ErrorState text={`The sending setup could not be loaded: ${dlv.error.detail}`} code={dlv.error.code} onRetry={() => void dlv.reload()} />;
+    return <ErrorState text={`The sending setup could not be loaded. ${dlv.error.detail}`} code={dlv.error.code} details={dlv.error.debug || dlv.error.raw} onRetry={() => void dlv.reload()} />;
   }
   if (!dlv.data) {
     return <Skeleton shape="text" count={8} />;
@@ -1706,7 +1710,7 @@ function Suppressions() {
         </button>
       </div>
       <p className="fm-hint">Suppressed addresses get no campaign, whatever the audience says. Unsubscribes, hard bounces and complaints land here by themselves.</p>
-      {list.error && <ErrorState text={`The list could not be loaded: ${list.error.detail}`} onRetry={() => void list.reload()} />}
+      {list.error && <ErrorState text={`The list could not be loaded. ${list.error.detail}`} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Skeleton shape="row" />}
       {list.data && list.data.length === 0 && <EmptyState icon="mail" text="No address is suppressed." />}
       {rows.length > 0 && (

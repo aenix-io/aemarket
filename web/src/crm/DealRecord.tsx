@@ -130,9 +130,9 @@ export function DealPage({ id }: { id: string }) {
       <div className="sales-page">
         <EmptyState
           icon="deal"
-          text="This deal is not on file: it was removed, or the address is wrong."
+          text="This deal was not found. It may have been deleted, or the address is wrong."
           primary={{
-            label: "Back to Deals",
+            label: "Back to deals",
             run: () => navigate(crmHref("deals")),
           }}
         />
@@ -167,7 +167,7 @@ export function DealPeek({ id, dialogs }: { id: string; dialogs: Dialogs }) {
   const crm = useCrm();
   const deal = crm.data.deals.find((d) => d.id === id);
   if (!deal) {
-    return <EmptyState icon="deal" text="This deal is not on file any more." />;
+    return <EmptyState icon="deal" text="This deal was not found. It may have been deleted." />;
   }
   return (
     <div className="dl-peek">

@@ -71,7 +71,7 @@ function AllSubmissions({ route }: { route: Route }) {
       <header className="fm-head">
         <h1 className="fm-h1">Submissions</h1>
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && (
         <Suspense fallback={<Skeleton shape="row" />}>
@@ -110,7 +110,7 @@ function ReviewHome({ route }: { route: Route }) {
           </a>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="text" count={6} />}
       {forms.data && review.length === 0 && (
         <EmptyState icon="star" text="No form is scored by a program committee. Open a call for papers among the forms and switch on scoring in its Settings." primary={{ label: "Open the forms", run: () => navigate(sectionHref("forms")) }} />
@@ -204,7 +204,7 @@ function FormsList() {
           </button>
         )}
       </header>
-      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded: ${forms.error.detail}`} code={forms.error.code} onRetry={() => void forms.reload()} />}
+      {forms.error && !forms.data && <ErrorState text={`The forms could not be loaded. ${forms.error.detail}`} code={forms.error.code} details={forms.error.debug || forms.error.raw} onRetry={() => void forms.reload()} />}
       {!forms.data && !forms.error && <Skeleton shape="row" columns={6} />}
       {forms.data && forms.data.length === 0 && (
         <EmptyState icon="form" text="There are no forms yet. A form on a site creates people, companies and deals from what visitors send." primary={admin ? { label: "New form", run: () => setCreating(true) } : undefined} />
@@ -505,7 +505,11 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   if (saved.error && !saved.data) {
     return (
       <div className="sales-page">
-        <ErrorState text={saved.error.status === 404 ? "There is no such form. It may have been deleted." : `The form could not be loaded: ${saved.error.detail}`} code={saved.error.code} onRetry={() => void saved.reload()} />
+        {saved.error.status === 404 ? (
+          <ErrorState text="This form was not found. It may have been deleted, or the address is wrong." back={{ label: "Back to forms", href: sectionHref("forms"), onClick: (e) => { e.preventDefault(); navigate(sectionHref("forms")); } }} />
+        ) : (
+          <ErrorState text={`The form could not be loaded. ${saved.error.detail}`} code={saved.error.code} details={saved.error.debug || saved.error.raw} onRetry={() => void saved.reload()} />
+        )}
       </div>
     );
   }

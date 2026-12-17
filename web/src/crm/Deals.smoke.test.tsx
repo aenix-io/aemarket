@@ -104,8 +104,8 @@ describe("the deal record", () => {
     expect(deals({}, "d4")).toContain("Reopen");
   });
 
-  it("says a missing deal is not on file", () => {
-    expect(deals({}, "nope")).toContain("This deal is not on file");
+  it("says a missing deal was not found", () => {
+    expect(deals({}, "nope")).toContain("This deal was not found");
   });
 
   it("is view only for a reader", () => {

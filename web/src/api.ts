@@ -38,19 +38,29 @@ import type {
   Template,
 } from "./types";
 
+import { humanError } from "./errors";
+
 export class SalesError extends Error {
   readonly status: number;
   readonly title: string;
+  /** detail: the sentence people read (errors.ts humanError). */
   readonly detail: string;
   readonly code: string;
+  /** raw and debug: the server's own detail and its technical part, for
+   *  the administrators' "Technical details". */
+  readonly raw: string;
+  readonly debug: string;
 
-  constructor(status: number, title: string, detail: string, code: string) {
-    super(detail || title || `HTTP ${status}`);
+  constructor(status: number, title: string, detail: string, code: string, debug = "") {
+    const human = humanError(status, code, detail);
+    super(human || title || `HTTP ${status}`);
     this.name = "SalesError";
     this.status = status;
     this.title = title;
-    this.detail = detail;
+    this.detail = human;
     this.code = code;
+    this.raw = detail;
+    this.debug = debug;
   }
 }
 
@@ -58,18 +68,19 @@ export class SalesError extends Error {
  *  it carries one, else the status line. */
 export function problemOf(status: number, statusText: string, body: string): SalesError {
   try {
-    const p = JSON.parse(body) as { title?: unknown; detail?: unknown; code?: unknown };
+    const p = JSON.parse(body) as { title?: unknown; detail?: unknown; code?: unknown; debug?: unknown };
     if (p && typeof p === "object") {
       const title = typeof p.title === "string" ? p.title : statusText;
-      const detail = typeof p.detail === "string" && p.detail ? p.detail : title;
+      const detail = typeof p.detail === "string" && p.detail ? p.detail : "";
       const code = typeof p.code === "string" ? p.code : "";
-      return new SalesError(status, title, detail || `HTTP ${status}`, code);
+      const debug = typeof p.debug === "string" ? p.debug : "";
+      return new SalesError(status, title, detail, code, debug);
     }
   } catch {
     // not JSON
   }
   const text = body.trim().slice(0, 200);
-  return new SalesError(status, statusText, text || statusText || `HTTP ${status}`, "");
+  return new SalesError(status, statusText, "", "", text);
 }
 
 type Fetch = typeof fetch;
@@ -79,7 +90,7 @@ export const STATE_TIMEOUT_MS = 30_000;
 
 /** timeoutError: what a request that ran out of time throws. */
 function timeoutError(ms: number): SalesError {
-  return new SalesError(0, "Timed out", `The server did not answer within ${Math.round(ms / 1000)} seconds.`, "timeout");
+  return new SalesError(0, "Timed out", `The server did not answer within ${Math.round(ms / 1000)} seconds.`, "timeout", `no answer in ${ms} ms`);
 }
 
 /** request: one call to the API. With timeoutMs, a call whose answer has not
@@ -117,7 +128,7 @@ export async function request<T>(
       if (timedOut) {
         throw timeoutError(timeoutMs ?? 0);
       }
-      throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The server did not answer.", "network");
+      throw new SalesError(0, "Network error", "", "network", e instanceof Error ? e.message : "");
     }
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -129,7 +140,7 @@ export async function request<T>(
       if (timedOut) {
         throw timeoutError(timeoutMs ?? 0);
       }
-      throw new SalesError(0, "Network error", e instanceof Error ? e.message : "The answer was cut off.", "network");
+      throw new SalesError(0, "Network error", "", "network", e instanceof Error ? `the answer was cut off: ${e.message}` : "the answer was cut off");
     }
     if (!res.ok) {
       throw problemOf(res.status, res.statusText, text);

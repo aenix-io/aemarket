@@ -1,10 +1,11 @@
 // Small shared pieces: Badge, Chip (option colors), Avatar, Tabs, EmptyState,
 // Skeleton, ErrorState (crm-ux.md 2.4, 13.1–13.3).
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import { Icon, type IconName } from "./icons";
 import { hueOf, type Hue } from "./types";
+import { technicalAllowed } from "../errors";
 
 export function Badge({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "accent" | "success" | "warning" | "danger"; title?: string }) {
   return (
@@ -274,14 +275,39 @@ export function Skeleton({ shape, count = 8, delay = SKELETON_DELAY, columns = 5
   }
 }
 
-/** ErrorState: in place of content that failed to load — the sentence, the
- *  error code for support and Retry; the rest of the app stays usable. */
-export function ErrorState({ text, code, onRetry }: { text: string; code?: string; onRetry?: () => void }) {
+/** ErrorState: in place of content that failed to load — the sentence and
+ *  Retry (or a way back, where retrying cannot help); the error code and
+ *  the server's technical part sit behind "Technical details", which only
+ *  administrators get. The rest of the app stays usable. */
+export function ErrorState({
+  text,
+  code,
+  details,
+  onRetry,
+  back,
+}: {
+  text: string;
+  code?: string;
+  details?: string;
+  onRetry?: () => void;
+  back?: { label: string; href: string; onClick?: (e: MouseEvent<HTMLAnchorElement>) => void };
+}) {
+  const tech = [code, details].filter(Boolean).join(" · ");
   return (
     <div className="ui-error-state" role="alert">
       <Icon name="alert" size={24} className="ui-error-icon" />
       <p>{text}</p>
-      {code && <code className="ui-error-code">{code}</code>}
+      {tech && technicalAllowed() && (
+        <details className="ui-error-details">
+          <summary>Technical details</summary>
+          <code className="ui-error-code">{tech}</code>
+        </details>
+      )}
+      {back && (
+        <a className="ui-btn" href={back.href} onClick={back.onClick}>
+          {back.label}
+        </a>
+      )}
       {onRetry && (
         <button type="button" className="ui-btn" onClick={onRetry}>
           Retry

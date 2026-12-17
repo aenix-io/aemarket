@@ -112,7 +112,7 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
   };
 
   if (subs.error && !subs.data) {
-    return <ErrorState text={`The submissions could not be loaded: ${subs.error.detail}`} code={subs.error.code} onRetry={() => void subs.reload()} />;
+    return <ErrorState text={`The submissions could not be loaded. ${subs.error.detail}`} code={subs.error.code} details={subs.error.debug || subs.error.raw} onRetry={() => void subs.reload()} />;
   }
   const order = rows.map((r) => r.id);
   const nb = peek ? peekNeighbours(order, peek) : null;

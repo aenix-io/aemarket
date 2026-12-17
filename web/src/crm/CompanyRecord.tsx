@@ -194,7 +194,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
       return (
         <EmptyState
           icon="company"
-          text="This company is not on record any more: it was deleted or merged."
+          text="This company was not found. It may have been deleted or merged into another one, or the address is wrong."
           primary={{
             label: "Back to companies",
             run: () => navigate(crmHref("accounts")),

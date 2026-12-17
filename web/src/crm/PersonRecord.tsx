@@ -212,7 +212,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
       return (
         <EmptyState
           icon="person"
-          text="This person is not on record any more: they were deleted or merged."
+          text="This person was not found. They may have been deleted or merged into another record, or the address is wrong."
           primary={{
             label: "Back to people",
             run: () => navigate(crmHref("contacts")),
