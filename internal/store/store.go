@@ -107,6 +107,8 @@ type Store struct {
 
 	mu   sync.RWMutex
 	data model.Dataset
+	// version counts the changes of the cache (see version.go).
+	version uint64
 	// paths remembers where each dated record lives, for its delete.
 	paths map[string]string
 	// crmExtra keeps the unknown keys of the CRM's configuration files.
@@ -202,6 +204,7 @@ func (s *Store) reload() error {
 	}
 	s.mu.Lock()
 	s.data, s.paths, s.crmExtra, s.content, s.publish = d, paths, extra, cd, pd
+	s.version++
 	s.mu.Unlock()
 	return nil
 }
@@ -528,6 +531,7 @@ func (s *Store) applyHeld(actor, summary string, c Change) error {
 		return fmt.Errorf("sales: commit: %w", err)
 	}
 	s.applyLocked(c, newPaths)
+	s.version++
 	select {
 	case s.kick <- struct{}{}:
 	default:
