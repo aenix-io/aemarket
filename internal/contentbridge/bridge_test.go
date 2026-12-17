@@ -80,7 +80,7 @@ func tree(t *testing.T) contentbridge.Sources {
 			"title": "", "published": map[string]string{"habr": "https://habr.com/ru/1", "aenix": ""}, "added": 1796393452.5, "edited": 1796393460.0,
 			"comments": []map[string]any{{"id": "ab12", "lang": "ru", "quote": "Текст", "before": "", "text": "поправь", "status": "sent", "at": 1796393455.0}}},
 		content.DashboardID(regKey): map[string]any{"id": content.DashboardID(regKey), "project": "project_alpha", "item": regKey, "title": "Зарегистрирована", "stage": "draft"},
-		"hiddenid00000000": map[string]any{"id": "hiddenid00000000", "project": "project_alpha", "ru": "/nowhere.md", "hidden": true},
+		"hiddenid00000000":          map[string]any{"id": "hiddenid00000000", "project": "project_alpha", "ru": "/nowhere.md", "hidden": true},
 	}
 	raw, _ := json.Marshal(reg)
 	write(t, filepath.Join(home, "docs.json"), string(raw))
