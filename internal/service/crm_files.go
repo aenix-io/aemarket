@@ -24,7 +24,8 @@ const MaxFileSize = 50 << 20
 
 // ErrFilesNotConfigured refuses an upload on a server without a blob store.
 var ErrFilesNotConfigured = &Error{Status: http.StatusPreconditionFailed, Code: "filesNotConfigured",
-	Detail: "files are not configured on this server: set AEMARKET_FILES_DIR"}
+	Detail: "Files cannot be stored on this server yet. An administrator needs to set up file storage.",
+	Debug:  "set AEMARKET_FILES_DIR on the server"}
 
 // FileLinks are the records a file is attached to.
 type FileLinks struct {
@@ -74,7 +75,7 @@ func (s *Service) UploadFile(actor, name string, r io.Reader, links FileLinks) (
 	f := model.File{ID: newID(s.Now()), Name: cleanFileName(name), By: actor, At: s.stamp(),
 		DealID: strings.TrimSpace(links.DealID), CompanyID: strings.TrimSpace(links.CompanyID), PersonIDs: cleanStrings(links.PersonIDs)}
 	if f.DealID == "" && f.CompanyID == "" && len(f.PersonIDs) == 0 {
-		return f, invalid("a file is attached to a deal, a company or a person")
+		return f, invalid("A file must belong to a deal, a company or a person.")
 	}
 	if err := s.links(d, f.DealID, &f.CompanyID, f.PersonIDs); err != nil {
 		return f, err
@@ -85,11 +86,11 @@ func (s *Service) UploadFile(actor, name string, r io.Reader, links FileLinks) (
 	sha, size, err := s.Files.Put(br, MaxFileSize)
 	switch {
 	case errors.Is(err, blobstore.ErrTooLarge):
-		return f, errf(http.StatusRequestEntityTooLarge, "tooLarge", "a file is at most %d MB", MaxFileSize>>20)
+		return f, errf(http.StatusRequestEntityTooLarge, "tooLarge", "A file can be at most %d MB.", MaxFileSize>>20)
 	case err != nil:
 		return f, err
 	case size == 0:
-		return f, invalid("the file is empty")
+		return f, invalid("The file is empty.")
 	}
 	f.SHA256, f.Size = sha, size
 	return f, s.store.Apply(actor, "add file "+f.Name, store.Change{CRM: store.CRMChange{Files: []model.File{f}}})
@@ -116,7 +117,7 @@ func (s *Service) OpenFile(id string) (model.File, *os.File, error) {
 	}
 	r, err := s.Files.Open(f.SHA256)
 	if errors.Is(err, blobstore.ErrNotFound) {
-		return f, nil, errf(http.StatusNotFound, "fileBytesMissing", "the bytes of %s are not in the file store", f.Name)
+		return f, nil, errf(http.StatusNotFound, "fileBytesMissing", "The file %s is listed, but its contents are missing on the server. Upload it again.", f.Name)
 	}
 	return f, r, err
 }

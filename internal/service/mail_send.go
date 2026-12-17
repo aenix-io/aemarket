@@ -77,7 +77,7 @@ func cleanAddresses(name string, xs []string) ([]string, error) {
 		}
 		e := model.MailAddress(x)
 		if e == "" {
-			return nil, invalid("%s address %q is not valid", name, x)
+			return nil, invalid("The %s address \"%s\" is not a valid email address.", name, x)
 		}
 		out = append(out, e)
 	}
@@ -93,10 +93,10 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 		return m, nil, err
 	}
 	if model.MailboxOwner(m) != actor {
-		return m, nil, errf(http.StatusForbidden, "notYourMailbox", "%s belongs to %s: write from your own mailbox", m.Email, model.MailboxOwner(m))
+		return m, nil, errf(http.StatusForbidden, "notYourMailbox", "The mailbox %s belongs to %s. Write from your own mailbox.", m.Email, model.MailboxOwner(m))
 	}
 	if !model.MailboxCanSend(m) {
-		return m, nil, errf(http.StatusConflict, "mailboxCannotSend", "%s did not grant sending: sign it in again", m.Email)
+		return m, nil, errf(http.StatusConflict, "mailboxCannotSend", "The mailbox %s does not allow sending yet. Connect it again and allow sending.", m.Email)
 	}
 	if in.To, err = cleanAddresses("a recipient", in.To); err != nil {
 		return m, nil, err
@@ -105,10 +105,10 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 		return m, nil, err
 	}
 	if len(in.To) == 0 {
-		return m, nil, invalid("a message needs a recipient")
+		return m, nil, invalid("A message needs a recipient.")
 	}
 	if len(in.To)+len(in.Cc) > 50 {
-		return m, nil, invalid("a message from the CRM goes to at most 50 people; a mailing is a campaign")
+		return m, nil, invalid("A message from the CRM can go to at most 50 people. For a mailing, create a campaign.")
 	}
 	var thread *model.MailThread
 	if in.ThreadID != "" {
@@ -117,7 +117,7 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 			return m, nil, err
 		}
 		if t.MailboxID != "" && t.MailboxID != m.ID {
-			return m, nil, invalid("the thread lives in another mailbox: answer it from there")
+			return m, nil, invalid("This conversation is in another mailbox. Answer it from that mailbox.")
 		}
 		thread = &t
 		if in.Subject == "" {
@@ -129,10 +129,10 @@ func (s *Service) checkSend(actor string, in *MailSendInput) (model.Mailbox, *mo
 	}
 	in.Subject = strings.TrimSpace(in.Subject)
 	if in.Subject == "" || strings.ContainsAny(in.Subject, "\r\n") {
-		return m, nil, invalid("a message needs a one-line subject")
+		return m, nil, invalid("A message needs a subject on one line.")
 	}
 	if strings.TrimSpace(in.BodyHTML) == "" && strings.TrimSpace(in.BodyText) == "" {
-		return m, nil, invalid("the message has no text")
+		return m, nil, invalid("The message has no text.")
 	}
 	if in.DealID != "" {
 		if _, err := s.deal(d, in.DealID); err != nil {
@@ -181,7 +181,7 @@ func (s *Service) CancelMail(actor, id string) (PendingMail, error) {
 		return PendingMail{}, NotFound("pending message", id)
 	}
 	if p.Status != MailPending || !p.timer.Stop() {
-		return p.PendingMail, errf(http.StatusConflict, "alreadySent", "the message is %s: too late to take it back", p.Status)
+		return p.PendingMail, errf(http.StatusConflict, "alreadySent", "The message is already %s, so it can no longer be taken back.", words(p.Status))
 	}
 	p.Status, p.done = MailCancelled, time.Now()
 	return p.PendingMail, nil
@@ -471,7 +471,7 @@ func (s *Service) MailDraft(login string, in MailDraftInput) (MailDraftContext, 
 		}
 	}
 	if len(personIDs) == 0 && companyID == "" {
-		return out, invalid("name a person, a company, a deal or a thread")
+		return out, invalid("Choose a person, a company, a deal or a conversation.")
 	}
 	names := map[string]string{}
 	for _, c := range d.Companies {

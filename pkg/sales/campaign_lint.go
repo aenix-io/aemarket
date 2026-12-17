@@ -28,6 +28,9 @@ type LintIssue struct {
 	Code     string       `json:"code"`
 	Severity LintSeverity `json:"severity"`
 	Message  string       `json:"message"`
+	// Hint is for administrators: the server setting that fixes an issue
+	// only they can fix. The interface does not show it to others.
+	Hint string `json:"hint,omitempty"`
 }
 
 // RenderedParts are the two bodies of a rendered campaign.

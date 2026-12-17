@@ -109,7 +109,7 @@ func (s *Service) snoozedUntil(a model.Activity, now time.Time) (time.Time, bool
 func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 	for _, k := range f.Kinds {
 		if !slices.Contains(model.ActivityKinds, model.ActivityKind(k)) {
-			return TaskList{}, invalid("unknown activity kind %q (task, call, meeting, email, deadline, lunch)", k)
+			return TaskList{}, invalid("A task is a task, call, meeting, email, deadline or lunch; \"%s\" is not one of these.", k)
 		}
 	}
 	d := s.store.Data()

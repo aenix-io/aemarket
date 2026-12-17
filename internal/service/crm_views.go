@@ -16,7 +16,7 @@ func (s *Service) DeleteView(actor, entity, id string) error {
 	d := s.store.Data()
 	all, ok := model.RemoveView(d.CRM.Views, entity, actor, id)
 	if !ok {
-		return errf(http.StatusNotFound, "viewNotFound", "there is no view %q on the %s list", id, entity)
+		return errf(http.StatusNotFound, "viewNotFound", "there is no view \"%s\" on the %s list", id, entity)
 	}
 	return s.store.Apply(actor, "delete a saved view of "+entity+" lists", store.Change{CRM: store.CRMChange{Views: &all}})
 }

@@ -85,6 +85,10 @@ func TestSubmissionsAndBlindReviews(t *testing.T) {
 	if b := f.Svc.Notifications("tim", false); b.Unseen != 2 || b.Notifications[0].Mail {
 		t.Fatalf("each notify login once per submission, no mail without a service mailbox: %+v", b)
 	}
+	if b := f.Svc.Notifications("tim", false); !strings.HasPrefix(b.Notifications[0].Body, "Someone has filled in the form “Call for papers” at ") ||
+		!strings.Contains(b.Notifications[0].Body, " UTC.") || strings.Contains(b.Notifications[0].Body, `\"`) {
+		t.Fatalf("the notification names the form in plain quotes and the time with its zone: %s", b.Notifications[0].Body)
+	}
 
 	// Blind: kvaps sees no score until he reviews.
 	salestest.Must[service.SubmissionView](t)(f.Svc.ReviewSubmission("tim", ann.ID, service.ReviewInput{Score: 5, Comment: "great"}))

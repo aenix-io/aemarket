@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/service"
@@ -47,14 +49,29 @@ type problem struct {
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
 	Code   string `json:"code"`
+	// Debug keeps what the detail leaves out for people: the Go error,
+	// the setting or environment variable to set, the raw value. The
+	// interface shows it to administrators only.
+	Debug string `json:"debug,omitempty"`
 }
 
-// WriteProblem answers an RFC 9457 problem with a stable code.
+// WriteProblem answers an RFC 9457 problem with a stable code; the detail
+// is made a sentence.
 func WriteProblem(w http.ResponseWriter, status int, code, detail string) {
+	WriteProblemDebug(w, status, code, detail, "")
+}
+
+// WriteProblemDebug answers a problem with technical details for
+// administrators besides the sentence for people.
+func WriteProblemDebug(w http.ResponseWriter, status int, code, detail, debug string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Detail: detail, Code: code})
+	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: http.StatusText(status), Status: status,
+		Detail: service.Sentence(detail), Code: code, Debug: debug})
 }
+
+// internalDetail is what people read when the server fails unexpectedly.
+const internalDetail = "Something went wrong on the server. Try again; if it keeps happening, tell an administrator."
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -65,10 +82,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	if e, ok := service.AsError(err); ok {
-		WriteProblem(w, e.Status, e.Code, e.Detail)
+		WriteProblemDebug(w, e.Status, e.Code, e.Detail, e.Debug)
 		return
 	}
-	WriteProblem(w, http.StatusInternalServerError, "internal", err.Error())
+	WriteProblemDebug(w, http.StatusInternalServerError, "internal", internalDetail, err.Error())
 }
 
 // StateResponse is GET /api/state.
@@ -109,7 +126,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerCRM(mux)
 	h.registerPublish(mux)
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
-		WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such route: "+r.Method+" "+r.URL.Path)
+		WriteProblemDebug(w, http.StatusNotFound, "unknownRoute", "This address does not lead anywhere. Go back and try again.", "no such route: "+r.Method+" "+r.URL.Path)
 	})
 }
 
@@ -133,7 +150,7 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/access", func(w http.ResponseWriter, r *http.Request) {
 		v, err := h.auth(r)
 		if err != nil {
-			WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "not authenticated: "+err.Error())
+			WriteProblemDebug(w, http.StatusUnauthorized, "notAuthenticated", notSignedIn, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite})
@@ -323,11 +340,11 @@ func (h *Handler) guard(write bool, fn route) http.HandlerFunc {
 		v, err := h.auth(r)
 		switch {
 		case err != nil:
-			WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "not authenticated: "+err.Error())
+			WriteProblemDebug(w, http.StatusUnauthorized, "notAuthenticated", notSignedIn, err.Error())
 		case !v.CanRead:
-			WriteProblem(w, http.StatusForbidden, "noSalesAccess", "this account cannot read the sales repository")
+			WriteProblem(w, http.StatusForbidden, "noSalesAccess", "Your account has no access to this workspace. Ask an administrator to give you access.")
 		case write && !v.CanWrite:
-			WriteProblem(w, http.StatusForbidden, "readOnly", "this account can read the sales repository but not write to it")
+			WriteProblem(w, http.StatusForbidden, "readOnly", "Your account can view this workspace but not change it. Ask an administrator for edit access.")
 		default:
 			fn(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, v)), v)
 		}
@@ -336,16 +353,19 @@ func (h *Handler) guard(write bool, fn route) http.HandlerFunc {
 
 type visitorKey struct{}
 
+// notSignedIn is what a visitor without a session reads.
+const notSignedIn = "You are not signed in. Sign in and try again."
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			WriteProblem(w, http.StatusRequestEntityTooLarge, "tooLarge", "the body is too large")
+			WriteProblemDebug(w, http.StatusRequestEntityTooLarge, "tooLarge", "This is more than the server takes at once. Make it shorter or send it in parts.", err.Error())
 			return false
 		}
-		WriteProblem(w, http.StatusBadRequest, "badJSON", "the body is not the JSON this route takes: "+err.Error())
+		WriteProblemDebug(w, http.StatusBadRequest, "badJSON", badJSONDetail(err), err.Error())
 		return false
 	}
 	return true
@@ -430,4 +450,64 @@ func (h *Handler) registerV2(mux *http.ServeMux) {
 			reply(w, http.StatusOK, f, err)
 		}
 	}))
+}
+
+// badJSONDetail says in words what is wrong with a body the decoder
+// refused: the field and the kind of value it takes when the decoder
+// names them, else that the values are not in the expected form.
+func badJSONDetail(err error) string {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) && te.Field != "" {
+		name := fieldWords(te.Field)
+		if kind := valueKind(te.Type); kind != "" {
+			return name + " must be " + kind + "."
+		}
+		return name + " is not in the form this screen expects. Reload the page and try again."
+	}
+	return "Some values are not in the form this screen expects. Reload the page and try again."
+}
+
+// fieldWords turns a JSON field path such as "line_items.0.unit_price" into
+// words: "Unit price".
+func fieldWords(path string) string {
+	parts := strings.Split(path, ".")
+	name := parts[len(parts)-1]
+	for i := len(parts) - 1; i >= 0; i-- {
+		if _, err := strconv.Atoi(parts[i]); err != nil {
+			name = parts[i]
+			break
+		}
+	}
+	name = strings.TrimSuffix(name, "_id")
+	name = strings.ReplaceAll(name, "_", " ")
+	if name == "" {
+		return "A value"
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// valueKind names the kind of value a Go type takes, with its article.
+func valueKind(t reflect.Type) string {
+	if t == nil {
+		return ""
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a whole number"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Bool:
+		return "yes or no"
+	case reflect.String:
+		return "text"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	case reflect.Map, reflect.Struct:
+		return "a group of values"
+	}
+	return ""
 }

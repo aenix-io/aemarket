@@ -355,11 +355,14 @@ func StatsOf(results []RecipientResult) CampaignStats {
 
 // Campaign is one mailing to a list; campaigns/<id>.yaml.
 type Campaign struct {
-	ID          string            `yaml:"-" json:"id"`
-	Name        string            `yaml:"name" json:"name"`
-	SenderID    string            `yaml:"sender_id" json:"sender_id"`
-	Subject     string            `yaml:"subject" json:"subject"`
-	Preheader   string            `yaml:"preheader,omitempty" json:"preheader,omitempty"`
+	ID        string `yaml:"-" json:"id"`
+	Name      string `yaml:"name" json:"name"`
+	SenderID  string `yaml:"sender_id" json:"sender_id"`
+	Subject   string `yaml:"subject" json:"subject"`
+	Preheader string `yaml:"preheader,omitempty" json:"preheader,omitempty"`
+	// Language is what the campaign is written in (en, de or ru): the
+	// footer and the unsubscribe page speak it. Empty reads English.
+	Language    string            `yaml:"language,omitempty" json:"language,omitempty"`
 	Blocks      []Block           `yaml:"blocks" json:"blocks"`
 	Audience    Audience          `yaml:"audience" json:"audience"`
 	ScheduledAt string            `yaml:"scheduled_at,omitempty" json:"scheduled_at,omitempty"`

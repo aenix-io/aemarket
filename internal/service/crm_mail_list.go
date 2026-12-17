@@ -66,7 +66,7 @@ func (s *Service) MailThreads(login string, q MailThreadFilter) (MailThreadPage,
 	switch q.Link {
 	case "", "linked", "unlinked":
 	default:
-		return MailThreadPage{}, invalid("link is linked or unlinked")
+		return MailThreadPage{}, invalid("Show either linked or unlinked conversations.")
 	}
 	d := s.store.Data()
 	mine := map[string]bool{}
