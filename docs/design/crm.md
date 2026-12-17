@@ -343,6 +343,24 @@ which change the pipelines, the managed lists and the hand-over targets for
 everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
 key leaves a field as it is and an empty string clears it.
 
+The interface and the help call calls, meetings and to-dos "tasks"; the
+REST routes and the MCP tools keep their original name "activity"
+(`/api/crm/activities`, `crm_add_activity`, `crm_complete_activity`), so
+existing clients keep working. A task in the interface is one activity in
+the API, whatever its kind. In the same way the Companies and People
+screens read the routes `/api/crm/accounts` and `/api/crm/contacts`.
+
+A problem carries a stable `code`, a `detail` written for people and, when
+the cause is technical (a decoder error, a missing server setting), a
+`debug` part with the specifics. The interface maps codes to sentences that
+say what to do and shows `debug` only to administrators, under "Technical
+details"; environment variable names never reach the `detail`.
+
+Dates, times, numbers and money in the interface are written in the
+workspace's locale (`settings.locale`, en-GB by default; the interface text
+stays English) and the server's time zone (`AEMARKET_TZ`); `GET /api/state`
+returns both as `locale` and `time_zone`.
+
 `GET /api/state` carries the CRM in `crm`: `config` (the pipelines with their
 stages, the field definitions, the stored layouts and the lists), `layouts`
 (each entity's card as it is drawn, every field placed), `report_currency`,
