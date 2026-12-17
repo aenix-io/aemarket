@@ -758,6 +758,10 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
           <span>The consent checkbox of this form is consent to marketing mail (a newsletter sign-up).</span>
         </label>
         <label className="fm-check">
+          <input type="checkbox" disabled={readOnly} checked={draft.double_opt_in !== false} onChange={(e) => set({ double_opt_in: e.target.checked ? undefined : false })} />
+          <span>Ask to confirm by email (double opt-in): marketing consent counts only after the person opens the confirmation link.</span>
+        </label>
+        <label className="fm-check">
           <input type="checkbox" disabled={readOnly} checked={!!draft.review} onChange={(e) => set({ review: e.target.checked || undefined })} />
           <span>The program committee scores the submissions (a call for papers).</span>
         </label>

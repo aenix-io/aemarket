@@ -215,3 +215,35 @@ export function stepWords(s: Step): string {
       return `Email from the template “${s.template ?? s.email}”${s.thread ? `, in the thread of “${s.thread}”` : ""}${s.auto ? ", sent without approval once the template is approved" : ""}`;
   }
 }
+
+/** OPT_OUT_WORDS: phrases that tell a reader how to stop the emails, in
+ *  English, Russian and German. */
+const OPT_OUT_WORDS = [
+  "{{unsubscribe_url}}",
+  "unsubscribe",
+  "opt out",
+  "opt-out",
+  "reply stop",
+  'reply "stop"',
+  "rather not hear",
+  "no longer hear",
+  "stop hearing",
+  "отписаться",
+  "отпишитесь",
+  "отписка",
+  "не хотите получать",
+  "abmelden",
+  "abbestellen",
+];
+
+/** templateOptOutMissing: a template needs its own opt-out line when the
+ *  settings turned the sequence footer off (null or absent is on) and the
+ *  body has neither the unsubscribe link nor a line saying how to stop. The
+ *  server's sales.TemplateOptOutMissing is the same rule. */
+export function templateOptOutMissing(body: string, footerOn: boolean | null | undefined): boolean {
+  if (footerOn !== false) {
+    return false;
+  }
+  const b = body.toLowerCase();
+  return !OPT_OUT_WORDS.some((w) => b.includes(w));
+}

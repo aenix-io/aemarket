@@ -80,6 +80,9 @@ export interface Form {
   active: boolean;
   review?: boolean;
   marketing?: boolean;
+  /** double_opt_in: absent or null is on; marketing consent then counts
+   *  only after the confirmation link. */
+  double_opt_in?: boolean | null;
   pipedrive_id?: string;
   created_at?: string;
   created_by?: string;

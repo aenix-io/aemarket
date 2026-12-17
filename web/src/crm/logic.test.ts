@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { FieldDef } from "../ui";
 import type { CampaignCheck, DnsCheck } from "./campaignsApi";
 import type { Form, FormField } from "./formsApi";
-import { blocked, blocksKey, checklist, claudePrompt, dnsRows, emailDoc, filterBlockKinds, imagesOff, moveBlock, newBlock, pct, rampPlan, rates, zoneFile } from "./campaignlogic";
+import { blocked, blocksKey, checklist, claudePrompt, consentRequired, dnsRows, dnsSummary, emailDoc, filterBlockKinds, imagesOff, moveBlock, newBlock, listLines, pct, postalAddressHint, rampPlan, ratePct, rates, removable, suppressionRows, zoneFile } from "./campaignlogic";
+import type { Suppression } from "./types";
 import {
   customAccepts,
   duplicate,
@@ -265,5 +266,52 @@ describe("mail rules", () => {
     expect(validAddress("a@x")).toBe(false);
     expect([...openByDefault(5)].sort()).toEqual([3, 4]);
     expect([...openByDefault(1)]).toEqual([0]);
+  });
+});
+
+describe("deliverability fixes", () => {
+  it("counts every check in the DNS step, DKIM without a selector included", () => {
+    const checks: DnsCheck[] = [
+      { id: "spf_relay", title: "SPF", status: "ok", explanation: "", found: { type: "TXT", name: "news.aenix.io", value: "v=spf1 include:amazonses.com ~all" } },
+      { id: "dmarc", title: "DMARC", status: "ok", explanation: "", found: { type: "TXT", name: "_dmarc.news.aenix.io", value: "v=DMARC1; p=quarantine" } },
+      { id: "mx_sending", title: "MX", status: "ok", explanation: "", found: { type: "MX", name: "news.aenix.io", value: "10 a.example.com" } },
+      { id: "dkim", title: "DKIM", status: "fail", explanation: "No DKIM selector is configured." },
+      { id: "dkim:s1", title: "DKIM s1", status: "warn", explanation: "1024 bits", found: { type: "TXT", name: "s1._domainkey.news.aenix.io", value: "p=x" } },
+    ];
+    // The old count saw three records with values and called them all verified.
+    expect(dnsRows(checks).filter((r) => r.state === "ok").length).toBe(3);
+    expect(dnsSummary(checks)).toEqual({ passing: 4, total: 5, failing: 1 });
+    expect(dnsSummary(checks, 2)).toEqual({ passing: 3, total: 5, failing: 2 });
+    expect(dnsSummary([])).toEqual({ passing: 0, total: 0, failing: 0 });
+  });
+
+  it("checks the consent box unless the audience turns consent off", () => {
+    expect(consentRequired({})).toBe(true);
+    expect(consentRequired({ require_consent: true })).toBe(true);
+    expect(consentRequired({ require_consent: false })).toBe(false);
+  });
+
+  it("splits the suppression list into active entries and history", () => {
+    const list: Suppression[] = [
+      { email: "a@x.org", reason: "unsubscribed", at: "2026-12-01T00:00:00Z", source: "c1" },
+      { email: "b@x.org", reason: "manual", at: "2026-12-03T00:00:00Z", removed: { by: "tim", at: "2026-12-05T00:00:00Z", reason: "typo" } },
+      { email: "", hash: "ab12", reason: "erased", at: "2026-12-04T00:00:00Z" },
+      { email: "c@x.org", reason: "reply_opt_out", at: "2026-12-02T00:00:00Z", note: "please stop" },
+    ];
+    expect(suppressionRows(list, "active").map((s) => s.reason)).toEqual(["erased", "reply_opt_out", "unsubscribed"]);
+    expect(suppressionRows(list, "history").map((s) => s.email)).toEqual(["b@x.org"]);
+    expect(suppressionRows(list, "active", "stop").map((s) => s.email)).toEqual(["c@x.org"]);
+    expect(list.map(removable)).toEqual([true, false, false, true]);
+    expect(ratePct(0.0015)).toBe("0.15%");
+    expect(ratePct(undefined)).toBe("0%");
+  });
+});
+
+describe("sending settings", () => {
+  it("asks for a full postal address and reads lists", () => {
+    expect(postalAddressHint("")).toMatch(/needs/);
+    expect(postalAddressHint("x")).toMatch(/street/);
+    expect(postalAddressHint("Example street 1\n10115 Berlin\nGermany")).toBe("");
+    expect(listLines("a@x.org, b@y.org\n\n c@z.org ")).toEqual(["a@x.org", "b@y.org", "c@z.org"]);
   });
 });

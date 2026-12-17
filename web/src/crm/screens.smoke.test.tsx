@@ -9,6 +9,7 @@ import type { Deliverability } from "./campaignsApi";
 import type { FormView, Submission } from "./formsApi";
 import Campaigns, { RampChart } from "./Campaigns";
 import Forms from "./Forms";
+import { SettingsForm } from "./SendingSettings";
 import Mail from "./Mail";
 import { SubmissionDetail } from "./Submissions";
 
@@ -21,7 +22,7 @@ const draw = (route: Route, node: React.ReactElement, admin = true) =>
 
 describe("CRM screens render", () => {
   it("draws every tab of Email campaigns and Forms while loading", () => {
-    for (const path of ["/campaigns", "/campaigns/deliverability", "/campaigns/suppressions", "/campaigns/c1"]) {
+    for (const path of ["/campaigns", "/campaigns/deliverability", "/campaigns/sending", "/campaigns/suppressions", "/campaigns/c1"]) {
       const r = parseRoute(path, "");
       expect(() => draw(r, <Campaigns route={r} />)).not.toThrow();
     }
@@ -37,6 +38,31 @@ describe("CRM screens render", () => {
     const r = parseRoute("/campaigns/suppressions", "");
     expect(draw(r, <Campaigns route={r} />, false)).toContain("Only admins");
     expect(draw(r, <Campaigns route={r} />, true)).not.toContain("Only admins");
+  });
+
+  it("draws the sending settings, editable for admins only", () => {
+    const st = {
+      sending_domain: "news.example.com",
+      main_domain: "example.com",
+      dkim_selectors: ["s1"],
+      ramp: { start: 50, growth: 1.5, max_bounce_rate: 0.02, max_complaint_rate: 0.001 },
+      provider_per_hour: { gmail: 200 },
+      engaged_days: 90,
+      click_tracking: false,
+      postal_address: "Example street 1\n10115 Berlin",
+      hold: { window_sends: 500, warn_bounce_rate: 0.02, hold_bounce_rate: 0.05, warn_complaint_rate: 0.001, hold_complaint_rate: 0.003 },
+      sequence_footer: null,
+      seed_addresses: ["seed@gmail.com"],
+    };
+    const r = parseRoute("/campaigns/sending", "");
+    const admin = draw(r, <SettingsForm initial={st} admin onSaved={() => undefined} />);
+    expect(admin).toContain("Save the sending settings");
+    expect(admin).toContain('value="s1"');
+    expect(admin).toContain('value="0.3"');
+    expect(admin).toContain("each on its own line");
+    const viewer = draw(r, <SettingsForm initial={st} admin={false} onSaved={() => undefined} />, false);
+    expect(viewer).not.toContain("Save the sending settings");
+    expect(viewer).toContain("Only admins change these settings");
   });
 
   it("draws the mail screen with its filters", () => {

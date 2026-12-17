@@ -361,6 +361,9 @@ export interface Settings {
   people_batch_size?: number; // people without a company in the day's Start warming
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
+  /** campaigns: the sending rules of campaigns and of sequence email; only
+   *  the sequence footer switch is read outside the Email campaigns section. */
+  campaigns?: { sequence_footer?: boolean | null };
   /** k8s_blog: the owner's details for Kubernetes blog submissions. */
   k8s_blog?: {
     authors?: { name: string; github?: string; affiliation: string }[];
@@ -874,6 +877,9 @@ export interface ImportInput {
   segment: Segment;
   tier?: number;
   dry_run: boolean;
+  /** legal_basis: why the imported people may be mailed; required. */
+  legal_basis?: "consent" | "legitimate_interest" | "contract" | "none";
+  legal_note?: string;
 }
 export interface ImportRow {
   action: "create" | "update" | "skip";

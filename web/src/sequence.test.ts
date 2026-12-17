@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { conditionWords, eventLabel, sequenceStatusLabel, stepKind, stepWords } from "./sequence";
+import { conditionWords, eventLabel, sequenceStatusLabel, stepKind, stepWords, templateOptOutMissing } from "./sequence";
 
 describe("sequence words", () => {
   it("reads the design's switch condition aloud", () => {
@@ -24,5 +24,18 @@ describe("sequence words", () => {
     expect(sequenceStatusLabel("active")).toBe("Running");
     expect(eventLabel("bounce")).toBe("Bounced");
     expect(eventLabel("custom")).toBe("custom");
+  });
+});
+
+describe("template opt-out rule", () => {
+  it("warns only when the footer is off and the body says nothing about stopping", () => {
+    const bare = "Hi {{first_name}},\n\n{{personal}}\n\nBest,\n{{sender_name}}";
+    expect(templateOptOutMissing(bare, undefined)).toBe(false);
+    expect(templateOptOutMissing(bare, null)).toBe(false);
+    expect(templateOptOutMissing(bare, true)).toBe(false);
+    expect(templateOptOutMissing(bare, false)).toBe(true);
+    expect(templateOptOutMissing(`${bare}\n\nReply "unsubscribe" and I will not write again.`, false)).toBe(false);
+    expect(templateOptOutMissing(`${bare}\n{{unsubscribe_url}}`, false)).toBe(false);
+    expect(templateOptOutMissing(`${bare}\nЕсли не хотите получать письма, отпишитесь.`, false)).toBe(false);
   });
 });

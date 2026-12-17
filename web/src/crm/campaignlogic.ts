@@ -3,7 +3,8 @@
 // checklist, the ramp plan and the zone file. Pure.
 
 import type { IconName } from "../ui";
-import type { Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./campaignsApi";
+import type { Audience, Block, BlockType, Campaign, CampaignCheck, DaySend, DnsCheck, DnsRecord, LintIssue, RampSettings, SkipReason } from "./campaignsApi";
+import type { Suppression } from "./types";
 
 export const BLOCK_KINDS: readonly { type: BlockType; label: string; icon: IconName; keywords: string[] }[] = [
   { type: "heading", label: "Heading", icon: "text", keywords: ["title", "h1", "h2"] },
@@ -142,6 +143,7 @@ export function emailDoc(html: string, opts: { dark: boolean; images: boolean })
 
 export const SKIP_LABEL: Record<SkipReason, string> = {
   no_consent: "without marketing consent",
+  no_legal_basis: "with no legal basis to mail them",
   suppressed: "unsubscribed or suppressed",
   no_email: "without an email address",
   invalid_email: "with an invalid address",
@@ -151,7 +153,7 @@ export const SKIP_LABEL: Record<SkipReason, string> = {
 };
 
 /** SKIP_ORDER: the order of the waterfall. */
-export const SKIP_ORDER: readonly SkipReason[] = ["no_consent", "suppressed", "no_email", "invalid_email", "excluded", "alumni", "duplicate"];
+export const SKIP_ORDER: readonly SkipReason[] = ["no_consent", "no_legal_basis", "suppressed", "no_email", "invalid_email", "excluded", "alumni", "duplicate"];
 
 export type CheckState = "pass" | "warn" | "fail";
 
@@ -294,6 +296,59 @@ export function dnsRows(checks: readonly DnsCheck[]): DnsRow[] {
   return rows;
 }
 
+/** dnsSummary: the count the DNS step shows. Every check counts, the ones
+ *  without a record to publish (a DKIM selector not entered yet, alignment)
+ *  included; a failed check is never verified, a warning does not block.
+ *  failing is the server's blocking_checks when it gives it. */
+export function dnsSummary(checks: readonly DnsCheck[], blockingChecks?: number): { passing: number; total: number; failing: number } {
+  const counted = checks.filter((c) => c.status === "fail").length;
+  const failing = blockingChecks ?? counted;
+  const total = checks.length;
+  return { passing: Math.max(0, total - failing), total, failing };
+}
+
+/** consentRequired: the audience's consent box. The server treats an
+ *  absent require_consent as true, so only an explicit false unchecks it. */
+export function consentRequired(a: Audience): boolean {
+  return a.require_consent !== false;
+}
+
+export type SuppressionView = "active" | "history";
+
+/** suppressionRows: the entries a view of the list shows, newest first:
+ *  the active ones (not removed), or the removed ones with who removed them.
+ *  The search matches the address, the source and the note. */
+export function suppressionRows(list: readonly Suppression[], view: SuppressionView, q = ""): Suppression[] {
+  const needle = q.trim().toLowerCase();
+  return list
+    .filter((s) => (view === "active" ? !s.removed : !!s.removed))
+    .filter((s) => !needle || (s.email ?? "").toLowerCase().includes(needle) || (s.source ?? "").toLowerCase().includes(needle) || (s.note ?? "").toLowerCase().includes(needle))
+    .sort((a, b) => ((view === "history" ? (b.removed?.at ?? "") > (a.removed?.at ?? "") : b.at > a.at) ? 1 : -1));
+}
+
+/** removable: an entry an admin may take off the list; an erased person's
+ *  hash stays for good. */
+export function removable(s: Suppression): boolean {
+  return !s.removed && s.reason !== "erased";
+}
+
+/** SUPPRESSION_REASON: the suppression reasons as the list says them. */
+export const SUPPRESSION_REASON: Record<string, string> = {
+  unsubscribed: "Unsubscribed",
+  hard_bounce: "Bounced",
+  soft_bounce: "Bounced repeatedly (mailbox full or unavailable)",
+  complaint: "Complained",
+  reply_opt_out: "Asked to stop in a reply",
+  erased: "Erased on request",
+  manual: "Added by hand",
+};
+
+/** ratePct: a rate (0–1) as a percentage with up to two decimals. */
+export function ratePct(r: number | undefined): string {
+  const v = (r ?? 0) * 100;
+  return `${Number(v.toFixed(2))}%`;
+}
+
 /** zoneFile: the records to publish in BIND zone file syntax, for the DNS
  *  provider's import. Placeholders the relay fills in stay as comments. */
 export function zoneFile(records: readonly DnsRecord[], domain: string): string {
@@ -348,4 +403,29 @@ export function pct(n: number, of: number): string {
   }
   const p = (n / of) * 100;
   return `${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%`;
+}
+
+/** postalAddressHint: what the footer's postal address still lacks; the
+ *  server checks the same before it saves (street, city and country lines,
+ *  the country last). Empty when it looks complete. */
+export function postalAddressHint(addr: string): string {
+  const lines = addr
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    return "The footer needs the postal address the law asks for.";
+  }
+  if (lines.length < 3) {
+    return "Write the street, the city with its postal code and the country, each on its own line.";
+  }
+  return "";
+}
+
+/** listLines: a list typed one item per line or separated by commas. */
+export function listLines(text: string): string[] {
+  return text
+    .split(/[\n,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 }
