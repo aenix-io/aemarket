@@ -23,6 +23,7 @@ import (
 //	forms/<id>.yaml
 //	submissions/<yyyy>/<mm>/<id>.yaml
 //	notifications/<login>/<yyyy>/<mm>/<id>.yaml
+//	audit/<yyyy>/<mm>/<id>.yaml
 //
 // A dated record stays where it was first written, also when its date
 // changes; the store remembers each one's path under "<dir>/<id>", so the
@@ -42,6 +43,7 @@ const (
 	formsDir         = "forms"
 	submissionsDir   = "submissions"
 	notificationsDir = "notifications"
+	auditDir         = "audit"
 )
 
 func dealPath(id string) string { return dealsDir + "/" + id + ".yaml" }
@@ -200,6 +202,15 @@ func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, t
 			paths[pathKey(top, id)] = name
 		}
 		return true, err
+	case top == auditDir:
+		var x model.AuditEvent
+		err := yaml.Unmarshal(raw, &x)
+		if err == nil {
+			x.ID = id
+			c.Audit = append(c.Audit, x)
+			paths[pathKey(top, id)] = name
+		}
+		return true, err
 	case top == submissionsDir:
 		var x model.Submission
 		err := yaml.Unmarshal(raw, &x)
@@ -230,6 +241,7 @@ func sortCRM(d *model.Dataset) {
 	sort.Slice(c.Forms, func(i, j int) bool { return c.Forms[i].ID < c.Forms[j].ID })
 	sort.Slice(c.Submissions, func(i, j int) bool { return c.Submissions[i].ID < c.Submissions[j].ID })
 	sort.Slice(c.Notifications, func(i, j int) bool { return c.Notifications[i].ID < c.Notifications[j].ID })
+	sort.Slice(c.Audit, func(i, j int) bool { return c.Audit[i].ID < c.Audit[j].ID })
 }
 
 // copyCRM gives a caller its own slices of the CRM records.
@@ -246,6 +258,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Forms = append([]model.Form(nil), c.Forms...)
 	c.Submissions = append([]model.Submission(nil), c.Submissions...)
 	c.Notifications = append([]model.Notification(nil), c.Notifications...)
+	c.Audit = append([]model.AuditEvent(nil), c.Audit...)
 	copyCampaigns(&c)
 	return c
 }
@@ -268,6 +281,8 @@ type CRMChange struct {
 	Submissions []model.Submission
 	// Notifications are put only; nothing deletes one.
 	Notifications []model.Notification
+	// Audit records are written once; nothing changes or deletes one.
+	Audit []model.AuditEvent
 
 	DeleteDeals       []string
 	DeleteActivities  []string
@@ -288,7 +303,7 @@ type CRMChange struct {
 
 func (c CRMChange) empty() bool {
 	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil && c.Views == nil &&
-		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+
+		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+len(c.Audit)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
 			len(c.DeleteForms)+len(c.DeleteSubmissions) == 0 && c.emptyCampaigns()
 }
@@ -377,6 +392,11 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 			return nil, err
 		}
 	}
+	for _, x := range c.Audit {
+		if err := dated(auditDir, x.ID, x.At, x); err != nil {
+			return nil, err
+		}
+	}
 	for _, x := range c.Notifications {
 		k := pathKey(notificationsDir, x.ID)
 		p := s.paths[k]
@@ -447,6 +467,7 @@ func (s *Store) applyCRM(c CRMChange) {
 	d.Forms = upsert(d.Forms, c.Forms, func(x model.Form) string { return x.ID }, c.DeleteForms)
 	d.Submissions = upsert(d.Submissions, c.Submissions, func(x model.Submission) string { return x.ID }, c.DeleteSubmissions)
 	d.Notifications = upsert(d.Notifications, c.Notifications, func(x model.Notification) string { return x.ID }, nil)
+	d.Audit = upsert(d.Audit, c.Audit, func(x model.AuditEvent) string { return x.ID }, nil)
 	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,
 		filesDir: c.DeleteFiles, submissionsDir: c.DeleteSubmissions} {
 		for _, id := range ids {

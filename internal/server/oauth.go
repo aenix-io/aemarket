@@ -19,6 +19,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/api"
 	"github.com/aenix-io/aemarket/internal/service"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 const maxClients = 512
@@ -299,6 +300,7 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, 500, "token_failed", "could not issue token")
 		return
 	}
+	s.audit(g.Identity, model.AuditSignIn, "mcp", g.Identity.Principal)
 	writeJSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(time.Until(g.Identity.Created.Add(sessionTTL)).Seconds())})
 }
 func (s *Server) bearerVisitor(r *http.Request) (service.Visitor, error) {

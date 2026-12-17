@@ -763,4 +763,6 @@ type CRMData struct {
 	MailSync []MailboxSync
 	// Views are the saved views of the record lists (crm/views.yaml).
 	Views []SavedView
+	// Audit is the audit log of sign-ins and exports (audit.go).
+	Audit []AuditEvent
 }

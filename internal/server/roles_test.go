@@ -196,3 +196,36 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Fatalf("browser view: %v", h)
 	}
 }
+
+// TestAuditLog: exports are recorded on the server and need edit access;
+// sign-outs are recorded; admins read the log.
+func TestAuditLog(t *testing.T) {
+	w := newRolesWorld(t)
+	if rec := w.call("viewer", "POST", "/api/crm/exports", `{"entity":"people","count":8412}`); rec.Code != 403 {
+		t.Fatalf("a viewer exports: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.call("editor", "POST", "/api/crm/exports", `{"entity":"people","count":8412,"view":"All people"}`); rec.Code != 201 {
+		t.Fatalf("an editor exports: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.call("editor", "POST", "/api/crm/exports", `{"entity":"secrets","count":1}`); rec.Code != 400 {
+		t.Fatalf("an unknown list: %d", rec.Code)
+	}
+	if rec := w.call("viewer", "POST", "/auth/logout", ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("logout: %d", rec.Code)
+	}
+	if rec := w.call("editor", "GET", "/api/crm/audit", ""); rec.Code != 403 {
+		t.Fatalf("an editor reads the log: %d", rec.Code)
+	}
+	rec := w.call("root", "GET", "/api/crm/audit", "")
+	var log []map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &log)
+	kinds := map[string]map[string]any{}
+	for _, e := range log {
+		kinds[e["kind"].(string)] = e
+	}
+	ex, out := kinds["export"], kinds["sign_out"]
+	if rec.Code != 200 || len(log) != 2 || ex["actor"] != "editor" || ex["what"] != "people" || ex["count"] != 8412.0 || ex["detail"] != "All people" ||
+		out["actor"] != "viewer" || out["detail"] != "github:viewer" {
+		t.Fatalf("log: %d %v", rec.Code, log)
+	}
+}
