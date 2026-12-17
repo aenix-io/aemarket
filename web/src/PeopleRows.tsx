@@ -9,7 +9,7 @@ import { QuickLog } from "./QuickLog";
 import { snoozeLine } from "./prep";
 import { personHref } from "./routes";
 import type { Person } from "./types";
-import { count } from "./ui/format";
+import { count, datesInText } from "./ui/format";
 
 export function PeopleRows({
   people,
@@ -50,7 +50,7 @@ export function PeopleRows({
       numeric: true,
       render: (p) => <TouchCount ours={p.our_touches} theirs={p.their_reactions} />,
     },
-    { key: "next", label: "Next step", title: (p) => p.next_step, className: "sales-next", render: (p) => p.next_step },
+    { key: "next", label: "Next step", title: (p) => datesInText(p.next_step), className: "sales-next", render: (p) => datesInText(p.next_step) },
     { key: "quiet", label: "Days quiet", title: (p) => p.quiet_days == null ? "—" : count(p.quiet_days, "day"), numeric: true, render: (p) => <Quiet days={p.quiet_days} /> },
     {
       key: "act",

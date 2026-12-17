@@ -596,3 +596,9 @@ export function displayUrl(url: string): string {
     return bare;
   }
 }
+
+/** datesInText: ISO days inside a server sentence ("Snoozed until
+ *  2027-01-19") written as dates ("Snoozed until 19 Jan 2027"). */
+export function datesInText(text: string | undefined | null, today?: string): string {
+  return (text ?? "").replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (d) => formatDay(d, today));
+}

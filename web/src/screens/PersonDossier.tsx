@@ -17,7 +17,7 @@ import { PostEditor } from "../PrepParts";
 import { companyHref, crmHref, routeHref } from "../routes";
 import { Timeline } from "../Timeline";
 import type { PersonStage } from "../types";
-import { dayOf, formatDay, formatDayLong, formatPartialDay } from "../ui/format";
+import { datesInText, dayOf, formatDay, formatDayLong, formatPartialDay } from "../ui/format";
 import { userName } from "../users";
 
 export function StageStepper({ stage }: { stage: PersonStage }) {
@@ -199,7 +199,7 @@ export function PersonDossier({ id }: { id: string }) {
             Next step
             <HelpTip id="person.next_step" />
           </span>
-          <p>{person.next_step || "—"}</p>
+          <p>{datesInText(person.next_step) || "—"}</p>
         </div>
         {BEFORE_CONNECTED.has(person.stage) && (
           <div className="sales-thresholds">

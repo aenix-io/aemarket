@@ -990,7 +990,7 @@ function MoneyBlock({ deal }: { deal: DealView }) {
         <dl className="dl-derived ui-tnum">
           <div>
             <dt>{cur && cur !== rc ? `Weighted, in ${rc}` : "Weighted"}</dt>
-            <dd title={`${formatMoney(deal.amount_report, rc)} × ${deal.effective_probability}%`}>{cur && cur !== rc ? formatConverted(deal.weighted, rc) : formatMoney(deal.weighted, rc)}</dd>
+            <dd title={`${formatMoney(deal.amount_report, rc)} × ${deal.effective_probability}%`}>{cur && cur !== rc && deal.weighted ? formatConverted(deal.weighted, rc) : formatMoney(deal.weighted, rc)}</dd>
           </div>
           <div>
             <dt>MRR</dt>

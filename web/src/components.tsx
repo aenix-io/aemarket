@@ -18,8 +18,7 @@ import { attentionLabel, stageLabel } from "./kinds";
 import { pageWindow, sortRows, type Dir, type PageWindow, type SortValue } from "./tables";
 import { crmHref } from "./routes";
 import type { Attention, Company, CompanyStage, PersonStage } from "./types";
-import { formatNumber } from "./ui/format";
-import { count } from "./ui/format";
+import { count, formatNumber } from "./ui/format";
 
 export function StageChip({ stage, of = "person" }: { stage: PersonStage | CompanyStage; of?: "person" | "company" }) {
   return (

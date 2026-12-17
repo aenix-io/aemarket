@@ -28,7 +28,7 @@ import { companyHref, personHref } from "../routes";
 import { companyName, filterPeople, lastLeft, pageParam, personSortValue, sortRows } from "../tables";
 import type { Person } from "../types";
 import { AttentionFilter, Toggle } from "./Companies";
-import { formatMonth } from "../ui/format";
+import { datesInText, formatMonth } from "../ui/format";
 
 function CompanyCell({ p }: { p: Person }) {
   const { companies } = useSales();
@@ -99,7 +99,7 @@ export function PeopleScreen() {
     },
     { key: "last", help: "people.col.last", label: "Last touch", sort: sv("last"), render: (p) => <LastTouchCell p={p} /> },
     { key: "quiet", help: "people.col.quiet", label: "Days quiet", numeric: true, sort: sv("quiet"), render: (p) => <Quiet days={p.quiet_days} /> },
-    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => p.next_step },
+    { key: "next", help: "people.col.next", label: "Next step", className: "sales-next", sort: sv("next"), render: (p) => datesInText(p.next_step) },
     {
       key: "act", help: "people.col.act",
       label: "",
