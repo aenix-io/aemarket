@@ -161,6 +161,10 @@ func remoteHead(t *testing.T, dir string) plumbing.Hash {
 		t.Fatal(err)
 	}
 	ref, err := r.Reference(plumbing.NewBranchReferenceName("main"), true)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		// Nothing was pushed yet: the gate may close before the first push.
+		return plumbing.ZeroHash
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
