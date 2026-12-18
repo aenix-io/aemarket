@@ -33,6 +33,7 @@ import { useRecordDo } from "./hooks";
 import { useDealSave, useDealVersion } from "./conflict";
 import { crmApi, type Activity, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
 import { NextStepForm } from "./NextStep";
+import { filled, unfilled, useTemplates, varsFor } from "./templates";
 import {
   BILLING_LABEL,
   cellChange,
@@ -1446,6 +1447,16 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
   const people = (deal.person_ids ?? []).map((id) => crm.names.person(id)).filter(Boolean);
   const primary = deal.primary_person_id ? crm.names.person(deal.primary_person_id) : undefined;
   const defaultTo = (primary?.email ?? people.find((p) => p?.email)?.email) || "";
+  const addressee = primary ?? people.find((p) => p?.email) ?? people[0];
+  const allTemplates = useTemplates();
+  const templates = useMemo(
+    () =>
+      filled(
+        allTemplates,
+        varsFor({ person: addressee?.name, company: deal.company_id ? crm.names.company(deal.company_id)?.name : undefined, deal: deal.title, me: userName(crm.me) }),
+      ),
+    [allTemplates, addressee?.name, deal.company_id, deal.title, crm.me, crm.names],
+  );
 
   const compose = (kind: ComposerKind) => {
     setTab("activity");
@@ -1566,6 +1577,10 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         });
       }
     } else if (s.kind === "mail") {
+      const gaps = unfilled(`${s.subject ?? ""}\n${s.text}`);
+      if (gaps.length) {
+        throw new Error(`Replace ${gaps.map((g) => `{{${g}}}`).join(", ")} with the real text before sending.`);
+      }
       const box = boxes.send.find((b) => b.email === s.from);
       if (!box) {
         throw new Error("Choose one of your mailboxes that can send.");
@@ -1709,6 +1724,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
             startKind={composerKind?.kind ?? (tab === "tasks" ? "task" : undefined)}
             focusOnOpen={!!composerKind}
             kinds={["note", "task", "mail", "call", "meeting"]}
+            templates={templates}
             onSubmit={submit}
             {...connect}
           />

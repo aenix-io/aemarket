@@ -32,7 +32,9 @@ const (
 	sendersPath      = crmDir + "/senders.yaml"
 	suppressionsPath = crmDir + "/suppressions.yaml"
 	mailSyncPath     = crmDir + "/mailsync.yaml"
-	recipientsDir    = "recipients"
+	// mailTemplatesPath holds the one-to-one email templates.
+	mailTemplatesPath = crmDir + "/mail_templates.yaml"
+	recipientsDir     = "recipients"
 )
 
 func campaignPath(id string) string { return campaignsDir + "/" + id + ".yaml" }
@@ -61,6 +63,11 @@ type suppressionsFile struct {
 type mailSyncFile struct {
 	Mailboxes []model.MailboxSync `yaml:"mailboxes"`
 	Extra     map[string]any      `yaml:",inline"`
+}
+
+type mailTemplatesFile struct {
+	Templates []model.MailTemplate `yaml:"templates"`
+	Extra     map[string]any       `yaml:",inline"`
 }
 
 type shardFile struct {
@@ -95,6 +102,11 @@ func loadCampaigns(d *model.Dataset, extra *crmExtra, name, top string, raw []by
 		var f mailSyncFile
 		err := yaml.Unmarshal(raw, &f)
 		c.MailSync = f.Mailboxes
+		return true, err
+	case name == mailTemplatesPath:
+		var f mailTemplatesFile
+		err := yaml.Unmarshal(raw, &f)
+		c.MailTemplates = f.Templates
 		return true, err
 	case top != campaignsDir:
 		return false, nil
@@ -222,6 +234,11 @@ func (s *Store) writesCampaigns(c CRMChange, put func(string, any) error, del fu
 			return err
 		}
 	}
+	if c.MailTemplates != nil {
+		if err := put(mailTemplatesPath, mailTemplatesFile{Templates: orNone(*c.MailTemplates)}); err != nil {
+			return err
+		}
+	}
 	merged := s.campaignRecipients(c)
 	for _, x := range c.Campaigns {
 		rs, ok := merged[x.ID]
@@ -289,6 +306,9 @@ func (s *Store) applyCampaigns(c CRMChange) {
 	if c.MailSync != nil {
 		d.MailSync = append([]model.MailboxSync(nil), *c.MailSync...)
 	}
+	if c.MailTemplates != nil {
+		d.MailTemplates = append([]model.MailTemplate(nil), *c.MailTemplates...)
+	}
 	puts := make([]model.Campaign, 0, len(c.Campaigns))
 	for _, x := range c.Campaigns {
 		cached := s.cachedCampaign(x.ID)
@@ -310,10 +330,11 @@ func copyCampaigns(c *model.CRMData) {
 	c.Senders = append([]model.SenderIdentity(nil), c.Senders...)
 	c.Suppressions = append([]model.Suppression(nil), c.Suppressions...)
 	c.MailSync = append([]model.MailboxSync(nil), c.MailSync...)
+	c.MailTemplates = append([]model.MailTemplate(nil), c.MailTemplates...)
 }
 
 func (c CRMChange) emptyCampaigns() bool {
-	return c.Senders == nil && c.Suppressions == nil && c.EditSuppressions == nil && len(c.EditCampaigns) == 0 && c.MailSync == nil &&
+	return c.Senders == nil && c.Suppressions == nil && c.EditSuppressions == nil && len(c.EditCampaigns) == 0 && c.MailSync == nil && c.MailTemplates == nil &&
 		len(c.Campaigns)+len(c.CampaignResults)+len(c.DeleteCampaigns) == 0
 }
 

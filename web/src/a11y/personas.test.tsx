@@ -255,7 +255,8 @@ describe("maria-ae: the deal's next task and next step", () => {
     const d1 = draw("d1");
     expect(d1).toContain("Next open task: Book the demo");
     expect(d1).not.toContain("<span>Next step: ");
-    expect(d1).toContain("Not set. The next open task is “Book the demo”");
+    // The Next step block shows the open task itself, with Done and Plan another.
+    expect(d1).toContain('<span class="ns-next-subject">Book the demo</span>');
     const d2 = draw("d2");
     expect(d2).toContain("<span>Next step: Send the order form");
     expect(d2).not.toContain("Next open task");

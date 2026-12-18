@@ -1095,3 +1095,9 @@ span.crm-c4 {
 .crm-care-meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); color: var(--fg-muted); font: var(--t-small); }
 .ui-bcard-plan { all: unset; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; border-radius: var(--r-1); }
 .ui-bcard-plan:hover, .ui-bcard-plan:focus-visible { text-decoration: underline; outline: none; }
+
+/* ---------- mail templates (TemplatesSettings.tsx) ---------- */
+.crm-tpl-list { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: 2px; }
+.crm-tpl-row { display: grid; grid-template-columns: minmax(10em, 16em) 1fr auto auto; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-2); border-radius: var(--r-2); }
+.crm-tpl-row:hover { background: var(--bg-subtle); }
+.crm-tpl-name { text-align: left; font-weight: 600; }

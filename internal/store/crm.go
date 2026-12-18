@@ -295,6 +295,8 @@ type CRMChange struct {
 	Senders         *[]model.SenderIdentity
 	Suppressions    *[]model.Suppression
 	MailSync        *[]model.MailboxSync
+	// MailTemplates replaces the one-to-one email templates.
+	MailTemplates *[]model.MailTemplate
 	// EditSuppressions changes the suppression list as it is when the
 	// write happens (under the store's lock), so writers that read the list
 	// earlier (a sending round, the relay's events, the sequence executor)

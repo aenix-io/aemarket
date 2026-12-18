@@ -18,6 +18,7 @@ import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from ".
 import { crmApi, type StageInput } from "./accountsApi";
 import { errorText, reloadConfig, useCrmConfig } from "./hooks";
 import { ActivitySection, StatusSection, TrashSection } from "./Ops";
+import { TemplatesSection } from "./TemplatesSettings";
 import type { Billing, CRMConfigView, CRMMailbox, CRMTarget, Entity, Lists, Pipeline, Product, StageKind } from "./types";
 
 import { SECTIONS, type Section } from "./settingsSections";
@@ -961,7 +962,41 @@ function ListsSection({ cfg }: { cfg: CRMConfigView }) {
       <StringListEditor which="deal_types" lists={lists} />
       <StringListEditor which="sources" lists={lists} />
       <ProductsEditor lists={lists} currency={cfg.report_currency} />
+      <PipedriveLabels />
     </div>
+  );
+}
+
+/** PipedriveLabels brings the labels of Pipedrive organizations and persons
+ *  over as tags, which the Companies and People lists filter by. */
+function PipedriveLabels() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await crmApi.importPipedriveLabels();
+      toast.toast({
+        text: r.companies + r.people ? `Tags added to ${r.companies} ${r.companies === 1 ? "company" : "companies"} and ${r.people} ${r.people === 1 ? "person" : "people"}.` : "Every Pipedrive label is a tag here already.",
+      });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The labels were not brought from Pipedrive: ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="crm-set-card" aria-label="Labels from Pipedrive">
+      <h3 className="crm-set-card-title">Labels from Pipedrive</h3>
+      <p className="ui-faint">
+        Pipedrive labels on organizations and persons, such as Customer or Hot lead, become tags on the matching companies and people. Tags you set here stay; running it again only adds labels that are new.
+      </p>
+      <div className="crm-set-actions">
+        <button type="button" className="ui-btn ui-btn-small" disabled={busy} onClick={() => void run()}>
+          {busy ? "Bringing…" : "Bring labels as tags"}
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -1176,6 +1211,8 @@ export function SettingsSection({ cfg, section }: { cfg: CRMConfigView; section:
       return <ListsSection cfg={cfg} />;
     case "targets":
       return <Targets cfg={cfg} />;
+    case "templates":
+      return <TemplatesSection />;
     case "status":
       return <StatusSection />;
     case "trash":

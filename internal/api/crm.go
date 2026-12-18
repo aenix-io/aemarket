@@ -36,6 +36,7 @@ func (h *Handler) registerCRM(mux *http.ServeMux) {
 	h.registerDeals(mux)
 	h.registerActivities(mux)
 	h.registerTasks(mux)
+	h.registerMailTemplates(mux)
 	h.registerFiles(mux)
 	h.registerForms(mux)
 	h.registerCampaigns(mux)

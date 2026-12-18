@@ -159,3 +159,17 @@ func (f *Fixture) V3(t testing.TB) *fake.Hub {
 	f.Svc.V3 = service.V3{Reg: reg, Box: box, Exec: exec, FakeHub: hub}
 	return hub
 }
+
+// MailTemplates are the account's two mail templates, one of them deleted
+// on the Pipedrive side and so left out as the client leaves it out.
+func (p *FakePD) MailTemplates(context.Context) ([]pipedrive.MailTemplate, error) {
+	return []pipedrive.MailTemplate{
+		{ID: 1, Name: "Follow up", Subject: "Follow up to our meeting", Content: "<div>Hi [first name],</div><br><div>Thank you for the call.</div>"},
+		{ID: 4, Name: "Intro template", Subject: "Intro", Content: "<p>Hello</p>"},
+	}, nil
+}
+
+// RecordLabels labels Pipedrive organization 7 and person 9.
+func (p *FakePD) RecordLabels(context.Context) (pipedrive.Labels, error) {
+	return pipedrive.Labels{Orgs: map[int64][]string{7: {"Customer", "Hot lead"}}, Persons: map[int64][]string{9: {"Champion"}}}, nil
+}
