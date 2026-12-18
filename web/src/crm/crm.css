@@ -1075,8 +1075,9 @@ span.crm-c4 {
 }
 
 /* ---------- planning a next step (NextStep.tsx) ---------- */
-.ns-form { display: grid; gap: var(--s-2); }
-.ns-kinds { margin-bottom: 0; }
+.ns-form { display: grid; gap: var(--s-2); min-width: 0; }
+.ns-form > * { min-width: 0; }
+.ns-kinds { margin-bottom: 0; flex-wrap: wrap; max-width: 100%; }
 .ns-days { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .ns-day { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg-raised); color: var(--fg); font: var(--t-small); cursor: pointer; }
 .ns-day:hover { border-color: var(--line-strong); }
