@@ -158,6 +158,11 @@ Environment (secrets are read from the environment only):
   AEMARKET_OIDC_HOSTED_DOMAIN  admit only verified emails of this domain
   AEMARKET_ADMINS              principals that are admins with any policy, e.g. github:tym83,oidc:timur@aenix.eu
   AEMARKET_AEMAN_URL           aeman's address, for a link in the header (optional)
+  AEMARKET_PRODUCTS            sibling products in the sidebar, a JSON list of
+                            {"id","label","icon","url","access"}; each is shown to visitors its
+                            access URL (its GET /api/access) gives a role (optional)
+  AEMARKET_CORS_ORIGINS        sibling products' origins, comma-separated, whose browser UI may read
+                            GET /api/access and GET /api/crm/... with the visitor's session (optional)
   AEMARKET_PIPEDRIVE_WEBHOOK_USER, AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD
                             the basic auth of Pipedrive's webhooks to POST /hooks/pipedrive
   AEMARKET_FORMS_KEY           signs the public forms' tokens (default: derived from AEMARKET_SESSION_KEY)
@@ -203,6 +208,12 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		return c, err
 	}
 	if err := parseOutside(&c, env); err != nil {
+		return c, err
+	}
+	if c.Auth.Products, err = parseProducts(env("AEMARKET_PRODUCTS")); err != nil {
+		return c, err
+	}
+	if c.Auth.CORSOrigins, err = parseCORSOrigins(env("AEMARKET_CORS_ORIGINS")); err != nil {
 		return c, err
 	}
 	if c.Campaigns, err = parseCampaigns(env, c.SecretKey); err != nil {

@@ -716,6 +716,8 @@ Basic-authenticated Pipedrive callback stays at `/hooks/pipedrive`.
 | | `AEMARKET_OIDC_ISSUER`, `AEMARKET_OIDC_CLIENT_ID/SECRET` | generic OIDC sign-in |
 | | `AEMARKET_OIDC_NAME`, `AEMARKET_OIDC_HOSTED_DOMAIN` | provider label and optional Google domain check |
 | | `AEMARKET_AEMAN_URL` | optional header link to aeman |
+| | `AEMARKET_PRODUCTS` | sibling products in the sidebar, JSON (deploy.md, "Sibling products") |
+| | `AEMARKET_CORS_ORIGINS` | sibling products' origins that may read `/api/access` and `/api/crm/` |
 | | `AEMARKET_PIPEDRIVE_TOKEN`, `AEMARKET_PIPEDRIVE_DOMAIN`, `AEMARKET_PIPEDRIVE_READONLY` | Pipedrive, below |
 | | `AEMARKET_TZ` | the IANA time zone "today" is read in |
 | `--sequence-interval` | `AEMARKET_SEQUENCE_INTERVAL` | how often the sequences run, default `5m` |
@@ -731,10 +733,11 @@ Basic-authenticated Pipedrive callback stays at `/hooks/pipedrive`.
 
 `pkg/sales` is the pure domain (the touch → stage rules, quiet days, offer
 reasons, the daily batch, the Pipedrive hand-over rule, the Apollo import
-matcher, the progress and pipeline reports); `internal/store` the clone and its
-sync; `internal/service` the one set of actions; `internal/api` the REST
+matcher, the progress and pipeline reports); `internal/store` the sales
+layout and its cache over `pkg/platform/gitdb`, the clone and its sync;
+`internal/service` the one set of actions; `internal/api` the REST
 surface; `internal/mcptools` the `sales_*` tools; `internal/pipedrive` the
-client; `pkg/platform/access` the access policy, and `internal/server` the sign-in
+client; `pkg/platform/access` the access policy, and `pkg/platform/authn` the sign-in
 question; `internal/connectors` the outside services and their fakes,
 `internal/secretbox` the sealing of tokens, `internal/sequences` the executor; `internal/server` the routes; `web/` the UI. The server derives every
 stage and list; the UI draws them and mirrors no rule, so a sales rule changes

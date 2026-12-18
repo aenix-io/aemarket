@@ -35,6 +35,14 @@ type Config struct {
 	OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCName, OIDCHostedDomain string
 	Admins                                                                 []string
 	AemanURL                                                               string
+	// Products are the sibling products the sidebar may link to
+	// (AEMARKET_PRODUCTS); their access URLs' origins join the app's
+	// connect-src.
+	Products []api.Product
+	// CORSOrigins are the sibling products' origins whose browser UI may
+	// read GET /api/access and GET /api/crm/… with the visitor's session
+	// (AEMARKET_CORS_ORIGINS).
+	CORSOrigins []string
 
 	DevLogin string
 	// UI is the built frontend (web/dist); nil serves a note instead.
@@ -100,6 +108,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	h := api.NewHandler(svc, s.visitor)
 	h.PublicURL = cfg.PublicURL
 	h.AemanURL = cfg.AemanURL
+	h.Products = cfg.Products
 	h.Register(mux)
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	s.registerForms(mux)
@@ -108,8 +117,9 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
-	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		securityHeaders(w, r)
+	csp := appCSP(productOrigins(cfg.Products))
+	s.handler = authn.CORS(cfg.CORSOrigins, CORSPrefixes, withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r, csp)
 		if r.Body != nil {
 			limit := int64(maxBody)
 			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
@@ -123,9 +133,14 @@ func New(cfg Config, svc *service.Service) *Server {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	return s
 }
+
+// CORSPrefixes are the routes a sibling product's browser UI reads with the
+// visitor's session: the visitor's access, and the CRM's companies and
+// deals it searches.
+var CORSPrefixes = []string{"/api/access", "/api/crm/"}
 
 // Handler is the server's HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }

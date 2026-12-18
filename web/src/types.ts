@@ -537,6 +537,16 @@ export interface SalesState {
   connectors: Connectors;
 }
 
+/** Product is a sibling product on the same sign-in, such as the finance
+ *  portal: url is where its UI lives, access its GET /api/access. */
+export interface Product {
+  id: string;
+  label: string;
+  icon: string;
+  url: string;
+  access: string;
+}
+
 /** Me is GET /api/me: who the visitor is and what the server has switched
  *  on, what the shell draws before any screen loads its data. */
 export interface Me {
@@ -544,6 +554,9 @@ export interface Me {
   can_admin: boolean;
   can_write: boolean;
   aeman_url?: string;
+  /** products: the sibling products (AEMARKET_PRODUCTS) the sidebar may
+   *  link to; each is shown only to a visitor its access URL admits. */
+  products?: Product[];
   pipedrive: SalesState["pipedrive"];
   connectors: Connectors;
   today: string;

@@ -35,8 +35,24 @@ type Handler struct {
 	// sign-in's return address; empty reads it from the request.
 	PublicURL string
 	AemanURL  string
+	// Products are the sibling products the shell may list in the sidebar
+	// (AEMARKET_PRODUCTS).
+	Products []Product
 	// cache keeps the encoded answers of the large reads (state_cache.go).
 	cache encoded
+}
+
+// Product is a sibling product on the same sign-in, such as the finance
+// portal. The shell lists it in the sidebar when GET Access, asked with the
+// visitor's cookies, answers 200 with a role.
+type Product struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Icon is a name of the UI kit's icon set.
+	Icon string `json:"icon"`
+	// URL is the product's UI; Access its GET /api/access.
+	URL    string `json:"url"`
+	Access string `json:"access"`
 }
 
 // NewHandler builds the REST surface over the service.

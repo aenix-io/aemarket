@@ -168,6 +168,37 @@ Using the same upstream provider in both products lets an existing provider
 session pass through without another password; the applications still keep
 independent sessions and access policies.
 
+## Sibling products
+
+Products built on the same platform, such as the finance portal aefin, can
+appear in aemarket's sidebar. List them in `AEMARKET_PRODUCTS` as JSON:
+
+```sh
+AEMARKET_PRODUCTS='[{"id":"finance","label":"Finance","icon":"finance","url":"https://aefin.example.com","access":"https://aefin.example.com/api/access"}]'
+```
+
+`url` is the product's interface and `access` its `GET /api/access`; both
+must be HTTPS. The browser asks each `access` address with the visitor's
+cookies of that product and shows the product, after aemarket's own
+sections, only when it answers 200 with a non-empty `role`. Opening it loads
+the product's page. The `access` origins are added to the page's
+`connect-src`. `icon` names an icon of the interface's set (`finance`,
+`money`, `chart` and others); an unknown name shows a neutral icon.
+
+A sibling product's interface may also read aemarket's data with the
+visitor's own aemarket session. `AEMARKET_CORS_ORIGINS` lists its origins,
+comma-separated:
+
+```sh
+AEMARKET_CORS_ORIGINS=https://aefin.example.com
+```
+
+Requests from these origins get CORS headers with credentials on
+`GET` and `HEAD` of `/api/access` (the visitor's access) and `/api/crm/`
+(companies, deals and the rest of the CRM's reads). Other methods and paths
+get none, so writes stay same-origin. In the chart both are under
+`siblings` in `values.yaml`.
+
 ## Optional connectors
 
 - Pipedrive: `AEMARKET_PIPEDRIVE_TOKEN` and `AEMARKET_PIPEDRIVE_DOMAIN`.

@@ -26,6 +26,21 @@ auth:
   oidcHostedDomain: ""
   aemanURL: ""
 
+# Sibling products on the same sign-in, such as the finance portal.
+# products are listed in the sidebar (AEMARKET_PRODUCTS), each only to the
+# visitors its access URL gives a role, e.g.
+#   - id: finance
+#     label: Finance
+#     icon: finance
+#     url: https://aefin.example.com
+#     access: https://aefin.example.com/api/access
+# corsOrigins (AEMARKET_CORS_ORIGINS, comma-separated) are the products'
+# origins whose browser UI may read GET /api/access and GET /api/crm/...
+# with the visitor's aemarket session.
+siblings:
+  products: []
+  corsOrigins: ""
+
 # How often the sequences run (replies read, drafts made, approved mail sent).
 sequenceInterval: 5m
 

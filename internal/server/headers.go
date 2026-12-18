@@ -2,8 +2,11 @@ package server
 
 import (
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
+	"github.com/aenix-io/aemarket/internal/api"
 	"github.com/aenix-io/aemarket/internal/service"
 )
 
@@ -16,6 +19,28 @@ import (
 const AppCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; " +
 	"frame-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+// appCSP is AppCSP with the sibling products' origins added to
+// connect-src: the shell asks each product's access URL whether to list it.
+func appCSP(origins []string) string {
+	if len(origins) == 0 {
+		return AppCSP
+	}
+	return strings.Replace(AppCSP, "connect-src 'self';", "connect-src 'self' "+strings.Join(origins, " ")+";", 1)
+}
+
+// productOrigins are the origins of the products' access URLs, sorted and
+// without repeats.
+func productOrigins(products []api.Product) []string {
+	var out []string
+	for _, p := range products {
+		if u, err := url.Parse(p.Access); err == nil && u.Scheme != "" && u.Host != "" {
+			out = append(out, u.Scheme+"://"+u.Host)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // browserViewCSP keeps the proxied noVNC page's own resources working and
 // only lets the application frame it.
@@ -31,7 +56,7 @@ const browserViewCSP = "frame-ancestors 'self'"
 //   - the browser view is framed by the application, so only by us;
 //   - everything else (the SPA, the sign-in pages, the API, MCP, the
 //     hooks) may not be framed and sends no referrer to other sites.
-func securityHeaders(w http.ResponseWriter, r *http.Request) {
+func securityHeaders(w http.ResponseWriter, r *http.Request, appCSP string) {
 	p := r.URL.Path
 	h := w.Header()
 	switch {
@@ -44,7 +69,7 @@ func securityHeaders(w http.ResponseWriter, r *http.Request) {
 		// A handler with a stricter policy (a file download, the OAuth
 		// pages) sets its own over this one.
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", AppCSP)
+		h.Set("Content-Security-Policy", appCSP)
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
