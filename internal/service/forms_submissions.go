@@ -367,6 +367,7 @@ func (s *Service) SetSubmissionStatus(v Visitor, id, status string, undo bool) (
 		}
 		s.kickNotifier()
 		s.confirmPending(f, ch)
+		s.mailSender(f, ch)
 	case st == model.SubmissionSpam && undo && x.Created != nil:
 		u := model.PlanSubmissionUndo(d, x)
 		ch := store.Change{}

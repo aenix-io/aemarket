@@ -13,25 +13,25 @@ import (
 
 // The words of the form's own interface, in the form's language.
 var uiWords = map[string]map[string]string{
-	"fr": {"submit": "Envoyer", "sending": "Envoi…", "thanks": "Merci. Nous vous contacterons bientôt.", "unavailable": "Ce formulaire n'est pas disponible.", "optional": "facultatif",
+	"fr": {"privacy": "Politique de confidentialité", "download": "Votre téléchargement", "continue": "Continuer", "submit": "Envoyer", "sending": "Envoi…", "thanks": "Merci. Nous vous contacterons bientôt.", "unavailable": "Ce formulaire n'est pas disponible.", "optional": "facultatif",
 		"edit": "Jusqu'au %s, vous pouvez modifier vos réponses avec ce lien personnel. Ne le partagez pas :", "save": "Enregistrer les modifications", "saved": "Vos modifications sont enregistrées.",
 		"editGone": "Ce lien de modification ne fonctionne plus : le formulaire est clos ou le lien est erroné.", "notSetUp": "Ce formulaire n'est pas configuré pour ce site.",
 		"speaker": "Co-intervenant %d", "name": "Nom", "email": "E-mail", "bio": "Biographie", "editing": "Vous modifiez vos réponses.",
 		"honeypot":    "Laissez ce champ vide",
 		"error_title": "Erreur", "fix_one": "Un champ est à corriger :", "fix_many": "%d champs sont à corriger :"},
-	"en": {"submit": "Send", "sending": "Sending…", "thanks": "Thank you. We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
+	"en": {"privacy": "Privacy policy", "download": "Your download", "continue": "Continue", "submit": "Send", "sending": "Sending…", "thanks": "Thank you. We will be in touch soon.", "unavailable": "This form is not available.", "optional": "optional",
 		"edit": "You can change your answers until %s at this private link. Keep it to yourself:", "save": "Save changes", "saved": "Your changes are saved.",
 		"editGone": "This edit link does not work any more: the form is closed or the link is wrong.", "notSetUp": "This form is not set up for this site.",
 		"speaker": "Co-speaker %d", "name": "Name", "email": "Email", "bio": "Bio", "editing": "You are changing your answers.",
 		"honeypot":    "Leave this field empty",
 		"error_title": "Error", "fix_one": "One field needs attention:", "fix_many": "%d fields need attention:"},
-	"ru": {"submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо. Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
+	"ru": {"privacy": "Политика конфиденциальности", "download": "Ваш файл", "continue": "Продолжить", "submit": "Отправить", "sending": "Отправляем…", "thanks": "Спасибо. Мы скоро свяжемся с вами.", "unavailable": "Эта форма недоступна.", "optional": "необязательно",
 		"edit": "До %s ответы можно изменить по этой личной ссылке. Не передавайте её другим:", "save": "Сохранить изменения", "saved": "Изменения сохранены.",
 		"editGone": "Эта ссылка для изменения больше не работает: форма закрыта или ссылка неверна.", "notSetUp": "Эта форма не настроена для этого сайта.",
 		"speaker": "Содокладчик %d", "name": "Имя", "email": "Почта", "bio": "О себе", "editing": "Вы меняете свои ответы.",
 		"honeypot":    "Оставьте это поле пустым",
 		"error_title": "Ошибка", "fix_one": "Исправьте одно поле:", "fix_many": "Исправьте поля (%d):"},
-	"de": {"submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank. Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
+	"de": {"privacy": "Datenschutzerklärung", "download": "Ihr Download", "continue": "Weiter", "submit": "Senden", "sending": "Wird gesendet…", "thanks": "Vielen Dank. Wir melden uns in Kürze.", "unavailable": "Dieses Formular ist nicht verfügbar.", "optional": "optional",
 		"edit": "Bis zum %s können Sie Ihre Antworten über diesen privaten Link ändern. Geben Sie ihn nicht weiter:", "save": "Änderungen speichern", "saved": "Ihre Änderungen sind gespeichert.",
 		"editGone": "Dieser Link zum Ändern funktioniert nicht mehr: Das Formular ist geschlossen oder der Link ist falsch.", "notSetUp": "Dieses Formular ist für diese Website nicht eingerichtet.",
 		"speaker": "Ko-Referent %d", "name": "Name", "email": "E-Mail", "bio": "Kurzbiografie", "editing": "Sie ändern Ihre Antworten.",
@@ -152,6 +152,12 @@ textarea.aemarket-form__input{min-height:120px;resize:vertical}
 .aemarket-form__speaker legend{font-weight:700;padding:0 4px}
 .aemarket-form__edit{margin:0;word-break:break-all}
 .aemarket-form__edit a{color:var(--_accent)}
+.aemarket-form[data-theme=dark]{--_text:var(--aemarket-form-text,#f1f5ff);--_muted:var(--aemarket-form-muted,#8f9db8);--_bg:var(--aemarket-form-bg,transparent);--_field-bg:var(--aemarket-form-field-bg,#101729);--_border:var(--aemarket-form-border,#2a3750);--_accent:var(--aemarket-form-accent,#0971eb);--_error:var(--aemarket-form-error,#ff8a8a);color-scheme:dark}
+.aemarket-form__downloads{display:flex;flex-wrap:wrap;gap:12px;margin:0;padding:0;list-style:none}
+.aemarket-form__download{display:inline-flex;align-items:center;font-weight:700;color:var(--_accent-text);background:var(--_accent);border-radius:var(--_radius);padding:12px 24px;min-height:48px;text-decoration:none}
+.aemarket-form__download:focus-visible{outline:2px solid var(--_text);outline-offset:2px}
+.aemarket-form__privacy{margin:0;font-size:.875em}
+.aemarket-form__privacy a,.aemarket-form__description a{color:var(--aemarket-form-link,var(--_accent))}
 @media (max-width:480px){.aemarket-form__submit{align-self:stretch}}`
 
 // fontCSS loads the self-hosted Lato 2.0, which has Cyrillic (the Google
@@ -171,7 +177,12 @@ const pageCSS = `html{-webkit-text-size-adjust:100%}body{margin:0;background:var
 .aemarket-form__summary:focus{outline:3px solid var(--aemarket-form-accent,#0971EB);outline-offset:2px}
 .aemarket-form__summary-title{font-weight:700;margin:0 0 4px}
 .aemarket-form__summary ul{margin:0;padding-left:20px}
-.aemarket-form__summary a{color:var(--aemarket-form-error,#c62828)}`
+.aemarket-form__summary a{color:var(--aemarket-form-error,#c62828)}
+.aemarket-form-page--embed{display:block;padding:0}
+html[data-theme=dark] body{background:var(--aemarket-form-page-bg,#0b1020)}
+html[data-theme=dark] .aemarket-form-page .aemarket-form{background:var(--aemarket-form-card-bg,#151d30);box-shadow:none}
+body.aemarket-embed{background:transparent}
+.aemarket-form-page--embed .aemarket-form{max-width:none;padding:0;border-radius:0;box-shadow:none}`
 
 // pageStyle is the style sheet of the form's own pages: a constant, so the
 // template inlines it unescaped with nothing a visitor controls in it.
@@ -285,10 +296,88 @@ type pageData struct {
 	ThankYou      string
 	Message       string // a page with a message only (unavailable)
 	CSS           template.CSS
+	// View is how the page shows: its theme, framed in a site's page,
+	// without the form's title.
+	View pageView
+	// Download is what the thank-you hands out; DownloadLabel its heading.
+	Download      *sales.FormDownload
+	DownloadLabel string
+	// PrivacyLabel names the form's privacy notice link.
+	PrivacyLabel string
+	// RedirectTop is where a framed form sends the whole page after a
+	// submission; ContinueLabel the link for a browser without scripts.
+	RedirectTop   string
+	ContinueLabel string
+}
+
+// The service fields that carry the page's view through a submission.
+const (
+	fieldEmbed   = "_embed"
+	fieldTheme   = "_theme"
+	fieldNoTitle = "_notitle"
+)
+
+// pageView is how a form's own page shows. Embed is the page framed in a
+// site's page (?embed=1): no page around the form, a transparent
+// background, its height posted to the parent page, and the redirect
+// after a submission taken by the whole page. Theme is light or dark
+// (?theme=); HideTitle leaves out the form's title (?title=0), for a site
+// whose card already has one.
+type pageView struct {
+	Theme     string
+	Embed     bool
+	HideTitle bool
+}
+
+// viewOf reads the view from the query or from a submission's service
+// fields, by the names get looks up.
+func viewOf(get func(string) string) pageView {
+	v := pageView{Embed: get("embed") == "1", HideTitle: get("title") == "0"}
+	if t := get("theme"); t == "dark" || t == "light" {
+		v.Theme = t
+	}
+	return v
+}
+
+// viewHidden is the view as hidden fields, so the page after a submission
+// shows the same.
+func (v pageView) hidden(m map[string]string) {
+	if v.Embed {
+		m[fieldEmbed] = "1"
+	}
+	if v.Theme != "" {
+		m[fieldTheme] = v.Theme
+	}
+	if v.HideTitle {
+		m[fieldNoTitle] = "0"
+	}
+}
+
+// viewFromFields reads the view from a submission's service fields.
+func viewFromFields(get func(string) string) pageView {
+	return viewOf(func(k string) string {
+		switch k {
+		case "embed":
+			return get(fieldEmbed)
+		case "theme":
+			return get(fieldTheme)
+		case "title":
+			return get(fieldNoTitle)
+		}
+		return ""
+	})
+}
+
+// withForm fills what every page of a form shows besides its fields: the
+// privacy link's label and the view.
+func (d pageData) withForm(f sales.Form, v pageView) pageData {
+	d.View = v
+	d.PrivacyLabel = word(f.Language, "privacy")
+	return d
 }
 
 var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
-<html lang="{{.Lang}}">
+<html lang="{{.Lang}}"{{with .View.Theme}} data-theme="{{.}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -300,20 +389,35 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {{- end}}
 </head>
-<body>
-<main class="aemarket-form-page">
-<div class="aemarket-form">
+<body{{if .View.Embed}} class="aemarket-embed"{{end}}>
+<main class="aemarket-form-page{{if .View.Embed}} aemarket-form-page--embed{{end}}">
+<div class="aemarket-form"{{with .View.Theme}} data-theme="{{.}}"{{end}}>
 {{- if .Message}}
 <h1 class="aemarket-form__title">{{.Message}}</h1>
+{{- else if .RedirectTop}}
+<p class="aemarket-form__thanks" role="status"><a href="{{.RedirectTop}}" target="_top">{{.ContinueLabel}}</a></p>
+<script>window.top.location.href = {{.RedirectTop}};</script>
 {{- else if .ThankYou}}
+{{- if not .View.HideTitle}}
 <h1 class="aemarket-form__title">{{.Form.Title}}</h1>
+{{- end}}
 <p class="aemarket-form__thanks" role="status">{{.ThankYou}}</p>
+{{- with .Download}}
+<p class="aemarket-form__description">{{$.DownloadLabel}}: {{.Title}}</p>
+<ul class="aemarket-form__downloads">
+{{- range .Files}}
+<li><a class="aemarket-form__download" href="{{.URL}}" target="_blank" rel="noopener" download>{{.Label}}</a></li>
+{{- end}}
+</ul>
+{{- end}}
 {{- if .EditURL}}
 <p class="aemarket-form__description">{{.EditText}}</p>
 <p class="aemarket-form__edit"><a href="{{.EditURL}}" rel="nofollow">{{.EditURL}}</a></p>
 {{- end}}
 {{- else}}
+{{- if not .View.HideTitle}}
 <h1 class="aemarket-form__title">{{.Form.Title}}</h1>
+{{- end}}
 {{- if .Form.Description}}
 <p class="aemarket-form__description">{{.Form.Description}}</p>
 {{- end}}
@@ -397,10 +501,25 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <div class="cf-turnstile" data-sitekey="{{.SiteKey}}" data-language="{{.Lang}}"></div>
 {{- end}}
 <button class="aemarket-form__submit" type="submit">{{.Submit}}</button>
+{{- with .Form.PrivacyURL}}
+<p class="aemarket-form__privacy"><a href="{{.}}" target="_blank" rel="noopener">{{$.PrivacyLabel}}</a></p>
+{{- end}}
 </form>
 {{- end}}
 </div>
 </main>
+{{- if .View.Embed}}
+<script>
+(function () {
+  if (window.parent === window) return;
+  var slug = {{.Form.Slug}};
+  function post() { window.parent.postMessage({ type: "aemarket-form-height", slug: slug, height: document.documentElement.scrollHeight }, "*"); }
+  window.addEventListener("load", post);
+  if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
+  post();
+})();
+</script>
+{{- end}}
 </body>
 </html>
 `))
@@ -414,6 +533,7 @@ func renderPage(f sales.Form, values map[string][]string, errs sales.FieldErrors
 func renderPageWith(f sales.Form, values map[string][]string, errs sales.FieldErrors, hidden map[string]string, siteKey, action, notice string) ([]byte, error) {
 	d := pageData{Form: f, Lang: lang(f), Action: action, Submit: submitLabel(f), Hidden: hidden, Notice: notice,
 		Honeypot: HoneypotField, HoneypotLabel: word(f.Language, "honeypot"), SiteKey: siteKey, CSS: pageStyle}
+	d = d.withForm(f, viewFromFields(func(k string) string { return hidden[k] }))
 	d.FormError = errs[sales.FormErrorKey]
 	for _, ff := range f.Fields {
 		pf := pageField{FormField: ff, ID: "aemarket-" + f.Slug + "-" + ff.Key, Error: errs[ff.Key], Values: map[string]bool{}}
@@ -494,13 +614,22 @@ func renderClosed(f sales.Form, msg string) ([]byte, error) {
 }
 
 // renderThanks writes the thank-you page of a form, with the private edit
-// link when the form takes edits.
-func renderThanks(f sales.Form, editURL string) ([]byte, error) {
-	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: pageStyle}
+// link when the form takes edits and the files of its download.
+func renderThanks(f sales.Form, editURL string, v pageView) ([]byte, error) {
+	d := pageData{Form: f, Lang: lang(f), ThankYou: thankYou(f), CSS: pageStyle, DownloadLabel: word(f.Language, "download")}.withForm(f, v)
+	if f.Download != nil && len(f.Download.Files) > 0 {
+		d.Download = f.Download
+	}
 	if editURL != "" {
 		d.EditURL, d.EditText = editURL, editText(f)
 	}
 	return execPage(d)
+}
+
+// renderRedirectTop writes the page a framed form shows after a
+// submission: it sends the whole page to the form's redirect address.
+func renderRedirectTop(f sales.Form, url string, v pageView) ([]byte, error) {
+	return execPage(pageData{Form: f, Lang: lang(f), CSS: pageStyle, RedirectTop: url, ContinueLabel: word(f.Language, "continue")}.withForm(f, v))
 }
 
 // renderMessage writes a page with a message only.
@@ -557,6 +686,7 @@ type scriptConfig struct {
 	Closed      bool   `json:"closed,omitempty"`
 	ClosedText  string `json:"closed_text,omitempty"`
 	MaxSpeakers int    `json:"max_speakers"`
+	PrivacyURL  string `json:"privacy_url,omitempty"`
 }
 
 // renderScript writes the embed script of a form with a fresh token;
@@ -576,7 +706,8 @@ func renderScript(f sales.Form, token, siteKey, server string, closed bool) ([]b
 			"email":    word(f.Language, "email"),
 			"bio":      word(f.Language, "bio"),
 			"honeypot": word(f.Language, "honeypot"),
-		}}
+			"privacy":  word(f.Language, "privacy"),
+		}, PrivacyURL: f.PrivacyURL}
 	if closed {
 		c.Closed, c.ClosedText = true, sales.ClosedMessage(f)
 	}
@@ -643,9 +774,17 @@ const embedJS = `function (cfg) {
     return false;
   }
 
+  // The look the site asks for on the container: data-theme="dark" or
+  // "light", and data-title="hide" when the site's card has its own title.
+  function shell(root) {
+    var theme = root.getAttribute("data-theme");
+    var box = el("div", { "class": "aemarket-form", lang: cfg.lang, "data-theme": theme === "dark" || theme === "light" ? theme : null });
+    if (root.getAttribute("data-title") !== "hide") box.appendChild(el("h2", { "class": "aemarket-form__title" }, cfg.title));
+    return box;
+  }
+
   function notice(root, text) {
-    var box = el("div", { "class": "aemarket-form", lang: cfg.lang });
-    box.appendChild(el("h2", { "class": "aemarket-form__title" }, cfg.title));
+    var box = shell(root);
     box.appendChild(el("p", { "class": "aemarket-form__description", role: "status" }, text));
     root.textContent = "";
     root.appendChild(box);
@@ -663,8 +802,7 @@ const embedJS = `function (cfg) {
     if (cfg.closed) { notice(root, cfg.closed_text); return; }
     var n = ++counter;
     var prefix = "aemarket-" + cfg.slug + "-" + n + "-";
-    var box = el("div", { "class": "aemarket-form", lang: cfg.lang });
-    box.appendChild(el("h2", { "class": "aemarket-form__title" }, cfg.title));
+    var box = shell(root);
     if (cfg.description) box.appendChild(el("p", { "class": "aemarket-form__description" }, cfg.description));
     var form = el("form", { "class": "aemarket-form__form", novalidate: true });
     var formError = el("p", { "class": "aemarket-form__error", role: "alert", id: prefix + "_form-error", tabindex: "-1" });
@@ -760,6 +898,11 @@ const embedJS = `function (cfg) {
     }
     var button = el("button", { "class": "aemarket-form__submit", type: "submit" }, cfg.submit);
     form.appendChild(button);
+    if (cfg.privacy_url) {
+      var pp = el("p", { "class": "aemarket-form__privacy" });
+      pp.appendChild(el("a", { href: cfg.privacy_url, target: "_blank", rel: "noopener" }, cfg.words.privacy));
+      form.appendChild(pp);
+    }
     box.appendChild(form);
     root.textContent = "";
     root.appendChild(box);
@@ -844,6 +987,17 @@ const embedJS = `function (cfg) {
           if (b.redirect_url) { location.href = b.redirect_url; return; }
           var thanks = el("div", { role: "status", tabindex: "-1" });
           thanks.appendChild(el("p", { "class": "aemarket-form__thanks" }, b.thank_you || cfg.words.thanks));
+          if (b.download && b.download.files && b.download.files.length) {
+            thanks.appendChild(el("p", { "class": "aemarket-form__description" }, (b.download_label || "") + ": " + b.download.title));
+            var dl = el("ul", { "class": "aemarket-form__downloads" });
+            b.download.files.forEach(function (x) {
+              if (!/^https?:\/\//i.test(x.url)) return;
+              var li = el("li");
+              li.appendChild(el("a", { "class": "aemarket-form__download", href: x.url, target: "_blank", rel: "noopener", download: true }, x.label));
+              dl.appendChild(li);
+            });
+            thanks.appendChild(dl);
+          }
           if (b.edit_url) {
             thanks.appendChild(el("p", { "class": "aemarket-form__description" }, b.edit_text || ""));
             var ep = el("p", { "class": "aemarket-form__edit" });
