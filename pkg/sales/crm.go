@@ -705,11 +705,36 @@ type Form struct {
 	ReviewClosedBy string `yaml:"review_closed_by,omitempty" json:"review_closed_by,omitempty"`
 	// DecisionMail are the mails a call for papers sends with its
 	// decisions; DefaultDecisionMail fills what is empty.
-	DecisionMail *DecisionMail  `yaml:"decision_mail,omitempty" json:"decision_mail,omitempty"`
-	PipedriveID  string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	CreatedAt    string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
-	CreatedBy    string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
-	Extra        map[string]any `yaml:",inline" json:"-"`
+	DecisionMail *DecisionMail `yaml:"decision_mail,omitempty" json:"decision_mail,omitempty"`
+	// Download is what a lead-magnet form hands out: the thank-you shows
+	// its files and the visitor is mailed the links (FormMail).
+	Download *FormDownload `yaml:"download,omitempty" json:"download,omitempty"`
+	// ConfirmationMail is mailed to the sender of every processed
+	// submission (a workshop's date and place): {name}, {form},
+	// {downloads} and {<field key>} (an answer or a hidden field's value)
+	// are filled in. Empty with a Download, the standard download mail
+	// in the form's language goes.
+	ConfirmationMail *MailText `yaml:"confirmation_mail,omitempty" json:"confirmation_mail,omitempty"`
+	// PrivacyURL is the privacy notice the form links under its button.
+	PrivacyURL  string         `yaml:"privacy_url,omitempty" json:"privacy_url,omitempty"`
+	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	CreatedAt   string         `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	CreatedBy   string         `yaml:"created_by,omitempty" json:"created_by,omitempty"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
+}
+
+// FormDownload is the resource a lead-magnet form hands out.
+type FormDownload struct {
+	// Title names the resource in the thank-you and the mail.
+	Title string `yaml:"title" json:"title"`
+	// Files are the links, each with its label ("PDF", "CSV").
+	Files []DownloadFile `yaml:"files" json:"files"`
+}
+
+// DownloadFile is one file of a download.
+type DownloadFile struct {
+	Label string `yaml:"label" json:"label"`
+	URL   string `yaml:"url" json:"url"`
 }
 
 // MailText is a mail's subject and plain-text body with placeholders.
@@ -848,13 +873,17 @@ type Submission struct {
 	Conflicts []Conflict `yaml:"conflicts,omitempty" json:"conflicts,omitempty"`
 	// Decision is the committee's verdict; DecisionSent the verdict whose
 	// mail went out (a waitlisted talk promoted later gets a second mail).
-	Decision          Decision       `yaml:"decision,omitempty" json:"decision,omitempty"`
-	DecisionBy        string         `yaml:"decision_by,omitempty" json:"decision_by,omitempty"`
-	DecisionAt        string         `yaml:"decision_at,omitempty" json:"decision_at,omitempty"`
-	DecisionSent      Decision       `yaml:"decision_sent,omitempty" json:"decision_sent,omitempty"`
-	DecisionSentAt    string         `yaml:"decision_sent_at,omitempty" json:"decision_sent_at,omitempty"`
-	DecisionMailError string         `yaml:"decision_mail_error,omitempty" json:"decision_mail_error,omitempty"`
-	Extra             map[string]any `yaml:",inline" json:"-"`
+	Decision          Decision `yaml:"decision,omitempty" json:"decision,omitempty"`
+	DecisionBy        string   `yaml:"decision_by,omitempty" json:"decision_by,omitempty"`
+	DecisionAt        string   `yaml:"decision_at,omitempty" json:"decision_at,omitempty"`
+	DecisionSent      Decision `yaml:"decision_sent,omitempty" json:"decision_sent,omitempty"`
+	DecisionSentAt    string   `yaml:"decision_sent_at,omitempty" json:"decision_sent_at,omitempty"`
+	DecisionMailError string   `yaml:"decision_mail_error,omitempty" json:"decision_mail_error,omitempty"`
+	// MailedAt is when the form's mail to the sender (the download or the
+	// confirmation, FormMail) went; MailError why it did not.
+	MailedAt  string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError string         `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	Extra     map[string]any `yaml:",inline" json:"-"`
 }
 
 // AverageScore is the mean review score, abstentions left out; ok is

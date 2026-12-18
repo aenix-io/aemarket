@@ -149,6 +149,7 @@ func (s *Service) submit(f model.Form, answers map[string]any, meta forms.Submis
 	}
 	s.kickNotifier()
 	s.confirmPending(f, ch)
+	s.mailSender(f, ch)
 	sub.EditToken = token
 	return sub, nil
 }
@@ -255,6 +256,16 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 	}
 	if r := plan.Repeat; r != nil {
 		submissionRepeat(f, sub, r, plan.RepeatOf, speakerIDs, now, &ch, created)
+	} else if body := model.NoteAnswers(f, sub.Answers); body != "" && (sub.DealID != "" || sub.PersonID != "" || sub.CompanyID != "") {
+		// The answers that map to a note (Pipedrive filed "Brief context"
+		// and the like as a note) go on the new lead or deal, else on the
+		// person or the company.
+		n := model.Note{ID: newID(now), Body: body, By: model.FormBy, At: sub.At, DealID: sub.DealID, CompanyID: sub.CompanyID}
+		if sub.PersonID != "" {
+			n.PersonIDs = []string{sub.PersonID}
+		}
+		ch.CRM.Notes = append(ch.CRM.Notes, n)
+		created.NoteID = n.ID
 	}
 	if plan.Touch != nil {
 		t := *plan.Touch

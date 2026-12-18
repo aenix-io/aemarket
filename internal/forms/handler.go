@@ -181,6 +181,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if ref := r.Referer(); ref != "" {
 		hidden["_referrer"] = ref
 	}
+	viewOf(q.Get).hidden(hidden)
 	// Answers can be prefilled from the query, such as ?email=…
 	values := map[string][]string{}
 	for _, ff := range f.Fields {
@@ -193,7 +194,20 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, f, err)
 		return
 	}
+	frameFor(w, f)
 	writeHTML(w, http.StatusOK, page)
+}
+
+// frameFor lets only the form's own server and its allowed sites frame its
+// pages (the ?embed=1 page in a site's iframe).
+func frameFor(w http.ResponseWriter, f sales.Form) {
+	anc := []string{"'self'"}
+	for _, o := range f.AllowedOrigins {
+		if sales.ValidOrigin(o) {
+			anc = append(anc, o)
+		}
+	}
+	w.Header().Set("Content-Security-Policy", "frame-ancestors "+strings.Join(anc, " "))
 }
 
 func (h *Handler) script(w http.ResponseWriter, r *http.Request, slug string) {
@@ -254,6 +268,9 @@ func writeHTML(w http.ResponseWriter, status int, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if w.Header().Get("Content-Security-Policy") == "" {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+	}
 	if w.Header().Get("Referrer-Policy") == "" {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	}
@@ -535,12 +552,12 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	if sub.EditToken != "" && !meta.Spam {
 		editURL = h.origin(r) + "/f/" + f.Slug + "/edit/" + sub.EditToken
 	}
-	h.accepted(w, r, f, sub, meta, editURL, asJSON)
+	h.accepted(w, r, f, sub, meta, editURL, asJSON, viewFromFields(func(k string) string { return str(raw[k]) }))
 }
 
 // accepted answers a stored submission: JSON with the thank-you text (or
 // the redirect) and the edit link, or the thank-you page.
-func (h *Handler) accepted(w http.ResponseWriter, r *http.Request, f sales.Form, sub sales.Submission, meta SubmissionMeta, editURL string, asJSON bool) {
+func (h *Handler) accepted(w http.ResponseWriter, r *http.Request, f sales.Form, sub sales.Submission, meta SubmissionMeta, editURL string, asJSON bool, v pageView) {
 	if asJSON {
 		out := map[string]any{"ok": true}
 		// A speaker who may edit sees the link instead of leaving for
@@ -557,14 +574,30 @@ func (h *Handler) accepted(w http.ResponseWriter, r *http.Request, f sales.Form,
 			out["edit_url"] = editURL
 			out["edit_text"] = editText(f)
 		}
+		if f.Download != nil && len(f.Download.Files) > 0 {
+			out["download"] = f.Download
+			out["download_label"] = word(f.Language, "download")
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
+	frameFor(w, f)
 	if f.RedirectURL != "" && editURL == "" {
+		if v.Embed {
+			// In a site's frame, the whole page goes to the thank-you
+			// page, not the frame.
+			page, err := renderRedirectTop(f, f.RedirectURL, v)
+			if err != nil {
+				h.fail(w, r, f, err)
+				return
+			}
+			writeHTML(w, http.StatusOK, page)
+			return
+		}
 		http.Redirect(w, r, f.RedirectURL, http.StatusSeeOther)
 		return
 	}
-	page, err := renderThanks(f, editURL)
+	page, err := renderThanks(f, editURL, v)
 	if err != nil {
 		h.fail(w, r, f, err)
 		return
@@ -678,7 +711,7 @@ func (h *Handler) reject(w http.ResponseWriter, r *http.Request, f sales.Form, r
 	}
 	hidden := map[string]string{TokenField: token}
 	for k, v := range raw {
-		if strings.HasPrefix(k, "_utm_") || k == fieldReferrer {
+		if strings.HasPrefix(k, "_utm_") || k == fieldReferrer || k == fieldEmbed || k == fieldTheme || k == fieldNoTitle {
 			if s := str(v); s != "" {
 				hidden[k] = s
 			}
@@ -689,6 +722,7 @@ func (h *Handler) reject(w http.ResponseWriter, r *http.Request, f sales.Form, r
 		h.fail(w, r, f, err)
 		return
 	}
+	frameFor(w, f)
 	writeHTML(w, http.StatusUnprocessableEntity, page)
 }
 

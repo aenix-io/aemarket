@@ -198,12 +198,30 @@ settings:
   `maps_to`: `person.name`, `person.first_name`, `person.last_name`,
   `person.email`, `person.title`, `person.linkedin`, `person.phone`,
   `company.name`, `company.website`, `company.country`, `deal.title`,
-  `deal.<custom key>`, `person.<custom key>`, `company.<custom key>`, or
-  nothing (kept on the submission only);
+  `deal.<custom key>`, `person.<custom key>`, `company.<custom key>`,
+  `note` (the answer goes into one note on the new deal or lead, as a
+  "Label: answer" line in the order of the form; any number of fields may
+  map there), or nothing (kept on the submission only);
 - `target`: `lead` or `deal` with `pipeline_id` and `stage_id`, the `source`,
   the deal title template (`{company} — {form}`) and the `owner`;
 - `redirect_url` or a thank-you message, `notify` (logins mailed on each
   submission), `allowed_origins` for embedding, `active`;
+- `privacy_url`, a full http(s) address shown as a "Privacy policy" link
+  under the button;
+- `download`, the files a lead magnet hands out: a `title` and `files`,
+  each a `label` and a full http(s) `url`. After a valid submission the
+  thank-you lists the links (on the page, in the embed and in the JSON
+  answer, also next to a `redirect_url`), and the visitor is mailed them at
+  once;
+- `confirmation_mail`, a `subject` and `body` mailed to the sender after a
+  valid submission, with `{name}`, `{form}`, `{email}`, `{downloads}` and any
+  field key as placeholders (a select shows its option's label, a hidden
+  field its default). A form with a `download` and no `confirmation_mail`
+  mails a standard text in its language: "Your copy: {title}" with the links.
+  The mail goes through the campaign relay from the first sender identity,
+  as transactional mail (no unsubscribe link, the postal address in the
+  footer), and is skipped for an address suppressed for a bounce or a
+  complaint;
 - `deadline` (RFC 3339; a call for papers states it in AoE, UTC−12) and
   `closed_message`: after the deadline the page shows the message and a
   submission is refused with 410; before it, each sender gets a private edit
@@ -225,7 +243,9 @@ decimal mark follows the form's language.
 A submission keeps every answer, the UTM parameters and the page it came from,
 the visitor's IP and user agent, and what it created: `person_id`,
 `company_id`, `deal_id`, with `created` recording which of them it made and
-a print of each as it was made. Its `status` is `new`, `processed`, `held`
+a print of each as it was made, and `mailed_at` or `mail_error` once the
+form's mail was sent or could not be (no sender identity, no relay, a
+suppressed address). Its `status` is `new`, `processed`, `held`
 (waiting for a person to look at it) or `spam`. For a CFP, submissions also
 hold `reviews` (`by`, `score` 1–5, `comment`, or `abstain`), the reviewers'
 declared `conflicts`, and the admins' `decision` (`accepted`, `rejected`,
@@ -1121,6 +1141,7 @@ CSS variables set on the container or any ancestor:
   --aemarket-form-field-bg: #fff;
   --aemarket-form-border: #c9cfdb;
   --aemarket-form-error: #c62828;
+  --aemarket-form-link: #0971eb;        /* the privacy and download links */
   --aemarket-form-radius: 4px;
   --aemarket-form-gap: 20px;
   --aemarket-form-max-width: 640px;
@@ -1147,7 +1168,7 @@ checkbox or consent `true` or `false`.
 
 | Status | Body (JSON) |
 | --- | --- |
-| 200 | `{"ok": true, "redirect_url": "…"}` or `{"ok": true, "thank_you": "…"}`, with `submission_id` |
+| 200 | `{"ok": true, "redirect_url": "…"}` or `{"ok": true, "thank_you": "…"}`, with `submission_id`; a form with a download adds `download` (`title`, `files` of `label` and `url`) and `download_label` |
 | 422 | `{"ok": false, "errors": {"email": "…", "_form": "…"}, "token": "…"}`: messages in the form's language (English, Russian, German); `_form` is about the whole form (an expired token, a failed captcha), and `token` replaces the old one for the next attempt |
 | 403 | the request came from an origin outside `allowed_origins` |
 | 404 | no such active form |
@@ -1155,7 +1176,84 @@ checkbox or consent `true` or `false`.
 
 A browser posting the standalone page gets HTML instead: the page again with
 the errors and the visitor's answers (422), a redirect (303) or the thank-you
-page.
+page. Inside a frame (`?embed=1`) a redirect is a short page that moves the
+whole window (`window.top`) to the address, with a link for a browser
+without JavaScript, because a 303 would load the site's thank-you page
+inside the frame.
+
+### Views: theme, title and frames
+
+The page and the script take the same three settings:
+
+| Page parameter | Script attribute | Effect |
+| --- | --- | --- |
+| `?theme=dark` or `?theme=light` | `data-theme="dark"` | the colours for a dark or light page; without it the light default. The dark colours are those of aenix.io (`#151d30` fields, `#f1f5ff` text, `#8fc8ff` links) and are overridden by the same CSS variables |
+| `?title=0` | `data-title="hide"` | leaves out the form's title, when the site's card has its own heading |
+| `?embed=1` | — | the page for an `<iframe>`: no page background or padding, and after each change of height it posts `{"type": "aemarket-form-height", "slug", "height"}` to the parent window |
+
+The settings travel with the form as hidden `_embed`, `_theme` and
+`_notitle`, so the page with errors and the thank-you keep them; they are
+never stored as answers.
+
+Every HTML answer carries `Content-Security-Policy: frame-ancestors 'self'`
+followed by the form's allowed origins, so only our own sites can frame a
+form; pages of no form (not found, an unknown edit link) allow only
+`'self'`.
+
+### Forms on aenix.io
+
+The site embeds a form with the script, in a container that maps the site's
+design tokens (`themes/aenix-v2/assets/v2/css/tokens.css`) to the form's
+variables, so the form follows the site's theme switch:
+
+```html
+{{/* layouts/shortcodes/aemarket-form.html: {{< aemarket-form slug="discovery" >}} */}}
+{{ $slug := .Get "slug" }}
+{{ $base := site.Params.aemarket_forms | default "https://aemarket.aenix.io" }}
+<div class="aemarket-site-form" data-aemarket-form="{{ $slug }}" data-theme="dark" data-title="hide">
+  <noscript><a href="{{ $base }}/f/{{ $slug }}">Open the form</a></noscript>
+</div>
+<script src="{{ $base }}/f/{{ $slug }}.js" async></script>
+```
+
+```css
+.aemarket-site-form {
+  --aemarket-form-font: var(--font-sans);
+  --aemarket-form-text: var(--text-heading);
+  --aemarket-form-muted: var(--text-muted);
+  --aemarket-form-bg: transparent;
+  --aemarket-form-field-bg: var(--surface-subtle);
+  --aemarket-form-border: var(--border-default);
+  --aemarket-form-accent: var(--action-primary);
+  --aemarket-form-accent-text: #fff;
+  --aemarket-form-link: var(--text-link);
+  --aemarket-form-radius: var(--radius-control);
+  --aemarket-form-max-width: none;
+}
+```
+
+`data-theme="dark"` matches the site's default; on the light theme the
+variables above already carry the light colours, so the attribute can stay.
+Without JavaScript the `<noscript>` link opens the form's own page. A site
+that wants a frame instead uses
+`<iframe src="{base}/f/{slug}?embed=1&theme=dark&title=0">` and sets the
+frame's height from the `aemarket-form-height` message.
+
+Which form goes where (all in English; each lists `https://aenix.io` and
+`https://www.aenix.io` in `allowed_origins`):
+
+| Page | Slug | After sending |
+| --- | --- | --- |
+| /contact/ ("Send a message") | `discovery` | /contact/thank-you/ |
+| a solutions page, for an architecture review | `demo` | /demo/thank-you/ |
+| /partners/#apply | `partner` | /partners/thank-you/ |
+| /products/kubernetes-deep-dive/ | `course` | /products/kubernetes-deep-dive/thank-you/ |
+| /resources/dora-compliance-checklist/ | `dora-compliance-checklist` | the resource's thank-you page; the file is also mailed |
+| /resources/nis2-compliance-checklist/ | `nis2-compliance-checklist` | the same |
+| /resources/vmware-migration-checklist/ | `vmware-migration-checklist` | the same |
+| /resources/cloud-repatriation-tco-worksheet/ | `cloud-repatriation-tco-worksheet` | the same (PDF and CSV) |
+| /resources/platform-engineering-maturity-assessment/ | `platform-engineering-maturity-assessment` | the same |
+| /resources/sovereign-ai-decision-guide/ | `sovereign-ai-decision-guide` | the same |
 
 ### Spam protection
 

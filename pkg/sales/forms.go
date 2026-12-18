@@ -129,6 +129,7 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 			add("One of the people to notify is empty.")
 		}
 	}
+	validateFormDelivery(f, add)
 	return errors.Join(errs...)
 }
 
@@ -166,7 +167,8 @@ func validateFormFields(f Form, cfg CRMConfig, add formProblem) bool {
 		if ff.MapsTo == "" {
 			continue
 		}
-		if prev, ok := mapped[ff.MapsTo]; ok {
+		// Several answers may go into the note; any other target takes one.
+		if prev, ok := mapped[ff.MapsTo]; ok && ff.MapsTo != MapsToNote {
 			add("%s: %s is already filled by %s.", name, ff.MapsTo, prev)
 			continue
 		}
@@ -220,6 +222,14 @@ func validateFormFieldShape(ff FormField, name string, keys map[string]bool, add
 func validateFormMapsTo(f Form, ff FormField, name string, defs map[string]FieldDef, add formProblem) bool {
 	identity := false
 	entity, key, _ := strings.Cut(ff.MapsTo, ".")
+	if ff.MapsTo == MapsToNote {
+		switch ff.Type {
+		case FieldText, FieldTextarea, FieldSelect, FieldMultiselect, FieldNumber, FieldURL, FieldPhone, FieldDate:
+		default:
+			add("%s: a note takes text or a choice, not a field of the type %s.", name, ff.Type)
+		}
+		return false
+	}
 	if builtinMapsTo[ff.MapsTo] {
 		if ok := builtinMapsToTypes[ff.MapsTo]; ok != nil && !hasType(ok, ff.Type) {
 			add("%s: %s cannot take a field of the type %s.", name, ff.MapsTo, ff.Type)
@@ -899,7 +909,7 @@ func readFormAnswers(f Form, answers map[string]any) formAnswers {
 	fa := formAnswers{builtin: map[string]string{}, custom: map[FieldEntity]map[string]any{}}
 	for _, ff := range f.Fields {
 		v, ok := answers[ff.Key]
-		if !ok || ff.MapsTo == "" {
+		if !ok || ff.MapsTo == "" || ff.MapsTo == MapsToNote {
 			continue
 		}
 		if builtinMapsTo[ff.MapsTo] {
