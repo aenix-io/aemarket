@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"sync/atomic"
 
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -22,6 +21,8 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/mcptools"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/authn"
+	"github.com/aenix-io/aemarket/pkg/platform/problem"
 )
 
 const maxBody = 16 << 20
@@ -70,8 +71,7 @@ type Server struct {
 	cfg      Config
 	svc      *service.Service
 	handler  http.Handler
-	auth     *authManager
-	oauth    *oauthServer
+	gate     *authn.Gate
 }
 
 // New builds the server over the service.
@@ -89,11 +89,10 @@ func New(cfg Config, svc *service.Service) *Server {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &Server{cfg: cfg, svc: svc, auth: newAuth(cfg), oauth: newOAuth(cfg)}
+	s := &Server{cfg: cfg, svc: svc}
+	s.gate = authn.New(s.authConfig())
 	mux := http.NewServeMux()
-	s.registerAuth(mux)
-	s.registerOAuth(mux)
-	s.registerAccess(mux)
+	s.gate.Register(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("POST /hooks/backup", s.backupHook)
@@ -131,12 +130,7 @@ func New(cfg Config, svc *service.Service) *Server {
 // Handler is the server's HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
+func writeJSON(w http.ResponseWriter, status int, v any) { problem.JSON(w, status, v) }
 
 // healthz answers 200 whenever the server serves, so the readiness probe
 // keeps it in the service; what is wrong is said in the body. A file of the
@@ -177,9 +171,9 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 
 // mcpHandler serves stateless tools to an authenticated bearer principal.
 func (s *Server) mcpHandler() http.Handler {
-	type visitorKey struct{}
 	inner := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		v, _ := r.Context().Value(visitorKey{}).(service.Visitor)
+		id, _ := authn.IdentityFrom(r.Context())
+		v := visitorOf(id)
 		srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
 		mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
 		return srv
@@ -188,15 +182,7 @@ func (s *Server) mcpHandler() http.Handler {
 		// Every request is authenticated; the public host may reach a local proxy.
 		DisableLocalhostProtection: true,
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v, err := s.bearerVisitor(r)
-		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+strings.TrimRight(s.cfg.PublicURL, "/")+`/.well-known/oauth-protected-resource/mcp"`)
-			api.WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "bearer authentication required")
-			return
-		}
-		inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, v)))
-	})
+	return s.gate.MCP(inner)
 }
 
 // ErrNotLoopback refuses a dev login on an address others can reach.

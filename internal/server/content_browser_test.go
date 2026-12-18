@@ -64,7 +64,7 @@ func newBrowserWorld(t *testing.T, viewURL string) *browserWorld {
 	s := New(Config{PublicURL: "https://market.test", Admins: []string{"github:root"}}, f.Svc)
 	ids := map[string]string{}
 	for _, login := range []string{"editor", "root"} {
-		ids[login] = s.auth.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

@@ -1,4 +1,4 @@
-package server
+package authn
 
 import (
 	"context"
@@ -14,8 +14,6 @@ import (
 	"net/url"
 	"testing"
 	"time"
-
-	"github.com/aenix-io/aemarket/internal/salestest"
 
 	"golang.org/x/oauth2"
 )
@@ -42,7 +40,7 @@ func TestOIDCVerifiedIdentity(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	issuer = srv.URL
-	s := New(Config{OIDCIssuer: issuer, OIDCClientID: "client", OIDCHostedDomain: "example.com"}, nil)
+	s := newTest(Config{OIDCIssuer: issuer, OIDCClientID: "client", OIDCHostedDomain: "example.com"})
 	_, provider, err := s.provider(context.Background(), "oidc")
 	if err != nil {
 		t.Fatal(err)
@@ -73,10 +71,10 @@ func TestOIDCVerifiedIdentity(t *testing.T) {
 			sig, _ := rsa.SignPKCS1v15(rand.Reader, signer, crypto.SHA256, sum[:])
 			jwt := head + "." + enc(sig)
 			signedToken = jwt
-			flow := New(Config{PublicURL: "https://market.test", OIDCIssuer: issuer, OIDCClientID: "client", OIDCClientSecret: "secret", OIDCHostedDomain: "example.com", Admins: []string{"oidc:alice@example.com"}}, salestest.New(t).Svc)
+			flow := newTest(Config{PublicURL: "https://market.test", OIDCIssuer: issuer, OIDCClientID: "client", OIDCClientSecret: "secret", OIDCHostedDomain: "example.com", Admins: []string{"oidc:alice@example.com"}})
 			req := httptest.NewRequest("GET", "/auth/login/oidc", nil)
 			response := httptest.NewRecorder()
-			flow.Handler().ServeHTTP(response, req)
+			flow.handler().ServeHTTP(response, req)
 			target, _ := url.Parse(response.Header().Get("Location"))
 			state := target.Query().Get("state")
 			if target.Query().Get("hd") != "example.com" || target.Query().Get("code_challenge_method") != "S256" || target.Query().Get("nonce") == "" {
@@ -90,7 +88,7 @@ func TestOIDCVerifiedIdentity(t *testing.T) {
 			req = httptest.NewRequest("GET", "/auth/callback/oidc?code=code&state="+state, nil)
 			req.AddCookie(response.Result().Cookies()[0])
 			response = httptest.NewRecorder()
-			flow.Handler().ServeHTTP(response, req)
+			flow.handler().ServeHTTP(response, req)
 			if name == "valid" {
 				if response.Code != 302 || len(flow.auth.sessions) != 1 {
 					t.Fatalf("OIDC callback: %d %s", response.Code, response.Body.String())

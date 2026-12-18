@@ -53,7 +53,7 @@ func newRolesWorld(t *testing.T) rolesWorld {
 	s := New(Config{PublicURL: "https://market.test", Admins: []string{"github:root"}, UI: ui}, f.Svc)
 	ids := map[string]string{}
 	for _, login := range []string{"root", "editor", "viewer", "rev", "idle", "stranger"} {
-		ids[login] = s.auth.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
 	}
 	return rolesWorld{s: s, ids: ids}
 }

@@ -1,4 +1,4 @@
-package server
+package authn
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
@@ -32,7 +31,7 @@ func TestGitHubIdentityAndSecretRefusal(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	s := New(Config{GitHubAPIURL: provider.URL}, nil)
+	s := newTest(Config{GitHubAPIURL: provider.URL})
 	got, err := s.githubIdentity(context.Background(), persistedSession{Token: "private-token", Created: time.Now()})
 	if err != nil || got.Principal != "github:alice" || len(got.Emails) != 1 || got.Emails[0] != "alice@example.com" {
 		t.Fatalf("%+v %v", got, err)
@@ -59,7 +58,7 @@ func TestGitHubRefreshSingleUse(t *testing.T) {
 		writeJSON(w, 200, map[string]any{"access_token": "new-token", "token_type": "Bearer", "refresh_token": "refresh-new", "expires_in": 3600})
 	}))
 	defer provider.Close()
-	s := New(Config{GitHubClientID: "id", GitHubClientSecret: "secret", GitHubTokenURL: provider.URL}, nil)
+	s := newTest(Config{GitHubClientID: "id", GitHubClientSecret: "secret", GitHubTokenURL: provider.URL})
 	id := s.auth.putSession(persistedSession{Principal: "github:alice", Token: "old-token", Refresh: "refresh-old", TokenExpiry: time.Now().Add(-time.Minute), Created: time.Now()})
 	var wg sync.WaitGroup
 	for range 8 {
@@ -77,10 +76,7 @@ func TestGitHubRefreshSingleUse(t *testing.T) {
 }
 
 func TestGitHubPublicOrganizationAdmission(t *testing.T) {
-	f := salestest.New(t)
-	if err := f.Store.SetPolicy("root", access.Policy{Bindings: []access.Binding{{Role: "viewer", Groups: []string{"github-org:acme"}}}}); err != nil {
-		t.Fatal(err)
-	}
+	host := &fakeHost{policy: access.Policy{Bindings: []access.Binding{{Role: "viewer", Groups: []string{"github-org:acme"}}}}}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer visitor-token" {
 			t.Error("organization lookup must use visitor token")
@@ -92,7 +88,7 @@ func TestGitHubPublicOrganizationAdmission(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	defer provider.Close()
-	s := New(Config{GitHubAPIURL: provider.URL}, f.Svc)
+	s := host.gate(Config{GitHubAPIURL: provider.URL})
 	identity := persistedSession{Principal: "github:alice", Token: "visitor-token"}
 	if err := s.githubGroups(context.Background(), &identity); err != nil || !s.admitted(identity) {
 		t.Fatalf("public member refused: %+v %v", identity, err)

@@ -22,7 +22,7 @@ func TestContentRoutesTakeTheBearerToken(t *testing.T) {
 	}
 	s := New(Config{PublicURL: "https://market.test"}, f.Svc)
 	token := func(user string) string {
-		return s.auth.putSession(persistedSession{Principal: "github:" + user, Created: time.Now(), Bearer: true})
+		return s.putSession(persistedSession{Principal: "github:" + user, Created: time.Now(), Bearer: true})
 	}
 	do := func(method, path, tok, body string) int {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
