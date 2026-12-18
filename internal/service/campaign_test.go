@@ -443,8 +443,17 @@ func TestSendersSuppressionsAndDesign(t *testing.T) {
 	if err := svc.DeleteSender("tim", "news"); err != nil || len(svc.Senders()) != 0 {
 		t.Fatalf("delete sender: %v", err)
 	}
-	if _, err := svc.CreateCampaign("tim", service.CampaignInput{Name: salestest.Str("x"), Audience: &model.Audience{Segments: []model.Segment{"nope"}}}); err == nil {
-		t.Fatal("an unknown segment is refused")
+	if _, err := svc.CreateCampaign("tim", service.CampaignInput{Name: salestest.Str("x"), Audience: &model.Audience{Segments: []model.Segment{"nope"}}}); err == nil || !strings.Contains(err.Error(), "integrator") {
+		t.Fatalf("an unknown segment is refused with the known ones named: %v", err)
+	}
+	// Without any sender the email can still be written and read.
+	c2 := salestest.Must[model.Campaign](t)(svc.CreateCampaign("tim", service.CampaignInput{Name: salestest.Str("no sender")}))
+	pv, err = svc.SetCampaignBlocks("tim", c2.ID, ds.Example, salestest.Str("Cozystack 1.9"), nil)
+	if err != nil || !strings.Contains(pv.HTML, "GPU sharing") || pv.Text == "" {
+		t.Fatalf("blocks without a sender render the preview: %v %q", err, pv.From)
+	}
+	if pv2, err := svc.PreviewCampaign(c2.ID); err != nil || !strings.Contains(pv2.From, "@news.") {
+		t.Fatalf("preview without a sender: %v %+v", err, pv2.From)
 	}
 }
 

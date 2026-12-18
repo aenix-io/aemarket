@@ -44,7 +44,7 @@ type Theme struct {
 func DefaultTheme() Theme {
 	return Theme{
 		CompanyName:    "Ænix",
-		LogoURL:        "https://aenix.io/images/logo-full-blue.png",
+		LogoURL:        "https://aenix.io/images/logo.png",
 		LogoAlt:        "Ænix",
 		LogoWidth:      120,
 		LogoLink:       "https://aenix.io",
