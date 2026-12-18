@@ -93,7 +93,7 @@ func TestValidateFormDelivery(t *testing.T) {
 			f.Download = &FormDownload{Title: "T", Files: []DownloadFile{{URL: "/downloads/a.pdf"}}}
 		}, "full address"},
 		{"a relative privacy notice", func(f *Form) { f.PrivacyURL = "/privacy-policy/" }, "privacy notice"},
-		{"an unknown placeholder", func(f *Form) { f.ConfirmationMail = &MailText{Body: "Hi {nmae}"} }, "{nmae}"},
+		{"an unknown placeholder", func(f *Form) { f.ConfirmationMail = &MailText{Body: "Hi {budget}"} }, "{budget}"},
 		{"known placeholders", func(f *Form) { f.ConfirmationMail = &MailText{Subject: "{form}", Body: "Hi {name}, {email}"} }, ""},
 		{"downloads without a download", func(f *Form) { f.ConfirmationMail = &MailText{Body: "{downloads}"} }, "hands out no download"},
 		{"an empty confirmation", func(f *Form) { f.ConfirmationMail = &MailText{Subject: "S"} }, "needs a text"},
