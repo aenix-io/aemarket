@@ -72,6 +72,28 @@ type TaskList struct {
 	// Total is how many matched before the limit.
 	Total  int      `json:"total"`
 	Owners []string `json:"owners"`
+	// Care are the open deals nothing is planned on (no open activity and
+	// no next step) and the ones left in their stage too long: the
+	// morning list of deals to plan (open lists only).
+	Care []DealCareView `json:"care"`
+}
+
+// DealCareView is an open deal that needs a next step or has gone stale.
+type DealCareView struct {
+	DealID      string   `json:"deal_id"`
+	DealTitle   string   `json:"deal_title"`
+	CompanyID   string   `json:"company_id,omitempty"`
+	CompanyName string   `json:"company_name,omitempty"`
+	PersonIDs   []string `json:"person_ids,omitempty"`
+	Owner       string   `json:"owner,omitempty"`
+	StageName   string   `json:"stage_name,omitempty"`
+	Amount      float64  `json:"amount,omitempty"`
+	Currency    string   `json:"currency,omitempty"`
+	// NoStep: nothing is planned on the deal. Rotting: it has stayed in its
+	// stage longer than the stage allows, DaysInStage days.
+	NoStep      bool `json:"no_step"`
+	Rotting     bool `json:"rotting"`
+	DaysInStage int  `json:"days_in_stage,omitempty"`
 }
 
 // defaultDoneLimit is how many done tasks a list carries by default.
@@ -203,6 +225,7 @@ func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 		}
 		out.NextSteps = append(out.NextSteps, n)
 	}
+	out.Care = s.careList(d, f, q)
 	sort.SliceStable(out.NextSteps, func(i, j int) bool {
 		a, b := out.NextSteps[i], out.NextSteps[j]
 		if (a.Due == "") != (b.Due == "") {
@@ -221,6 +244,59 @@ func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 		out.Owners = []string{}
 	}
 	return out, nil
+}
+
+// careList lists the open deals of the filter's owner that nothing is
+// planned on or that rot in their stage: those without a plan first, each
+// group the longest in its stage first.
+func (s *Service) careList(d model.Dataset, f TaskFilter, q string) []DealCareView {
+	out := []DealCareView{}
+	if f.Done {
+		return out
+	}
+	planned := map[string]bool{}
+	for _, a := range d.CRM.Activities {
+		if !a.Done && a.DealID != "" {
+			planned[a.DealID] = true
+		}
+	}
+	companies := map[string]string{}
+	for _, c := range d.Companies {
+		companies[c.ID] = c.Name
+	}
+	st := d.Settings.Normalized()
+	now := s.Now()
+	for _, x := range d.CRM.Deals {
+		if x.Status != model.DealOpen || (f.Owner != "" && x.Owner != f.Owner) {
+			continue
+		}
+		v := model.DeriveDeal(x, d.CRM.Config, st, now)
+		noStep := !planned[x.ID] && x.NextStep == ""
+		if !noStep && !v.Rotting {
+			continue
+		}
+		c := DealCareView{DealID: x.ID, DealTitle: x.Title, CompanyID: x.CompanyID, CompanyName: companies[x.CompanyID],
+			PersonIDs: x.PersonIDs, Owner: x.Owner, StageName: stageName(d, x), Amount: x.Amount, Currency: x.Currency,
+			NoStep: noStep, Rotting: v.Rotting}
+		if v.DaysInStage != nil {
+			c.DaysInStage = *v.DaysInStage
+		}
+		if q != "" && !strings.Contains(model.Fold(c.DealTitle+" "+c.CompanyName), q) {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.NoStep != b.NoStep {
+			return a.NoStep
+		}
+		if a.DaysInStage != b.DaysInStage {
+			return a.DaysInStage > b.DaysInStage
+		}
+		return a.DealTitle < b.DealTitle
+	})
+	return out
 }
 
 func taskMatches(v TaskView, q string) bool {

@@ -22,7 +22,8 @@ export interface BoardCard {
   amount?: Money;
   /** close: the expected close date (ISO). */
   close?: string;
-  nextTask?: { text: string; due?: string };
+  /** nextTask: the next step; kind is the activity's (call, meeting, ...). */
+  nextTask?: { text: string; due?: string; kind?: string };
   people?: string[];
   owner?: string;
   daysInStage: number;

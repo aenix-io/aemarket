@@ -328,13 +328,32 @@ func TestCRMDashboardHygiene(t *testing.T) {
 	past, rot1, rot2 := d01, d01, d02
 	past.Days, rot1.Days, rot2.Days = 16, 46, 58
 	want := DashHygiene{
-		NoNextStep:        DashHygieneList{Count: 1, Amount: 1000, DealIDs: []string{"d01"}, Deals: []DashDealRef{d01}},
+		// d01 names no next step but has the open task a7.
+		NoNextStep:        newHygieneList(),
 		PastExpectedClose: DashHygieneList{Count: 1, Amount: 1000, DealIDs: []string{"d01"}, Deals: []DashDealRef{past}},
 		// The longest in its stage first; d11 entered its stage yesterday.
 		Rotting:  DashHygieneList{Count: 2, Amount: 2000, DealIDs: []string{"d02", "d01"}, Deals: []DashDealRef{rot2, rot1}},
 		NoAmount: DashHygieneList{Count: 1, DealIDs: []string{"d10"}, Deals: []DashDealRef{d10}},
 	}
 	eq(t, "hygiene", d.Hygiene, want)
+}
+
+func TestCRMDashboardNoNextStepCountsOpenActivities(t *testing.T) {
+	ds := dashFixture()
+	ds.CRM.Deals = []Deal{
+		{ID: "named", PipelineID: "sales", StageID: "s1", Status: DealOpen, Amount: 1, NextStep: "Send the offer"},
+		{ID: "task", PipelineID: "sales", StageID: "s1", Status: DealOpen, Amount: 1},
+		{ID: "done", PipelineID: "sales", StageID: "s1", Status: DealOpen, Amount: 1},
+		{ID: "bare", PipelineID: "sales", StageID: "s1", Status: DealOpen, Amount: 1},
+		{ID: "won", PipelineID: "sales", StageID: "won", Status: DealWon, Amount: 1},
+	}
+	ds.CRM.Activities = []Activity{
+		{ID: "a1", Kind: ActivityCall, Due: "2026-12-20", DealID: "task"},
+		{ID: "a2", Kind: ActivityTask, Done: true, Due: "2026-12-01", DealID: "done"},
+	}
+	d := BuildCRMDashboard(ds, dashPeriod, dashNow)
+	// Only an open activity is a next step; a done one is history.
+	eq(t, "no next step", d.Hygiene.NoNextStep.DealIDs, []string{"bare", "done"})
 }
 
 func TestCRMDashboardRottingFallsBackToCreation(t *testing.T) {
@@ -508,5 +527,26 @@ func TestCRMDashboardEmpty(t *testing.T) {
 		if strings.Contains(s, k) {
 			t.Errorf("%s in %s", k, s)
 		}
+	}
+}
+
+func TestCRMDashboardOwners(t *testing.T) {
+	d := dashBuild(dashPeriod)
+	type line struct{ Open, Won, Lost, OpenTasks, Overdue, NoNext int }
+	got := map[string]line{}
+	rates := map[string]float64{}
+	for _, o := range d.Owners {
+		got[o.Owner] = line{o.Open, o.Won, o.Lost, o.OpenTasks, o.OverdueTasks, o.NoNextStep}
+		rates[o.Owner] = o.WinRate
+	}
+	// tym83: four open deals, d03 and d04 won and d05 and d06 lost in the
+	// period (d09 was won before it), the tasks a7 (overdue) and a8.
+	eq(t, "owners", got, map[string]line{
+		"tym83": {Open: 4, Won: 2, Lost: 2, OpenTasks: 2, Overdue: 1},
+		"alice": {Open: 1, OpenTasks: 1, Overdue: 1},
+	})
+	eq(t, "win rate", rates["tym83"], 0.5)
+	if d.Owners[0].Owner != "tym83" {
+		t.Errorf("the largest open pipeline first, got %q", d.Owners[0].Owner)
 	}
 }

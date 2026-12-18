@@ -1073,3 +1073,25 @@ span.crm-c4 {
 .crm-fx-notes p {
   margin: 0 0 var(--s-1, 4px);
 }
+
+/* ---------- planning a next step (NextStep.tsx) ---------- */
+.ns-form { display: grid; gap: var(--s-2); }
+.ns-kinds { margin-bottom: 0; }
+.ns-days { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.ns-day { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg-raised); color: var(--fg); font: var(--t-small); cursor: pointer; }
+.ns-day:hover { border-color: var(--line-strong); }
+.ns-day-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.ns-when { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.ns-time { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--fg-muted); }
+.ns-time .ui-input { width: 7.5em; }
+.ns-actions { display: flex; justify-content: flex-end; gap: var(--s-2); }
+.ns-pop { padding: var(--s-3); }
+.ns-pop-head { display: grid; gap: 2px; margin-bottom: var(--s-2); }
+.ns-pop-title { font-weight: 600; }
+.ns-next { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.ns-next-subject { font-weight: 600; }
+.crm-care-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-2); }
+.crm-care-row:hover { background: var(--bg-subtle); }
+.crm-care-meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); color: var(--fg-muted); font: var(--t-small); }
+.ui-bcard-plan { all: unset; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; border-radius: var(--r-1); }
+.ui-bcard-plan:hover, .ui-bcard-plan:focus-visible { text-decoration: underline; outline: none; }

@@ -64,7 +64,7 @@ describe("the board", () => {
     const tasks = nextTasks(activities);
     const card = dealCard(deals[0], names, tasks.get("d1"));
     expect(card).toMatchObject({ id: "d1", stage: "s1", company: "Acme Cloud", amount: { amount: 24000, currency: "EUR" }, amountReport: 24000, weighted: 4800, people: ["Anna Berg"], daysInStage: 3 });
-    expect(card.nextTask).toEqual({ text: "Book the demo", due: "2026-12-04" });
+    expect(card.nextTask).toEqual({ text: "Book the demo", due: "2026-12-04", kind: "task" });
   });
 
   it("takes the earliest open task as the next step, else the deal's own", () => {
