@@ -1,4 +1,4 @@
-package store
+package gitdb
 
 import (
 	"context"
@@ -23,7 +23,8 @@ import (
 // that read it mid-write would find it empty.
 
 // pushRef is the local ref the sync pushes: the head as it stood when the
-// round began.
+// round began. Its name predates the package and is kept, since the
+// recovery of an existing clone (recover.go) reads it.
 const pushRef = plumbing.ReferenceName("refs/aemarket/push")
 
 const (
@@ -43,7 +44,7 @@ const (
 // back off exponentially, from one second up to a minute; a write during
 // the backoff waits for it rather than hammering a remote that is down.
 // When ctx ends, Run makes one last bounded push.
-func (s *Store) Run(ctx context.Context, interval time.Duration) {
+func (s *DB) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
@@ -76,41 +77,41 @@ func (s *Store) Run(ctx context.Context, interval time.Duration) {
 				continue // stopping; the flush comes next
 			}
 			wait = min(max(2*wait, base), ceiling)
-			s.log.Warn("sales: sync failed; will retry", "err", err, "in", wait)
+			s.log.Warn(s.name+": sync failed; will retry", "err", err, "in", wait)
 			retry = time.After(wait)
 			continue
 		}
 		wait, retry = 0, nil
 		if err := s.maintain(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("sales: packing the clone's loose objects failed; will try after the next push", "err", err)
+			s.log.Warn(s.name+": packing the clone's loose objects failed; will try after the next push", "err", err)
 		}
 	}
 }
 
 // flush is the last push before the server stops.
-func (s *Store) flush() {
+func (s *DB) flush() {
 	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 	defer cancel()
 	if err := s.Sync(ctx); err != nil {
 		s.setErr(err)
-		s.log.Warn("sales: the last push before stopping failed; the commits stay in the clone and are pushed on the next start", "err", err)
+		s.log.Warn(s.name+": the last push before stopping failed; the commits stay in the clone and are pushed on the next start", "err", err)
 	}
 }
 
-func (s *Store) setErr(err error) {
+func (s *DB) setErr(err error) {
 	s.errMu.Lock()
 	s.lastErr = err
 	s.errMu.Unlock()
 }
 
 // Err is the latest sync failure, nil when the clone is in step.
-func (s *Store) Err() error {
+func (s *DB) Err() error {
 	s.errMu.Lock()
 	defer s.errMu.Unlock()
 	return s.lastErr
 }
 
-func (s *Store) backoff() (time.Duration, time.Duration) {
+func (s *DB) backoff() (time.Duration, time.Duration) {
 	base, ceiling := s.backoffBase, s.backoffMax
 	if base <= 0 {
 		base = defaultBackoff
@@ -127,14 +128,14 @@ func (s *Store) backoff() (time.Duration, time.Duration) {
 // pushes. A refused push is tried again, after a new fetch and replay, as
 // long as the remote moved meanwhile; otherwise the push's error is
 // returned and Run retries later.
-func (s *Store) Sync(ctx context.Context) error {
+func (s *DB) Sync(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	var pushErr error
 	for range pushAttempts {
 		var tip plumbing.Hash
 		var changed bool
-		if err := s.reindexed("fetch", func() (err error) {
+		if err := s.Reindexed("fetch", func() (err error) {
 			tip, changed, err = s.repo.Fetch(ctx, s.remote)
 			return err
 		}); err != nil {
@@ -150,7 +151,7 @@ func (s *Store) Sync(ctx context.Context) error {
 		if head == s.repo.RemoteTip() {
 			return nil
 		}
-		if pushErr = s.reindexed("push", func() error { return s.push(ctx, head) }); pushErr == nil {
+		if pushErr = s.Reindexed("push", func() error { return s.push(ctx, head) }); pushErr == nil {
 			s.pushes.Add(1)
 			return nil
 		}
@@ -164,14 +165,14 @@ func (s *Store) Sync(ctx context.Context) error {
 // adopt replays the local commits onto a moved remote tip and reloads the
 // cache, then marks the head to push. It is the one part of a round that
 // holds writeMu.
-func (s *Store) adopt(tip plumbing.Hash, changed bool) (plumbing.Hash, error) {
+func (s *DB) adopt(tip plumbing.Hash, changed bool) (plumbing.Hash, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if changed {
-		if err := s.reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
+		if err := s.Reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
 			return plumbing.ZeroHash, fmt.Errorf("replay onto %s: %w", tip, err)
 		}
-		if err := s.reindexed("reload", s.reload); err != nil {
+		if err := s.Reindexed("reload", func() error { return s.load(s.repo) }); err != nil {
 			return plumbing.ZeroHash, err
 		}
 	}
@@ -188,7 +189,7 @@ func (s *Store) adopt(tip plumbing.Hash, changed bool) (plumbing.Hash, error) {
 // push sends pushRef to the remote's branch and, on success, moves the
 // tracking ref to it. A push the remote refuses as not a fast-forward
 // returns an error; Sync then fetches and replays.
-func (s *Store) push(ctx context.Context, head plumbing.Hash) error {
+func (s *DB) push(ctx context.Context, head plumbing.Hash) error {
 	branch := s.repo.Branch()
 	rem := git.NewRemote(s.repo.Storer(), &config.RemoteConfig{Name: "origin", URLs: []string{s.remote.URL}})
 	err := rem.PushContext(ctx, &git.PushOptions{
@@ -205,15 +206,15 @@ func (s *Store) push(ctx context.Context, head plumbing.Hash) error {
 // pushOnStart pushes the commits an earlier run acknowledged but did not
 // push: it stopped before the background push, or the remote was down.
 // A failure is only logged: Run keeps trying.
-func (s *Store) pushOnStart(ctx context.Context) {
+func (s *DB) pushOnStart(ctx context.Context) {
 	if s.repo.Head() == s.repo.RemoteTip() {
 		return
 	}
 	n, _ := s.repo.Unpushed()
-	s.log.Info("sales: pushing the commits not pushed before the last stop", "commits", n)
+	s.log.Info(s.name+": pushing the commits not pushed before the last stop", "commits", n)
 	if err := s.Sync(ctx); err != nil {
 		s.setErr(err)
-		s.log.Warn("sales: push on start failed; the background sync retries", "err", err)
+		s.log.Warn(s.name+": push on start failed; the background sync retries", "err", err)
 		select {
 		case s.kick <- struct{}{}:
 		default:

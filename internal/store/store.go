@@ -6,24 +6,19 @@ package store
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path"
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/plumbing/transport"
-	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -99,9 +94,9 @@ func datedPath(dir, id, at string) string {
 // from the cache, every write is one commit applied to the cache at once,
 // and a background loop pushes and fetches.
 type Store struct {
-	repo   *gitstore.Repo
-	remote gitstore.Remote
-	log    *slog.Logger
+	db   *gitdb.DB
+	repo *gitstore.Repo
+	log  *slog.Logger
 
 	mu   sync.RWMutex
 	data model.Dataset
@@ -117,116 +112,67 @@ type Store struct {
 	// (content_publish.go).
 	publish PublishData
 
-	kick chan struct{}
-	// syncMu single-flights a sync round (push, fetch, replay).
-	syncMu sync.Mutex
-	// writeMu keeps a commit and a replay or push apart: the on-disk
-	// storer rewrites the branch ref in place, and a push reading it
-	// mid-write finds it empty.
-	writeMu    sync.Mutex
+	// policyHead and policyRaw cache the access policy; guarded by the
+	// write lock (access.go).
 	policyHead plumbing.Hash
 	policyRaw  []byte
-	// lastErr is the latest sync failure, for health; nil when in step.
-	errMu   sync.Mutex
-	lastErr error
 	// broken are the files that did not decode at the last load
 	// (broken.go); guarded by mu.
 	broken []BrokenFile
-
-	// Sync and packing (sync.go, maintain.go); zero values are the
-	// defaults, tests set them.
-	backoffBase, backoffMax       time.Duration
-	looseThreshold, packThreshold int
-	packsNoted                    bool
-	pushes, repacks               atomic.Int64
 }
+
+// ErrUnrecoverable is returned by Open when the clone holds commits but its
+// branch could not be found again; nothing is deleted.
+var ErrUnrecoverable = gitdb.ErrUnrecoverable
 
 // Open opens the clone in dir, or clones the sales repository there when
 // dir holds no commit; initialises an empty remote with default settings;
 // brings the clone up to the remote; loads it; and pushes what an earlier
-// run acknowledged but did not push. A clone that holds commits is never
-// deleted: an empty branch ref is recovered from its commits (recover.go),
-// and when that fails Open refuses with ErrUnrecoverable.
+// run acknowledged but did not push. The engine is pkg/platform/gitdb: a
+// clone that holds commits is never deleted, and when its branch cannot be
+// recovered Open refuses with ErrUnrecoverable.
 func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore.Options, log *slog.Logger) (*Store, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	opts.Dir = dir
-	storer := newStorer(dir)
-	repo := gitstore.Open(storer, opts)
-	if repo.Head().IsZero() {
-		if _, err := repairHead(storer, dir, repo.Branch(), log); err != nil {
-			return nil, err
-		}
-	}
-	if !repo.Head().IsZero() {
-		if err := dropTornRefs(dir, repo.Branch(), log); err != nil {
-			return nil, fmt.Errorf("sales: check the refs of %s: %w", dir, err)
-		}
-	}
-	if repo.Head().IsZero() {
-		// No commit here: whatever is on disk is a clone that failed before
-		// it received one, and cloning over it is refused. Start from an
-		// empty dir; nothing written is lost.
-		if err := os.RemoveAll(dir); err != nil {
-			return nil, fmt.Errorf("sales: reset %s: %w", dir, err)
-		}
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return nil, fmt.Errorf("sales: %w", err)
-		}
-		storer = newStorer(dir)
-		cloned, err := clone(ctx, storer, remote, opts, log)
-		switch {
-		case err == nil:
-			repo = cloned
-		case errors.Is(err, gitstore.ErrEmptyRepository) || errors.Is(err, transport.ErrEmptyRemoteRepository):
-			// A fresh repository: the first commit is the settings file. The
-			// failed clone left an unborn store behind; start from nothing.
-			if err := os.RemoveAll(dir); err != nil {
-				return nil, fmt.Errorf("sales: reset %s: %w", dir, err)
-			}
-			if err := os.MkdirAll(dir, 0o750); err != nil {
-				return nil, fmt.Errorf("sales: %w", err)
-			}
-			storer = newStorer(dir)
-			repo, err = gitstore.Init(storer, opts)
-			if err != nil {
-				return nil, fmt.Errorf("sales: init %s: %w", remote.URL, err)
-			}
-			data, err := yaml.Marshal(model.DefaultSettings())
-			if err != nil {
-				return nil, err
-			}
-			if _, err := repo.Commit(gitstore.Action{Name: "sales-init", Summary: "sales: start the sales repository"},
-				[]gitstore.FileWrite{{Path: settingsPath, Data: data}}); err != nil {
-				return nil, fmt.Errorf("sales: first commit: %w", err)
-			}
-			if err := repo.Push(ctx, remote); err != nil {
-				return nil, fmt.Errorf("sales: push the first commit to %s: %w", remote.URL, err)
-			}
-		default:
-			if strings.HasPrefix(err.Error(), "sales:") {
-				return nil, err
-			}
-			return nil, fmt.Errorf("sales: clone %s: %w", remote.URL, err)
-		}
-	} else if tip, _, err := repo.Fetch(ctx, remote); err != nil {
-		log.Warn("sales: fetch on start failed; serving the local clone", "err", err)
-	} else if _, err := repo.Rebase(tip); err != nil {
-		return nil, fmt.Errorf("sales: bring the clone up to %s: %w", tip, err)
-	}
-	s := &Store{repo: repo, remote: remote, log: log, kick: make(chan struct{}, 1)}
-	if err := s.reload(); err != nil {
+	settings, err := yaml.Marshal(model.DefaultSettings())
+	if err != nil {
 		return nil, err
 	}
-	s.pushOnStart(ctx)
+	s := &Store{log: log}
+	db, err := gitdb.Open(ctx, gitdb.Options{
+		Dir: dir, Remote: remote, Git: opts, Log: log, Name: "sales",
+		Init: []gitstore.FileWrite{{Path: settingsPath, Data: settings}},
+		Load: s.reloadFrom,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.db, s.repo = db, db.Repo()
 	return s, nil
 }
 
-// reload reads the whole repository at its head into the cache.
-func (s *Store) reload() error {
+// DB is the git engine under the store: the background sync, its health
+// and the history.
+func (s *Store) DB() *gitdb.DB { return s.db }
+
+// Run pushes what was committed and fetches what others wrote, until ctx
+// ends (gitdb.DB.Run).
+func (s *Store) Run(ctx context.Context, interval time.Duration) { s.db.Run(ctx, interval) }
+
+// Sync fetches, replays and pushes once (gitdb.DB.Sync).
+func (s *Store) Sync(ctx context.Context) error { return s.db.Sync(ctx) }
+
+// Err is the latest sync failure, nil when the clone is in step.
+func (s *Store) Err() error { return s.db.Err() }
+
+func (s *Store) reindexed(op string, f func() error) error { return s.db.Reindexed(op, f) }
+
+// reloadFrom reads the whole repository at its head into the cache; the
+// engine calls it with the write lock held.
+func (s *Store) reloadFrom(repo *gitstore.Repo) error {
 	var broken []BrokenFile
-	d, paths, extra, cd, pd, err := load(s.repo, &broken)
+	d, paths, extra, cd, pd, err := load(repo, &broken)
 	if err != nil {
 		return err
 	}
@@ -515,13 +461,12 @@ func (s *Store) apply(actor, summary string, c Change) error {
 	if c.empty() {
 		return nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.applyHeld(actor, summary, c)
+	return s.db.Locked(func() error { return s.applyHeld(actor, summary, c) })
 }
 
 // applyHeld commits a change and mirrors it in the cache; the caller holds
-// writeMu, so a read-modify-write can read the cache and commit in one step.
+// the engine's write lock, so a read-modify-write can read the cache and
+// commit in one step.
 func (s *Store) applyHeld(actor, summary string, c Change) error {
 	if c.empty() {
 		return nil
@@ -557,19 +502,10 @@ func (s *Store) applyHeld(actor, summary string, c Change) error {
 	if err := s.refuseBroken(writes); err != nil {
 		return err
 	}
-	if err := s.reindexed("commit", func() error {
-		_, err := s.repo.Commit(gitstore.Action{Name: "sales", Actor: actor, Summary: "sales: " + summary}, writes)
-		return err
-	}); err != nil {
-		return fmt.Errorf("sales: commit: %w", err)
-	}
-	s.applyLocked(c, newPaths)
-	s.version++
-	select {
-	case s.kick <- struct{}{}:
-	default:
-	}
-	return nil
+	return s.db.CommitHeld(actor, summary, writes, func() {
+		s.applyLocked(c, newPaths)
+		s.version++
+	})
 }
 
 // resolveEdits turns a change's edit functions into plain records, run on
@@ -734,37 +670,5 @@ func upsert[T any](xs, put []T, id func(T) string, drop []string) []T {
 	return out
 }
 
-// reindexed runs a git operation and, when it fails on an object that reads
-// as missing, rebuilds the storer's pack index and runs it once more. The
-// deployment repacks the clone from outside (git repack -a -d) and deletes
-// the packs it replaced, while go-git caches its pack index for the life of
-// the process: every object of a deleted pack then reads as missing until
-// the index is built again. aeman's gitstore.Repo.Maintain does the same
-// after its own repack; the server image has no git to run that in-process.
-func (s *Store) reindexed(op string, f func() error) error {
-	err := f()
-	if !objectMissing(err) {
-		return err
-	}
-	s.log.Warn("sales: an object reads as missing, likely after an outside repack; rebuilding the pack index and retrying", "op", op, "err", err)
-	if rs, ok := s.repo.Storer().(interface{ Reindex() }); ok {
-		rs.Reindex()
-	}
-	return f()
-}
-
-// objectMissing reports an error of an object or pack the storer could not
-// find, also when a layer wrapped it without %w.
-func objectMissing(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, plumbing.ErrObjectNotFound) || errors.Is(err, dotgit.ErrPackfileNotFound) {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, plumbing.ErrObjectNotFound.Error()) || strings.Contains(msg, dotgit.ErrPackfileNotFound.Error())
-}
-
 // Head is the commit the cache was read at — for tests and health.
-func (s *Store) Head() plumbing.Hash { return s.repo.Head() }
+func (s *Store) Head() plumbing.Hash { return s.db.Head() }

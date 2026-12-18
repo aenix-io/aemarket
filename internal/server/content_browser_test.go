@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/pkg/platform/access"
-	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	content "github.com/aenix-io/aemarket/internal/content"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/store"
 	pub "github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 const browserToken = "worker-secret-token"

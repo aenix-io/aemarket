@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/aenix-io/aemarket/internal/api"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
 func (s *Server) grant(session persistedSession) (access.Grant, error) {

@@ -1,0 +1,291 @@
+// Package gitdb is the git-backed store engine the products share: a
+// clone of a private data repository on a volume, one commit per write
+// made under a write lock, and a background loop that pushes, fetches and
+// replays. The caller keeps its own cache of the data and rebuilds it in
+// Options.Load; the engine knows nothing about what the files hold.
+//
+// A write is acknowledged once it is committed to the clone. The clone is
+// never deleted while it holds a commit: an empty branch ref left by a
+// crash is recovered from the clone's own objects (recover.go).
+package gitdb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
+	"gopkg.in/yaml.v3"
+
+	"github.com/aenix-io/aeman/pkg/gitstore"
+)
+
+// Options configure Open.
+type Options struct {
+	// Dir is the clone on the volume.
+	Dir string
+	// Remote is the data repository.
+	Remote gitstore.Remote
+	// Git is passed through to gitstore; its Dir is set from Dir.
+	Git gitstore.Options
+	// Log is the logger; nil is slog.Default().
+	Log *slog.Logger
+	// Name is the short product name used as the commit action name and
+	// as the prefix of log lines and errors, e.g. "sales" or "fin".
+	Name string
+	// Init are the files of the first commit when the remote is empty.
+	// Without them an empty remote stays empty until the first Commit.
+	Init []gitstore.FileWrite
+	// Load rebuilds the caller's cache from the repository's head. It is
+	// called once by Open and again after every replay that brought
+	// commits from the remote. It runs with the write lock held, so no
+	// Commit interleaves.
+	Load func(repo *gitstore.Repo) error
+
+	// Tuning; zero values are the defaults (tests set them).
+	BackoffBase, BackoffMax       time.Duration
+	LooseThreshold, PackThreshold int
+}
+
+// DB is an open clone of a data repository.
+type DB struct {
+	repo   *gitstore.Repo
+	remote gitstore.Remote
+	log    *slog.Logger
+	name   string
+	load   func(repo *gitstore.Repo) error
+
+	kick chan struct{}
+	// syncMu single-flights a sync round (push, fetch, replay).
+	syncMu sync.Mutex
+	// writeMu keeps a commit and a replay or push apart: the on-disk
+	// storer rewrites the branch ref in place, and a push reading it
+	// mid-write finds it empty.
+	writeMu sync.Mutex
+	// lastErr is the latest sync failure, for health; nil when in step.
+	errMu   sync.Mutex
+	lastErr error
+
+	// Sync and packing (sync.go, maintain.go); zero values are the
+	// defaults.
+	backoffBase, backoffMax       time.Duration
+	looseThreshold, packThreshold int
+	packsNoted                    bool
+	pushes, repacks               atomic.Int64
+}
+
+// Open opens the clone in o.Dir, or clones the data repository there when
+// the directory holds no commit; initialises an empty remote with o.Init;
+// brings the clone up to the remote; loads it; and pushes what an earlier
+// run acknowledged but did not push. A clone that holds commits is never
+// deleted: an empty branch ref is recovered from its commits (recover.go),
+// and when that fails Open refuses with ErrUnrecoverable.
+func Open(ctx context.Context, o Options) (*DB, error) {
+	log := o.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	name := o.Name
+	if name == "" {
+		name = "gitdb"
+	}
+	load := o.Load
+	if load == nil {
+		load = func(*gitstore.Repo) error { return nil }
+	}
+	dir, remote, opts := o.Dir, o.Remote, o.Git
+	opts.Dir = dir
+	storer := newStorer(dir)
+	repo := gitstore.Open(storer, opts)
+	if repo.Head().IsZero() {
+		if _, err := repairHead(storer, dir, repo.Branch(), name, log); err != nil {
+			return nil, err
+		}
+	}
+	if !repo.Head().IsZero() {
+		if err := dropTornRefs(dir, repo.Branch(), name, log); err != nil {
+			return nil, fmt.Errorf("%s: check the refs of %s: %w", name, dir, err)
+		}
+	}
+	if repo.Head().IsZero() {
+		// No commit here: whatever is on disk is a clone that failed before
+		// it received one, and cloning over it is refused. Start from an
+		// empty dir; nothing written is lost.
+		if err := resetDir(dir); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		storer = newStorer(dir)
+		cloned, err := clone(ctx, storer, remote, opts, name, log)
+		switch {
+		case err == nil:
+			repo = cloned
+		case errors.Is(err, gitstore.ErrEmptyRepository) || errors.Is(err, transport.ErrEmptyRemoteRepository):
+			// A fresh repository: the first commit is o.Init. The failed
+			// clone left an unborn store behind; start from nothing.
+			if err := resetDir(dir); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			storer = newStorer(dir)
+			repo, err = gitstore.Init(storer, opts)
+			if err != nil {
+				return nil, fmt.Errorf("%s: init %s: %w", name, remote.URL, err)
+			}
+			if len(o.Init) > 0 {
+				if _, err := repo.Commit(gitstore.Action{Name: name + "-init", Summary: name + ": start the " + name + " repository"}, o.Init); err != nil {
+					return nil, fmt.Errorf("%s: first commit: %w", name, err)
+				}
+				if err := repo.Push(ctx, remote); err != nil {
+					return nil, fmt.Errorf("%s: push the first commit to %s: %w", name, remote.URL, err)
+				}
+			}
+		default:
+			if strings.HasPrefix(err.Error(), name+":") {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%s: clone %s: %w", name, remote.URL, err)
+		}
+	} else if tip, _, err := repo.Fetch(ctx, remote); err != nil {
+		log.Warn(name+": fetch on start failed; serving the local clone", "err", err)
+	} else if _, err := repo.Rebase(tip); err != nil {
+		return nil, fmt.Errorf("%s: bring the clone up to %s: %w", name, tip, err)
+	}
+	d := &DB{repo: repo, remote: remote, log: log, name: name, load: load, kick: make(chan struct{}, 1),
+		backoffBase: o.BackoffBase, backoffMax: o.BackoffMax, looseThreshold: o.LooseThreshold, packThreshold: o.PackThreshold}
+	d.writeMu.Lock()
+	err := d.load(repo)
+	d.writeMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	d.pushOnStart(ctx)
+	return d, nil
+}
+
+// resetDir empties a clone directory that holds no commit.
+func resetDir(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("reset %s: %w", dir, err)
+	}
+	return os.MkdirAll(dir, 0o750)
+}
+
+// Repo is the clone. Reads through it see the head as it is; a write goes
+// through Commit.
+func (d *DB) Repo() *gitstore.Repo { return d.repo }
+
+// Head is the clone's head commit.
+func (d *DB) Head() plumbing.Hash { return d.repo.Head() }
+
+// Pushes counts the pushes that reached the remote.
+func (d *DB) Pushes() int64 { return d.pushes.Load() }
+
+// Repacks counts the times the loose objects were packed.
+func (d *DB) Repacks() int64 { return d.repacks.Load() }
+
+// Commit writes files as one commit by actor, with the subject
+// "<Name>: <summary>", holding the write lock. after (may be nil) runs
+// under the same lock once the commit succeeded, to mirror the change in
+// the caller's cache; then the background sync is kicked. No files is no
+// commit.
+func (d *DB) Commit(actor, summary string, files []gitstore.FileWrite, after func()) error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	return d.CommitHeld(actor, summary, files, after)
+}
+
+// Locked runs fn with the write lock held, for a read-modify-write: no
+// commit and no replay lands while it runs. Inside fn, write with
+// CommitHeld.
+func (d *DB) Locked(fn func() error) error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	return fn()
+}
+
+// CommitHeld is Commit for a caller that holds the write lock (inside
+// Locked or Options.Load's caller).
+func (d *DB) CommitHeld(actor, summary string, files []gitstore.FileWrite, after func()) error {
+	if len(files) == 0 {
+		return nil
+	}
+	if err := d.Reindexed("commit", func() error {
+		_, err := d.repo.Commit(gitstore.Action{Name: d.name, Actor: actor, Summary: d.name + ": " + summary}, files)
+		return err
+	}); err != nil {
+		return fmt.Errorf("%s: commit: %w", d.name, err)
+	}
+	if after != nil {
+		after()
+	}
+	d.Kick()
+	return nil
+}
+
+// Reload runs Options.Load again on the head, holding the write lock: for
+// a caller that changed the clone outside Commit's cache mirroring.
+func (d *DB) Reload() error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	return d.Reindexed("reload", func() error { return d.load(d.repo) })
+}
+
+// Kick asks the background loop for a sync round soon.
+func (d *DB) Kick() {
+	select {
+	case d.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Reindexed runs a git operation and, when it fails on an object that
+// reads as missing, rebuilds the storer's pack index and runs it once
+// more. The deployment repacks the clone from outside (git repack -a -d)
+// and deletes the packs it replaced, while go-git caches its pack index
+// for the life of the process: every object of a deleted pack then reads
+// as missing until the index is built again. aeman's gitstore.Repo.Maintain
+// does the same after its own repack; the server image has no git to run
+// that in-process. A caller reading the clone directly wraps its reads in
+// it.
+func (d *DB) Reindexed(op string, f func() error) error {
+	err := f()
+	if !objectMissing(err) {
+		return err
+	}
+	d.log.Warn(d.name+": an object reads as missing, likely after an outside repack; rebuilding the pack index and retrying", "op", op, "err", err)
+	if rs, ok := d.repo.Storer().(interface{ Reindex() }); ok {
+		rs.Reindex()
+	}
+	return f()
+}
+
+// objectMissing reports an error of an object or pack the storer could not
+// find, also when a layer wrapped it without %w.
+func objectMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, plumbing.ErrObjectNotFound) || errors.Is(err, dotgit.ErrPackfileNotFound) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, plumbing.ErrObjectNotFound.Error()) || strings.Contains(msg, dotgit.ErrPackfileNotFound.Error())
+}
+
+// Version is a value's version: the git blob hash of its YAML. Two values
+// with the same fields have the same version, and every version a product
+// wrote is a blob in the clone.
+func Version(v any) string {
+	raw, err := yaml.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return plumbing.ComputeHash(plumbing.BlobObject, raw).String()
+}

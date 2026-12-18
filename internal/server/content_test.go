@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
 // The projects dashboard and the sync bridge call the Content routes with

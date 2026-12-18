@@ -161,20 +161,20 @@ func applyV3(d *model.Dataset, c Change) {
 // File is one file of the repository at its head, for tests and the
 // template's raw view.
 func (s *Store) File(name string) (string, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	var out string
-	err := s.reindexed("read "+name, func() error {
-		c, err := s.repo.CommitObject(s.repo.Head())
-		if err != nil {
+	err := s.db.Locked(func() error {
+		return s.reindexed("read "+name, func() error {
+			c, err := s.repo.CommitObject(s.repo.Head())
+			if err != nil {
+				return err
+			}
+			f, err := c.File(name)
+			if err != nil {
+				return err
+			}
+			out, err = f.Contents()
 			return err
-		}
-		f, err := c.File(name)
-		if err != nil {
-			return err
-		}
-		out, err = f.Contents()
-		return err
+		})
 	})
 	return out, err
 }

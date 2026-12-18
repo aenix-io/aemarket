@@ -415,9 +415,7 @@ func (s *Store) TextHistory(id, lang string, limit int) ([]TextVersion, error) {
 		return nil, errors.New("content: bad article or language")
 	}
 	p := articleTextPath(id, lang)
-	s.writeMu.Lock()
-	head := s.repo.Head()
-	s.writeMu.Unlock()
+	head := s.lockedHead()
 	var out []TextVersion
 	var prev *TextVersion // the newer commit, whose blob differs from its parent's
 	var prevBlob plumbing.Hash

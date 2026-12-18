@@ -1,4 +1,4 @@
-package store
+package gitdb
 
 import (
 	"bufio"
@@ -28,7 +28,7 @@ import (
 
 // ErrUnrecoverable is returned by Open when the clone holds commits but its
 // branch could not be found again; nothing is deleted.
-var ErrUnrecoverable = errors.New("sales: the clone's branch could not be recovered")
+var ErrUnrecoverable = errors.New("gitdb: the clone's branch could not be recovered")
 
 // hasObjects reports whether a clone directory holds any object: a loose
 // file or a pack.
@@ -174,7 +174,7 @@ func gitRecorded(dir string, branch plumbing.ReferenceName) []plumbing.Hash {
 
 // repairHead sets the branch of a clone whose ref came up empty. It
 // reports false when the clone holds no commit and may be cloned again.
-func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, log *slog.Logger) (bool, error) {
+func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, name string, log *slog.Logger) (bool, error) {
 	if !hasObjects(dir) {
 		return false, nil
 	}
@@ -191,7 +191,7 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, lo
 	if err := st.SetReference(plumbing.NewHashReference(branch, h)); err != nil {
 		return false, fmt.Errorf("%w: set %s in %s to %s: %w", ErrUnrecoverable, branch, dir, h, err)
 	}
-	log.Warn("sales: the clone's branch ref was empty or unreadable (a crash or a full volume while it was written); recovered it from the clone's own commits",
+	log.Warn(name+": the clone's branch ref was empty or unreadable (a crash or a full volume while it was written); recovered it from the clone's own commits",
 		"dir", dir, "branch", branch.String(), "head", h.String(), "from", how)
 	return true, nil
 }
@@ -202,7 +202,7 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, lo
 // remote was known to be: without them the next fetch asks for the whole
 // branch and the replay finds the shared history itself, so nothing is
 // lost. Left in place, they fail every fetch.
-func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) error {
+func dropTornRefs(dir string, branch plumbing.ReferenceName, product string, log *slog.Logger) error {
 	root := filepath.Join(dir, "refs")
 	// The files are read and removed through the clone's root, so a ref
 	// that is a symlink cannot lead outside the clone.
@@ -237,7 +237,7 @@ func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) e
 		if plumbing.IsHash(line) || strings.HasPrefix(line, "ref: ") {
 			return nil
 		}
-		log.Warn("sales: removing a ref a crash left empty or torn; the next fetch reads the remote's branch whole", "ref", name, "dir", dir)
+		log.Warn(product+": removing a ref a crash left empty or torn; the next fetch reads the remote's branch whole", "ref", name, "dir", dir)
 		return clone.Remove(rel)
 	})
 }
@@ -246,16 +246,16 @@ func dropTornRefs(dir string, branch plumbing.ReferenceName, log *slog.Logger) e
 // an error. A remote on the local disk with many packs gets a hint: go-git
 // has been seen to overflow its stack reading such a repository, which
 // git repack -a -d in it avoids.
-func clone(ctx context.Context, st storage.Storer, remote gitstore.Remote, opts gitstore.Options, log *slog.Logger) (repo *gitstore.Repo, err error) {
+func clone(ctx context.Context, st storage.Storer, remote gitstore.Remote, opts gitstore.Options, name string, log *slog.Logger) (repo *gitstore.Repo, err error) {
 	hint := ""
 	if n := localPacks(remote.URL); n > 20 {
 		hint = fmt.Sprintf("; the data repository at %s has %d packs: run git -C %s repack -a -d, then start again", remote.URL, n, localPath(remote.URL))
-		log.Warn("sales: the data repository has many packs; cloning it may be slow or fail. Run git repack -a -d in it",
+		log.Warn(name+": the data repository has many packs; cloning it may be slow or fail. Run git repack -a -d in it",
 			"repo", remote.URL, "packs", n)
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			repo, err = nil, fmt.Errorf("sales: cloning %s failed inside go-git: %v%s", remote.URL, p, hint)
+			repo, err = nil, fmt.Errorf("%s: cloning %s failed inside go-git: %v%s", name, remote.URL, p, hint)
 		}
 	}()
 	repo, err = gitstore.Clone(ctx, st, remote, opts, 0)
