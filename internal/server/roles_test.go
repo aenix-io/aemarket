@@ -9,9 +9,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -53,7 +53,7 @@ func newRolesWorld(t *testing.T) rolesWorld {
 	s := New(Config{PublicURL: "https://market.test", Admins: []string{"github:root"}, UI: ui}, f.Svc)
 	ids := map[string]string{}
 	for _, login := range []string{"root", "editor", "viewer", "rev", "idle", "stranger"} {
-		ids[login] = s.auth.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
 	}
 	return rolesWorld{s: s, ids: ids}
 }

@@ -1,4 +1,4 @@
-package store
+package gitdb
 
 import (
 	"context"
@@ -39,7 +39,7 @@ const (
 
 // maintain packs the loose objects when there are enough of them, and
 // merges the packs when there are too many and git is at hand.
-func (s *Store) maintain(ctx context.Context) error {
+func (s *DB) maintain(ctx context.Context) error {
 	dir := s.repo.Dir()
 	if dir == "" {
 		return nil
@@ -63,7 +63,7 @@ func (s *Store) maintain(ctx context.Context) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		if !s.packsNoted {
 			s.packsNoted = true
-			s.log.Info("sales: the clone holds many packs and the git program is not here to merge them; the deployment's repack keeps them in check", "packs", len(packs))
+			s.log.Info(s.name+": the clone holds many packs and the git program is not here to merge them; the deployment's repack keeps them in check", "packs", len(packs))
 		}
 		return nil
 	}
@@ -72,14 +72,14 @@ func (s *Store) maintain(ctx context.Context) error {
 	return s.repo.Maintain(ctx)
 }
 
-func (s *Store) looseLimit() int {
+func (s *DB) looseLimit() int {
 	if s.looseThreshold > 0 {
 		return s.looseThreshold
 	}
 	return defaultLooseThreshold
 }
 
-func (s *Store) packLimit() int {
+func (s *DB) packLimit() int {
 	if s.packThreshold > 0 {
 		return s.packThreshold
 	}
@@ -122,7 +122,7 @@ func isHex(s string) bool {
 
 // packLoose writes the listed loose objects into one new pack, lets the
 // storer index it, and removes the loose files.
-func (s *Store) packLoose(hashes []plumbing.Hash) (err error) {
+func (s *DB) packLoose(hashes []plumbing.Hash) (err error) {
 	st, ok := s.repo.Storer().(*lockedStorer)
 	if !ok {
 		return errors.New("the clone's storer cannot write packs")
@@ -151,6 +151,6 @@ func (s *Store) packLoose(hashes []plumbing.Hash) (err error) {
 			return fmt.Errorf("remove the packed loose object %s: %w", h, err)
 		}
 	}
-	s.log.Info("sales: packed the clone's loose objects", "objects", len(hashes))
+	s.log.Info(s.name+": packed the clone's loose objects", "objects", len(hashes))
 	return nil
 }

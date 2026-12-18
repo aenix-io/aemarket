@@ -1,4 +1,4 @@
-package server
+package authn
 
 import (
 	"context"
@@ -15,14 +15,16 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
-
-	"github.com/aenix-io/aemarket/internal/api"
-	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
-const sessionCookie = "aemarket_session"
-const stateCookie = "aemarket_oauth_state"
+// sessionTTL is how long a session or an MCP token lives.
 const sessionTTL = 14 * 24 * time.Hour
+
+// The audit kinds Config.Audit receives.
+const (
+	auditSignIn  = "sign_in"
+	auditSignOut = "sign_out"
+)
 
 type persistedSession struct {
 	Bearer      bool
@@ -47,6 +49,9 @@ type authManager struct {
 }
 
 func newAuth(cfg Config) *authManager {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	a := &authManager{cfg: cfg, sessions: map[string]persistedSession{}, pending: map[string]loginState{}, client: &http.Client{Timeout: 15 * time.Second}}
 	if cfg.SessionKey != "" && cfg.SessionFile != "" {
 		if raw, err := os.ReadFile(cfg.SessionFile); err == nil {
@@ -78,7 +83,7 @@ func (a *authManager) putSession(s persistedSession) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for id, session := range a.sessions {
-		if time.Since(session.Created) >= sessionTTL {
+		if a.cfg.Now().Sub(session.Created) >= sessionTTL {
 			delete(a.sessions, id)
 		}
 	}
@@ -94,7 +99,7 @@ func (a *authManager) session(id string) (persistedSession, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.sessions[id]
-	if !ok || time.Since(s.Created) >= sessionTTL {
+	if !ok || a.cfg.Now().Sub(s.Created) >= sessionTTL {
 		delete(a.sessions, id)
 		return persistedSession{}, false
 	}
@@ -103,34 +108,37 @@ func (a *authManager) session(id string) (persistedSession, bool) {
 func (a *authManager) cookie(w http.ResponseWriter, name, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age})
 }
-func (s *Server) sameOrigin(r *http.Request) bool {
-	return s.cfg.PublicURL != "" && r.Header.Get("Origin") == strings.TrimRight(s.cfg.PublicURL, "/")
+
+// SameOrigin reports a request whose Origin is the configured public
+// origin: the CSRF check of every write a browser makes.
+func (gate *Gate) SameOrigin(r *http.Request) bool {
+	return gate.cfg.PublicURL != "" && r.Header.Get("Origin") == strings.TrimRight(gate.cfg.PublicURL, "/")
 }
-func (s *Server) registerAuth(mux *http.ServeMux) {
-	mux.HandleFunc("GET /auth/login", s.loginPage)
-	mux.HandleFunc("GET /auth/login/{provider}", s.login)
-	mux.HandleFunc("GET /auth/callback/{provider}", s.callback)
-	mux.HandleFunc("POST /auth/logout", s.logout)
+func (gate *Gate) registerAuth(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/login", gate.loginPage)
+	mux.HandleFunc("GET /auth/login/{provider}", gate.login)
+	mux.HandleFunc("GET /auth/callback/{provider}", gate.callback)
+	mux.HandleFunc("POST /auth/logout", gate.logout)
 }
 
-func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	s.renderLogin(w, r, false)
+func (gate *Gate) loginPage(w http.ResponseWriter, r *http.Request) {
+	gate.renderLogin(w, r, false)
 }
 
-func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, denied bool) {
+func (gate *Gate) renderLogin(w http.ResponseWriter, r *http.Request, denied bool) {
 	type button struct{ Name, URL, Mark string }
 	var buttons []button
 	ret := safeReturn(r.URL.Query().Get("return"))
-	if s.cfg.GitHubClientID != "" {
+	if gate.cfg.GitHubClientID != "" {
 		buttons = append(buttons, button{"GitHub", "/auth/login/github?return=" + url.QueryEscape(ret), "github"})
 	}
-	if s.cfg.OIDCClientID != "" {
-		name := s.cfg.OIDCName
+	if gate.cfg.OIDCClientID != "" {
+		name := gate.cfg.OIDCName
 		if name == "" {
 			name = "Google"
 		}
 		mark := ""
-		if strings.TrimSuffix(s.cfg.OIDCIssuer, "/") == "https://accounts.google.com" {
+		if strings.TrimSuffix(gate.cfg.OIDCIssuer, "/") == "https://accounts.google.com" {
 			mark = "google"
 		}
 		buttons = append(buttons, button{name, "/auth/login/oidc?return=" + url.QueryEscape(ret), mark})
@@ -140,7 +148,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, denied bool
 		return
 	}
 	if len(buttons) == 0 {
-		api.WriteProblem(w, 503, "notConfigured", "sign-in is not configured")
+		fail(w, 503, "notConfigured", "sign-in is not configured")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -148,9 +156,10 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, denied bool
 		w.WriteHeader(http.StatusForbidden)
 	}
 	_ = signInPage.Execute(w, struct {
-		Buttons []button
-		Error   bool
-	}{buttons, denied})
+		Product, Text string
+		Buttons       []button
+		Error         bool
+	}{gate.cfg.Product, gate.cfg.SignInText, buttons, denied})
 }
 func safeReturn(p string) string {
 	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n") {
@@ -158,117 +167,117 @@ func safeReturn(p string) string {
 	}
 	return p
 }
-func (s *Server) provider(ctx context.Context, name string) (*oauth2.Config, *oidc.Provider, error) {
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.auth.client)
-	redirect := strings.TrimRight(s.cfg.PublicURL, "/") + "/auth/callback/" + name
+func (gate *Gate) provider(ctx context.Context, name string) (*oauth2.Config, *oidc.Provider, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, gate.auth.client)
+	redirect := strings.TrimRight(gate.cfg.PublicURL, "/") + "/auth/callback/" + name
 	switch name {
 	case "github":
-		if s.cfg.GitHubClientID == "" {
+		if gate.cfg.GitHubClientID == "" {
 			break
 		}
-		auth, token := s.cfg.GitHubAuthorizeURL, s.cfg.GitHubTokenURL
+		auth, token := gate.cfg.GitHubAuthorizeURL, gate.cfg.GitHubTokenURL
 		if auth == "" {
 			auth = "https://github.com/login/oauth/authorize"
 		}
 		if token == "" {
 			token = githubTokenEndpoint()
 		}
-		return &oauth2.Config{ClientID: s.cfg.GitHubClientID, ClientSecret: s.cfg.GitHubClientSecret, RedirectURL: redirect, Scopes: []string{"read:user", "user:email"}, Endpoint: oauth2.Endpoint{AuthURL: auth, TokenURL: token, AuthStyle: oauth2.AuthStyleInParams}}, nil, nil
+		return &oauth2.Config{ClientID: gate.cfg.GitHubClientID, ClientSecret: gate.cfg.GitHubClientSecret, RedirectURL: redirect, Scopes: []string{"read:user", "user:email"}, Endpoint: oauth2.Endpoint{AuthURL: auth, TokenURL: token, AuthStyle: oauth2.AuthStyleInParams}}, nil, nil
 	case "oidc":
-		if s.cfg.OIDCClientID == "" {
+		if gate.cfg.OIDCClientID == "" {
 			break
 		}
-		p, err := oidc.NewProvider(ctx, s.cfg.OIDCIssuer)
+		p, err := oidc.NewProvider(ctx, gate.cfg.OIDCIssuer)
 		if err != nil {
 			return nil, nil, errors.New("identity provider unavailable")
 		}
-		return &oauth2.Config{ClientID: s.cfg.OIDCClientID, ClientSecret: s.cfg.OIDCClientSecret, RedirectURL: redirect, Scopes: []string{oidc.ScopeOpenID, "email", "profile"}, Endpoint: p.Endpoint()}, p, nil
+		return &oauth2.Config{ClientID: gate.cfg.OIDCClientID, ClientSecret: gate.cfg.OIDCClientSecret, RedirectURL: redirect, Scopes: []string{oidc.ScopeOpenID, "email", "profile"}, Endpoint: p.Endpoint()}, p, nil
 	}
 	return nil, nil, errors.New("unknown identity provider")
 }
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+func (gate *Gate) login(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("provider")
-	cfg, _, err := s.provider(r.Context(), name)
+	cfg, _, err := gate.provider(r.Context(), name)
 	if err != nil {
-		api.WriteProblem(w, 503, "providerUnavailable", "identity provider unavailable")
+		fail(w, 503, "providerUnavailable", "identity provider unavailable")
 		return
 	}
 	state := randToken()
-	p := loginState{Provider: name, Nonce: randToken(), Verifier: oauth2.GenerateVerifier(), Return: safeReturn(r.URL.Query().Get("return")), Created: time.Now()}
-	s.auth.mu.Lock()
-	for k, v := range s.auth.pending {
-		if time.Since(v.Created) > 10*time.Minute {
-			delete(s.auth.pending, k)
+	p := loginState{Provider: name, Nonce: randToken(), Verifier: oauth2.GenerateVerifier(), Return: safeReturn(r.URL.Query().Get("return")), Created: gate.cfg.Now()}
+	gate.auth.mu.Lock()
+	for k, v := range gate.auth.pending {
+		if gate.cfg.Now().Sub(v.Created) > 10*time.Minute {
+			delete(gate.auth.pending, k)
 		}
 	}
-	if len(s.auth.pending) >= 1024 {
-		s.auth.mu.Unlock()
-		api.WriteProblem(w, 429, "busy", "too many sign-in attempts")
+	if len(gate.auth.pending) >= 1024 {
+		gate.auth.mu.Unlock()
+		fail(w, 429, "busy", "too many sign-in attempts")
 		return
 	}
-	s.auth.pending[state] = p
-	s.auth.mu.Unlock()
-	s.auth.cookie(w, stateCookie, state, 600)
+	gate.auth.pending[state] = p
+	gate.auth.mu.Unlock()
+	gate.auth.cookie(w, gate.stateCookie(), state, 600)
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(p.Verifier), oidc.Nonce(p.Nonce)}
-	if name == "oidc" && s.cfg.OIDCHostedDomain != "" {
-		opts = append(opts, oauth2.SetAuthURLParam("hd", s.cfg.OIDCHostedDomain))
+	if name == "oidc" && gate.cfg.OIDCHostedDomain != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("hd", gate.cfg.OIDCHostedDomain))
 	}
 	// The endpoint is operator-configured or discovered from the configured issuer;
 	// visitor input appears only in the escaped OAuth query parameters.
 	http.Redirect(w, r, cfg.AuthCodeURL(state, opts...), http.StatusFound) //nolint:gosec // G710: redirect target is the configured identity provider.
 }
-func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
+func (gate *Gate) callback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
-	cookie, err := r.Cookie(stateCookie)
+	cookie, err := r.Cookie(gate.stateCookie())
 	if err != nil || state == "" || cookie.Value != state {
-		api.WriteProblem(w, 400, "invalidState", "invalid sign-in state")
+		fail(w, 400, "invalidState", "invalid sign-in state")
 		return
 	}
-	s.auth.mu.Lock()
-	p, ok := s.auth.pending[state]
-	delete(s.auth.pending, state)
-	s.auth.mu.Unlock()
-	s.auth.cookie(w, stateCookie, "", -1)
-	if !ok || time.Since(p.Created) > 10*time.Minute || p.Provider != r.PathValue("provider") {
-		api.WriteProblem(w, 400, "invalidState", "invalid sign-in state")
+	gate.auth.mu.Lock()
+	p, ok := gate.auth.pending[state]
+	delete(gate.auth.pending, state)
+	gate.auth.mu.Unlock()
+	gate.auth.cookie(w, gate.stateCookie(), "", -1)
+	if !ok || gate.cfg.Now().Sub(p.Created) > 10*time.Minute || p.Provider != r.PathValue("provider") {
+		fail(w, 400, "invalidState", "invalid sign-in state")
 		return
 	}
-	cfg, provider, err := s.provider(r.Context(), p.Provider)
+	cfg, provider, err := gate.provider(r.Context(), p.Provider)
 	if err != nil {
-		api.WriteProblem(w, 502, "providerUnavailable", "identity provider unavailable")
+		fail(w, 502, "providerUnavailable", "identity provider unavailable")
 		return
 	}
-	token, err := cfg.Exchange(context.WithValue(r.Context(), oauth2.HTTPClient, s.auth.client), r.URL.Query().Get("code"), oauth2.VerifierOption(p.Verifier))
+	token, err := cfg.Exchange(context.WithValue(r.Context(), oauth2.HTTPClient, gate.auth.client), r.URL.Query().Get("code"), oauth2.VerifierOption(p.Verifier))
 	if err != nil {
-		api.WriteProblem(w, 502, "signInFailed", "sign-in failed")
+		fail(w, 502, "signInFailed", "sign-in failed")
 		return
 	}
-	session, err := s.identify(r.Context(), p, provider, token)
+	session, err := gate.identify(r.Context(), p, provider, token)
 	if err != nil {
-		api.WriteProblem(w, 403, "signInRefused", "sign-in refused")
+		fail(w, 403, "signInRefused", "sign-in refused")
 		return
 	}
-	if !s.admitted(session) {
-		s.audit(session, model.AuditSignIn, p.Provider, "refused: "+session.Principal)
-		s.renderLogin(w, r, true)
+	if !gate.admitted(session) {
+		gate.audit(session, auditSignIn, p.Provider, "refused: "+session.Principal)
+		gate.renderLogin(w, r, true)
 		return
 	}
-	id := s.auth.putSession(session)
+	id := gate.auth.putSession(session)
 	if id == "" {
-		api.WriteProblem(w, 500, "sessionFailed", "could not save session")
+		fail(w, 500, "sessionFailed", "could not save session")
 		return
 	}
-	s.audit(session, model.AuditSignIn, p.Provider, session.Principal)
-	s.auth.cookie(w, sessionCookie, id, int(sessionTTL/time.Second))
+	gate.audit(session, auditSignIn, p.Provider, session.Principal)
+	gate.auth.cookie(w, gate.sessionCookie(), id, int(sessionTTL/time.Second))
 	http.Redirect(w, r, p.Return, http.StatusFound)
 }
-func (s *Server) identify(ctx context.Context, p loginState, provider *oidc.Provider, token *oauth2.Token) (persistedSession, error) {
-	session := persistedSession{Token: token.AccessToken, Refresh: token.RefreshToken, TokenExpiry: token.Expiry, Created: time.Now()}
+func (gate *Gate) identify(ctx context.Context, p loginState, provider *oidc.Provider, token *oauth2.Token) (persistedSession, error) {
+	session := persistedSession{Token: token.AccessToken, Refresh: token.RefreshToken, TokenExpiry: token.Expiry, Created: gate.cfg.Now()}
 	if p.Provider == "github" {
-		return s.githubIdentity(ctx, session)
+		return gate.githubIdentity(ctx, session)
 	}
 	raw, _ := token.Extra("id_token").(string)
-	id, err := provider.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID}).Verify(ctx, raw)
+	id, err := provider.Verifier(&oidc.Config{ClientID: gate.cfg.OIDCClientID}).Verify(ctx, raw)
 	if err != nil {
 		return session, errors.New("invalid identity")
 	}
@@ -277,7 +286,7 @@ func (s *Server) identify(ctx context.Context, p loginState, provider *oidc.Prov
 		Verified bool   `json:"email_verified"`
 		HD       string `json:"hd"`
 	}
-	if err = id.Claims(&claims); err != nil || id.Nonce != p.Nonce || !claims.Verified || !strings.Contains(claims.Email, "@") || (s.cfg.OIDCHostedDomain != "" && claims.HD != s.cfg.OIDCHostedDomain) {
+	if err = id.Claims(&claims); err != nil || id.Nonce != p.Nonce || !claims.Verified || !strings.Contains(claims.Email, "@") || (gate.cfg.OIDCHostedDomain != "" && claims.HD != gate.cfg.OIDCHostedDomain) {
 		return session, errors.New("invalid identity")
 	}
 	email := strings.ToLower(claims.Email)
@@ -285,8 +294,8 @@ func (s *Server) identify(ctx context.Context, p loginState, provider *oidc.Prov
 	session.Emails = []string{email}
 	return session, nil
 }
-func (s *Server) githubJSON(ctx context.Context, token, path string, out any) error {
-	base := s.cfg.GitHubAPIURL
+func (gate *Gate) githubJSON(ctx context.Context, token, path string, out any) error {
+	base := gate.cfg.GitHubAPIURL
 	if base == "" {
 		base = "https://api.github.com"
 	}
@@ -296,7 +305,7 @@ func (s *Server) githubJSON(ctx context.Context, token, path string, out any) er
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.auth.client.Do(req)
+	resp, err := gate.auth.client.Do(req)
 	if err != nil {
 		return errors.New("identity lookup failed")
 	}
@@ -306,22 +315,22 @@ func (s *Server) githubJSON(ctx context.Context, token, path string, out any) er
 	}
 	return nil
 }
-func (s *Server) githubIdentity(ctx context.Context, session persistedSession) (persistedSession, error) {
+func (gate *Gate) githubIdentity(ctx context.Context, session persistedSession) (persistedSession, error) {
 	var user struct {
 		Login string `json:"login"`
 	}
-	if err := s.githubJSON(ctx, session.Token, "/user", &user); err != nil || user.Login == "" {
+	if err := gate.githubJSON(ctx, session.Token, "/user", &user); err != nil || user.Login == "" {
 		return session, errors.New("identity lookup failed")
 	}
 	var emails []struct {
 		Email    string `json:"email"`
 		Verified bool   `json:"verified"`
 	}
-	if err := s.githubJSON(ctx, session.Token, "/user/emails", &emails); err != nil {
+	if err := gate.githubJSON(ctx, session.Token, "/user/emails", &emails); err != nil {
 		return session, err
 	}
 	session.Principal = "github:" + strings.ToLower(user.Login)
-	if err := s.githubGroups(ctx, &session); err != nil {
+	if err := gate.githubGroups(ctx, &session); err != nil {
 		return session, err
 	}
 	for _, e := range emails {
@@ -332,50 +341,48 @@ func (s *Server) githubIdentity(ctx context.Context, session persistedSession) (
 	return session, nil
 }
 
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOrigin(r) {
-		api.WriteProblem(w, 403, "originRefused", "origin refused")
+func (gate *Gate) logout(w http.ResponseWriter, r *http.Request) {
+	if !gate.SameOrigin(r) {
+		fail(w, 403, "originRefused", "origin refused")
 		return
 	}
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		s.auth.mu.Lock()
-		if session, ok := s.auth.sessions[c.Value]; ok {
-			defer s.audit(session, model.AuditSignOut, "", session.Principal)
+	if c, err := r.Cookie(gate.sessionCookie()); err == nil {
+		gate.auth.mu.Lock()
+		if session, ok := gate.auth.sessions[c.Value]; ok {
+			defer gate.audit(session, auditSignOut, "", session.Principal)
 		}
-		delete(s.auth.sessions, c.Value)
-		_ = s.auth.saveLocked()
-		s.auth.mu.Unlock()
+		delete(gate.auth.sessions, c.Value)
+		_ = gate.auth.saveLocked()
+		gate.auth.mu.Unlock()
 	}
-	s.auth.cookie(w, sessionCookie, "", -1)
+	gate.auth.cookie(w, gate.sessionCookie(), "", -1)
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
 
 // audit records a sign-in or a sign-out by the user the session resolves
-// to (its principal when the policy does not know it); a failure to write
-// it is logged, and the sign-in goes on.
-func (s *Server) audit(session persistedSession, kind model.AuditKind, provider, detail string) {
-	if s.svc == nil {
-		return // a server without the sales service (some tests)
+// to (its principal when the policy does not know it). The caller's Audit
+// logs its own failures; the sign-in goes on.
+func (gate *Gate) audit(session persistedSession, kind, provider, detail string) {
+	if gate.cfg.Audit == nil {
+		return
 	}
 	actor := session.Principal
-	if g, err := s.grant(session); err == nil && g.User != "" {
+	if g, err := gate.grant(session); err == nil && g.User != "" {
 		actor = g.User
 	}
-	if _, err := s.svc.RecordAudit(actor, kind, provider, 0, detail); err != nil {
-		s.cfg.Logger.Warn("audit", "kind", kind, "actor", actor, "err", err)
-	}
+	gate.cfg.Audit(actor, kind, provider, detail)
 }
 
 // refreshSession serializes GitHub's single-use refresh token exchange.
-func (s *Server) refreshSession(ctx context.Context, id string) (persistedSession, bool) {
-	a := s.auth
+func (gate *Gate) refreshSession(ctx context.Context, id string) (persistedSession, bool) {
+	a := gate.auth
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	session, ok := a.sessions[id]
-	if !ok || time.Since(session.Created) >= sessionTTL {
+	if !ok || gate.cfg.Now().Sub(session.Created) >= sessionTTL {
 		return persistedSession{}, false
 	}
-	if !strings.HasPrefix(session.Principal, "github:") || session.TokenExpiry.IsZero() || time.Until(session.TokenExpiry) > time.Minute {
+	if !strings.HasPrefix(session.Principal, "github:") || session.TokenExpiry.IsZero() || session.TokenExpiry.Sub(gate.cfg.Now()) > time.Minute {
 		return session, true
 	}
 	if session.Refresh == "" {
@@ -383,12 +390,12 @@ func (s *Server) refreshSession(ctx context.Context, id string) (persistedSessio
 		_ = a.saveLocked()
 		return persistedSession{}, false
 	}
-	cfg, _, err := s.provider(ctx, "github")
+	cfg, _, err := gate.provider(ctx, "github")
 	if err != nil {
 		return persistedSession{}, false
 	}
-	old := &oauth2.Token{AccessToken: session.Token, RefreshToken: session.Refresh, Expiry: time.Now().Add(-time.Second)}
-	token, err := cfg.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, s.auth.client), old).Token()
+	old := &oauth2.Token{AccessToken: session.Token, RefreshToken: session.Refresh, Expiry: gate.cfg.Now().Add(-time.Second)}
+	token, err := cfg.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, gate.auth.client), old).Token()
 	if err != nil {
 		delete(a.sessions, id)
 		_ = a.saveLocked()
@@ -402,11 +409,11 @@ func (s *Server) refreshSession(ctx context.Context, id string) (persistedSessio
 	return session, true
 }
 
-func (s *Server) githubGroups(ctx context.Context, session *persistedSession) error {
-	if s.svc == nil {
+func (gate *Gate) githubGroups(ctx context.Context, session *persistedSession) error {
+	if gate.cfg.Policy == nil {
 		return nil
 	}
-	policy, err := s.svc.AccessPolicy()
+	policy, err := gate.cfg.Policy()
 	if err != nil {
 		return errors.New("access unavailable")
 	}
@@ -421,9 +428,9 @@ func (s *Server) githubGroups(ctx context.Context, session *persistedSession) er
 			var membership struct {
 				State string `json:"state"`
 			}
-			if s.githubJSON(ctx, session.Token, "/user/memberships/orgs/"+url.PathEscape(org), &membership) == nil && membership.State == "active" {
+			if gate.githubJSON(ctx, session.Token, "/user/memberships/orgs/"+url.PathEscape(org), &membership) == nil && membership.State == "active" {
 				session.Groups = append(session.Groups, group)
-			} else if s.githubPublicMember(ctx, session.Token, org, strings.TrimPrefix(session.Principal, "github:")) {
+			} else if gate.githubPublicMember(ctx, session.Token, org, strings.TrimPrefix(session.Principal, "github:")) {
 				session.Groups = append(session.Groups, group)
 			}
 		}
@@ -433,8 +440,8 @@ func (s *Server) githubGroups(ctx context.Context, session *persistedSession) er
 
 func githubTokenEndpoint() string { return "https://github.com/login/oauth/access_token" }
 
-func (s *Server) githubPublicMember(ctx context.Context, token, org, login string) bool {
-	base := s.cfg.GitHubAPIURL
+func (gate *Gate) githubPublicMember(ctx context.Context, token, org, login string) bool {
+	base := gate.cfg.GitHubAPIURL
 	if base == "" {
 		base = "https://api.github.com"
 	}
@@ -443,7 +450,7 @@ func (s *Server) githubPublicMember(ctx context.Context, token, org, login strin
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := s.auth.client.Do(req)
+	resp, err := gate.auth.client.Do(req)
 	if err != nil {
 		return false
 	}

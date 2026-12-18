@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 // MaxPicture is the largest picture the import stores, as the editor

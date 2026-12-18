@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 func TestPutOpenAndDeduplicate(t *testing.T) {

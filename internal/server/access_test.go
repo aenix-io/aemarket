@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
 func TestRESTAccessAndRevocation(t *testing.T) {
@@ -21,7 +21,7 @@ func TestRESTAccessAndRevocation(t *testing.T) {
 	s := New(Config{PublicURL: "https://market.test", Admins: []string{"github:root"}}, f.Svc)
 	ids := map[string]string{}
 	for _, login := range []string{"reader", "editor", "root"} {
-		ids[login] = s.auth.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
 	}
 	for _, tc := range []struct {
 		user, method, path string
@@ -62,8 +62,8 @@ func TestPolicyProblemsAndUnifiedAuthors(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Config{PublicURL: "https://market.test"}, f.Svc)
-	github := s.auth.putSession(persistedSession{Principal: "github:alice", Created: time.Now()})
-	oidc := s.auth.putSession(persistedSession{Principal: "oidc:alice@example.com", Emails: []string{"alice@example.com"}, Created: time.Now()})
+	github := s.putSession(persistedSession{Principal: "github:alice", Created: time.Now()})
+	oidc := s.putSession(persistedSession{Principal: "oidc:alice@example.com", Emails: []string{"alice@example.com"}, Created: time.Now()})
 	call := func(method, path, id, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Origin", "https://market.test")
@@ -120,7 +120,7 @@ func TestAccessLossConfirmationAndProblemLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Config{PublicURL: "https://market.test"}, f.Svc)
-	session := s.auth.putSession(persistedSession{Principal: "github:alice", Created: time.Now()})
+	session := s.putSession(persistedSession{Principal: "github:alice", Created: time.Now()})
 	call := func(body string, confirm bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("PUT", "/api/access/policy", strings.NewReader(body))
 		r.Header.Set("Origin", "https://market.test")

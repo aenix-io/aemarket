@@ -9,6 +9,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Logo } from "./Logo";
 import { applyAppearance, persistAppearance, readAppearance, type Appearance } from "./theme";
 import { useShellData } from "./shellData";
+import { isOtherOrigin, productIcon, useVisibleProducts } from "./products";
 import { indexState, SalesProvider, type RunResult, type SalesCtx, type ToastInput } from "./context";
 import { CrmBell } from "./crm/Bell";
 import { OpsBanner } from "./crm/Ops";
@@ -374,6 +375,10 @@ function SalesShell() {
     [go, leave],
   );
 
+  // shellNavigate is navigate for the sidebar, the chords and the palette:
+  // a sibling product's address is another site, loaded as a page.
+  const shellNavigate = useCallback((href: string) => (isOtherOrigin(href) ? window.location.assign(href) : navigate(href)), [navigate]);
+
   const setQuery = useCallback((patch: Record<string, string | undefined>) => {
     const next = withQuery(routeRef.current, patch);
     window.history.replaceState(null, "", routeHref(next));
@@ -429,11 +434,15 @@ function SalesShell() {
       setRoute(parseRoute(window.location.pathname, window.location.search));
     }
   }, [reviewer, reviewing]);
+  // The sibling products the visitor has a role in, after aemarket's own
+  // sections; their pages are loaded whole (shellNavigate).
+  const siblings = useVisibleProducts(load.kind === "noaccess" ? undefined : me?.products);
+  const productSections: ShellSection[] = siblings.map((p) => ({ id: `product:${p.id}`, label: p.label, icon: productIcon(p), href: p.url, tabs: [] }));
   const sections: ShellSection[] =
     load.kind === "noaccess"
       ? []
       : reviewer
-        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }]
+        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }, ...productSections]
         : [
           {
             id: "dream100",
@@ -481,6 +490,7 @@ function SalesShell() {
             chord: "w",
             tabs: CONTENT_TABS.filter((t) => !CONTENT_ADMIN_TABS.has(t.tab) || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: contentHref(t.tab) })),
           },
+          ...productSections,
           ...BOTTOM_ITEMS.filter(allowed).map((t) => ({
             id: t,
             label: TABS.find((x) => x.tab === t)?.label ?? t,
@@ -544,7 +554,7 @@ function SalesShell() {
         sections={sections}
         activeSection={section}
         activeTab={activeTab}
-        navigate={navigate}
+        navigate={shellNavigate}
         title={view === "ui" ? "UI kit" : undefined}
         bell={
           load.kind === "ok" && !reviewer ? (

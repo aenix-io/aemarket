@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
 // Problems carry a sentence for people and the technical details apart.

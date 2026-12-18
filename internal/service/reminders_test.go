@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 

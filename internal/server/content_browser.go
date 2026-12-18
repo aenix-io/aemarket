@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/api"
-	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 // The browser connector's routes (docs/design/content.md, "Connectors"):

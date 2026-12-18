@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/connectors/gmail"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 

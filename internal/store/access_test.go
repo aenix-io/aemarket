@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/aenix-io/aemarket/internal/access"
 	"github.com/aenix-io/aemarket/internal/salestest"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 )
 
 func TestAccessPolicyCommitAndReload(t *testing.T) {

@@ -1,4 +1,4 @@
-package store_test
+package gitdb_test
 
 import (
 	"context"
@@ -21,9 +21,7 @@ import (
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
-	"github.com/aenix-io/aemarket/internal/salestest"
-	"github.com/aenix-io/aemarket/internal/store"
-	model "github.com/aenix-io/aemarket/pkg/sales"
+	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 )
 
 // gate is a remote transport the tests can hold or fail: the "gate://"
@@ -132,26 +130,20 @@ func (p *gatedPush) ReceivePack(ctx context.Context, req *packp.ReferenceUpdateR
 	return p.ReceivePackSession.ReceivePack(ctx, req)
 }
 
-// gated is a store over a fresh bare remote reached through the gate, and
-// the remote's directory.
-func gated(t *testing.T) (*store.Store, string, string) {
+// gated is a DB over a fresh bare remote reached through the gate, and
+// the clone's and the remote's directories.
+func gated(t *testing.T, tune ...func(*gitdb.Options)) (*testDB, string, string) {
 	t.Helper()
 	theGate.reset()
 	t.Cleanup(theGate.reset)
-	remote := salestest.BareRemote(t)
+	remote := bareRemote(t)
 	dir := filepath.Join(t.TempDir(), "clone")
-	st := openAt(t, dir, gitstore.Remote{URL: "gate://" + remote.URL})
+	st := openDB(t, dir, gitstore.Remote{URL: "gate://" + remote.URL}, tune...)
 	return st, dir, remote.URL
 }
 
-func openAt(t *testing.T, dir string, remote gitstore.Remote) *store.Store {
-	t.Helper()
-	st, err := store.Open(context.Background(), dir, remote,
-		gitstore.Options{Committer: gitstore.Identity{Name: "t", Email: "t@test"}}, nil)
-	if err != nil {
-		t.Fatalf("open %s: %v", dir, err)
-	}
-	return st
+func backoff(base, ceiling time.Duration) func(*gitdb.Options) {
+	return func(o *gitdb.Options) { o.BackoffBase, o.BackoffMax = base, ceiling }
 }
 
 func remoteHead(t *testing.T, dir string) plumbing.Hash {
@@ -171,9 +163,7 @@ func remoteHead(t *testing.T, dir string) plumbing.Hash {
 	return ref.Hash()
 }
 
-func putCompany(st *store.Store, id string) error {
-	return st.Apply("t", "add "+id, store.Change{Companies: []model.Company{{ID: id, Name: id}}})
-}
+func putCompany(st *testDB, id string) error { return st.put(id) }
 
 func eventually(t *testing.T, within time.Duration, what string, ok func() bool) {
 	t.Helper()
@@ -186,7 +176,7 @@ func eventually(t *testing.T, within time.Duration, what string, ok func() bool)
 	}
 }
 
-func run(t *testing.T, st *store.Store) (stop func()) {
+func run(t *testing.T, st *testDB) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -197,14 +187,7 @@ func run(t *testing.T, st *store.Store) (stop func()) {
 	return stop
 }
 
-func hasCompany(st *store.Store, id string) bool {
-	for _, c := range st.Data().Companies {
-		if c.ID == id {
-			return true
-		}
-	}
-	return false
-}
+func hasCompany(st *testDB, id string) bool { return st.has(id) }
 
 // A write is acknowledged once it is committed to the clone; it does not
 // wait for the push, which happens in the background — here held at the
@@ -238,8 +221,7 @@ func TestWritesDoNotWaitForThePushAndAreCoalesced(t *testing.T) {
 // write during the backoff does not start a round; the error is reported
 // until a push succeeds.
 func TestFailedPushesBackOffAndRecover(t *testing.T) {
-	st, _, remote := gated(t)
-	st.SetBackoff(20*time.Millisecond, 80*time.Millisecond)
+	st, _, remote := gated(t, backoff(20*time.Millisecond, 80*time.Millisecond))
 	theGate.setFail(errors.New("remote down"))
 	run(t, st)
 	if err := putCompany(st, "a"); err != nil {
@@ -265,8 +247,7 @@ func TestFailedPushesBackOffAndRecover(t *testing.T) {
 
 // When the server stops, Run makes one last push.
 func TestRunPushesWhenItStops(t *testing.T) {
-	st, _, remote := gated(t)
-	st.SetBackoff(time.Hour, time.Hour)
+	st, _, remote := gated(t, backoff(time.Hour, time.Hour))
 	theGate.setFail(errors.New("remote down"))
 	stop := run(t, st)
 	if err := putCompany(st, "a"); err != nil {
@@ -292,7 +273,7 @@ func TestStartPushesWhatWasNotPushed(t *testing.T) {
 	}
 	head := st.Head()
 	theGate.setFail(nil)
-	again := openAt(t, dir, gitstore.Remote{URL: "gate://" + remote})
+	again := openDB(t, dir, gitstore.Remote{URL: "gate://" + remote})
 	if again.Head() != head || remoteHead(t, remote) != head {
 		t.Fatalf("head %s, remote %s; want both at %s", again.Head(), remoteHead(t, remote), head)
 	}
@@ -303,8 +284,7 @@ func TestStartPushesWhatWasNotPushed(t *testing.T) {
 // writable and pushable, also with writes running meanwhile.
 func TestLooseObjectsArePackedInProcess(t *testing.T) {
 	t.Setenv("PATH", "")
-	st, dir, remote := gated(t)
-	st.SetPackThresholds(60, 1000)
+	st, dir, remote := gated(t, func(o *gitdb.Options) { o.LooseThreshold, o.PackThreshold = 60, 1000 })
 	run(t, st)
 	var wg sync.WaitGroup
 	for w := range 4 {
@@ -325,17 +305,17 @@ func TestLooseObjectsArePackedInProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, 10*time.Second, "the remote catches up", func() bool { return remoteHead(t, remote) == st.Head() })
-	if n := store.LooseObjects(dir); n >= 60 {
+	if n := gitdb.LooseObjects(dir); n >= 60 {
 		t.Fatalf("%d loose objects left after packing", n)
 	}
-	fresh := salestest.OpenAt(t, gitstore.Remote{URL: remote})
-	if got := len(fresh.Data().Companies); got != 61 {
-		t.Fatalf("a fresh clone reads %d companies, want 61", got)
+	fresh := openFresh(t, gitstore.Remote{URL: remote})
+	if got := fresh.count(); got != 61 {
+		t.Fatalf("a fresh clone reads %d items, want 61", got)
 	}
-	// The clone itself reads every record from its packs after a restart.
-	reopened := openAt(t, dir, gitstore.Remote{URL: remote})
-	if got := len(reopened.Data().Companies); got != 61 {
-		t.Fatalf("the reopened clone reads %d companies, want 61", got)
+	// The clone itself reads every item from its packs after a restart.
+	reopened := openDB(t, dir, gitstore.Remote{URL: remote})
+	if got := reopened.count(); got != 61 {
+		t.Fatalf("the reopened clone reads %d items, want 61", got)
 	}
 }
 
@@ -346,8 +326,7 @@ func TestPushesCatchUpAfterOutsideRepacks(t *testing.T) {
 	if err != nil {
 		t.Skip("no git program to repack with")
 	}
-	st, dir, remote := gated(t)
-	st.SetBackoff(10*time.Millisecond, 50*time.Millisecond)
+	st, dir, remote := gated(t, backoff(10*time.Millisecond, 50*time.Millisecond))
 	run(t, st)
 	stop := make(chan struct{})
 	repacked := make(chan int)

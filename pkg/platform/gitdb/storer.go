@@ -1,4 +1,4 @@
-package store
+package gitdb
 
 import (
 	"io"

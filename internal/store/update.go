@@ -5,8 +5,8 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -34,13 +34,7 @@ const (
 
 // Version is a record's version: the blob hash of the YAML the store writes
 // for it. Two records with the same fields have the same version.
-func Version(v any) string {
-	raw, err := yaml.Marshal(v)
-	if err != nil {
-		return ""
-	}
-	return plumbing.ComputeHash(plumbing.BlobObject, raw).String()
-}
+func Version(v any) string { return gitdb.Version(v) }
 
 // Tx is the view a read-modify-write gets: the current data, read only, and
 // the record history it needs to merge.
@@ -64,27 +58,28 @@ func (s *Store) Update(actor, summary string, build func(d *model.Dataset) (Chan
 // from build is the caller's answer and is returned as is; a failed commit
 // is logged, as Apply does.
 func (s *Store) UpdateTx(actor, summary string, build func(tx *Tx) (Change, error)) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	// Every writer of the cache holds writeMu, so the cache read here stays
-	// as it is until applyHeld below. s.mu is not held during build: build
-	// may call Data(), and a read lock taken twice can deadlock.
-	s.mu.RLock()
-	d := s.data
-	s.mu.RUnlock()
-	tx := &Tx{s: s, Data: &d}
-	c, err := build(tx)
-	if err != nil {
-		return err
-	}
-	if tx.Summary != "" {
-		summary = tx.Summary
-	}
-	if err := s.applyHeld(actor, summary, c); err != nil {
-		s.log.Warn("sales: a write failed", "summary", summary, "actor", actor, "err", err)
-		return err
-	}
-	return nil
+	return s.db.Locked(func() error {
+		// Every writer of the cache holds the write lock, so the cache read
+		// here stays as it is until applyHeld below. s.mu is not held during
+		// build: build may call Data(), and a read lock taken twice can
+		// deadlock.
+		s.mu.RLock()
+		d := s.data
+		s.mu.RUnlock()
+		tx := &Tx{s: s, Data: &d}
+		c, err := build(tx)
+		if err != nil {
+			return err
+		}
+		if tx.Summary != "" {
+			summary = tx.Summary
+		}
+		if err := s.applyHeld(actor, summary, c); err != nil {
+			s.log.Warn("sales: a write failed", "summary", summary, "actor", actor, "err", err)
+			return err
+		}
+		return nil
+	})
 }
 
 // RecordPath is where a record of a kind lives in the repository; "" when

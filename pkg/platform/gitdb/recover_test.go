@@ -1,4 +1,4 @@
-package store_test
+package gitdb_test
 
 import (
 	"bufio"
@@ -14,14 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing"
-
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
-	"github.com/aenix-io/aemarket/internal/salestest"
-	"github.com/aenix-io/aemarket/internal/store"
-	model "github.com/aenix-io/aemarket/pkg/sales"
+	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 )
 
 // emptyBranch leaves the clone's branch ref as a crash between go-git's
@@ -47,7 +42,7 @@ func TestAnEmptyBranchRefIsRecoveredWithTheUnpushedWrites(t *testing.T) {
 	head := st.Head()
 	emptyBranch(t, dir)
 	theGate.setFail(nil)
-	again := openAt(t, dir, gitstore.Remote{URL: "gate://" + remote})
+	again := openDB(t, dir, gitstore.Remote{URL: "gate://" + remote})
 	if again.Head() != head {
 		t.Fatalf("recovered head %s, want %s", again.Head(), head)
 	}
@@ -65,7 +60,7 @@ func TestAnEmptyBranchRefIsRecoveredWithTheUnpushedWrites(t *testing.T) {
 // recovery takes the replayed ones, which descend from the remote's tip.
 func TestRecoveryAfterAReplayTakesTheReplayedCommits(t *testing.T) {
 	st, dir, remote := gated(t)
-	other := salestest.OpenAt(t, gitstore.Remote{URL: remote})
+	other := openFresh(t, gitstore.Remote{URL: remote})
 	theGate.setFail(errors.New("remote down"))
 	if err := putCompany(st, "mine"); err != nil {
 		t.Fatal(err)
@@ -82,7 +77,7 @@ func TestRecoveryAfterAReplayTakesTheReplayedCommits(t *testing.T) {
 	}
 	head := st.Head()
 	emptyBranch(t, dir)
-	again := openAt(t, dir, gitstore.Remote{URL: "gate://" + remote})
+	again := openDB(t, dir, gitstore.Remote{URL: "gate://" + remote})
 	if again.Head() != head || !hasCompany(again, "mine") || !hasCompany(again, "theirs") {
 		t.Fatalf("recovered %s (want %s) with mine=%v theirs=%v", again.Head(), head, hasCompany(again, "mine"), hasCompany(again, "theirs"))
 	}
@@ -106,97 +101,13 @@ func TestAnUnrecoverableCloneRefusesToStartAndIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	emptyBranch(t, dir)
-	_, err := store.Open(context.Background(), dir, gitstore.Remote{URL: "gate://" + remote},
-		gitstore.Options{Committer: gitstore.Identity{Name: "t", Email: "t@test"}}, nil)
-	if !errors.Is(err, store.ErrUnrecoverable) || !strings.Contains(err.Error(), dir) {
+	_, err := tryOpen(dir, gitstore.Remote{URL: "gate://" + remote})
+	if !errors.Is(err, gitdb.ErrUnrecoverable) || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("open: %v; want ErrUnrecoverable naming %s", err, dir)
 	}
 	if _, err := os.Stat(obj); err != nil {
 		t.Fatalf("the clone was touched: %v", err)
 	}
-}
-
-// R10-4: a file that does not decode is named by BrokenFiles, and a write
-// that would replace it is refused with an error naming it; other records
-// are written as usual.
-func TestABrokenFileIsReportedAndNeverOverwritten(t *testing.T) {
-	f := salestest.New(t)
-	if err := f.Store.Apply("t", "add", store.Change{Companies: []model.Company{{ID: "01KBROKEN0000000000000000A", Name: "Acme"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Store.Sync(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	// Someone breaks the company's file and the settings in the repository.
-	repo := handClone(t, f.Remote.URL, filepath.Join(t.TempDir(), "hand"))
-	if _, err := repo.Commit(gitstore.Action{Name: "hand", Summary: "break"}, []gitstore.FileWrite{
-		{Path: "companies/01KBROKEN0000000000000000A.yaml", Data: []byte("name: [unclosed\n")},
-		{Path: "sales.yaml", Data: []byte("stale_days: {\n")},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Push(context.Background(), f.Remote); err != nil {
-		t.Fatal(err)
-	}
-	st := salestest.OpenAt(t, f.Remote)
-	got := st.BrokenFiles()
-	if len(got) != 2 {
-		t.Fatalf("broken files: %+v", got)
-	}
-	var be *store.BrokenFileError
-	err := st.Apply("t", "rename", store.Change{Companies: []model.Company{{ID: "01KBROKEN0000000000000000A", Name: "Acme 2"}}})
-	if !errors.As(err, &be) || be.Path != "companies/01KBROKEN0000000000000000A.yaml" || !strings.Contains(err.Error(), be.Path) {
-		t.Fatalf("write to the broken company: %v", err)
-	}
-	settings := model.DefaultSettings()
-	if err := st.Apply("t", "settings", store.Change{Settings: &settings}); !errors.As(err, &be) || be.Path != "sales.yaml" {
-		t.Fatalf("write to the broken settings: %v", err)
-	}
-	if err := st.Apply("t", "other", store.Change{Companies: []model.Company{{ID: "01KOTHER00000000000000000B", Name: "Other"}}}); err != nil {
-		t.Fatalf("a write to another record: %v", err)
-	}
-	// Once the file is fixed in the repository and read again, writes pass.
-	if _, err := repo.Commit(gitstore.Action{Name: "hand", Summary: "fix"}, []gitstore.FileWrite{
-		{Path: "companies/01KBROKEN0000000000000000A.yaml", Data: []byte("name: Acme\n")},
-		{Path: "sales.yaml", Data: []byte("stale_days: 14\n")},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Push(context.Background(), f.Remote); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Sync(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(st.BrokenFiles()) != 0 {
-		t.Fatalf("still broken after the fix: %+v", st.BrokenFiles())
-	}
-	if err := st.Apply("t", "rename", store.Change{Companies: []model.Company{{ID: "01KBROKEN0000000000000000A", Name: "Acme 2"}}}); err != nil {
-		t.Fatalf("write after the fix: %v", err)
-	}
-}
-
-// handClone is a plain gitstore clone of the remote, to write to it as a
-// person editing the repository would.
-func handClone(t *testing.T, url, dir string) *gitstore.Repo {
-	t.Helper()
-	if _, err := git.PlainClone(dir, true, &git.CloneOptions{URL: url, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true}); err != nil {
-		t.Fatal(err)
-	}
-	r, err := git.PlainOpen(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := gitstore.Open(r.Storer, gitstore.Options{Dir: dir, Committer: gitstore.Identity{Name: "hand", Email: "hand@test"}})
-	// The tracking ref gitstore pushes against.
-	head, err := r.Reference(plumbing.NewBranchReferenceName("main"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Storer.SetReference(plumbing.NewHashReference(plumbing.NewRemoteReferenceName("origin", "main"), head.Hash())); err != nil {
-		t.Fatal(err)
-	}
-	return repo
 }
 
 // The crash test: a writer process is killed with SIGKILL at a random
@@ -208,8 +119,8 @@ func TestNoAcknowledgedWriteIsLostWhenTheProcessIsKilled(t *testing.T) {
 	if testing.Short() {
 		t.Skip("kills child processes")
 	}
-	remote := salestest.BareRemote(t)
-	salestest.OpenAt(t, remote) // the first commit
+	remote := bareRemote(t)
+	openFresh(t, remote) // the first commit
 	dir := filepath.Join(t.TempDir(), "clone")
 	var acked []string
 	rng := rand.New(rand.NewPCG(5, 7))
@@ -256,11 +167,11 @@ func TestNoAcknowledgedWriteIsLostWhenTheProcessIsKilled(t *testing.T) {
 	if len(acked) == 0 {
 		t.Fatal("the writer acknowledged nothing")
 	}
-	st := openAt(t, dir, remote)
+	st := openDB(t, dir, remote)
 	if err := st.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	fresh := salestest.OpenAt(t, remote)
+	fresh := openFresh(t, remote)
 	for _, id := range acked {
 		if !hasCompany(st, id) {
 			t.Fatalf("acknowledged write %s is missing from the clone (%d acknowledged)", id, len(acked))
@@ -279,7 +190,7 @@ func TestCrashWriter(t *testing.T) {
 	if dir == "" {
 		t.Skip("run by TestNoAcknowledgedWriteIsLostWhenTheProcessIsKilled")
 	}
-	st := openAt(t, dir, gitstore.Remote{URL: os.Getenv("STORE_CRASH_REMOTE")})
+	st := openDB(t, dir, gitstore.Remote{URL: os.Getenv("STORE_CRASH_REMOTE")})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go st.Run(ctx, time.Hour)

@@ -1,4 +1,4 @@
-package server
+package authn
 
 import (
 	"net/http"
@@ -40,29 +40,29 @@ func TestEncryptedSessionPersistence(t *testing.T) {
 	}
 }
 func TestOriginCheck(t *testing.T) {
-	s := &Server{cfg: Config{PublicURL: "https://market.example"}}
+	s := newTest(Config{PublicURL: "https://market.example"})
 	for _, origin := range []string{"", "https://evil.example", "https://market.example.evil"} {
 		r := httptest.NewRequest("POST", "https://market.example/api/state", nil)
 		r.Header.Set("Origin", origin)
-		if s.sameOrigin(r) {
+		if s.SameOrigin(r) {
 			t.Errorf("accepted %q", origin)
 		}
 	}
 	r := httptest.NewRequest("POST", "https://market.example/api/state", nil)
 	r.Header.Set("Origin", "https://market.example")
-	if !s.sameOrigin(r) {
+	if !s.SameOrigin(r) {
 		t.Fatal("same origin refused")
 	}
 }
 
 func TestLogoutRevokesSession(t *testing.T) {
-	s := New(Config{PublicURL: "https://market.test"}, nil)
+	s := newTest(Config{PublicURL: "https://market.test"})
 	id := s.auth.putSession(persistedSession{Principal: "github:alice", Created: time.Now()})
 	r := httptest.NewRequest("POST", "/auth/logout", nil)
 	r.Header.Set("Origin", "https://market.test")
 	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: id})
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
+	s.handler().ServeHTTP(w, r)
 	if w.Code != 303 {
 		t.Fatal(w.Code)
 	}

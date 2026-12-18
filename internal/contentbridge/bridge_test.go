@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/api"
-	"github.com/aenix-io/aemarket/internal/blobstore"
 	"github.com/aenix-io/aemarket/internal/contentbridge"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 var png = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40)...)

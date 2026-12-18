@@ -38,6 +38,14 @@ spec:
             - name: {{ $env }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- with .Values.siblings.products }}
+            - name: AEMARKET_PRODUCTS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.siblings.corsOrigins }}
+            - name: AEMARKET_CORS_ORIGINS
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.timezone }}
             - name: AEMARKET_TZ
               value: {{ . | quote }}

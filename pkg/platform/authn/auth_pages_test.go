@@ -1,4 +1,4 @@
-package server
+package authn
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ func TestLoginPages(t *testing.T) {
 		{"denied", Config{GitHubClientID: "gh"}, true, 403, "This account has no access to aemarket. Ask an administrator.", "<script"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &Server{cfg: tc.cfg}
+			s := newTest(tc.cfg)
 			w := httptest.NewRecorder()
 			s.renderLogin(w, httptest.NewRequest("GET", "/auth/login?return=%2Fpeople", nil), tc.denied)
 			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.contains) || strings.Contains(w.Body.String(), tc.absent) {
@@ -39,7 +39,7 @@ func TestLoginPages(t *testing.T) {
 
 func TestConsentPageEscapesClient(t *testing.T) {
 	var out bytes.Buffer
-	err := consentPage.Execute(&out, map[string]string{"Client": "<script>alert(1)</script>", "Redirect": "https://client.test/callback", "Key": "request-key"})
+	err := consentPage.Execute(&out, map[string]string{"Product": "aemarket", "Client": "<script>alert(1)</script>", "Redirect": "https://client.test/callback", "Key": "request-key"})
 	if err != nil {
 		t.Fatal(err)
 	}

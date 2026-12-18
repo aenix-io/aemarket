@@ -25,6 +25,7 @@ type MeResponse struct {
 	CanAdmin   bool                    `json:"can_admin"`
 	CanWrite   bool                    `json:"can_write"`
 	AemanURL   string                  `json:"aeman_url,omitempty"`
+	Products   []Product               `json:"products,omitempty"`
 	Pipedrive  PipedriveInfo           `json:"pipedrive"`
 	Connectors connectors.Capabilities `json:"connectors"`
 	// Today is the server's working day.
@@ -42,11 +43,11 @@ type MeResponse struct {
 
 func (h *Handler) me(v Visitor) MeResponse {
 	if v.OnlyReviewer() {
-		return MeResponse{Me: v.Login, Role: v.Role(), Today: h.svc.Today(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone()}
+		return MeResponse{Me: v.Login, Role: v.Role(), Products: h.Products, Today: h.svc.Today(), Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone()}
 	}
 	ok, url := h.svc.PipedriveInfo()
 	set := h.svc.Settings().Normalized()
-	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL,
+	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL, Products: h.Products,
 		Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly}, Connectors: h.svc.Connectors(), Today: h.svc.Today(),
 		Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames(), Users: h.svc.UserSeats(), Settings: &set}
 }

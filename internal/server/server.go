@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"sync/atomic"
 
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -22,6 +21,8 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/mcptools"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/authn"
+	"github.com/aenix-io/aemarket/pkg/platform/problem"
 )
 
 const maxBody = 16 << 20
@@ -34,6 +35,14 @@ type Config struct {
 	OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCName, OIDCHostedDomain string
 	Admins                                                                 []string
 	AemanURL                                                               string
+	// Products are the sibling products the sidebar may link to
+	// (AEMARKET_PRODUCTS); their access URLs' origins join the app's
+	// connect-src.
+	Products []api.Product
+	// CORSOrigins are the sibling products' origins whose browser UI may
+	// read GET /api/access and GET /api/crm/… with the visitor's session
+	// (AEMARKET_CORS_ORIGINS).
+	CORSOrigins []string
 
 	DevLogin string
 	// UI is the built frontend (web/dist); nil serves a note instead.
@@ -70,8 +79,7 @@ type Server struct {
 	cfg      Config
 	svc      *service.Service
 	handler  http.Handler
-	auth     *authManager
-	oauth    *oauthServer
+	gate     *authn.Gate
 }
 
 // New builds the server over the service.
@@ -89,11 +97,10 @@ func New(cfg Config, svc *service.Service) *Server {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &Server{cfg: cfg, svc: svc, auth: newAuth(cfg), oauth: newOAuth(cfg)}
+	s := &Server{cfg: cfg, svc: svc}
+	s.gate = authn.New(s.authConfig())
 	mux := http.NewServeMux()
-	s.registerAuth(mux)
-	s.registerOAuth(mux)
-	s.registerAccess(mux)
+	s.gate.Register(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("POST /hooks/backup", s.backupHook)
@@ -101,6 +108,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	h := api.NewHandler(svc, s.visitor)
 	h.PublicURL = cfg.PublicURL
 	h.AemanURL = cfg.AemanURL
+	h.Products = cfg.Products
 	h.Register(mux)
 	mux.HandleFunc("POST /hooks/pipedrive", s.pipedriveHook)
 	s.registerForms(mux)
@@ -109,8 +117,9 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
 	s.registerUI(mux)
-	s.handler = withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		securityHeaders(w, r)
+	csp := appCSP(productOrigins(cfg.Products))
+	s.handler = authn.CORS(cfg.CORSOrigins, CORSPrefixes, withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w, r, csp)
 		if r.Body != nil {
 			limit := int64(maxBody)
 			if r.Method == http.MethodPost && r.URL.Path == api.Prefix+"/files" || api.IsContentUpload(r) {
@@ -124,19 +133,19 @@ func New(cfg Config, svc *service.Service) *Server {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	return s
 }
+
+// CORSPrefixes are the routes a sibling product's browser UI reads with the
+// visitor's session: the visitor's access, and the CRM's companies and
+// deals it searches.
+var CORSPrefixes = []string{"/api/access", "/api/crm/"}
 
 // Handler is the server's HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
+func writeJSON(w http.ResponseWriter, status int, v any) { problem.JSON(w, status, v) }
 
 // healthz answers 200 whenever the server serves, so the readiness probe
 // keeps it in the service; what is wrong is said in the body. A file of the
@@ -177,9 +186,9 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 
 // mcpHandler serves stateless tools to an authenticated bearer principal.
 func (s *Server) mcpHandler() http.Handler {
-	type visitorKey struct{}
 	inner := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		v, _ := r.Context().Value(visitorKey{}).(service.Visitor)
+		id, _ := authn.IdentityFrom(r.Context())
+		v := visitorOf(id)
 		srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
 		mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
 		return srv
@@ -188,15 +197,7 @@ func (s *Server) mcpHandler() http.Handler {
 		// Every request is authenticated; the public host may reach a local proxy.
 		DisableLocalhostProtection: true,
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v, err := s.bearerVisitor(r)
-		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+strings.TrimRight(s.cfg.PublicURL, "/")+`/.well-known/oauth-protected-resource/mcp"`)
-			api.WriteProblem(w, http.StatusUnauthorized, "notAuthenticated", "bearer authentication required")
-			return
-		}
-		inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, v)))
-	})
+	return s.gate.MCP(inner)
 }
 
 // ErrNotLoopback refuses a dev login on an address others can reach.

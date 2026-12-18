@@ -14,6 +14,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/service"
+	pproblem "github.com/aenix-io/aemarket/pkg/platform/problem"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -34,8 +35,24 @@ type Handler struct {
 	// sign-in's return address; empty reads it from the request.
 	PublicURL string
 	AemanURL  string
+	// Products are the sibling products the shell may list in the sidebar
+	// (AEMARKET_PRODUCTS).
+	Products []Product
 	// cache keeps the encoded answers of the large reads (state_cache.go).
 	cache encoded
+}
+
+// Product is a sibling product on the same sign-in, such as the finance
+// portal. The shell lists it in the sidebar when GET Access, asked with the
+// visitor's cookies, answers 200 with a role.
+type Product struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Icon is a name of the UI kit's icon set.
+	Icon string `json:"icon"`
+	// URL is the product's UI; Access its GET /api/access.
+	URL    string `json:"url"`
+	Access string `json:"access"`
 }
 
 // NewHandler builds the REST surface over the service.
@@ -66,21 +83,13 @@ func WriteProblem(w http.ResponseWriter, status int, code, detail string) {
 // WriteProblemDebug answers a problem with technical details for
 // administrators besides the sentence for people.
 func WriteProblemDebug(w http.ResponseWriter, status int, code, detail, debug string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: http.StatusText(status), Status: status,
-		Detail: service.Sentence(detail), Code: code, Debug: debug})
+	pproblem.WriteDebug(w, status, code, service.Sentence(detail), debug)
 }
 
 // internalDetail is what people read when the server fails unexpectedly.
 const internalDetail = "Something went wrong on the server. Try again; if it keeps happening, tell an administrator."
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
+func writeJSON(w http.ResponseWriter, status int, v any) { pproblem.JSON(w, status, v) }
 
 func writeErr(w http.ResponseWriter, err error) {
 	if c, ok := service.AsConflict(err); ok {

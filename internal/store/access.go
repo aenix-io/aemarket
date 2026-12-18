@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/aenix-io/aemarket/internal/access"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"gopkg.in/yaml.v3"
 
@@ -13,26 +13,27 @@ import (
 
 // Policy returns the policy at the current data repository commit.
 func (s *Store) Policy() (access.Policy, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	var p access.Policy
-	head := s.repo.Head()
-	if s.policyHead != head {
-		var raw []byte
-		err := s.reindexed("read policy", func() error {
-			var err error
-			raw, err = s.readPolicyLocked()
-			return err
-		})
-		if err != nil {
-			return p, err
+	err := s.db.Locked(func() error {
+		head := s.repo.Head()
+		if s.policyHead != head {
+			var raw []byte
+			err := s.reindexed("read policy", func() error {
+				var err error
+				raw, err = s.readPolicyLocked()
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			s.policyRaw, s.policyHead = raw, head
 		}
-		s.policyRaw, s.policyHead = raw, head
-	}
-	if err := yaml.Unmarshal(s.policyRaw, &p); err != nil {
-		return p, errors.New("invalid stored access policy")
-	}
-	return p, nil
+		if err := yaml.Unmarshal(s.policyRaw, &p); err != nil {
+			return errors.New("invalid stored access policy")
+		}
+		return nil
+	})
+	return p, err
 }
 
 // SetPolicy commits a policy under the acting user's stable id.
@@ -41,15 +42,8 @@ func (s *Store) SetPolicy(actor string, p access.Policy) error {
 	if err != nil {
 		return err
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err = s.repo.Commit(gitstore.Action{Name: "access-policy", Actor: actor, Summary: "access: update policy"}, []gitstore.FileWrite{{Path: "access/policy.yaml", Data: raw}})
-	if err != nil {
+	if err := s.db.Commit(actor, "update the access policy", []gitstore.FileWrite{{Path: "access/policy.yaml", Data: raw}}, nil); err != nil {
 		return errors.New("could not commit access policy")
-	}
-	select {
-	case s.kick <- struct{}{}:
-	default:
 	}
 	return nil
 }

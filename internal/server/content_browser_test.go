@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/access"
-	"github.com/aenix-io/aemarket/internal/blobstore"
 	content "github.com/aenix-io/aemarket/internal/content"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/store"
 	pub "github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 )
 
 const browserToken = "worker-secret-token"
@@ -64,7 +64,7 @@ func newBrowserWorld(t *testing.T, viewURL string) *browserWorld {
 	s := New(Config{PublicURL: "https://market.test", Admins: []string{"github:root"}}, f.Svc)
 	ids := map[string]string{}
 	for _, login := range []string{"editor", "root"} {
-		ids[login] = s.auth.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
