@@ -229,6 +229,53 @@ func (b *actionBuilder) push() {
 		}
 		b.add(ActionPush, "c:"+c.ID, companyItem(c, "", "A commercial answer from "+strings.Join(who, ", ")))
 	}
+	// The people without a company of ours (industry, science) hand over
+	// on their own, so a commercial answer never drops out of the queue.
+	var commercial []PersonView
+	for _, p := range b.v.People {
+		if _, ours := b.companies[p.CompanyID]; p.Stage == StageCommercial && !ours {
+			commercial = append(commercial, p)
+		}
+	}
+	for _, p := range sortedPeople(commercial) {
+		if _, ok, _ := b.v.PersonCanHandOver(p.ID); ok {
+			b.add(ActionPush, "p:"+p.ID, b.personItem(p, "", "A commercial answer: create the deal"))
+		}
+	}
+}
+
+// PersonCanHandOver reports whether "Create deal" may open a deal for a
+// person on their own: a commercial answer, a category that makes deals,
+// no company of ours to hand over instead, and no open or won deal of
+// theirs in the CRM yet; else why not.
+func (v View) PersonCanHandOver(personID string) (PersonView, bool, string) {
+	var p PersonView
+	for _, x := range v.People {
+		if x.ID == personID {
+			p = x
+		}
+	}
+	switch {
+	case p.ID == "":
+		return p, false, "No such person"
+	case p.Alumni:
+		return p, false, p.Name + " has left; hand over the company they moved to"
+	case p.Stage != StageCommercial:
+		return p, false, "Only after a commercial answer: a meeting booked or a price asked"
+	case !p.Category.Deals():
+		return p, false, "Foundations and communities are relationships, not deals"
+	}
+	for _, c := range v.Companies {
+		if c.ID == p.CompanyID {
+			return p, false, "Hand over " + c.Name + ", the company " + p.Name + " works at"
+		}
+	}
+	for _, d := range v.CRM.Deals {
+		if d.Status != DealLost && (d.PrimaryPersonID == p.ID || containsString(d.PersonIDs, p.ID)) {
+			return p, false, p.Name + " already has the deal " + d.Title
+		}
+	}
+	return p, true, ""
 }
 
 // approve: the sequences' drafts waiting for the owner, oldest first.
@@ -552,6 +599,13 @@ func (b *actionBuilder) update() {
 		it.Research, it.People = research, ppl
 		b.groups[ActionUpdate] = append(b.groups[ActionUpdate], it)
 	}
+}
+
+// sortedPeople are the people by name.
+func sortedPeople(ps []PersonView) []PersonView {
+	out := append([]PersonView(nil), ps...)
+	sort.SliceStable(out, func(i, j int) bool { return lessName(out[i].Name, out[j].Name) })
+	return out
 }
 
 func sortedCompanies(cs []CompanyView, less func(a, b CompanyView) bool) []CompanyView {
