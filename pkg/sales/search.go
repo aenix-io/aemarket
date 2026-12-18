@@ -9,12 +9,13 @@ import (
 )
 
 // The command palette's record search (docs/design/crm-ux.md 3.2): one
-// query over deals, companies, people, forms and campaigns, matched without
+// query over deals, companies, people, forms, campaigns, playbooks and the
+// articles of Content (which the service adds, see SearchMore), matched without
 // regard to case or accents (Fold), so "muller" finds "Müller". Pure.
 
 // SearchKinds are the record kinds the search returns, in the order of the
 // prefixes the palette offers.
-var SearchKinds = []string{"deal", "company", "person", "form", "campaign"}
+var SearchKinds = []string{"deal", "company", "person", "form", "campaign", "playbook", "article"}
 
 // SearchHit is one record that matches a query.
 type SearchHit struct {
@@ -118,6 +119,48 @@ func Search(d Dataset, q string, kinds []string, limit int) []SearchHit {
 			add("campaign", c.ID, c.Name, join("campaign", string(c.Status)))
 		}
 	}
+	if on("playbook") {
+		for _, p := range d.Playbooks {
+			add("playbook", p.ID, p.Name, join("playbook", p.ID), p.ID)
+		}
+	}
+	return rankHits(out, limit)
+}
+
+// SearchItem is a record kept outside the dataset (an article of Content)
+// for SearchMore.
+type SearchItem struct {
+	Kind, ID, Label, Detail string
+	Keywords                []string
+}
+
+// SearchMore adds the items matching q to the hits of Search, ranked
+// together, at most limit (20 when limit <= 0).
+func SearchMore(hits []SearchHit, q string, items []SearchItem, limit int) []SearchHit {
+	words := strings.Fields(Fold(q))
+	if len(words) == 0 {
+		return hits
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	out := append([]SearchHit(nil), hits...)
+	for _, it := range items {
+		fk := make([]string, 0, len(it.Keywords))
+		for _, k := range it.Keywords {
+			if k != "" {
+				fk = append(fk, Fold(k))
+			}
+		}
+		if sc := matchScore(words, Fold(it.Label), fk); sc > 0 {
+			out = append(out, SearchHit{Kind: it.Kind, ID: it.ID, Label: it.Label, Detail: it.Detail, Score: sc})
+		}
+	}
+	return rankHits(out, limit)
+}
+
+// rankHits sorts the hits best first and keeps at most limit.
+func rankHits(out []SearchHit, limit int) []SearchHit {
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Score != out[j].Score {
 			return out[i].Score > out[j].Score

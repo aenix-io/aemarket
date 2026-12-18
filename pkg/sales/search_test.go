@@ -59,3 +59,19 @@ func TestSearch(t *testing.T) {
 		t.Errorf("detail: %+v", got)
 	}
 }
+
+func TestSearchFindsPlaybooksAndArticles(t *testing.T) {
+	d := Dataset{Playbooks: []Playbook{{ID: "d100-multi", Name: "Dream 100 — multithread"}}, Companies: []Company{{ID: "c", Name: "Multitude"}}}
+	hits := Search(d, "multi", nil, 10)
+	if len(hits) != 2 || hits[0].Kind != "company" || hits[1].Kind != "playbook" || hits[1].ID != "d100-multi" {
+		t.Fatalf("a playbook is found by its name: %+v", hits)
+	}
+	more := SearchMore(hits, "multi", []SearchItem{{Kind: "article", ID: "a1", Label: "Multi-tenancy in Cozystack", Keywords: []string{"multi-tenancy"}},
+		{Kind: "article", ID: "a2", Label: "Unrelated"}}, 10)
+	if len(more) != 3 || more[1].Kind != "article" || more[1].ID != "a1" {
+		t.Fatalf("an article joins the ranking by the same score: %+v", more)
+	}
+	if got := SearchMore(hits, "multi", nil, 1); len(got) != 1 {
+		t.Fatalf("the limit holds: %+v", got)
+	}
+}

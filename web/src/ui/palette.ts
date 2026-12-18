@@ -6,10 +6,10 @@
 import type { IconName } from "./icons";
 import { fold } from "./fold";
 
-export type CommandKind = "command" | "nav" | "setting" | "person" | "company" | "deal" | "form" | "campaign" | "view";
+export type CommandKind = "command" | "nav" | "setting" | "person" | "company" | "deal" | "form" | "campaign" | "playbook" | "article" | "view";
 
 /** RECORD_KINDS: the kinds listed under Records and kept in Recent. */
-export const RECORD_KINDS: readonly CommandKind[] = ["deal", "company", "person", "form", "campaign"];
+export const RECORD_KINDS: readonly CommandKind[] = ["deal", "company", "person", "form", "campaign", "playbook", "article"];
 
 export interface Command {
   id: string;
@@ -155,6 +155,8 @@ export function groupOf(c: Command): GroupName {
     case "deal":
     case "form":
     case "campaign":
+    case "playbook":
+    case "article":
       return "Records";
     case "nav":
     case "view":
@@ -172,7 +174,7 @@ export function groupOf(c: Command): GroupName {
 const KIND_BONUS: Partial<Record<CommandKind, number>> = { deal: 40, company: 10, person: 10 };
 
 /** KIND_WORD: the kind a record result shows next to its name. */
-export const KIND_WORD: Partial<Record<CommandKind, string>> = { deal: "Deal", company: "Company", person: "Person", form: "Form", campaign: "Campaign" };
+export const KIND_WORD: Partial<Record<CommandKind, string>> = { deal: "Deal", company: "Company", person: "Person", form: "Form", campaign: "Campaign", playbook: "Playbook", article: "Article" };
 
 export interface Ranked {
   group: string;

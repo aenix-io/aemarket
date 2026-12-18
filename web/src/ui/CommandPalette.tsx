@@ -75,7 +75,7 @@ function save(key: string, v: unknown) {
   }
 }
 
-const KIND_ICON: Record<string, IconName> = { person: "person", company: "company", deal: "deal", form: "form", campaign: "send", nav: "arrow-right", view: "table", setting: "settings", command: "dot" };
+export const KIND_ICON: Record<string, IconName> = { person: "person", company: "company", deal: "deal", form: "form", campaign: "send", playbook: "sequence", article: "text", nav: "arrow-right", view: "table", setting: "settings", command: "dot" };
 
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const registry = useMemo(() => new CommandRegistry(), []);
@@ -284,7 +284,7 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
                       onPointerMove={() => i !== s.active && dispatch({ type: "set", index: i })}
                       onClick={(e) => choose(c, e.metaKey || e.ctrlKey)}
                     >
-                      <Icon name={c.icon ?? KIND_ICON[c.kind ?? "command"]} />
+                      <Icon name={c.icon ?? KIND_ICON[c.kind ?? "command"] ?? "dot"} />
                       <span className="ui-palette-label">{c.label}</span>
                       {c.kind && KIND_WORD[c.kind] && <span className="ui-palette-kind">{KIND_WORD[c.kind]}</span>}
                       {c.detail && <span className="ui-palette-detail">{c.detail}</span>}
