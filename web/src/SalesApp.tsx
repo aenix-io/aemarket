@@ -57,6 +57,7 @@ const ActionsScreen = lazy(() => import("./screens/Actions").then((m) => ({ defa
 const FeedbackScreen = lazy(() => import("./screens/Feedback").then((m) => ({ default: m.FeedbackScreen })));
 const HelpScreen = lazy(() => import("./screens/Help").then((m) => ({ default: m.HelpScreen })));
 const MailboxesScreen = lazy(() => import("./screens/Mailboxes").then((m) => ({ default: m.MailboxesScreen })));
+const AttributionScreen = lazy(() => import("./screens/Attribution").then((m) => ({ default: m.AttributionScreen })));
 const SequencesScreen = lazy(() => import("./screens/Sequences").then((m) => ({ default: m.SequencesScreen })));
 const AccessScreen = lazy(() => import("./screens/Access").then((m) => ({ default: m.AccessScreen })));
 const PeopleScreen = lazy(() => import("./screens/People").then((m) => ({ default: m.PeopleScreen })));
@@ -144,6 +145,8 @@ function DreamScreen({ route }: { route: Route }) {
       return <SequencesScreen />;
     case "mailboxes":
       return <MailboxesScreen />;
+    case "attribution":
+      return <AttributionScreen />;
     case "today":
       return <TodayScreen />;
     case "help":
@@ -465,6 +468,14 @@ function SalesShell() {
             href: routeHref({ view: "sequences", query: {} }),
             chord: "o",
             tabs: OUTREACH_TABS.filter((t) => (!t.admin || me?.can_admin) && (!t.write || me?.can_write)).map((t) => ({ id: t.tab, label: t.label, href: routeHref({ view: t.tab, query: {} }), chord: CHORDS[t.tab] })),
+          },
+          {
+            id: "attribution",
+            label: "Attribution",
+            icon: "chart",
+            href: routeHref({ view: "attribution", query: {} }),
+            chord: "r",
+            tabs: [],
           },
           {
             id: "campaigns",
