@@ -71,8 +71,10 @@ func TestLockedReadModifyWrite(t *testing.T) {
 	if err != nil || !mirrored || db.Head() == head {
 		t.Fatalf("commit held: %v mirrored=%v", err, mirrored)
 	}
-	if err := db.Commit("t", "nothing", nil, func() { t.Fatal("after ran without a commit") }); err != nil {
-		t.Fatal(err)
+	head = db.Head()
+	ran := false
+	if err := db.Commit("t", "nothing", nil, func() { ran = true }); err != nil || !ran || db.Head() != head {
+		t.Fatalf("no files: %v ran=%v moved=%v", err, ran, db.Head() != head)
 	}
 }
 

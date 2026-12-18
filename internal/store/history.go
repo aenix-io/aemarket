@@ -22,6 +22,9 @@ func (s *Store) FileAt(hash, p string) ([]byte, bool, error) { return s.db.FileA
 // restoring earlier contents verbatim, such as undoing an import; record
 // writes go through Apply.
 func (s *Store) WriteFiles(actor, summary string, files []gitstore.FileWrite) error {
+	if len(files) == 0 {
+		return nil
+	}
 	return s.db.Locked(func() error {
 		if err := s.db.CommitHeld(actor, summary, files, nil); err != nil {
 			return err

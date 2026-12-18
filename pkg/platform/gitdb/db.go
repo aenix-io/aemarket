@@ -193,8 +193,9 @@ func (d *DB) Repacks() int64 { return d.repacks.Load() }
 // Commit writes files as one commit by actor, with the subject
 // "<Name>: <summary>", holding the write lock. after (may be nil) runs
 // under the same lock once the commit succeeded, to mirror the change in
-// the caller's cache; then the background sync is kicked. No files is no
-// commit.
+// the caller's cache; then the background sync is kicked. Writes that
+// change nothing (no files, the same bytes, a delete of a missing file)
+// make no commit, as gitstore does, and after still runs.
 func (d *DB) Commit(actor, summary string, files []gitstore.FileWrite, after func()) error {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
@@ -213,19 +214,25 @@ func (d *DB) Locked(fn func() error) error {
 // CommitHeld is Commit for a caller that holds the write lock (inside
 // Locked or Options.Load's caller).
 func (d *DB) CommitHeld(actor, summary string, files []gitstore.FileWrite, after func()) error {
-	if len(files) == 0 {
-		return nil
+	if len(files) > 0 {
+		if err := d.commit(actor, summary, files); err != nil {
+			return err
+		}
 	}
+	if after != nil {
+		after()
+	}
+	d.Kick()
+	return nil
+}
+
+func (d *DB) commit(actor, summary string, files []gitstore.FileWrite) error {
 	if err := d.Reindexed("commit", func() error {
 		_, err := d.repo.Commit(gitstore.Action{Name: d.name, Actor: actor, Summary: d.name + ": " + summary}, files)
 		return err
 	}); err != nil {
 		return fmt.Errorf("%s: commit: %w", d.name, err)
 	}
-	if after != nil {
-		after()
-	}
-	d.Kick()
 	return nil
 }
 
