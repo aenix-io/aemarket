@@ -187,4 +187,5 @@ export const crmApi = {
   putSettings: (s: CRMSettings) => request<CRMSettings>("PUT", "/api/crm/settings", s),
   sendMail: (b: { mailbox_id: string; to: string[]; subject: string; body_text: string; deal_id?: string }) => request<{ pending_id: string }>("POST", "/api/crm/mail/send", b),
   mailboxes: () => request<CRMMailbox[]>("GET", "/api/crm/mail/mailboxes").then((m) => m ?? []),
+  importPipedriveLabels: () => request<{ companies: number; people: number }>("POST", "/api/crm/labels/import-pipedrive"),
 };

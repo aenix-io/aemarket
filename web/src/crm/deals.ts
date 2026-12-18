@@ -123,9 +123,9 @@ export function nextTasks(activities: Activity[]): Map<string, Activity> {
 
 /** nextStepOf: what the card says comes next: the next open task, else the
  *  deal's own next step; nothing when neither is set. */
-export function nextStepOf(d: Deal, task: Activity | undefined): { text: string; due?: string } | undefined {
+export function nextStepOf(d: Deal, task: Activity | undefined): { text: string; due?: string; kind?: string } | undefined {
   if (task) {
-    return { text: task.subject, due: task.due };
+    return { text: task.subject, due: task.due, kind: task.kind };
   }
   if (d.next_step) {
     return { text: d.next_step, due: d.next_step_at };

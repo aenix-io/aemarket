@@ -84,6 +84,25 @@ export interface TaskList {
   next_steps: NextStepView[];
   total: number;
   owners: string[];
+  /** care: the open deals nothing is planned on, and the stale ones. */
+  care?: DealCareView[];
+}
+
+/** DealCareView: an open deal without a next step, or left in its stage
+ *  longer than the stage allows. */
+export interface DealCareView {
+  deal_id: string;
+  deal_title: string;
+  company_id?: string;
+  company_name?: string;
+  person_ids?: string[];
+  owner?: string;
+  stage_name?: string;
+  amount?: number;
+  currency?: string;
+  no_step: boolean;
+  rotting: boolean;
+  days_in_stage?: number;
 }
 
 export interface TaskQuery {
@@ -373,6 +392,25 @@ export interface Dashboard {
   activity: { weeks: DashActivityWeek[]; overdue: DashOverdue[] };
   forms: DashForm[];
   outreach: DashOutreachLine[];
+  owners?: DashOwner[];
+}
+
+/** DashOwner: one owner's open pipeline now, their won and lost in the
+ *  period and the care their deals need now. */
+export interface DashOwner {
+  owner: string;
+  open: number;
+  open_amount: number;
+  weighted: number;
+  won: number;
+  won_amount: number;
+  lost: number;
+  lost_amount: number;
+  win_rate: number;
+  open_tasks: number;
+  overdue_tasks: number;
+  no_next_step: number;
+  rotting: number;
 }
 
 export interface DashboardQuery {

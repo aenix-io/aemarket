@@ -14,6 +14,8 @@ import { mailApi, type MailboxView, type ThreadBrief, type ThreadDetail, type Th
 import { addressOf, bodyDoc, fileSize, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
 import { clearDraft, loadDraft, NEW_DRAFT_KEY, saveDraft, settleOutcome, threadDraftKey } from "./mailDrafts";
 import { errorText, useLoad } from "./useLoad";
+import { filled, unfilled, useTemplates, varsFor, type TemplateVars } from "./templates";
+import { userName } from "../users";
 
 import "./forms.css";
 import "./mail.css";
@@ -871,12 +873,19 @@ function checkDraft(d: Draft): string {
   if (!d.body.trim()) {
     return "Write the message.";
   }
+  const gaps = unfilled(`${d.subject}\n${d.body}`);
+  if (gaps.length) {
+    return `Replace ${gaps.map((g) => `{{${g}}}`).join(", ")} with the real text before sending.`;
+  }
   return "";
 }
 
-function DraftFields({ d, set, boxes, autoFocus }: { d: Draft; set: (p: Partial<Draft>) => void; boxes: MailboxView[]; autoFocus: "to" | "body" }) {
+function DraftFields({ d, set, boxes, autoFocus, vars }: { d: Draft; set: (p: Partial<Draft>) => void; boxes: MailboxView[]; autoFocus: "to" | "body"; vars?: TemplateVars }) {
   const [showCc, setShowCc] = useState(!!d.cc);
   const senders = boxes.filter((b) => b.can_send);
+  const { state } = useSales();
+  const all = useTemplates();
+  const templates = useMemo(() => filled(all, { my_name: userName(state.me), ...vars }), [all, state.me, vars]);
   return (
     <div className="ml-draft">
       <div className="ml-draft-row">
@@ -902,6 +911,29 @@ function DraftFields({ d, set, boxes, autoFocus }: { d: Draft; set: (p: Partial<
         <span className="fm-label">Subject</span>
         <input className="ui-input" value={d.subject} onChange={(e) => set({ subject: e.target.value })} />
       </label>
+      {templates.length > 0 && (
+        <label className="ml-draft-row">
+          <span className="fm-label">Template</span>
+          <select
+            className="ui-input"
+            value=""
+            onChange={(e) => {
+              const t = templates.find((x) => x.id === e.target.value);
+              if (t) {
+                // A reply keeps its "Re:" subject; a new email takes the template's.
+                set({ body: t.body + (d.body.includes("---------- Forwarded message") ? d.body : ""), ...(t.subject && !d.subject ? { subject: t.subject } : {}) });
+              }
+            }}
+          >
+            <option value="">{d.body.trim() ? "Replace the text with a template…" : "Start from a template…"}</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <textarea className="ui-input ml-body" rows={8} autoFocus={autoFocus === "body"} value={d.body} onChange={(e) => set({ body: e.target.value })} aria-label="Message" />
     </div>
   );
@@ -938,6 +970,12 @@ function Composer({
     return { from: mb?.id ?? "", to: r.to.join(", "), cc: r.cc.join(", "), subject: mode === "forward" ? `Fwd: ${thread.subject}` : replySubject(thread.subject), body: fwd };
   }, [thread, mode, own, boxes]);
   const key = threadDraftKey(thread.id, mode);
+  // The person written to: the sender of the last message that is not ours.
+  const vars = useMemo<TemplateVars>(() => {
+    const theirs = [...thread.messages].reverse().find((m) => !own.some((o) => addressOf(m.from).toLowerCase() === o.toLowerCase()));
+    const name = theirs && nameOf(theirs.from).includes("@") ? "" : theirs ? nameOf(theirs.from) : "";
+    return varsFor({ person: name, deal: thread.deal });
+  }, [thread, own]);
   const [d, setD] = useState<Draft>(() => initial ?? loadDraft(key) ?? init);
   const [err, setErr] = useState("");
   const set = (p: Partial<Draft>) =>
@@ -977,7 +1015,7 @@ function Composer({
   useShortcut("mod+enter", submit, { label: "Send", group: "Mail", allowInInput: true, id: "mail:send-reply" });
   return (
     <section className="ml-composer" aria-label={mode === "forward" ? "Forward" : "Reply"}>
-      <DraftFields d={d} set={set} boxes={boxes} autoFocus={mode === "forward" ? "to" : "body"} />
+      <DraftFields d={d} set={set} boxes={boxes} autoFocus={mode === "forward" ? "to" : "body"} vars={vars} />
       {err && (
         <p className="ui-field-error" role="alert">
           {err}

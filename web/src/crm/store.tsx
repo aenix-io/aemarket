@@ -14,7 +14,7 @@ import { segmentLabel } from "../kinds";
 import type { FieldEnv } from "../ui/fields";
 import type { FieldDef, RecordRef } from "../ui/types";
 import { crmApi as accountsApi } from "./accountsApi";
-import { crmApi, type CrmData, type CrmMailbox, type DealView } from "./dealsApi";
+import { crmApi, type Activity, type CrmData, type CrmMailbox, type DealView } from "./dealsApi";
 import { dealDefs, EMPTY_CRM, nextTasks, ownersOf, type Names } from "./deals";
 
 export interface CrmCtx {
@@ -24,6 +24,9 @@ export interface CrmCtx {
   reload: () => Promise<void>;
   /** putDeal replaces one deal with the server's answer. */
   putDeal: (d: DealView) => void;
+  /** putActivity adds or replaces one activity with the server's answer,
+   *  so a planned next step shows at once. */
+  putActivity: (a: Activity) => void;
   dropDeal: (id: string) => void;
   names: Names;
   env: FieldEnv;
@@ -156,6 +159,12 @@ export function CrmProvider({ children, initial, focus }: { children: ReactNode;
       };
     });
   }, []);
+  const putActivity = useCallback((a: Activity) => {
+    setData((cur) => {
+      const has = cur.activities.some((x) => x.id === a.id);
+      return { ...cur, activities: has ? cur.activities.map((x) => (x.id === a.id ? a : x)) : [...cur.activities, a] };
+    });
+  }, []);
   const dropDeal = useCallback(
     (id: string) =>
       setData((cur) => ({
@@ -224,6 +233,7 @@ export function CrmProvider({ children, initial, focus }: { children: ReactNode;
     error,
     reload,
     putDeal,
+    putActivity,
     dropDeal,
     names,
     env,

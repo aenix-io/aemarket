@@ -73,6 +73,25 @@ type Dashboard struct {
 	Activity              DashActivity       `json:"activity"`
 	Forms                 []DashForm         `json:"forms"`
 	Outreach              []DashOutreachLine `json:"outreach"`
+	Owners                []DashOwner        `json:"owners"`
+}
+
+// DashOwner is one owner's line: the open pipeline now, what they won and
+// lost in the period, and the care their deals need now.
+type DashOwner struct {
+	Owner        string  `json:"owner"`
+	Open         int     `json:"open"`
+	OpenAmount   float64 `json:"open_amount"`
+	Weighted     float64 `json:"weighted"`
+	Won          int     `json:"won"`
+	WonAmount    float64 `json:"won_amount"`
+	Lost         int     `json:"lost"`
+	LostAmount   float64 `json:"lost_amount"`
+	WinRate      float64 `json:"win_rate"` // won ÷ (won + lost) in the period, 0..1
+	OpenTasks    int     `json:"open_tasks"`
+	OverdueTasks int     `json:"overdue_tasks"`
+	NoNextStep   int     `json:"no_next_step"`
+	Rotting      int     `json:"rotting"`
 }
 
 // DashFXMissing is one currency without a rate in the fx table: its deals
@@ -444,6 +463,7 @@ func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
 	out.Activity = b.activity()
 	out.Forms = b.forms()
 	out.Outreach = b.outreach()
+	out.Owners = b.owners(out.Hygiene)
 	for c := range b.unknown {
 		out.UnconvertedCurrencies = append(out.UnconvertedCurrencies, c)
 	}
@@ -1180,11 +1200,19 @@ func (l *DashHygieneList) sortByDays() {
 func (b *dashBuilder) hygiene() DashHygiene {
 	h := DashHygiene{NoNextStep: newHygieneList(), PastExpectedClose: newHygieneList(), Rotting: newHygieneList(),
 		NoAmount: newHygieneList()}
+	// A deal has a next step when it names one or has an open activity:
+	// the board and the deal card count it the same way.
+	planned := map[string]bool{}
+	for _, a := range b.ds.CRM.Activities {
+		if !a.Done && a.DealID != "" {
+			planned[a.DealID] = true
+		}
+	}
 	for _, x := range b.deals {
 		if x.d.Status != DealOpen {
 			continue
 		}
-		if x.d.NextStep == "" {
+		if x.d.NextStep == "" && !planned[x.d.ID] {
 			h.NoNextStep.add(x, 0)
 		}
 		if x.expectedOK && x.expected.Before(b.today) {
@@ -1202,6 +1230,63 @@ func (b *dashBuilder) hygiene() DashHygiene {
 	h.PastExpectedClose.sortByDays()
 	h.Rotting.sortByDays()
 	return h
+}
+
+// owners sums the selected deals and the open activities by owner; the
+// deals without an owner are summed under "".
+func (b *dashBuilder) owners(h DashHygiene) []DashOwner {
+	m := map[string]*DashOwner{}
+	get := func(o string) *DashOwner {
+		if m[o] == nil {
+			m[o] = &DashOwner{Owner: o}
+		}
+		return m[o]
+	}
+	for _, x := range b.deals {
+		o := get(x.d.Owner)
+		switch {
+		case x.d.Status == DealOpen:
+			o.Open++
+			o.OpenAmount += x.amount
+			o.Weighted += x.weighted()
+		case x.d.Status == DealWon && b.inPeriod(x.won, x.wonOK):
+			o.Won++
+			o.WonAmount += x.amount
+		case x.d.Status == DealLost && b.inPeriod(x.lost, x.lostOK):
+			o.Lost++
+			o.LostAmount += x.amount
+		}
+	}
+	for _, id := range h.NoNextStep.DealIDs {
+		get(b.dealByID[id].d.Owner).NoNextStep++
+	}
+	for _, id := range h.Rotting.DealIDs {
+		get(b.dealByID[id].d.Owner).Rotting++
+	}
+	for _, a := range b.ds.CRM.Activities {
+		if a.Done || !b.activitySelected(a) {
+			continue
+		}
+		o := get(a.Owner)
+		o.OpenTasks++
+		if t, ok := b.day(a.Due); ok && t.Before(b.today) {
+			o.OverdueTasks++
+		}
+	}
+	out := make([]DashOwner, 0, len(m))
+	for _, o := range m {
+		if o.Won+o.Lost > 0 {
+			o.WinRate = float64(o.Won) / float64(o.Won+o.Lost)
+		}
+		out = append(out, *o)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].OpenAmount != out[j].OpenAmount {
+			return out[i].OpenAmount > out[j].OpenAmount
+		}
+		return out[i].Owner < out[j].Owner
+	})
+	return out
 }
 
 // activitySelected applies the filters to an activity: the owner filter to

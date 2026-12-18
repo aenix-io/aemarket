@@ -421,12 +421,14 @@ function BoardBlocks({ board, c }: { board: Board; c: BlockCtx }) {
           <ConversionBlock c={c} span={6} />
           <LostReasons c={c} span={6} />
           <HygieneTiles c={c} />
+          <OwnersBlock c={c} />
         </>
       );
     case "forecast":
       return (
         <>
           <ForecastBlock c={c} span={12} />
+          <OwnersBlock c={c} />
           <PipelineFunnel c={c} span={6} />
           <PipelineTable c={c} span={6} />
         </>
@@ -819,6 +821,70 @@ function PipelineTable({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
                   <InlineBar value={x.amount} max={max} />
                 </td>
                 <td className="sales-num">{m.compact(x.weighted)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Widget>
+  );
+}
+
+/** OwnersBlock: each owner's pipeline, results in the period and the deals
+ *  that need care, so a lead sees who is behind. */
+function OwnersBlock({ c }: { c: BlockCtx }) {
+  const { dash } = c;
+  const m = moneyFormat(dash.currency);
+  const rows = dash.owners ?? [];
+  if (rows.length === 0) {
+    return null;
+  }
+  const name = (o: string) => (o ? userName(o) : "No owner");
+  return (
+    <Widget
+      span={12}
+      title="By owner"
+      subtitle="open now, won and lost in the period"
+      csv={c.csv("By owner", () => [
+        ["Owner", "Open deals", cur("Open value", dash), cur("Weighted", dash), "Won", cur("Won value", dash), "Lost", cur("Lost value", dash), "Win rate (%)", "Open tasks", "Overdue tasks", "Without a next step", "Rotting"],
+        ...rows.map((o): CsvCell[] => [name(o.owner), o.open, o.open_amount, o.weighted, o.won, o.won_amount, o.lost, o.lost_amount, o.won + o.lost ? pctCell(o.win_rate) : null, o.open_tasks, o.overdue_tasks, o.no_next_step, o.rotting]),
+      ])}
+    >
+      <div className="sales-table-wrap">
+        <table className="sales-table sales-table-compact crm-num-table">
+          <thead>
+            <tr>
+              <th scope="col">Owner</th>
+              <th scope="col" className="sales-num">Open</th>
+              <th scope="col" className="sales-num">Value</th>
+              <th scope="col" className="sales-num">Weighted</th>
+              <th scope="col" className="sales-num">Won</th>
+              <th scope="col" className="sales-num">Lost</th>
+              <th scope="col" className="sales-num">Win rate</th>
+              <th scope="col" className="sales-num">Overdue tasks</th>
+              <th scope="col" className="sales-num">Without a next step</th>
+              <th scope="col" className="sales-num">Rotting</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((o) => (
+              <tr key={o.owner || "-"}>
+                <th scope="row">{name(o.owner)}</th>
+                <td className="sales-num">{o.open}</td>
+                <td className="sales-num">{m.compact(o.open_amount)}</td>
+                <td className="sales-num">{m.compact(o.weighted)}</td>
+                <td className="sales-num">
+                  {o.won} · {m.compact(o.won_amount)}
+                </td>
+                <td className="sales-num">
+                  {o.lost} · {m.compact(o.lost_amount)}
+                </td>
+                <td className="sales-num">{o.won + o.lost ? formatPercent(o.win_rate) : "—"}</td>
+                <td className={`sales-num${o.overdue_tasks ? " ui-danger-text" : ""}`}>
+                  {o.overdue_tasks} of {o.open_tasks}
+                </td>
+                <td className={`sales-num${o.no_next_step ? " ui-warning-text" : ""}`}>{o.no_next_step}</td>
+                <td className="sales-num">{o.rotting}</td>
               </tr>
             ))}
           </tbody>

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -406,4 +407,140 @@ func (c *Client) AddNote(ctx context.Context, dealID, orgID int64, html string) 
 	}
 	_, err := c.post(ctx, "/notes", body)
 	return err
+}
+
+// MailTemplate is one of the company's mail templates; Content is HTML.
+type MailTemplate struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
+	Content string `json:"content"`
+	Deleted int    `json:"deleted_flag"`
+}
+
+// MailTemplates lists the mail templates with their subjects and bodies:
+// the list carries only names, so each template is read on its own.
+func (c *Client) MailTemplates(ctx context.Context) ([]MailTemplate, error) {
+	const path = "/mailbox/mailTemplates"
+	env, err := c.do(ctx, http.MethodGet, path, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var list []MailTemplate
+	if err := c.decode(http.MethodGet, path, env, &list); err != nil {
+		return nil, err
+	}
+	out := make([]MailTemplate, 0, len(list))
+	for _, t := range list {
+		one := fmt.Sprintf("%s/%d", path, t.ID)
+		env, err := c.do(ctx, http.MethodGet, one, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		var full MailTemplate
+		if err := c.decode(http.MethodGet, one, env, &full); err != nil {
+			return nil, err
+		}
+		if full.Deleted != 0 {
+			continue
+		}
+		out = append(out, full)
+	}
+	return out, nil
+}
+
+// Labels are the labels on Pipedrive organizations and persons by their
+// Pipedrive id, by name.
+type Labels struct {
+	Orgs    map[int64][]string
+	Persons map[int64][]string
+}
+
+// RecordLabels reads every organization's and person's labels: the label
+// names from the fields' options, then the records page by page.
+func (c *Client) RecordLabels(ctx context.Context) (Labels, error) {
+	out := Labels{Orgs: map[int64][]string{}, Persons: map[int64][]string{}}
+	for _, k := range []struct {
+		fields, list string
+		into         map[int64][]string
+	}{
+		{"/organizationFields", "/organizations", out.Orgs},
+		{"/personFields", "/persons", out.Persons},
+	} {
+		names, err := c.labelNames(ctx, k.fields)
+		if err != nil {
+			return out, err
+		}
+		if len(names) == 0 {
+			continue
+		}
+		start := int64(0)
+		for {
+			q := url.Values{"start": {fmt.Sprint(start)}, "limit": {"500"}}
+			env, err := c.do(ctx, http.MethodGet, k.list, q, nil)
+			if err != nil {
+				return out, err
+			}
+			var page []struct {
+				ID       int64   `json:"id"`
+				Label    *int64  `json:"label"`
+				LabelIDs []int64 `json:"label_ids"`
+			}
+			if err := c.decode(http.MethodGet, k.list, env, &page); err != nil {
+				return out, err
+			}
+			for _, r := range page {
+				ids := r.LabelIDs
+				if len(ids) == 0 && r.Label != nil {
+					ids = []int64{*r.Label}
+				}
+				for _, id := range ids {
+					if n := names[id]; n != "" {
+						k.into[r.ID] = append(k.into[r.ID], n)
+					}
+				}
+			}
+			if !env.AdditionalData.Pagination.More {
+				break
+			}
+			start = env.AdditionalData.Pagination.NextStart
+		}
+	}
+	return out, nil
+}
+
+// labelNames reads the label options of an entity's fields.
+func (c *Client) labelNames(ctx context.Context, path string) (map[int64]string, error) {
+	env, err := c.do(ctx, http.MethodGet, path, url.Values{"limit": {"500"}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Other fields' options may carry string ids, so only the label
+	// fields' options are decoded.
+	var fields []struct {
+		Key     string          `json:"key"`
+		Options json.RawMessage `json:"options"`
+	}
+	if err := c.decode(http.MethodGet, path, env, &fields); err != nil {
+		return nil, err
+	}
+	names := map[int64]string{}
+	for _, f := range fields {
+		if f.Key != "label" && f.Key != "label_ids" || len(f.Options) == 0 {
+			continue
+		}
+		var opts []struct {
+			ID    int64  `json:"id"`
+			Label string `json:"label"`
+		}
+		if err := json.Unmarshal(f.Options, &opts); err != nil {
+			return nil, fmt.Errorf("pipedrive: GET %s: the %s options: %w", path, f.Key, err)
+		}
+		for _, o := range opts {
+			if l := strings.TrimSpace(html.UnescapeString(o.Label)); l != "" {
+				names[o.ID] = l
+			}
+		}
+	}
+	return names, nil
 }

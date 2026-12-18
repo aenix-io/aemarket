@@ -9,7 +9,7 @@ import { restoreDeleted } from "./opsApi";
 import { useCommands } from "../ui/CommandPalette";
 import type { Command } from "../ui/palette";
 import { errorCode } from "./hooks";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useSales, useSalesMaybe } from "../context";
 import { companyHref, crmHref, personHref, type Route } from "../routes";
@@ -26,6 +26,7 @@ import {
   IconButton,
   Kbd,
   MenuButton,
+  Modal,
   Popover,
   Select,
   Skeleton,
@@ -41,7 +42,8 @@ import {
   type TimelineItem,
 } from "../ui";
 import { parseTaskLine } from "../ui/timeline";
-import { ACTIVITY_KINDS, crmApi, type ActivityInput, type ActivityKind, type DealView, type NextStepView, type TaskList, type TaskView, type TimelineEntry } from "./api";
+import { ACTIVITY_KINDS, crmApi, type ActivityInput, type ActivityKind, type DealCareView, type DealView, type NextStepView, type TaskList, type TaskView, type TimelineEntry } from "./api";
+import { NextStepForm, NextStepPopover } from "./NextStep";
 import {
   CALL_OUTCOMES,
   defaultOpen,
@@ -126,6 +128,7 @@ export default function TasksScreen({ route }: { route: Route }) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode_, setErrorCode] = useState<string | undefined>(undefined);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+  const [planAfter, setPlanAfter] = useState<{ deal_id: string; deal_title: string; company_id?: string; person_ids?: string[] } | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -190,6 +193,12 @@ export default function TasksScreen({ route }: { route: Route }) {
     );
     if (failed.length) {
       setLeaving((s) => new Set([...s].filter((k) => !failed.includes(k))));
+    }
+    // A deal's last open task done: ask at once what comes next, so the
+    // deal is not left without a plan.
+    const single = items.length === 1 && items[0].type === "task" && !failed.length ? items[0].task : null;
+    if (single?.deal_id && list && !list.tasks.some((t) => t.deal_id === single.deal_id && t.id !== single.id)) {
+      setPlanAfter({ deal_id: single.deal_id, deal_title: single.deal_title ?? single.subject, company_id: single.company_id, person_ids: single.person_ids });
     }
     if (undo.length) {
       change(items.length === 1 ? `Done: ${itemSubject(items[0])}` : `${undo.length} done`, async () => {
@@ -340,6 +349,22 @@ export default function TasksScreen({ route }: { route: Route }) {
   };
 
   return (
+    <>
+    {planAfter && (
+      <Modal open onClose={() => setPlanAfter(null)} title={`What comes next on ${planAfter.deal_title}?`} width={440}>
+        <p className="ui-faint">That was the last open task on this deal. Plan the next step so the deal is not forgotten.</p>
+        <NextStepForm
+          today={list?.today ?? state.today.date}
+          links={{ deal_id: planAfter.deal_id, company_id: planAfter.company_id, person_ids: planAfter.person_ids }}
+          autoFocus
+          onCancel={() => setPlanAfter(null)}
+          onSaved={() => {
+            setPlanAfter(null);
+            void load();
+          }}
+        />
+      </Modal>
+    )}
     <TasksInbox
       list={list && pending.size ? { ...list, tasks: list.tasks.filter((t) => !pending.has(`task:${t.id}`)) } : list}
       done={done && pending.size ? { ...done, tasks: done.tasks.filter((t) => !pending.has(`task:${t.id}`)) } : done}
@@ -368,6 +393,7 @@ export default function TasksScreen({ route }: { route: Route }) {
       onReassign={(items, login) => void reassign(items, login)}
       onOpenRecord={openRecord}
     />
+    </>
   );
 }
 
@@ -452,7 +478,7 @@ export function TasksInbox(p: TasksInboxProps) {
   const groups = useMemo(() => groupInbox(items, today, p.groupBy), [items, today, p.groupBy]);
   const doneToday = useMemo(() => (done?.tasks ?? []).filter((t) => t.done_at && localDay(new Date(t.done_at)) === today && matches(taskItem(t), p.search)), [done, today, p.search]);
   const [open, setOpen] = useState<Set<string> | null>(null);
-  const openGroups = open ?? defaultOpen(groups);
+  const openGroups = open ?? new Set([...defaultOpen(groups), "care"]);
   const toggleGroup = (id: string) => {
     const next = new Set(openGroups);
     if (next.has(id)) {
@@ -724,6 +750,21 @@ export function TasksInbox(p: TasksInboxProps) {
           </section>
     ) : null;
 
+  const care = p.view === "open" && !p.search ? (list?.care ?? []) : [];
+  const careGroup =
+    care.length > 0 ? (
+      <CareGroup
+        care={care}
+        today={today}
+        everyone={p.owner === ""}
+        open={openGroups.has("care")}
+        onToggle={() => toggleGroup("care")}
+        canWrite={p.canWrite}
+        onOpenDeal={(id) => p.onOpenRecord({ type: "step", key: `s:${id}`, step: { deal_id: id, deal_title: "", subject: "", overdue: false } })}
+        onPlanned={p.retry}
+      />
+    ) : null;
+
   let body: ReactNode;
   if (p.error && !list) {
     body = <ErrorState text={`The tasks could not be loaded. ${p.error}`} code={p.errorCode} onRetry={p.retry} />;
@@ -777,21 +818,26 @@ export function TasksInbox(p: TasksInboxProps) {
         }
       />
     );
-    if (doneToday.length > 0) {
+    if (doneToday.length > 0 || careGroup) {
       body = (
         <>
           {body}
+          {careGroup}
           {doneTodayGroup}
         </>
       );
     }
   } else {
+    // The deals to plan come right after what is due today.
+    const careAfter = groups.some((g) => g.id === "today") ? "today" : groups.some((g) => g.id === "overdue") ? "overdue" : null;
     body = (
       <>
+        {careAfter === null && careGroup}
         {groups.map((g) => {
           const isOpen = openGroups.has(g.id);
           return (
-            <section key={g.id} className="crm-group" aria-label={g.label}>
+            <Fragment key={g.id}>
+            <section className="crm-group" aria-label={g.label}>
               <h3 className="crm-group-head">
                 <button type="button" aria-expanded={isOpen} onClick={() => toggleGroup(g.id)} className={g.tone === "danger" ? "ui-danger-text" : undefined}>
                   <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={14} />
@@ -830,6 +876,8 @@ export function TasksInbox(p: TasksInboxProps) {
                 </div>
               )}
             </section>
+            {careAfter === g.id && careGroup}
+            </Fragment>
           );
         })}
         {doneTodayGroup}
@@ -1835,3 +1883,87 @@ function RecordActivity({ record, today, highlight }: { record: { kind: "deal" |
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// The morning list of deals to plan: open deals nothing is planned on, and
+// the ones left in their stage too long, each planned in one move.
+
+function CareGroup({
+  care,
+  today,
+  everyone,
+  open,
+  onToggle,
+  canWrite,
+  onOpenDeal,
+  onPlanned,
+}: {
+  care: DealCareView[];
+  today: string;
+  everyone: boolean;
+  open: boolean;
+  onToggle: () => void;
+  canWrite: boolean;
+  onOpenDeal: (id: string) => void;
+  onPlanned: () => void;
+}) {
+  const [plan, setPlan] = useState<DealCareView | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const noStep = care.filter((c) => c.no_step).length;
+  return (
+    <section className="crm-group" aria-label="Deals to plan">
+      <h3 className="crm-group-head">
+        <button type="button" aria-expanded={open} onClick={onToggle} className={noStep ? "ui-warning-text" : undefined}>
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={14} />
+          Deals to plan
+          <span className="crm-group-count ui-tnum">{care.length}</span>
+        </button>
+      </h3>
+      {open && (
+        <div role="list">
+          {care.map((c) => (
+            <div key={c.deal_id} role="listitem" className="crm-care-row">
+              <div>
+                <button type="button" className="ui-link-btn" onClick={() => onOpenDeal(c.deal_id)}>
+                  {c.deal_title}
+                </button>
+                <div className="crm-care-meta">
+                  {c.company_name && c.company_name !== c.deal_title && <span>{c.company_name}</span>}
+                  {c.stage_name && <span>{c.stage_name}</span>}
+                  {c.amount ? <span className="ui-tnum">{formatMoney(c.amount, c.currency || "USD")}</span> : null}
+                  {c.no_step && <span className="ui-warning-text">Nothing planned</span>}
+                  {c.rotting && <span className="ui-danger-text">{c.days_in_stage} days in the stage</span>}
+                  {everyone && c.owner && <span>{userName(c.owner)}</span>}
+                </div>
+              </div>
+              {canWrite && (
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-small"
+                  aria-label={`Plan the next step for ${c.deal_title}`}
+                  onClick={(e) => {
+                    anchor.current = e.currentTarget;
+                    setPlan(c);
+                  }}
+                >
+                  <Icon name="plus" size={14} /> Plan
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {plan && (
+        <NextStepPopover
+          open
+          anchor={anchor}
+          title={plan.deal_title}
+          today={today}
+          links={{ deal_id: plan.deal_id, company_id: plan.company_id, person_ids: plan.person_ids }}
+          onClose={() => setPlan(null)}
+          onSaved={onPlanned}
+        />
+      )}
+    </section>
+  );
+}

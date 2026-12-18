@@ -49,6 +49,9 @@ export interface BoardProps {
   compact?: boolean;
   openCard?: string;
   label?: string;
+  /** onPlan: a card without a next step offers to plan one; the anchor is
+   *  the button the form opens beside. */
+  onPlan?: (cardId: string, anchor: HTMLElement) => void;
 }
 
 export function Board(p: BoardProps) {
@@ -303,6 +306,7 @@ export function Board(p: BoardProps) {
                         onKeyDown={(e) => onCardKey(e, c, ci, index)}
                         onFocus={() => setFocus({ col: ci, index })}
                         onDoubleClick={() => p.onOpen(id, { full: true })}
+                        onPlan={p.onPlan ? (el) => p.onPlan!(id, el) : undefined}
                       />
                     </div>
                   );
@@ -372,10 +376,12 @@ interface CardViewProps {
   onFocus?: () => void;
   /** onDoubleClick opens the card's own page. */
   onDoubleClick?: () => void;
+  /** onPlan turns "No next step" into a button that plans one. */
+  onPlan?: (anchor: HTMLElement) => void;
 }
 
 /** CardView: one deal card (crm-ux.md 5.2). */
-export function CardView({ card, stage, today, compact, open, source, picked, tabIndex, refCb, handle, onKeyDown, onFocus, onDoubleClick }: CardViewProps) {
+export function CardView({ card, stage, today, compact, open, source, picked, tabIndex, refCb, handle, onKeyDown, onFocus, onDoubleClick, onPlan }: CardViewProps) {
   const rot = rotting(card, stage);
   const pastClose = card.close ? card.close < today : false;
   return (
@@ -426,9 +432,26 @@ export function CardView({ card, stage, today, compact, open, source, picked, ta
         <>
           {card.nextTask ? (
             <div className={`ui-bcard-next${card.nextTask.due && card.nextTask.due < today ? " ui-danger-text" : ""}`}>
-              <Icon name="task" size={14} />
+              <Icon name={card.nextTask.kind === "call" ? "call" : card.nextTask.kind === "meeting" || card.nextTask.kind === "lunch" ? "meeting" : card.nextTask.kind === "email" ? "mail" : "task"} size={14} />
               <span className="ui-ellipsis">{card.nextTask.text}</span>
               {card.nextTask.due && <span className="ui-faint"> · {relativeDate(card.nextTask.due, today)}</span>}
+            </div>
+          ) : onPlan ? (
+            <div className="ui-bcard-next ui-warning-text">
+              <button
+                type="button"
+                className="ui-bcard-plan"
+                aria-label={`Plan the next step for ${card.title}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlan(e.currentTarget);
+                }}
+              >
+                <Icon name="plus" size={14} />
+                Plan the next step
+              </button>
             </div>
           ) : (
             <div className="ui-bcard-next ui-warning-text">

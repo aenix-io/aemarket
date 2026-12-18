@@ -31,7 +31,9 @@ import type { FieldDef, FieldValue, Layout } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
 import { useRecordDo } from "./hooks";
 import { useDealSave, useDealVersion } from "./conflict";
-import { crmApi, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
+import { crmApi, type Activity, type CrmMailbox, type DealView, type LineItem, type MailThread, type TimelineEntry } from "./dealsApi";
+import { NextStepForm } from "./NextStep";
+import { filled, unfilled, useTemplates, varsFor } from "./templates";
 import {
   BILLING_LABEL,
   cellChange,
@@ -1284,49 +1286,77 @@ function NextStepBlock({ deal }: { deal: DealView }) {
   const crm = useCrm();
   const saver = useDealSave();
   const toast = useToast();
-  const [text, setText] = useState(deal.next_step ?? "");
-  useEffect(() => setText(deal.next_step ?? ""), [deal.next_step]);
   const ro = !crm.canWrite;
   const task = crm.tasks.get(deal.id);
-  const patch = async (body: { next_step?: string; next_step_at?: string }) => {
-    try {
-      // On a conflict the typed text stays: the toast reloads or keeps it.
-      await saver.save(deal, body);
-    } catch (e) {
-      toast.toast({
-        text: `The next step was not saved: ${errText(e)}`,
-        tone: "error",
-      });
-      setText(deal.next_step ?? "");
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const links = { deal_id: deal.id, company_id: deal.company_id, person_ids: deal.person_ids };
+  // A next step written as text before tasks existed becomes a task: the
+  // form starts from its words, and the text is cleared once planned.
+  const saved = async (a: Activity) => {
+    crm.putActivity(a);
+    setAdding(false);
+    if (deal.next_step || deal.next_step_at) {
+      try {
+        await saver.save(deal, { next_step: "", next_step_at: "" });
+      } catch (e) {
+        toast.toast({ text: `The old next step text stays on the deal: ${errText(e)}`, tone: "error" });
+      }
     }
   };
+  const done = async () => {
+    if (!task) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await crmApi.completeActivity(task.id, true);
+      crm.putActivity({ ...task, done: true });
+      toast.toast({ text: `Done: ${task.subject}. Plan what comes next.` });
+      setAdding(true);
+    } catch (e) {
+      toast.toast({ text: `“${task.subject}” was not marked done: ${errText(e)}`, tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const overdue = !!task?.due && task.due < crm.today;
+  const open = deal.status === "open";
   return (
     <Block title="Next step">
-      <div className="dl-next">
-        <input
-          className={`ui-input${!deal.next_step && deal.status === "open" ? " dl-missing" : ""}`}
-          aria-label="Next step"
-          placeholder="What happens next, e.g. send the proposal"
-          value={text}
-          disabled={ro}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => text.trim() !== (deal.next_step ?? "") && void patch({ next_step: text.trim() })}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        />
-        <DatePicker
-          value={deal.next_step_at ?? null}
-          today={crm.today}
-          label="Next step date"
-          placeholder="When"
-          danger={deal.next_step_overdue}
-          disabled={ro}
-          onChange={(v) => void patch({ next_step_at: v ?? "" })}
-        />
-      </div>
-      {!deal.next_step && task && (
-        <p className="ui-faint dl-next-task">
-          Not set. The next open task is “{task.subject}”{task.due ? `, due ${relativeDate(task.due, crm.today)}` : ""}.
+      {task ? (
+        <div className="ns-next">
+          <Icon name={task.kind === "call" ? "call" : task.kind === "meeting" ? "meeting" : task.kind === "email" ? "mail" : "task"} size={16} />
+          <span className="ns-next-subject">{task.subject}</span>
+          {task.due && (
+            <span className={overdue ? "ui-danger-text" : "ui-faint"}>
+              {relativeDate(task.due, crm.today)}
+              {task.due_time ? ` ${task.due_time}` : ""}
+            </span>
+          )}
+          {!ro && (
+            <>
+              <button type="button" className="ui-btn ui-btn-small" disabled={busy} onClick={() => void done()}>
+                <Icon name="check" size={14} /> Done
+              </button>
+              {!adding && (
+                <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => setAdding(true)}>
+                  Plan another
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ) : ro || !open ? (
+        <p className={open ? "ui-warning-text" : "ui-faint"}>
+          {deal.next_step ? `${deal.next_step}${deal.next_step_at ? `, ${relativeDate(deal.next_step_at, crm.today)}` : ""}` : open ? "Nothing is planned on this deal." : "The deal is closed."}
         </p>
+      ) : null}
+      {!ro && open && (adding || !task) && (
+        <>
+          {!task && deal.next_step && <p className="ui-faint dl-next-task">Written before as text: “{deal.next_step}”. Plan it as a call, a meeting or a task.</p>}
+          <NextStepForm today={crm.today} links={links} subject={task ? "" : (deal.next_step ?? "")} autoFocus={adding} onSaved={(a) => void saved(a)} onCancel={task ? () => setAdding(false) : undefined} />
+        </>
       )}
     </Block>
   );
@@ -1417,6 +1447,16 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
   const people = (deal.person_ids ?? []).map((id) => crm.names.person(id)).filter(Boolean);
   const primary = deal.primary_person_id ? crm.names.person(deal.primary_person_id) : undefined;
   const defaultTo = (primary?.email ?? people.find((p) => p?.email)?.email) || "";
+  const addressee = primary ?? people.find((p) => p?.email) ?? people[0];
+  const allTemplates = useTemplates();
+  const templates = useMemo(
+    () =>
+      filled(
+        allTemplates,
+        varsFor({ person: addressee?.name, company: deal.company_id ? crm.names.company(deal.company_id)?.name : undefined, deal: deal.title, me: userName(crm.me) }),
+      ),
+    [allTemplates, addressee?.name, deal.company_id, deal.title, crm.me, crm.names],
+  );
 
   const compose = (kind: ComposerKind) => {
     setTab("activity");
@@ -1537,6 +1577,10 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
         });
       }
     } else if (s.kind === "mail") {
+      const gaps = unfilled(`${s.subject ?? ""}\n${s.text}`);
+      if (gaps.length) {
+        throw new Error(`Replace ${gaps.map((g) => `{{${g}}}`).join(", ")} with the real text before sending.`);
+      }
       const box = boxes.send.find((b) => b.email === s.from);
       if (!box) {
         throw new Error("Choose one of your mailboxes that can send.");
@@ -1680,6 +1724,7 @@ function ActivityArea({ deal, compact, extra = [], lead }: { deal: DealView; com
             startKind={composerKind?.kind ?? (tab === "tasks" ? "task" : undefined)}
             focusOnOpen={!!composerKind}
             kinds={["note", "task", "mail", "call", "meeting"]}
+            templates={templates}
             onSubmit={submit}
             {...connect}
           />

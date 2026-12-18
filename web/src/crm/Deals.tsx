@@ -27,6 +27,7 @@ import type { CrmScreenProps } from "./screens";
 import { boardDeals, boardOrder, boardStages, cellChange, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, pipelineTotals, shippedViews } from "./deals";
 import { useDialogs } from "./dialogs";
 import { DealPage, DealPeek } from "./DealRecord";
+import { NextStepPopover } from "./NextStep";
 import { CrmProvider, useCrm } from "./store";
 import "./deals.css";
 import { count } from "../ui/format";
@@ -202,6 +203,23 @@ export function DealsList({ route }: { route: Route }) {
     }
   }, [route.query.new]);
 
+  // planning: the deal whose next step is being planned from its card.
+  const [planning, setPlanning] = useState<string | null>(null);
+  const planAnchor = useRef<HTMLElement | null>(null);
+  const planned = planning ? byId.get(planning) : undefined;
+  const planPopover = planned ? (
+    <NextStepPopover
+      open
+      anchor={planAnchor}
+      title={planned.title}
+      today={crm.today}
+      subject={planned.next_step ?? ""}
+      links={{ deal_id: planned.id, company_id: planned.company_id, person_ids: planned.person_ids }}
+      onClose={() => setPlanning(null)}
+      onSaved={(a) => crm.putActivity(a)}
+    />
+  ) : null;
+
   const quickAdd = async (stage: string, input: QuickAddInput): Promise<string> => {
     let companyId = "";
     if (input.company) {
@@ -280,6 +298,14 @@ export function DealsList({ route }: { route: Route }) {
           )
         }
         onQuickAdd={crm.canWrite ? quickAdd : undefined}
+        onPlan={
+          crm.canWrite
+            ? (id, el) => {
+                planAnchor.current = el;
+                setPlanning(id);
+              }
+            : undefined
+        }
       />
     );
   };
@@ -415,6 +441,7 @@ export function DealsList({ route }: { route: Route }) {
           <DealPeek id={peekDeal.id} dialogs={dialogs} />
         </PeekPanel>
       )}
+      {planPopover}
       {dialogs.node}
     </div>
   );

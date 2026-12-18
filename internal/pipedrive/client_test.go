@@ -310,3 +310,28 @@ func TestPaginationStopsOnARepeatedStart(t *testing.T) {
 		t.Fatalf("calls %d err %v", calls, err)
 	}
 }
+
+func TestRecordLabels(t *testing.T) {
+	f, c := newFake(t)
+	f.routes["GET /organizationFields"] = reply(`{"success":true,"data":[
+		{"key":"name"},
+		{"key":"label","options":[{"id":5,"label":"Customer"},{"id":6,"label":"Hot &amp; warm"}]},
+		{"key":"stage","options":[{"id":"x1","label":"string ids elsewhere are fine"}]}]}`)
+	f.routes["GET /personFields"] = reply(`{"success":true,"data":[{"key":"label_ids","options":[{"id":9,"label":"Champion"}]}]}`)
+	f.routes["GET /organizations"] = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("start") == "0" {
+			_, _ = io.WriteString(w, `{"success":true,"data":[{"id":1,"label":5,"label_ids":[5,6]},{"id":2,"label":null}],
+				"additional_data":{"pagination":{"more_items_in_collection":true,"next_start":2}}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"success":true,"data":[{"id":3,"label":6}]}`)
+	}
+	f.routes["GET /persons"] = reply(`{"success":true,"data":[{"id":7,"label_ids":[9,99]}]}`)
+	l, err := c.RecordLabels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(l.Orgs) != "map[1:[Customer Hot & warm] 3:[Hot & warm]]" || fmt.Sprint(l.Persons) != "map[7:[Champion]]" {
+		t.Fatalf("labels %v %v", l.Orgs, l.Persons)
+	}
+}

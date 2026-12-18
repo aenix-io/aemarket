@@ -92,6 +92,39 @@ func TestTaskInbox(t *testing.T) {
 	}
 }
 
+func TestTaskInboxCare(t *testing.T) {
+	f := salestest.New(t)
+	p := pipeline(t, f)
+	co, _ := acme(t, f)
+	mk := func(title string) model.DealView {
+		return salestest.Must[model.DealView](t)(f.Svc.CreateDeal("tim", service.DealInput{Title: salestest.Str(title), CompanyID: &co.ID, PipelineID: p.ID}))
+	}
+	bare := mk("Bare")
+	planned := mk("Planned")
+	named := mk("Named")
+	salestest.Must[model.Activity](t)(f.Svc.CreateActivity("tim", service.ActivityInput{Subject: salestest.Str("Call"), Kind: salestest.Str("call"),
+		Due: salestest.Str("2026-12-02"), DealID: &planned.ID}))
+	salestest.Must[model.DealView](t)(f.Svc.UpdateDeal("tim", named.ID, service.DealInput{NextStep: salestest.Str("Send the offer")}))
+
+	list := salestest.Must[service.TaskList](t)(f.Svc.Tasks(service.TaskFilter{Owner: "tim"}))
+	if len(list.Care) != 1 || list.Care[0].DealID != bare.ID || !list.Care[0].NoStep || list.Care[0].Rotting || list.Care[0].CompanyName != "Acme" {
+		t.Fatalf("only the deal with nothing planned: %+v", list.Care)
+	}
+	// Qualified rots after 10 days: twenty days on, every deal rots, and
+	// the one without a plan stays first.
+	f.Svc.Now = func() time.Time { return time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC) }
+	later := salestest.Must[service.TaskList](t)(f.Svc.Tasks(service.TaskFilter{Owner: "tim"}))
+	if len(later.Care) != 3 || later.Care[0].DealID != bare.ID || !later.Care[1].Rotting || later.Care[1].NoStep {
+		t.Fatalf("rotting deals join the list: %+v", later.Care)
+	}
+	if other := salestest.Must[service.TaskList](t)(f.Svc.Tasks(service.TaskFilter{Owner: "kvaps"})); len(other.Care) != 0 {
+		t.Fatalf("another owner's deals: %+v", other.Care)
+	}
+	if done := salestest.Must[service.TaskList](t)(f.Svc.Tasks(service.TaskFilter{Done: true})); len(done.Care) != 0 {
+		t.Fatalf("the done list carries no care: %+v", done.Care)
+	}
+}
+
 func TestDealsByIDs(t *testing.T) {
 	f := salestest.New(t)
 	p := pipeline(t, f)

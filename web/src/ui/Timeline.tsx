@@ -238,6 +238,17 @@ export interface ComposerProps {
    *  a tab that only shows the composer passes false, so keys pressed next
    *  are not typed into it. */
   focusOnOpen?: boolean;
+  /** templates: ready emails for the Mail tab, already filled for the
+   *  record; choosing one puts its subject and text in. */
+  templates?: ComposerTemplate[];
+}
+
+/** ComposerTemplate: a ready email the Mail tab offers. */
+export interface ComposerTemplate {
+  id: string;
+  name: string;
+  subject?: string;
+  body: string;
 }
 
 /** caretToEnd: a saved draft continues where it ended. */
@@ -270,7 +281,7 @@ const PLACEHOLDER: Record<ComposerKind, string> = {
   file: "",
 };
 
-export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds = ["note", "task", "mail", "call", "meeting"], connectText, connectLabel, focusOnOpen = true }: ComposerProps) {
+export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubmit, defaultTo, startOpen, startKind, kinds = ["note", "task", "mail", "call", "meeting"], connectText, connectLabel, focusOnOpen = true, templates = [] }: ComposerProps) {
   const [kind, setKind] = useState<ComposerKind>(startKind ?? kinds[0] ?? "note");
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -465,6 +476,33 @@ export function Composer({ recordKey, today, mailboxes, onConnectMailbox, onSubm
               <span>Subject</span>
               <input className="ui-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
             </label>
+            {templates.length > 0 && (
+              <label className="ui-form-row">
+                <span>Template</span>
+                <select
+                  className="ui-input"
+                  value=""
+                  onChange={(e) => {
+                    const t = templates.find((x) => x.id === e.target.value);
+                    if (!t) {
+                      return;
+                    }
+                    if (t.subject) {
+                      setSubject(t.subject);
+                    }
+                    setText(t.body);
+                    area.current?.focus();
+                  }}
+                >
+                  <option value="">{text.trim() ? "Replace the text with a template…" : "Start from a template…"}</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </>
         )}
         {drafted && (

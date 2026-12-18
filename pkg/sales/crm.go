@@ -941,6 +941,8 @@ type CRMData struct {
 	Campaigns    []Campaign
 	Senders      []SenderIdentity
 	Suppressions []Suppression
+	// MailTemplates are the one-to-one email templates (crm_templates.go).
+	MailTemplates []MailTemplate
 	// Notifications are the users' in-app notifications (the bell).
 	Notifications []Notification
 	// MailSync is where the sync of each connected mailbox stands
