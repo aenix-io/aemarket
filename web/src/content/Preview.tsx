@@ -11,7 +11,8 @@ import { mediaUrl } from "./api";
 import { chapterSeconds, handoffLink } from "./logic";
 import { Markdown, inline } from "./Markdown";
 import { countPart, seeMore } from "./measure";
-import type { AccountView, Media, Part, Variant, Video } from "./types";
+import { hostOf, linkCard, nativeTokens, shownUrl } from "./native";
+import type { AccountView, Destination, Media, Part, Variant, Video } from "./types";
 
 export interface PreviewProps {
   variant: Pick<Variant, "destination" | "parts" | "title" | "fields" | "first_comment">;
@@ -63,6 +64,54 @@ function Lines({ text }: { text: string }) {
   );
 }
 
+/** NativeLines: a post's text as the network shows it: the characters as
+ *  typed, no Markdown, links, hashtags and mentions in the link colour. */
+function NativeLines({ text, d }: { text: string; d: Destination }) {
+  return (
+    <div className="cp-pv-text cp-pv-native">
+      {text.split("\n").map((l, i) => (
+        <p key={i}>
+          {l
+            ? nativeTokens(l, d).map((t, j) =>
+                t.kind === "text" ? (
+                  <span key={j}>{t.text}</span>
+                ) : t.kind === "url" ? (
+                  <a key={j} href={t.text} target="_blank" rel="noreferrer noopener" title={t.text}>
+                    {shownUrl(t.text, d)}
+                  </a>
+                ) : (
+                  <span key={j} className="cp-pv-tag">
+                    {t.text}
+                  </span>
+                ),
+              )
+            : "\u00a0"}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** LinkCard: the card a network draws for a link: the host and the
+ *  address (the page's own title and picture come from the page itself). */
+function LinkCard({ url, title, description, ratio }: { url: string; title?: string; description?: string; ratio?: string }) {
+  if (!url) {
+    return null;
+  }
+  return (
+    <a className="cp-pv-card cp-pv-linkcard" href={url} target="_blank" rel="noreferrer noopener" aria-label={`Link card: ${url}`}>
+      <div className="cp-pv-card-img" style={ratio ? { aspectRatio: ratio } : undefined} aria-hidden="true">
+        <Icon name="external" size={20} />
+      </div>
+      <div className="cp-pv-card-body">
+        <div className="ui-faint">{hostOf(url)}</div>
+        <div className="ui-strong">{title || url}</div>
+        {description && <div className="ui-faint">{description}</div>}
+      </div>
+    </a>
+  );
+}
+
 function Counter({ d, text, account, fields }: { d: Variant["destination"]; text: string; account?: AccountView; fields?: Record<string, string> }) {
   const c = countPart(d, text, account, fields);
   if (!c) {
@@ -83,7 +132,7 @@ function LinkedIn({ variant, account }: PreviewProps) {
   return (
     <article className="cp-pv cp-pv-linkedin" aria-label="LinkedIn preview">
       <Who account={account} fallback={variant.destination === "linkedin_page" ? "Company page" : "Your profile"} sub="now · Public" />
-      <Lines text={open || !cut ? part.text : shown} />
+      <NativeLines d={variant.destination} text={open || !cut ? part.text : shown} />
       {cut && !open && (
         <button type="button" className="ui-link-btn cp-pv-seemore" onClick={() => setOpen(true)}>
           …see more
@@ -97,22 +146,24 @@ function LinkedIn({ variant, account }: PreviewProps) {
             <div className="ui-faint">{hostOf(variant.fields?.article_url)}</div>
           </div>
         </div>
+      ) : part.media?.length ? (
+        <MediaGrid media={part.media} ratio={part.media.length === 1 ? 1.91 : undefined} />
       ) : (
-        <MediaGrid media={part.media} ratio={part.media?.length === 1 ? 1.91 : undefined} />
+        <LinkCard url={linkCard(variant.destination, part, variant.fields)} ratio="1.91" />
       )}
       <div className="cp-pv-actions ui-faint">Like · Comment · Repost · Send</div>
-      {variant.first_comment && <Comment who={account?.name || "You"} text={variant.first_comment} />}
+      {variant.first_comment && <Comment d={variant.destination} who={account?.name || "You"} text={variant.first_comment} />}
     </article>
   );
 }
 
-function Comment({ who, text }: { who: string; text: string }) {
+function Comment({ d, who, text }: { d: Destination; who: string; text: string }) {
   return (
     <div className="cp-pv-comment">
       <Avatar name={who} size={24} />
       <div className="cp-pv-comment-body">
         <div className="ui-strong">{who}</div>
-        <Lines text={text} />
+        <NativeLines d={d} text={text} />
       </div>
     </div>
   );
@@ -146,8 +197,9 @@ function Thread({ variant, account, kind }: PreviewProps & { kind: "x" | "bluesk
               </div>
             ) : (
               <>
-                <Lines text={p.text} />
+                <NativeLines d={variant.destination} text={p.text} />
                 <MediaGrid media={p.media} ratio={kind === "x" && p.media?.length === 1 ? 16 / 9 : undefined} />
+                {kind !== "bluesky" && <LinkCard url={linkCard(variant.destination, p, variant.fields)} ratio={kind === "x" ? "1.91" : undefined} />}
                 {p.poll && (
                   <ul className="cp-pv-poll">
                     {p.poll.options.map((o, j) => (
@@ -157,15 +209,7 @@ function Thread({ variant, account, kind }: PreviewProps & { kind: "x" | "bluesk
                 )}
               </>
             )}
-            {i === 0 && kind === "bluesky" && variant.fields?.card_url && (
-              <div className="cp-pv-card">
-                <div className="cp-pv-card-body">
-                  <div className="ui-faint">{hostOf(variant.fields.card_url)}</div>
-                  <div className="ui-strong">{variant.fields.card_title || variant.fields.card_url}</div>
-                  {variant.fields.card_description && <div className="ui-faint">{variant.fields.card_description}</div>}
-                </div>
-              </div>
-            )}
+            {i === 0 && kind === "bluesky" && <LinkCard url={linkCard("bluesky", p, variant.fields)} title={variant.fields?.card_title} description={variant.fields?.card_description} ratio="1.91" />}
           </div>
         </article>
       ))}
@@ -176,7 +220,7 @@ function Thread({ variant, account, kind }: PreviewProps & { kind: "x" | "bluesk
           </div>
           <div className="cp-pv-post-body">
             <div className="ui-faint">Reply</div>
-            <Lines text={variant.first_comment} />
+            <NativeLines d={variant.destination} text={variant.first_comment} />
           </div>
         </article>
       )}
@@ -192,7 +236,8 @@ function Telegram({ variant, account }: PreviewProps) {
       <div className="cp-pv-tg-channel ui-strong">{account?.name || "Channel"}</div>
       <div className="cp-pv-bubble">
         {(mode === "photo" || mode === "album") && <MediaGrid media={part.media} />}
-        {mode === "rich" ? <Markdown text={part.text} /> : <Lines text={part.text} />}
+        {mode === "rich" ? <Markdown text={part.text} /> : variant.fields?.parse_mode === "MarkdownV2" || variant.fields?.parse_mode === "HTML" ? <Lines text={telegramMarkup(part.text, variant.fields.parse_mode)} /> : <NativeLines d="telegram" text={part.text} />}
+        <LinkCard url={linkCard("telegram", part, variant.fields)} />
         <div className="cp-pv-tg-meta ui-faint">
           {variant.fields?.silent === "yes" && <Icon name="eye-off" size={12} label="Without sound" />} now
         </div>
@@ -203,23 +248,13 @@ function Telegram({ variant, account }: PreviewProps) {
 
 function Facebook({ variant, account }: PreviewProps) {
   const part = variant.parts[0] ?? { text: "" };
-  const link = variant.fields?.link;
   return (
     <article className="cp-pv cp-pv-facebook" aria-label="Facebook preview">
       <Who account={account} fallback="Page" sub="Just now · Public" />
-      <Lines text={part.text} />
-      {part.media?.length ? (
-        <MediaGrid media={part.media} />
-      ) : link ? (
-        <div className="cp-pv-card">
-          <div className="cp-pv-card-body">
-            <div className="ui-faint">{hostOf(link)}</div>
-            <div className="ui-strong">{link}</div>
-          </div>
-        </div>
-      ) : null}
+      <NativeLines d="facebook_page" text={part.text} />
+      {part.media?.length ? <MediaGrid media={part.media} /> : <LinkCard url={linkCard("facebook_page", part, variant.fields)} ratio="1.91" />}
       <div className="cp-pv-actions ui-faint">Like · Comment · Share</div>
-      {variant.first_comment && <Comment who={account?.name || "Page"} text={variant.first_comment} />}
+      {variant.first_comment && <Comment d="facebook_page" who={account?.name || "Page"} text={variant.first_comment} />}
     </article>
   );
 }
@@ -340,15 +375,23 @@ function Handoff({ variant }: PreviewProps) {
   );
 }
 
-function hostOf(u: string | undefined): string {
-  if (!u) {
-    return "";
+/** telegramMarkup: the text of a Telegram message with HTML or
+ *  MarkdownV2 markup, in the Markdown the preview draws (bold, italic,
+ *  code and links). Pure. */
+export function telegramMarkup(text: string, mode: string): string {
+  if (mode === "HTML") {
+    return text
+      .replace(/<(b|strong)>([\s\S]*?)<\/\1>/g, "**$2**")
+      .replace(/<(i|em)>([\s\S]*?)<\/\1>/g, "*$2*")
+      .replace(/<code>([\s\S]*?)<\/code>/g, "`$1`")
+      .replace(/<a href="([^"]+)">([\s\S]*?)<\/a>/g, "[$2]($1)")
+      .replace(/<[^>]+>/g, "");
   }
-  try {
-    return new URL(u).host;
-  } catch {
-    return u;
-  }
+  // MarkdownV2: *bold*, _italic_, escaped characters.
+  return text
+    .replace(/(^|[^\\])\*([^*\n]+)\*/g, "$1**$2**")
+    .replace(/(^|[^\\])_([^_\n]+)_/g, "$1*$2*")
+    .replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, "$1");
 }
 
 export function Preview(p: PreviewProps) {

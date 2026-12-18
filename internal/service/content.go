@@ -618,6 +618,16 @@ func (s *Service) CreateContentTask(actor, id string, in content.TaskInput) (Con
 		return ContentTaskView{}, err
 	}
 	if t := content.ActiveTask(id, cd.Tasks); t != nil {
+		// More posts join a variants task Claude has not taken yet.
+		if in.Kind == content.TaskVariants {
+			if joined, ok := content.AddPosts(*t, in.Posts); ok {
+				ch := store.ContentChange{Tasks: []content.Task{joined}}
+				if err := s.store.Apply(actor, "add posts to the variants task for "+a.ShownTitle(), store.Change{ContentSection: ch}); err != nil {
+					return ContentTaskView{}, err
+				}
+				return s.taskView(joined, s.store.Content(), true), nil
+			}
+		}
 		who := "is waiting for Claude"
 		if t.Status == content.TaskTaken {
 			who = "is with " + orID(t.Session, t.TakenBy)

@@ -91,7 +91,18 @@ func TestArticleHooksConnectThePublisher(t *testing.T) {
 		!strings.Contains(task.Body, "1. Write the dev.to post v1") || !strings.Contains(task.Body, "content_variant_put") {
 		t.Fatalf("task %+v %v", task, err)
 	}
-	if _, err := h.VariantsTask("tim", a.ID, []string{"v2"}, []string{"x"}); errCode(err) != "taskActive" {
-		t.Fatalf("a second task while one is queued: %v", err)
+	// A second "Write the posts" joins the task Claude has not taken yet.
+	id2, err := h.VariantsTask("tim", a.ID, []string{"v2"}, []string{"Write the Bluesky post v2."})
+	if err != nil || id2 != id {
+		t.Fatalf("more posts join the queued task: %s %v", id2, err)
+	}
+	if task, _ := svc.ContentTask(id); !strings.Contains(task.Body, "2. Write the Bluesky post v2.") {
+		t.Fatalf("joined task %s", task.Body)
+	}
+	if _, err := svc.TakeContentTask("tim", id, "s", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.VariantsTask("tim", a.ID, []string{"v3"}, []string{"x"}); errCode(err) != "taskActive" {
+		t.Fatalf("a taken task takes no more posts: %v", err)
 	}
 }

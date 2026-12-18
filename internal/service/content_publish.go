@@ -59,6 +59,9 @@ type ArticleHooks struct {
 	// VariantsTask creates the Claude task "variants" for an article and
 	// the variants to write; it returns the task id.
 	VariantsTask func(actor, articleID string, variantIDs []string, lines []string) (string, error)
+	// Seed is what a first draft needs besides the text: the address the
+	// article is out at and its pictures by file name.
+	Seed func(articleID string) (link string, images map[string]pub.Image)
 }
 
 // ArticlePublication is one publication of an article.
