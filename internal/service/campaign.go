@@ -135,6 +135,18 @@ func (s *Service) campaign(d model.Dataset, id string) (model.Campaign, error) {
 	return model.Campaign{}, NotFound("campaign", id)
 }
 
+// previewSender stands in for the sender of a campaign that has none yet,
+// so its email can be read: the company on the sending subdomain with the
+// postal address of the sending settings. Its id is empty, so it never
+// matches a campaign that is sent.
+func (s *Service) previewSender(d model.Dataset) model.SenderIdentity {
+	st := campaignSettings(d)
+	if strings.TrimSpace(st.PostalAddress) == "" {
+		st.PostalAddress = "The postal address goes here: set it in Sending settings."
+	}
+	return model.SenderIdentity{FromName: s.theme().CompanyName, FromEmail: "news@" + st.SendingDomain, PostalAddress: st.PostalAddress}
+}
+
 func sender(d model.Dataset, id string) (model.SenderIdentity, bool) {
 	for _, x := range d.CRM.Senders {
 		if x.ID == id {
@@ -201,7 +213,11 @@ func (in CampaignInput) apply(d model.Dataset, c *model.Campaign) error {
 	}
 	for _, sg := range c.Audience.Segments {
 		if !sg.Valid() {
-			return invalid("unknown segment \"%s\"", sg)
+			names := make([]string, len(model.Segments))
+			for i, x := range model.Segments {
+				names[i] = string(x)
+			}
+			return invalid("unknown segment \"%s\" (%s)", sg, strings.Join(names, ", "))
 		}
 	}
 	for _, id := range c.Audience.PersonIDs {
@@ -452,6 +468,12 @@ func (s *Service) PreviewCampaign(id string) (CampaignPreview, error) {
 	c, err := s.campaign(d, id)
 	if err != nil {
 		return CampaignPreview{}, err
+	}
+	if _, ok := sender(d, c.SenderID); !ok {
+		// The email can be read before a sender is chosen: the footer
+		// takes the company's postal address of the sending settings.
+		c.SenderID = ""
+		d.CRM.Senders = append(slices.Clone(d.CRM.Senders), s.previewSender(d))
 	}
 	r, snd, err := s.render(d, c)
 	if err != nil {
@@ -979,7 +1001,11 @@ func (s *Service) SetCampaignBlocks(actor, id string, blocks []model.Block, subj
 	if subject != nil {
 		probe.Subject = strings.TrimSpace(*subject)
 	}
-	if snd, ok := sender(d, c.SenderID); ok {
+	snd, ok := sender(d, c.SenderID)
+	if !ok {
+		snd = s.previewSender(d)
+	}
+	{
 		r, err := mailrender.Render(mailrender.Message{Subject: probe.Subject, Preheader: probe.Preheader, Blocks: blocks, PostalAddress: snd.PostalAddress}, s.theme())
 		if err != nil {
 			return CampaignPreview{}, invalid("%v", err)
@@ -990,9 +1016,6 @@ func (s *Service) SetCampaignBlocks(actor, id string, blocks []model.Block, subj
 	}
 	if _, err := s.UpdateCampaign(actor, id, CampaignInput{Blocks: &blocks, Subject: subject, Preheader: preheader}); err != nil {
 		return CampaignPreview{}, err
-	}
-	if c.SenderID == "" {
-		return CampaignPreview{Subject: probe.Subject}, nil
 	}
 	return s.PreviewCampaign(id)
 }

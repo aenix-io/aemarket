@@ -212,6 +212,10 @@ type View struct {
 	Credits   CreditsView    `json:"credits"`
 	// Variants are the A/B results of the graph playbooks' email steps.
 	Variants []VariantStat `json:"variants"`
+	// StepStats are how each playbook step did; Answers the replies inbox
+	// of the sequences.
+	StepStats []StepStat `json:"step_stats"`
+	Answers   []Answer   `json:"answers"`
 	// Segments are the categories in display order and how each is drawn.
 	Segments []SegmentInfo `json:"segments"`
 	// CRM is the deals, activities and the CRM's configuration.

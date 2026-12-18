@@ -246,6 +246,8 @@ func deriveV3(v *View, d Dataset, st Settings, today string, now time.Time) {
 	v.Templates = orEmpty(d.Templates)
 	v.Sequences = deriveSequences(d, v.People, today)
 	v.Variants = VariantReport(d.Drafts)
+	v.StepStats = StepReport(d.Playbooks, d.Sequences, d.Drafts)
+	v.Answers = orEmpty(Answers(d.Sequences, d.Drafts, d.Touches, d.People, now))
 	v.Drafts = draftsShown(d.Drafts, now)
 	v.Mailboxes = deriveMailboxes(d, st, today)
 	spent := CreditsSpent(d.Credits, today)

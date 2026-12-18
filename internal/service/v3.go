@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -970,6 +971,9 @@ func (s *Service) ApproveDraft(ctx context.Context, actor, id string, in DraftIn
 		return SendResult{Draft: x}, errf(http.StatusConflict, "draftDecided", "This draft is already %s.", words(x.Status))
 	}
 	if len(x.Missing) > 0 && in.Body == nil {
+		if slices.Contains(x.Missing, "sender_name") {
+			return SendResult{Draft: x}, invalid("The email has no sender name to sign with. Set it once in Settings → Mail → Sender name, or edit the text of this email.")
+		}
 		return SendResult{Draft: x}, invalid("fill in %s before sending", strings.Join(x.Missing, ", "))
 	}
 	in.apply(&x)

@@ -226,25 +226,36 @@ func (s *Service) newVariant(actor string) pub.Variant {
 
 // derive fills an empty variant from its original: a thread destination
 // split by paragraph, any other one part.
-func derive(v *pub.Variant) {
+func (s *Service) derive(v *pub.Variant) {
 	if len(v.Parts) > 0 || strings.TrimSpace(v.Original) == "" {
 		return
 	}
-	v.Parts = partsFrom(v.Destination, v.Original)
+	s.seed(v)
 }
 
-func partsFrom(d pub.Destination, original string) []pub.Part {
-	info, _ := pub.Info(d)
-	if info.Thread {
-		var parts []pub.Part
-		for _, t := range pub.SplitParagraphs(original) {
-			parts = append(parts, pub.Part{Text: t})
+// seed writes a variant's first draft from its original in the
+// destination's native format (pub.SeedFor); the fields set by hand stay.
+func (s *Service) seed(v *pub.Variant) {
+	in := pub.SeedInput{Original: v.Original}
+	if v.ArticleID != "" && s.Publish.Articles.Seed != nil {
+		in.Link, in.Images = s.Publish.Articles.Seed(v.ArticleID)
+	}
+	sd := pub.SeedFor(v.Destination, in)
+	v.Parts = sd.Parts
+	if v.Title == "" {
+		v.Title = sd.Title
+	}
+	if v.FirstComment == "" {
+		v.FirstComment = sd.FirstComment
+	}
+	for k, x := range sd.Fields {
+		if v.Fields == nil {
+			v.Fields = map[string]string{}
 		}
-		if len(parts) > 0 {
-			return parts
+		if strings.TrimSpace(v.Fields[k]) == "" {
+			v.Fields[k] = x
 		}
 	}
-	return []pub.Part{{Text: strings.TrimSpace(original)}}
 }
 
 // validAccount checks that an account fits the variant's destination.
@@ -292,7 +303,7 @@ func (s *Service) CreateVariant(actor string, in VariantInput) (VariantView, err
 	if err := validAccount(p, v); err != nil {
 		return VariantView{}, err
 	}
-	derive(&v)
+	s.derive(&v)
 	v.IdempotencyKey = pub.NewIdempotencyKey(v.ID, v.Destination)
 	v.Checks = s.runChecks(p, v)
 	if err := s.store.Apply(actor, fmt.Sprintf("content: draft a %s post", v.Destination), store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}}}); err != nil {
@@ -348,7 +359,7 @@ func (s *Service) CreateVariants(actor string, in BatchInput) ([]VariantView, er
 		if err := validAccount(p, v); err != nil {
 			return nil, err
 		}
-		derive(&v)
+		s.derive(&v)
 		v.IdempotencyKey = pub.NewIdempotencyKey(v.ID, v.Destination)
 		vs = append(vs, v)
 	}
@@ -582,7 +593,8 @@ func (s *Service) ResetVariant(actor, id string) (VariantView, error) {
 	if strings.TrimSpace(v.Original) == "" {
 		return VariantView{}, invalid("This post has no original text to go back to.")
 	}
-	v.Parts = partsFrom(v.Destination, v.Original)
+	v.Parts = nil
+	s.seed(&v)
 	v.Edited = false
 	return s.saveVariant(actor, "content: reset the post "+id+" from the original", p, v)
 }

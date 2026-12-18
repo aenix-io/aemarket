@@ -132,7 +132,7 @@ function Row({
   first: boolean;
   firstInGroup: boolean;
 }) {
-  const { state, people, companies, canWrite, run, toast } = useSales();
+  const { state, people, companies, canWrite, run, toast, navigate } = useSales();
   const [editPost, setEditPost] = useState(false);
   const [exclude, setExclude] = useState<Exclude | null>(null);
   const [snooze, setSnooze] = useState<Exclude | null>(null);
@@ -231,6 +231,21 @@ function Row({
           <button type="button" className="btn btn-primary sales-btn-sm" onClick={() => onPush(company)}>
             Create deal…
           </button>
+        )}
+        {canWrite && group.kind === "push" && !company && person && (
+          <AsyncButton
+            className="btn btn-primary sales-btn-sm"
+            title="Opens a deal with this person in the CRM"
+            onClick={async () => {
+              const r = await run(() => salesApi.personDeal(person.id));
+              if (r.ok) {
+                toast({ text: `Deal created · ${r.value.title}` });
+                navigate(crmHref("deals", r.value.id));
+              }
+            }}
+          >
+            Create deal
+          </AsyncButton>
         )}
         {canWrite && group.kind === "update" && item.people && company && (
           <AsyncButton

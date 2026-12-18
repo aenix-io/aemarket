@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/aenix-io/aemarket/internal/service"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 // registerV3 adds the connectors, enrichment, mailboxes, playbooks,
@@ -194,6 +195,10 @@ func (h *Handler) registerSequences(mux *http.ServeMux) {
 		res, err := h.svc.Tick(r.Context())
 		reply(w, http.StatusOK, res, err)
 	}))
+	// Enrolment of many companies at once: the ids named, else every
+	// company the CRM list's filter in the query string selects
+	// (?segment=dream100&tier=1&tag=…, as GET /crm/companies reads it).
+	mux.HandleFunc("POST "+Prefix+"/sequences/enrol", write(h.enrolSequences))
 	mux.HandleFunc("POST "+Prefix+"/sequences/{company}/{action}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			Playbook string `json:"playbook"`
@@ -256,4 +261,36 @@ func (h *Handler) registerSequences(mux *http.ServeMux) {
 			reply(w, http.StatusOK, res, err)
 		}
 	}))
+}
+
+// enrolSequences is POST /sequences/enrol: the companies named, or every
+// company the CRM list's filter in the query string selects.
+func (h *Handler) enrolSequences(w http.ResponseWriter, r *http.Request, v Visitor) {
+	var in struct {
+		Playbook   string   `json:"playbook"`
+		CompanyIDs []string `json:"company_ids"`
+		DryRun     bool     `json:"dry_run"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	ids := in.CompanyIDs
+	if len(ids) == 0 {
+		lq, bad := listQuery(r.URL.Query())
+		if bad != "" {
+			WriteProblem(w, http.StatusBadRequest, "badQuery", bad)
+			return
+		}
+		for lq.Offset, lq.Limit = 0, model.MaxPage; ; lq.Offset += lq.Limit {
+			page := h.svc.Accounts(lq)
+			for _, row := range page.Items {
+				ids = append(ids, row.ID)
+			}
+			if lq.Offset+lq.Limit >= page.Total {
+				break
+			}
+		}
+	}
+	res, err := h.svc.EnrolSequences(v.Login, in.Playbook, ids, in.DryRun)
+	reply(w, http.StatusOK, res, err)
 }

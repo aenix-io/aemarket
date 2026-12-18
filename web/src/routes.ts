@@ -18,6 +18,7 @@ export type View =
   | "feedback"
   | "sequences"
   | "mailboxes"
+  | "attribution"
   | "settings"
   | "access"
   | "help"
@@ -125,6 +126,7 @@ export const TABS: readonly { tab: Tab; label: string }[] = [
   { tab: "pipeline", label: "Pipeline" },
   { tab: "sequences", label: "Sequences" },
   { tab: "mailboxes", label: "Mailboxes" },
+  { tab: "attribution", label: "Attribution" },
   { tab: "feedback", label: "Feedback" },
   { tab: "help", label: "Help" },
   { tab: "import", label: "Import" },
@@ -138,7 +140,7 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "outreach" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "outreach" | "attribution" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** The Outreach section: the sequences and the mailboxes they send from
  *  (whoever may edit: each connects their own, admins manage all); their
@@ -150,7 +152,7 @@ export const OUTREACH_TABS: readonly { tab: Tab; label: string; admin?: boolean;
 ];
 
 /** DREAM100_TABS: the outreach screens, in TABS order, without setup and Help. */
-export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help" && !OUTREACH.has(t.tab));
+export const DREAM100_TABS = TABS.filter((t) => !ADMIN_TABS.has(t.tab) && t.tab !== "help" && !OUTREACH.has(t.tab) && t.tab !== "attribution");
 
 /** BOTTOM_ITEMS: the single screens at the bottom of the sidebar. */
 export const BOTTOM_ITEMS: readonly Tab[] = ["import", "settings", "access", "help"];
@@ -171,6 +173,9 @@ export function sectionOf(route: Route): SectionId | null {
   if (OUTREACH.has(tab)) {
     return "outreach";
   }
+  if (tab === "attribution") {
+    return "attribution";
+  }
   if ((BOTTOM_ITEMS as readonly string[]).includes(tab)) {
     return tab as SectionId;
   }
@@ -186,7 +191,7 @@ export function contentHref(tab: ContentTab, id?: string, query: Record<string, 
 }
 
 /** today: the old landing, now a section of Actions; its address still works. */
-const LISTS = new Set<string>(["today", "map", "progress", "companies", "people", "signals", "events", "alumni", "pipeline", "feedback", "import", "settings", "sequences", "mailboxes", "access", "help"]);
+const LISTS = new Set<string>(["today", "map", "progress", "companies", "people", "signals", "events", "alumni", "pipeline", "feedback", "import", "settings", "sequences", "mailboxes", "attribution", "access", "help"]);
 
 /** SALES_BASE: all screens live at the standalone origin root. */
 export const SALES_BASE = "";

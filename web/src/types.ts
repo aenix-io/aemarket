@@ -534,6 +534,8 @@ export interface SalesState {
   mailboxes: MailboxView[];
   credits: { budget: number; spent: number; left: number };
   variants?: VariantStat[]; // the A/B results of the graph playbooks' email steps
+  step_stats?: StepStat[]; // how each playbook step did
+  answers?: Answer[]; // the replies inbox of the sequences
   connectors: Connectors;
 }
 
@@ -783,6 +785,85 @@ export interface VariantStat {
   sent: number;
   replied: number;
   rate: number;
+}
+
+/** StepStat: how one playbook step did over every sequence that ran it. */
+export interface StepStat {
+  playbook: string;
+  step: string;
+  reached: number;
+  sent: number;
+  replied: number;
+  negative: number;
+  bounced: number;
+}
+
+/** Answer: one answer a sequence got, read from a mailbox or logged by hand. */
+export interface Answer {
+  at: string;
+  kind: "reply" | "negative" | "out_of_office" | "bounce" | "logged";
+  company_id: string;
+  person_id: string;
+  playbook: string;
+  step?: string;
+  text?: string;
+  draft_id?: string;
+  touch_id?: string;
+}
+
+/** AttrTouch: the touch a meeting, lead or deal is credited to. */
+export interface AttrTouch {
+  channel: string;
+  detail?: string;
+  at?: string;
+}
+
+/** AttrOutcome: one meeting, lead or deal with what brought it. */
+export interface AttrOutcome {
+  kind: "meeting" | "lead" | "deal";
+  at: string;
+  company_id?: string;
+  person_id?: string;
+  deal_id?: string;
+  title: string;
+  status?: string;
+  amount: number;
+  first: AttrTouch;
+  last: AttrTouch;
+  touches: number;
+}
+
+/** AttrRow: what one channel, or one sequence, campaign, article or form of it, brought. */
+export interface AttrRow {
+  channel: string;
+  detail?: string;
+  meetings: number;
+  leads: number;
+  deals: number;
+  pipeline: number;
+  won: number;
+}
+
+/** AttributionReport: GET /api/attribution. */
+export interface AttributionReport {
+  from: string;
+  to: string;
+  model: "first" | "last";
+  currency: string;
+  channels: AttrRow[];
+  details: AttrRow[];
+  outcomes: AttrOutcome[];
+  totals: AttrRow;
+}
+
+/** EnrolResult: what enrolling a list of companies did, or would do. */
+export interface EnrolResult {
+  playbook: string;
+  dry_run: boolean;
+  started: { company_id: string; name: string }[];
+  skipped: { company_id: string; name: string; reason: string }[];
+  failed: { company_id: string; name: string; reason: string }[];
+  counts: Record<string, number>;
 }
 
 export interface SequenceBrief {

@@ -3,6 +3,7 @@ package content
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -339,3 +340,36 @@ func taskSyncLocal(a Article, taskID string, lines []string) ([]string, []string
 		"Картинки, на которые ссылается текст, загрузит мост синхронизации (aemarket content sync), когда путь станет верным.")
 	return append(lines, footer(taskID)...), nil, nil
 }
+
+// AddPosts adds the publisher's lines of more posts to a variants task
+// that is still queued, numbered after the posts it has, so a second
+// "Write the posts" joins the task Claude has not taken yet instead of
+// being refused. ok is false for any other task.
+func AddPosts(t Task, posts []string) (Task, bool) {
+	if t.Kind != TaskVariants || t.Status != TaskQueued || len(posts) == 0 {
+		return t, false
+	}
+	end := len(t.Lines)
+	if f := footer(t.ID); end >= len(f) && slices.Equal(t.Lines[end-len(f):], f) {
+		end -= len(f)
+	}
+	n := 0
+	last := 0
+	for i, l := range t.Lines[:end] {
+		if m := numbered.FindStringSubmatch(l); m != nil {
+			n, last = n+1, i
+		}
+	}
+	if n == 0 {
+		return t, false
+	}
+	var add []string
+	for i, p := range posts {
+		add = append(add, fmt.Sprintf("%d. %s", n+i+1, p))
+	}
+	lines := append(slices.Clone(t.Lines[:last+1]), add...)
+	t.Lines = append(lines, t.Lines[last+1:]...)
+	return t, true
+}
+
+var numbered = regexp.MustCompile(`^(\d+)\. `)

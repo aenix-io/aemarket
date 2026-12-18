@@ -1,9 +1,10 @@
 // The app's own palette commands (crm-ux.md 3.2, 3.3): the Create step that
 // C opens (deal, company, person, task), and the server search that finds
-// deals, companies, people, forms and campaigns per keystroke.
+// deals, companies, people, forms, campaigns, playbooks and articles per
+// keystroke.
 
 import { request } from "../api";
-import { companyHref, crmHref, personHref, routeHref, sectionHref } from "../routes";
+import { companyHref, contentHref, crmHref, personHref, routeHref, sectionHref } from "../routes";
 import { BOARD_LABEL, BOARDS } from "./dashboard";
 import { SECTIONS } from "./settingsSections";
 import { usePalette, useCommands, useRemoteRecords } from "../ui/CommandPalette";
@@ -11,7 +12,7 @@ import { KIND_WORD, type Command, type CommandKind, type RecentItem } from "../u
 import { useShortcut } from "../ui/Shortcuts";
 
 export interface SearchHit {
-  kind: "deal" | "company" | "person" | "form" | "campaign";
+  kind: "deal" | "company" | "person" | "form" | "campaign" | "playbook" | "article";
   id: string;
   label: string;
   detail?: string;
@@ -40,6 +41,10 @@ export function recordHref(kind: string, id: string, panel = false): string {
       return sectionHref("forms", undefined, id);
     case "campaign":
       return sectionHref("campaigns", undefined, id);
+    case "playbook":
+      return routeHref({ view: "sequences", query: { part: "playbooks", pb: id } });
+    case "article":
+      return contentHref("editor", id);
   }
   return "/";
 }

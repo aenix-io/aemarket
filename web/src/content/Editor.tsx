@@ -15,6 +15,7 @@ import { useSales } from "../context";
 import { errorText, useCompanies, usePeople } from "../crm/hooks";
 import { contentHref, crmHref } from "../routes";
 import { Icon } from "../ui/icons";
+import { Segmented } from "../ui/Frames";
 import { Modal } from "../ui/Overlay";
 import { Chip, EmptyState, ErrorState, Skeleton } from "../ui/primitives";
 import { MultiSelect, Select } from "../ui/Select";
@@ -42,6 +43,7 @@ import {
   versionTitle,
 } from "./model";
 import type { ArticleSummary, ArticleView, Comment, Finding, TaskInput, TextVersion } from "./articleTypes";
+import { changeCount, foldDiff, textDiff } from "./diff";
 import { PublishPanel } from "./PublishPanel";
 
 const SAVE_DELAY = 1200;
@@ -182,28 +184,92 @@ function AltDialog({ file, onDone, onClose }: { file: File; onDone: (alt: string
   );
 }
 
-function HistoryDialog({ article, lang, current, canWrite, onRestore, onClose }: { article: ArticleView; lang: string; current: string; canWrite: boolean; onRestore: (text: string) => Promise<void>; onClose: () => void }) {
+/** DiffView: what a version changed against the one before it: the
+ *  changed lines with the words marked, two lines of context, and the
+ *  unchanged stretches folded. */
+function DiffView({ before, after }: { before: string; after: string }) {
+  const d = useMemo(() => textDiff(before, after), [before, after]);
+  const n = changeCount(d);
+  if (!n) {
+    return <p className="sales-muted">This version changed nothing in the text.</p>;
+  }
+  return (
+    <div className="ce-diff" aria-label="Changes">
+      <p className="sales-muted ce-diff-sum">
+        {n} {n === 1 ? "line" : "lines"} changed. Removed words are struck through, added ones are highlighted.
+      </p>
+      {foldDiff(d).map((b, i) =>
+        b.kind === "skip" ? (
+          <div key={i} className="ce-diff-skip">
+            {b.count} unchanged {b.count === 1 ? "line" : "lines"}
+          </div>
+        ) : (
+          <div key={i} className="ce-diff-block">
+            {b.lines.map((l, j) =>
+              l.kind === "same" ? (
+                <div key={j} className="ce-diff-line">{l.text || "\u00a0"}</div>
+              ) : l.kind === "del" ? (
+                <del key={j} className="ce-diff-line ce-diff-del">{l.text || "\u00a0"}</del>
+              ) : l.kind === "add" ? (
+                <ins key={j} className="ce-diff-line ce-diff-add">{l.text || "\u00a0"}</ins>
+              ) : (
+                <div key={j} className="ce-diff-line ce-diff-change">
+                  {l.words.map((w, k) => {
+                    // A changed space alone would not show: it is drawn as a dot.
+                    const t = w.op !== "same" && !w.text.trim() ? "·".repeat(w.text.length) : w.text;
+                    return w.op === "same" ? <span key={k}>{t}</span> : w.op === "del" ? <del key={k}>{t}</del> : <ins key={k}>{t}</ins>;
+                  })}
+                </div>
+              ),
+            )}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function HistoryDialog({ article, lang, current, canWrite, onRestore, onClose, pick }: { article: ArticleView; lang: string; current: string; canWrite: boolean; onRestore: (text: string) => Promise<void>; onClose: () => void; pick?: "claude" }) {
   const [list, setList] = useState<TextVersion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<TextVersion | null>(null);
   const [text, setText] = useState<string | null>(null);
+  const [prev, setPrev] = useState<string | null>(null);
+  const [show, setShow] = useState<"changes" | "text">("changes");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     articleApi
       .history(article.id, lang)
-      .then(setList)
+      .then((l) => {
+        setList(l);
+        // "Show the changes" of a Claude task opens Claude's latest save.
+        const first = pick === "claude" ? l.find((v) => v.actor.startsWith("claude:") && !v.deleted) : l[0];
+        if (first) {
+          setOpen(first);
+        }
+      })
       .catch((e) => setError(errorText(e)));
-  }, [article.id, lang]);
+  }, [article.id, lang, pick]);
+  const before = open && list ? list[list.findIndex((v) => v.commit === open.commit) + 1] : undefined;
   useEffect(() => {
     if (!open) {
       return;
     }
     setText(null);
+    setPrev(null);
     articleApi
       .version(article.id, lang, open.commit)
       .then((v) => setText(v.text))
       .catch((e) => setError(errorText(e)));
-  }, [article.id, lang, open]);
+    if (before && !before.deleted) {
+      articleApi
+        .version(article.id, lang, before.commit)
+        .then((v) => setPrev(v.text))
+        .catch((e) => setError(errorText(e)));
+    } else {
+      setPrev("");
+    }
+  }, [article.id, lang, open, before]);
   return (
     <Modal
       open
@@ -251,7 +317,20 @@ function HistoryDialog({ article, lang, current, canWrite, onRestore, onClose }:
             {!open && <p className="sales-muted">Choose a version to read it.</p>}
             {open && text === null && !open.deleted && <Skeleton shape="text" delay={0} />}
             {open && open.deleted && <p className="sales-muted">The version was removed in this change.</p>}
-            {open && text !== null && <pre>{text}</pre>}
+            {open && text !== null && !open.deleted && (
+              <>
+                <Segmented
+                  label="Show"
+                  value={show}
+                  onChange={setShow}
+                  items={[
+                    { id: "changes", label: before ? "Changes" : "Changes (first version)" },
+                    { id: "text", label: "Whole text" },
+                  ]}
+                />
+                {show === "text" ? <pre>{text}</pre> : prev === null ? <Skeleton shape="text" delay={0} /> : <DiffView before={prev} after={text} />}
+              </>
+            )}
           </div>
         </div>
       )}
@@ -361,7 +440,7 @@ function ArticleEditor({ id }: { id: string }) {
   const [commenting, setCommenting] = useState<Pending | null>(null);
   const [commentText, setCommentText] = useState("");
   const [picture, setPicture] = useState<{ file: File; range: Range | null } | null>(null);
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState<false | "open" | "claude">(false);
   const [parallel, setParallel] = useState(route.query.side ?? "");
   const [panel, setPanel] = useState<"" | "announce" | "publish" | "about">("");
   const [wishes, setWishes] = useState("");
@@ -1065,7 +1144,7 @@ function ArticleEditor({ id }: { id: string }) {
             </label>
           )}
           {exists && (
-            <button type="button" className="ui-btn" onClick={() => void flush().then(() => setHistory(true))}>
+            <button type="button" className="ui-btn" onClick={() => void flush().then(() => setHistory("open"))}>
               <Icon name="clock" size={14} /> History
             </button>
           )}
@@ -1242,6 +1321,11 @@ function ArticleEditor({ id }: { id: string }) {
           <div className="ce-job sales-muted">
             Last task: {taskWhat(lastDone.kind, lastDone.to)}, {lastDone.status === "done" ? "done" : "cancelled"} {when(lastDone.done_at)}
             {lastDone.session ? ` by Claude (${lastDone.session})` : ""}.{lastDone.note ? ` ${lastDone.note}` : ""}
+            {lastDone.status === "done" && lastDone.session && (
+              <button type="button" className="ui-btn ui-btn-small" onClick={() => void flush().then(() => setHistory("claude"))}>
+                Show the changes
+              </button>
+            )}
           </div>
         )
       )}
@@ -1399,7 +1483,7 @@ function ArticleEditor({ id }: { id: string }) {
         </div>
       )}
       {picture && <AltDialog file={picture.file} onClose={() => setPicture(null)} onDone={(alt) => void addPicture(alt)} />}
-      {history && <HistoryDialog article={doc} lang={lang} current={base.current[lang] ?? ""} canWrite={canWrite} onRestore={restore} onClose={() => setHistory(false)} />}
+      {history && <HistoryDialog article={doc} lang={lang} current={base.current[lang] ?? ""} canWrite={canWrite} onRestore={restore} onClose={() => setHistory(false)} pick={history === "claude" ? "claude" : undefined} />}
     </div>
   );
 }

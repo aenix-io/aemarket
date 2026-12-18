@@ -151,7 +151,7 @@ describe("sections and the CRM", () => {
     expect(sectionOf(r)).toBeNull();
   });
 
-  it("puts every screen into Dream 100, Outreach or the bottom", () => {
+  it("puts every screen into Dream 100, Outreach, Attribution or the bottom", () => {
     expect(sectionOf(parseRoute("/map", ""))).toBe("dream100");
     expect(sectionOf(parseRoute("/company/x", ""))).toBe("dream100");
     expect(sectionOf(parseRoute("/crm/mail", ""))).toBe("crm");
@@ -161,7 +161,9 @@ describe("sections and the CRM", () => {
     expect(sectionOf(parseRoute("/sequences", ""))).toBe("outreach");
     expect(sectionOf(parseRoute("/mailboxes", ""))).toBe("outreach");
     expect(DREAM100_TABS.some((t) => t.tab === "sequences")).toBe(false);
-    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...OUTREACH_TABS.map((t) => t.tab), ...BOTTOM_ITEMS]);
+    expect(sectionOf(parseRoute("/attribution", ""))).toBe("attribution");
+    expect(DREAM100_TABS.some((t) => t.tab === "attribution")).toBe(false);
+    const all = new Set([...DREAM100_TABS.map((t) => t.tab), ...OUTREACH_TABS.map((t) => t.tab), ...BOTTOM_ITEMS, "attribution"]);
     for (const t of TABS) {
       expect(all.has(t.tab)).toBe(true);
     }

@@ -11,15 +11,17 @@ import { AsyncButton, ConfirmButton, Empty, Field, Segmented } from "../componen
 import { useSales } from "../context";
 import { HelpTip } from "../HelpTip";
 import { segmentLabel } from "../kinds";
+import { EnrolPanel, RepliesPart, StepTable } from "./OutreachParts";
 import { CompanySequence, SequenceButtons, SequenceHistory, SequencePositions } from "../SequenceParts";
 import { Select } from "../ui";
 import { conditionWords, isGraph, startChoices, templateOptOutMissing, planKindLabel, sequenceStatusLabel, stepKind, stepWords, targetWords } from "../sequence";
 import type { PlanItem, Playbook, PlaybookCheck, SequenceView, Step, Template, VariantStat } from "../types";
 
-type Part = "sequences" | "playbooks" | "templates" | "plan";
+type Part = "sequences" | "replies" | "playbooks" | "templates" | "plan";
 
 const PARTS: readonly { value: Part; label: string }[] = [
   { value: "sequences", label: "Sequences" },
+  { value: "replies", label: "Replies" },
   { value: "playbooks", label: "Playbooks" },
   { value: "templates", label: "Templates" },
   { value: "plan", label: "The week ahead" },
@@ -457,6 +459,8 @@ function PlaybookEditor({ id, isNew, graph, onSaved }: { id: string; isNew: bool
         <div>
           <PlaybookPreview pb={check.playbook} />
           <VariantTable stats={(state.variants ?? []).filter((v) => v.playbook === target)} />
+          {!isNew && <StepTable stats={(state.step_stats ?? []).filter((v) => v.playbook === target)} />}
+          {!isNew && state.playbooks.some((p) => p.id === target) && <EnrolPanel pb={state.playbooks.find((p) => p.id === target)!} />}
         </div>
       )}
     </div>
@@ -649,6 +653,7 @@ export function SequencesScreen() {
         <Segmented label="Part" value={part} options={PARTS} onChange={(v) => setQuery({ part: v === "sequences" ? "" : v, pb: "", tpl: "" })} />
       </div>
       {part === "sequences" && <SequencesPart />}
+      {part === "replies" && <RepliesPart />}
       {part === "playbooks" && <PlaybooksPart />}
       {part === "templates" && <TemplatesPart />}
       {part === "plan" && <PlanPart />}

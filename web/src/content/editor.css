@@ -264,3 +264,13 @@
   .ce-conflict-sides, .ce-history { grid-template-columns: 1fr; }
   .ce-pub { grid-template-columns: 1fr; }
 }
+
+/* What a version changed: the editor's history and Claude's changes. */
+.ce-diff { font: 13px/1.6 var(--font-mono); max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-2); }
+.ce-diff-sum { font-family: var(--font-ui, inherit); margin: 0; }
+.ce-diff-block { border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; }
+.ce-diff-line { display: block; padding: 0 var(--s-2); white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; }
+.ce-diff-skip { color: var(--fg-muted); font-family: var(--font-ui, inherit); font-size: 12px; padding: 0 var(--s-2); }
+.ce-diff-del, .ce-diff-change del { background: color-mix(in srgb, #d1242f 16%, transparent); text-decoration: line-through; }
+.ce-diff-add, .ce-diff-change ins { background: color-mix(in srgb, #1a7f37 18%, transparent); text-decoration: none; }
+.ce-diff-change { background: color-mix(in srgb, var(--accent) 5%, transparent); }

@@ -79,10 +79,16 @@ export function PublishPanel({ articleId, lang, original, sourceHash, onClose, o
       });
       let note = `${vs.length} ${vs.length === 1 ? "draft is" : "drafts are"} ready in the composer.`;
       if (write) {
-        const r = await contentApi.write(articleId, vs.map((v) => v.id));
-        note = r.hook
-          ? `${vs.length} ${vs.length === 1 ? "draft was" : "drafts were"} created and sent to Claude to write in each network's format.`
-          : `${vs.length} ${vs.length === 1 ? "draft was" : "drafts were"} created. The Claude task queue is not connected yet, so write them in the composer for now.`;
+        // The drafts exist from here on: a refused task must not read as
+        // if nothing was made, or a second press would make them twice.
+        try {
+          const r = await contentApi.write(articleId, vs.map((v) => v.id));
+          note = r.hook
+            ? `${vs.length} ${vs.length === 1 ? "draft was" : "drafts were"} created and sent to Claude to write in each network's format.`
+            : `${vs.length} ${vs.length === 1 ? "draft was" : "drafts were"} created. The Claude task queue is not connected yet, so write them in the composer for now.`;
+        } catch (e) {
+          note = `${vs.length} ${vs.length === 1 ? "draft was" : "drafts were"} created, but not sent to Claude: ${errorText(e)} Each draft already starts in its network's format; press Write the posts in the composer later.`;
+        }
       }
       setDone({ variants: vs, note });
       onCreated?.(vs);

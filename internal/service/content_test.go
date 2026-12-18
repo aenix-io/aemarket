@@ -142,6 +142,9 @@ func TestCommentsTasksAndWhoHasTheArticle(t *testing.T) {
 	if _, err := svc.CreateContentTask("tim", a.ID, content.TaskInput{Kind: content.TaskTranslate, To: "en"}); errCode(err) != "taskActive" {
 		t.Fatalf("one task at a time: %v", err)
 	}
+	if _, err := svc.CreateContentTask("tim", a.ID, content.TaskInput{Kind: content.TaskVariants, Posts: []string{"Write the X post."}}); errCode(err) != "taskActive" {
+		t.Fatalf("posts join only a queued variants task: %v", err)
+	}
 	if v, _ := svc.ContentArticle(a.ID, false); v.Comments[0].Status != content.CommentSent || v.Task == nil || v.Task.Status != content.TaskQueued {
 		t.Fatalf("sent: %+v", v)
 	}

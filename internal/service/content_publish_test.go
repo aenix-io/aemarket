@@ -478,7 +478,9 @@ func TestCalendarBatchAndTheClaudeTask(t *testing.T) {
 	}
 	vs := salestest.Must[[]service.VariantView](t)(pf.Svc.CreateVariants("tim", service.BatchInput{ArticleID: "a1", Lang: "en",
 		Original: "First paragraph.\n\nSecond paragraph.", Targets: []service.BatchTarget{{Destination: "telegram"}, {Destination: "bluesky"}, {Destination: "hn"}}}))
-	if len(vs) != 3 || vs[0].AccountID != a.ID || len(vs[1].Parts) != 2 || len(vs[0].Parts) != 1 || vs[0].ID == vs[1].ID {
+	// A short article fits one Bluesky post: the title as the hook and the
+	// lead under it (pub.SeedFor), not one post per paragraph.
+	if len(vs) != 3 || vs[0].AccountID != a.ID || len(vs[1].Parts) != 1 || vs[1].Parts[0].Text != "First paragraph.\n\nSecond paragraph." || len(vs[0].Parts) != 1 || vs[0].ID == vs[1].ID {
 		t.Fatalf("batch %+v", vs)
 	}
 	salestest.Must[service.VariantView](t)(pf.Svc.ScheduleVariant("tim", vs[0].ID, "2026-12-04T10:00:00Z"))

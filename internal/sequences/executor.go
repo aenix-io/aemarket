@@ -39,6 +39,13 @@ type Hooks interface {
 	CreateDeal(ctx context.Context, in model.Intent) error
 }
 
+// ReplyHooks create the CRM task to answer a person whose reply stopped a
+// sequence. The executor uses them when its Hooks implement them; the CRM
+// service's do.
+type ReplyHooks interface {
+	CreateReplyTask(ctx context.Context, in model.Intent) error
+}
+
 // FooterHooks add the compliance part of a sequence email: the footer
 // with the opt-out line and the postal address, and the List-Unsubscribe
 // headers. The executor uses them when its Hooks implement them; the CRM
@@ -292,8 +299,13 @@ func (e *Executor) hand(intents []model.Intent) {
 	}
 	for _, in := range intents {
 		var err error
-		if in.Kind == model.IntentCreateDeal {
+		switch in.Kind {
+		case model.IntentCreateDeal:
 			err = hooks.CreateDeal(context.Background(), in)
+		case model.IntentReplyTask:
+			if rh, ok := hooks.(ReplyHooks); ok {
+				err = rh.CreateReplyTask(context.Background(), in)
+			}
 		}
 		if err != nil {
 			e.Log.Warn("sequences: intent failed", "kind", in.Kind, "company", in.CompanyID, "err", err)

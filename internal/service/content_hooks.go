@@ -19,6 +19,7 @@ func (s *Service) ArticleHooks() ArticleHooks {
 		Hold:         s.articleHoldHook,
 		SetHold:      s.articleSetHoldHook,
 		VariantsTask: s.articleVariantsHook,
+		Seed:         s.articleSeedHook,
 	}
 }
 
@@ -108,4 +109,15 @@ func (s *Service) articleVariantsHook(actor, articleID string, _ []string, lines
 		return "", err
 	}
 	return t.ID, nil
+}
+
+// articleSeedHook gives a first draft the address the article is out at
+// (its canonical address, else the first blog or site that carries it,
+// else any publication) and the article's pictures.
+func (s *Service) articleSeedHook(articleID string) (string, map[string]content.Image) {
+	a, _, err := s.article(articleID)
+	if err != nil {
+		return "", nil
+	}
+	return content.ArticleLink(a), a.Images
 }
