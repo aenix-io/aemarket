@@ -229,32 +229,41 @@ func Attribution(d Dataset, st Settings, from, to, model string, now time.Time) 
 	}
 	st = st.Normalized()
 	rep := AttributionReport{From: from, To: to, Model: model, Currency: st.Currency, Channels: []AttrRow{}, Details: []AttrRow{}, Outcomes: []AttrOutcome{}}
+	in := func(day string) bool { return day != "" && day >= from && day <= to }
 	ix := buildAttrIndex(d)
-	names := map[string]string{}
-	for _, p := range d.People {
-		names[p.ID] = p.Name
+	rep.Outcomes = append(rep.Outcomes, attrMeetings(d, ix, in)...)
+	rep.Outcomes = append(rep.Outcomes, attrDeals(d, st, ix, in, now)...)
+	sort.SliceStable(rep.Outcomes, func(i, j int) bool {
+		if rep.Outcomes[i].At != rep.Outcomes[j].At {
+			return rep.Outcomes[i].At > rep.Outcomes[j].At
+		}
+		return rep.Outcomes[i].Title < rep.Outcomes[j].Title
+	})
+	rep.Channels, rep.Details, rep.Totals = attrSum(rep.Outcomes, model)
+	return rep
+}
+
+// attrCredit sets an outcome's first and last touch from its touches,
+// oldest first.
+func attrCredit(o *AttrOutcome, ts []AttrTouch) {
+	o.Touches = len(ts)
+	if len(ts) == 0 {
+		o.First, o.Last = AttrTouch{Channel: ChannelUntracked}, AttrTouch{Channel: ChannelUntracked}
+		return
 	}
-	companies := map[string]string{}
+	o.First, o.Last = ts[0], ts[len(ts)-1]
+}
+
+// attrMeetings are the meetings and commercial replies on the days in.
+func attrMeetings(d Dataset, ix attrIndex, in func(string) bool) []AttrOutcome {
+	names, personCompany, companies := map[string]string{}, map[string]string{}, map[string]string{}
+	for _, p := range d.People {
+		names[p.ID], personCompany[p.ID] = p.Name, p.CompanyID
+	}
 	for _, c := range d.Companies {
 		companies[c.ID] = c.Name
 	}
-	personCompany := map[string]string{}
-	for _, p := range d.People {
-		personCompany[p.ID] = p.CompanyID
-	}
-	forms := map[string]string{}
-	for _, f := range d.CRM.Forms {
-		forms[f.ID] = f.Title
-	}
-	in := func(day string) bool { return day != "" && day >= from && day <= to }
-	credit := func(o *AttrOutcome, ts []AttrTouch) {
-		o.Touches = len(ts)
-		if len(ts) == 0 {
-			o.First, o.Last = AttrTouch{Channel: ChannelUntracked}, AttrTouch{Channel: ChannelUntracked}
-			return
-		}
-		o.First, o.Last = ts[0], ts[len(ts)-1]
-	}
+	var out []AttrOutcome
 	for _, t := range d.Touches {
 		day := dayKey(t.At)
 		if (t.Kind != TouchMeeting && t.Kind != TouchCommercialReply) || !in(day) {
@@ -269,16 +278,25 @@ func Attribution(d Dataset, st Settings, from, to, model string, now time.Time) 
 			title += " · " + companies[c]
 		}
 		o := AttrOutcome{Kind: "meeting", At: day, CompanyID: c, PersonID: t.PersonID, Title: strings.TrimPrefix(title, " · ")}
-		credit(&o, ix.touchesFor([]string{t.PersonID}, c, day))
-		rep.Outcomes = append(rep.Outcomes, o)
+		attrCredit(&o, ix.touchesFor([]string{t.PersonID}, c, day))
+		out = append(out, o)
 	}
-	cfg := d.CRM.Config
+	return out
+}
+
+// attrDeals are the CRM deals and leads created on the days in.
+func attrDeals(d Dataset, st Settings, ix attrIndex, in func(string) bool, now time.Time) []AttrOutcome {
+	forms := map[string]string{}
+	for _, f := range d.CRM.Forms {
+		forms[f.ID] = f.Title
+	}
+	var out []AttrOutcome
 	for _, x := range d.CRM.Deals {
 		day := dayKey(x.CreatedAt)
 		if !in(day) {
 			continue
 		}
-		v := DeriveDeal(x, cfg, st, now)
+		v := DeriveDeal(x, d.CRM.Config, st, now)
 		people := x.PersonIDs
 		if x.PrimaryPersonID != "" && !containsString(people, x.PrimaryPersonID) {
 			people = append([]string{x.PrimaryPersonID}, people...)
@@ -295,22 +313,42 @@ func Attribution(d Dataset, st Settings, from, to, model string, now time.Time) 
 		if origin, ok := dealOrigin(x, forms, day); ok {
 			ts = append(ts, origin)
 		}
-		credit(&o, ts)
+		attrCredit(&o, ts)
 		if o.First.Channel == ChannelUntracked && x.Source != "" {
 			o.First.Detail, o.Last.Detail = x.Source, x.Source
 		}
-		rep.Outcomes = append(rep.Outcomes, o)
+		out = append(out, o)
 	}
-	sort.SliceStable(rep.Outcomes, func(i, j int) bool {
-		if rep.Outcomes[i].At != rep.Outcomes[j].At {
-			return rep.Outcomes[i].At > rep.Outcomes[j].At
-		}
-		return rep.Outcomes[i].Title < rep.Outcomes[j].Title
-	})
+	return out
+}
+
+// add counts one outcome into a row.
+func (row *AttrRow) add(o AttrOutcome) {
+	switch o.Kind {
+	case "meeting":
+		row.Meetings++
+		return
+	case "lead":
+		row.Leads++
+		return
+	}
+	row.Deals++
+	switch DealStatus(o.Status) {
+	case DealWon:
+		row.Won += o.Amount
+		row.Pipeline += o.Amount
+	case DealOpen, DealLost:
+		row.Pipeline += o.Amount
+	}
+}
+
+// attrSum sums the outcomes per channel and per channel and detail, by the
+// model's touch, biggest pipeline first.
+func attrSum(outcomes []AttrOutcome, model string) (channels, details []AttrRow, totals AttrRow) {
 	byChannel, byDetail := map[string]*AttrRow{}, map[[2]string]*AttrRow{}
 	var chOrder []string
 	var detOrder [][2]string
-	for _, o := range rep.Outcomes {
+	for _, o := range outcomes {
 		a := o.First
 		if model == AttrLast {
 			a = o.Last
@@ -328,32 +366,16 @@ func Attribution(d Dataset, st Settings, from, to, model string, now time.Time) 
 			byDetail[k] = dr
 			detOrder = append(detOrder, k)
 		}
-		for _, row := range []*AttrRow{r, dr, &rep.Totals} {
-			if o.Kind == "meeting" {
-				row.Meetings++
-				continue
-			}
-			if o.Kind == "lead" {
-				row.Leads++
-				continue
-			}
-			row.Deals++
-			switch DealStatus(o.Status) {
-			case DealOpen:
-				row.Pipeline += o.Amount
-			case DealWon:
-				row.Won += o.Amount
-				row.Pipeline += o.Amount
-			case DealLost:
-				row.Pipeline += o.Amount
-			}
-		}
+		r.add(o)
+		dr.add(o)
+		totals.add(o)
 	}
+	channels, details = []AttrRow{}, []AttrRow{}
 	for _, c := range chOrder {
-		rep.Channels = append(rep.Channels, *byChannel[c])
+		channels = append(channels, *byChannel[c])
 	}
 	for _, k := range detOrder {
-		rep.Details = append(rep.Details, *byDetail[k])
+		details = append(details, *byDetail[k])
 	}
 	less := func(a, b AttrRow) bool {
 		if a.Pipeline != b.Pipeline {
@@ -364,9 +386,9 @@ func Attribution(d Dataset, st Settings, from, to, model string, now time.Time) 
 		}
 		return a.Channel+a.Detail < b.Channel+b.Detail
 	}
-	sort.SliceStable(rep.Channels, func(i, j int) bool { return less(rep.Channels[i], rep.Channels[j]) })
-	sort.SliceStable(rep.Details, func(i, j int) bool { return less(rep.Details[i], rep.Details[j]) })
-	return rep
+	sort.SliceStable(channels, func(i, j int) bool { return less(channels[i], channels[j]) })
+	sort.SliceStable(details, func(i, j int) bool { return less(details[i], details[j]) })
+	return channels, details, totals
 }
 
 func containsString(xs []string, x string) bool {
