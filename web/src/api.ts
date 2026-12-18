@@ -28,7 +28,9 @@ import type {
   SignalInput,
   Touch,
   TouchInput,
+  AttributionReport,
   Draft,
+  EnrolResult,
   DraftInput,
   MailboxView,
   Playbook,
@@ -316,6 +318,14 @@ export const salesApi = {
   sequence: (company: string, action: "start" | "pause" | "resume" | "switch" | "task-done", body: { playbook?: string; person_id?: string; reason?: string } = {}) =>
     request<unknown>("POST", `/api/sequences/${enc(company)}/${action}`, body),
   tick: () => request<unknown>("POST", "/api/sequences/tick"),
+  /** personDeal: "Create deal" for a person without a company of ours. */
+  personDeal: (personId: string) => request<{ id: string; title: string }>("POST", `/api/people/${enc(personId)}/deal`, {}),
+  attribution: (from: string, to: string, by: "first" | "last") =>
+    request<AttributionReport>("GET", `/api/attribution?${new URLSearchParams({ from, to, by })}`),
+  /** enrol: start a playbook at the companies named, else at those the
+   *  CRM list's filter (query, as /api/crm/companies reads it) selects. */
+  enrol: (playbook: string, filter: Record<string, string>, dryRun: boolean, companyIds: string[] = []) =>
+    request<EnrolResult>("POST", `/api/sequences/enrol${Object.keys(filter).length ? `?${new URLSearchParams(filter)}` : ""}`, { playbook, dry_run: dryRun, company_ids: companyIds }),
   plan: (days = 7) => request<PlanItem[]>("GET", `/api/sequences/plan?days=${days}`).then((p) => list(p)),
   editDraft: (id: string, body: DraftInput) => request<Draft>("PATCH", `/api/drafts/${enc(id)}`, body),
   approveDraft: (id: string, body: DraftInput = {}) => request<SendResult>("POST", `/api/drafts/${enc(id)}/approve`, body),

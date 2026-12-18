@@ -1,9 +1,11 @@
 package service_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/aenix-io/aemarket/internal/service"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -94,5 +96,46 @@ func TestGraphSequenceByHand(t *testing.T) {
 	}
 	if d := f.Store.Data().Drafts; len(d) != 1 || d[0].Status != model.DraftSkipped {
 		t.Fatalf("her open draft is skipped: %+v", d)
+	}
+}
+
+// A reply stops a graph sequence for the whole company and plans a CRM task
+// to answer it, once, owned by whoever started the sequence.
+func TestReplyStopsTheSequenceAndPlansACRMTask(t *testing.T) {
+	f, c, ann, _ := seqWorld(t)
+	f.Svc.V3.Exec.Hooks = f.Svc.SequenceHooks()
+	if _, err := f.Svc.SavePlaybook("tim", "multi", multiYAML); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.StartSequence("tim", c.ID, "multi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.LogTouch("tim", service.TouchInput{Kind: "replied", PersonID: ann.ID, Note: "LinkedIn: happy to talk next week"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := f.Svc.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := f.Store.Data()
+	for _, q := range d.Sequences {
+		if q.CompanyID == c.ID && q.Status != model.SeqStopped {
+			t.Fatalf("the reply stops the sequence: %+v", q)
+		}
+	}
+	var tasks []model.Activity
+	for _, a := range d.CRM.Activities {
+		if a.Subject == "Answer Ann Berg's reply" {
+			tasks = append(tasks, a)
+		}
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("one task to answer the reply: %+v", d.CRM.Activities)
+	}
+	a := tasks[0]
+	if a.Owner != "tim" || a.CompanyID != c.ID || len(a.PersonIDs) != 1 || a.PersonIDs[0] != ann.ID || a.Due == "" ||
+		!strings.Contains(a.Note, "Multithread") || !strings.Contains(a.Note, "happy to talk") {
+		t.Fatalf("the task names the person, the company, the sequence and the reply: %+v", a)
 	}
 }

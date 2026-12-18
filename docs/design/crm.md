@@ -1097,6 +1097,58 @@ The rules:
   the graph, and the playbook is checked as it is typed (unknown step ids,
   unreachable steps, cycles without a wait).
 
+**Replies.** A reply that stops a sequence (or, with `stop_all: false`, the
+first reply of a person in a round) hands the executor a `reply_task`
+intent: the CRM service plans a task due today, "Answer <name>'s reply",
+owned by the company's owner (else whoever started the sequence), linked to
+the person, the company and its deal, with the sequence and the reply in the
+note. An open task for the same reply is not planned twice. The Outreach
+section's Replies view lists the answers of the last 90 days, newest first:
+the email replies, refusals, out-of-office answers and bounces read from the
+mailboxes, and the replies logged by hand (LinkedIn) at a company while its
+sequence ran (`answers` in the state, `pkg/sales/sequence_report.go`).
+
+**Per-step report.** For every step of every playbook: the people (per
+company) whose sequence reached it, and for an email step the emails sent,
+the replies, the refusals and the bounces (`step_stats` in the state). The
+playbook's page shows it under the flow; steps nobody reached are listed
+with zeros, so the report shows where people stop.
+
+**Enrolling a list.** `POST /api/sequences/enrol` starts a playbook at the
+companies named (`company_ids`), else at every company that the CRM list's
+filter in the query string selects (`?segment=dream100&tier=1&tag=…&q=…`,
+read as `GET /api/crm/companies` reads it). A company parked, with a deal,
+already in a sequence or with nobody the playbook would work through is left
+out with the reason; at most 200 start at once; `dry_run` only counts. The
+playbook's page has the form: segment, tier, tag and words, "Check the
+list", then "Start N companies".
+
+## Attribution
+
+`GET /api/attribution?from=&to=&by=first|last` (the last 90 days by the
+first touch by default; `pkg/sales/attribution.go`) says which channel,
+sequence, campaign, article or form brought each meeting (a `meeting` or
+`commercial_reply` touch), lead and deal (a CRM record created in the
+period). Our touches with the outcome's people, and for a sequence its
+company, within a year before it are the candidates:
+
+| Channel | Touch |
+| --- | --- |
+| Dream 100 in LinkedIn | a comment, like, connection request, message, InMail or profile view logged by a person (detail: the company's segment) |
+| Outreach sequences | the start of the company's sequence (detail: the playbook) |
+| Email campaigns | a campaign message sent to the person (detail: the campaign) |
+| Content | a `content_shared` or `content_engaged` touch (detail: the piece) |
+| Events | a `met` touch |
+| Forms, Campaign links, Deal source | the deal's own origin on the day it was made: its form, else its UTM campaign, else its source |
+
+The outcome is credited to the first candidate (or the last, with
+`by=last`); without one it is "Not attributed", with the deal's source as
+the detail. The report sums meetings, leads, deals, the pipeline created
+(the deals' amounts in the report currency, won and lost included) and the
+value won, by channel and by channel and detail, and lists every outcome
+with its first and last touch. The sidebar's Attribution section draws it,
+with the period (30 or 90 days, the quarter, the year) and the model.
+
 ## Forms: embedding
 
 The form engine serves three public endpoints without sign-in

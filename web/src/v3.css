@@ -456,3 +456,20 @@ textarea.sales-draft-body {
   text-align: left;
   font-weight: 600;
 }
+
+/* Outreach: the replies inbox, the step report and enrolling a list. */
+.sales-answer-kind { font-weight: 600; }
+.sales-answer-kind[data-kind="negative"],
+.sales-answer-kind[data-kind="bounce"] { color: var(--muted); }
+.sales-pb-steps-stats { margin-top: 16px; }
+.sales-pb-steps-stats caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+.sales-enrol { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line, #e3e7ef); }
+.sales-enrol-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.sales-enrol-check { margin-top: 8px; }
+
+/* Attribution */
+.sales-attr-table { margin-top: 16px; }
+.sales-attr-table caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+.sales-attribution .sales-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.sales-attribution .sales-table-wrap { margin-top: 20px; }
+.sales-attribution section > .sales-filters { margin-top: 24px; }

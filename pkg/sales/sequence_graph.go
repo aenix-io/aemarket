@@ -33,11 +33,16 @@ type SeqTask struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
-// The intents a sequence hands to the rest of the system.
-const IntentCreateDeal = "create_deal"
+// The intents a sequence hands to the rest of the system: the deal in the
+// CRM on a meeting, and a CRM task to answer a person who replied.
+const (
+	IntentCreateDeal = "create_deal"
+	IntentReplyTask  = "reply_task"
+)
 
 // Intent is something a sequence's decision asks the executor to do
-// outside the sequence: create the deal in the CRM on a meeting.
+// outside the sequence: create the deal in the CRM on a meeting, or a task
+// to answer the person who replied.
 type Intent struct {
 	Kind      string `json:"kind"`
 	CompanyID string `json:"company_id"`
@@ -551,9 +556,35 @@ func (g *grapher) accountStop() bool {
 			}
 		case TouchReplied:
 			if dayKey(t.At) >= g.st.RoundSince && *g.pb.accountReaction("replied").StopAll {
+				g.res.Intents = append(g.res.Intents, replyTask(g.in.Company.ID, g.pb, t))
 				g.stopAll(nameOf(g.in.People, t.PersonID) + " replied")
 				return true
 			}
+			// A reply that does not stop everyone still asks for an
+			// answer: one task per person and round.
+			if dayKey(t.At) >= g.st.RoundSince && !g.hasPersonEvent("reply_task", t.PersonID, g.st.RoundSince) {
+				g.res.Intents = append(g.res.Intents, replyTask(g.in.Company.ID, g.pb, t))
+				g.log("reply_task", "", t.PersonID, "a task to answer "+nameOf(g.in.People, t.PersonID))
+			}
+		}
+	}
+	return false
+}
+
+// replyTask is the intent to answer the person whose reply stopped the
+// sequence: a task in the CRM, so the answer is not left to memory.
+func replyTask(companyID string, pb Playbook, t Touch) Intent {
+	reason := "replied"
+	if t.Note != "" {
+		reason = t.Note
+	}
+	return Intent{Kind: IntentReplyTask, CompanyID: companyID, PersonID: t.PersonID, Playbook: pb.ID, Reason: reason}
+}
+
+func (g *grapher) hasPersonEvent(kind, person, since string) bool {
+	for _, e := range g.st.History {
+		if e.Kind == kind && e.PersonID == person && e.At >= since {
+			return true
 		}
 	}
 	return false

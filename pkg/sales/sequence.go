@@ -396,6 +396,7 @@ func (a *advancer) stopped() bool {
 			}
 		case TouchReplied:
 			if dayKey(t.At) >= a.st.RoundSince && (a.pb.On.Replied == nil || a.pb.On.Replied.Stop) {
+				a.res.Intents = append(a.res.Intents, replyTask(a.in.Company.ID, a.pb, t))
 				a.finish(SeqStopped, nameOf(a.in.People, t.PersonID)+" replied")
 				return true
 			}

@@ -277,6 +277,10 @@ func TestAdvanceStops(t *testing.T) {
 			if r.State.Status != c.status || !strings.Contains(r.State.StatusReason, c.reason) {
 				t.Fatalf("got %s (%s), want %s (%s)", r.State.Status, r.State.StatusReason, c.status, c.reason)
 			}
+			task := c.touches[0].Kind == TouchReplied && c.status == SeqStopped
+			if got := len(r.Intents) == 1 && r.Intents[0].Kind == IntentReplyTask && r.Intents[0].PersonID == c.touches[0].PersonID; got != task {
+				t.Fatalf("a reply that stops the sequence asks for a task to answer it (want %v): %+v", task, r.Intents)
+			}
 		})
 	}
 }

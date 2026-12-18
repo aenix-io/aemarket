@@ -320,10 +320,22 @@ func TestGraphEmailBranches(t *testing.T) {
 	if p := pos(r.State, "p-ch1"); p.Status != PersonActive {
 		t.Fatalf("and the next takes the place: %+v", r.State.People)
 	}
+	if len(r.Intents) != 1 || r.Intents[0].Kind != IntentReplyTask || r.Intents[0].PersonID != "p-cto" {
+		t.Fatalf("a reply without stop_all still asks for a task to answer it: %+v", r.Intents)
+	}
+	again := gadv("2026-12-09", r.State, SeqInput{Playbook: noStop, Drafts: sent("p-cto"), Touches: replied})
+	for _, in := range again.Intents {
+		if in.Kind == IntentReplyTask {
+			t.Fatalf("one task per person and round: %+v", again.Intents)
+		}
+	}
 
 	r = gadv("2026-12-08", base(), SeqInput{Playbook: one(), Drafts: sent("p-cto"), Touches: replied})
 	if r.State.Status != SeqStopped || r.State.StatusReason != "Carl Cto replied" || pos(r.State, "p-cto").Status != PersonStopped {
 		t.Fatalf("a reply with stop_all stops everyone: %+v", r.State)
+	}
+	if len(r.Intents) != 1 || r.Intents[0].Kind != IntentReplyTask || r.Intents[0].PersonID != "p-cto" {
+		t.Fatalf("the reply that stops everyone asks for a task to answer it: %+v", r.Intents)
 	}
 
 	bounced := base()
