@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aenix-io/aemarket/internal/access"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/aenix-io/aemarket/internal/api"
 	"github.com/aenix-io/aemarket/internal/service"
 )

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	"github.com/aenix-io/aemarket/internal/service"
 	pub "github.com/aenix-io/aemarket/pkg/content"
 )

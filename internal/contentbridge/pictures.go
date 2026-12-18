@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	"github.com/aenix-io/aemarket/pkg/content"
 )
 

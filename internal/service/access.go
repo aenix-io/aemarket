@@ -1,6 +1,6 @@
 package service
 
-import "github.com/aenix-io/aemarket/internal/access"
+import "github.com/aenix-io/aemarket/pkg/platform/access"
 
 // AccessPolicy reads the current policy from the data repository.
 func (s *Service) AccessPolicy() (access.Policy, error) { return s.store.Policy() }

@@ -734,7 +734,7 @@ reasons, the daily batch, the Pipedrive hand-over rule, the Apollo import
 matcher, the progress and pipeline reports); `internal/store` the clone and its
 sync; `internal/service` the one set of actions; `internal/api` the REST
 surface; `internal/mcptools` the `sales_*` tools; `internal/pipedrive` the
-client; `internal/access` the access policy, and `internal/server` the sign-in
+client; `pkg/platform/access` the access policy, and `internal/server` the sign-in
 question; `internal/connectors` the outside services and their fakes,
 `internal/secretbox` the sealing of tokens, `internal/sequences` the executor; `internal/server` the routes; `web/` the UI. The server derives every
 stage and list; the UI draws them and mirrors no rule, so a sales rule changes

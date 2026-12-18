@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	"github.com/aenix-io/aemarket/internal/pdimport"
 	"github.com/aenix-io/aemarket/internal/store"
 	sales "github.com/aenix-io/aemarket/pkg/sales"

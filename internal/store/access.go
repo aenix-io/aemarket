@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/aenix-io/aemarket/internal/access"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"gopkg.in/yaml.v3"
 

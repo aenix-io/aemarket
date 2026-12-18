@@ -36,7 +36,7 @@ claude mcp add --transport http aemarket https://market.example.com/mcp
 
 - `pkg/sales` — правила предметной области: стадии, оценки, цепочки писем и отчёты.
 - `internal/store` — хранение в git и фоновая синхронизация с репозиторием.
-- `internal/access` — пользователи, роли и их назначения.
+- `pkg/platform/access` — пользователи, роли и их назначения.
 - `internal/server` — вход, зашифрованные сессии, защита от подделки запросов и OAuth для MCP.
 - `internal/service`, `internal/api`, `internal/mcptools` — действия, REST API и MCP-инструменты `sales_*`.
 - `web` — интерфейс на React, встроенный в бинарный файл.

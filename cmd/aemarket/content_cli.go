@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	"github.com/aenix-io/aemarket/internal/contentbridge"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"

@@ -48,7 +48,7 @@ claude mcp add --transport http aemarket https://market.example.com/mcp
 
 - `pkg/sales`: domain rules, scoring, outreach sequences and reports.
 - `internal/store`: Git-backed persistence and background synchronization.
-- `internal/access`: users, additive roles and bindings in one namespace.
+- `pkg/platform/access`: users, additive roles and bindings in one namespace.
 - `internal/server`: sign-in, encrypted sessions, CSRF checks and MCP OAuth.
 - `internal/service`, `internal/api`, `internal/mcptools`: shared actions,
   REST resources and the unchanged `sales_*` MCP tools.

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/blobstore"
+	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	content "github.com/aenix-io/aemarket/internal/content"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
