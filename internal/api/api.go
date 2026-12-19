@@ -172,6 +172,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerContent(mux)
 	h.registerPublish(mux)
 	h.registerOps(mux)
+	h.registerMerge(mux)
 	h.registerAudit(mux)
 	h.registerAttribution(mux)
 	h.registerPersonDeal(mux)

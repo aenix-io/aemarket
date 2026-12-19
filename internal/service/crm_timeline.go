@@ -42,6 +42,7 @@ func (s *Service) Timeline(v Visitor, companyID, personID, dealID string) ([]Tim
 		return nil, invalid("Choose one company, one person or one deal.")
 	}
 	d := s.store.Data()
+	companyID, personID = resolveCompanyID(d, companyID), resolvePersonID(d, personID)
 	var deal model.Deal
 	deals := map[string]bool{}
 	switch {

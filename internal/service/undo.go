@@ -206,7 +206,10 @@ func (s *Service) UndoList(v Visitor, kind model.UndoKind) ([]UndoView, error) {
 		return nil, invalid("kind is delete or bulk")
 	}
 	// The activity log lists the imports with the bulk edits.
-	listed := func(k model.UndoKind) bool { return k == kind || (kind == model.UndoBulk && k == model.UndoImport) }
+	// Merges are listed in both: undone from the Trash, logged as a change.
+	listed := func(k model.UndoKind) bool {
+		return k == kind || k == model.UndoMerge || (kind == model.UndoBulk && k == model.UndoImport)
+	}
 	now := s.Now()
 	out := []UndoView{}
 	d := s.store.Data()
@@ -255,6 +258,9 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 	if e.Kind == model.UndoImport && !v.CanAdmin && !strings.EqualFold(e.By, actor) {
 		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "Only the person who ran this import or an administrator can undo it.")
 	}
+	if e.Kind == model.UndoMerge && !v.CanAdmin && !strings.EqualFold(e.By, actor) {
+		return RevertResult{}, errf(http.StatusForbidden, "adminOnly", "Only the person who made this merge or an administrator can undo it.")
+	}
 	if e.RevertedAt != "" {
 		return RevertResult{}, errf(http.StatusConflict, "alreadyReverted", "This change was already undone by %s.", e.RevertedBy)
 	}
@@ -262,13 +268,16 @@ func (s *Service) RevertUndo(v Visitor, id string) (RevertResult, error) {
 		return RevertResult{}, errf(http.StatusGone, "undoExpired", "This change is older than %d days and can no longer be undone.", int(e.Keep().Hours()/24))
 	}
 	cur := model.RecordSet{Companies: d.Companies, People: d.People, Signals: d.Signals, Touches: d.Touches, Deals: d.CRM.Deals,
-		Activities: d.CRM.Activities, Notes: d.CRM.Notes, Mail: d.CRM.Mail, Files: d.CRM.Files}
+		Activities: d.CRM.Activities, Notes: d.CRM.Notes, Mail: d.CRM.Mail, Files: d.CRM.Files, Submissions: d.CRM.Submissions,
+		Sequences: d.Sequences, Drafts: d.Drafts, Events: d.Events, Content: d.Content, Duplicates: d.CRM.Duplicates}
 	plan := model.PlanRevert(e, cur)
 	p := plan.Put
 	e.RevertedAt, e.RevertedBy = s.stamp(), actor
 	ch := store.Change{Companies: p.Companies, People: p.People, Signals: p.Signals, Touches: p.Touches,
-		DeleteCompanies: plan.RemoveCompanies, DeletePeople: plan.RemovePeople,
-		CRM: store.CRMChange{Deals: p.Deals, Activities: p.Activities, Notes: p.Notes, Mail: p.Mail, Files: p.Files, Undo: []model.UndoEntry{e}}}
+		Events: p.Events, Content: p.Content, Sequences: p.Sequences, Drafts: p.Drafts,
+		DeleteCompanies: plan.RemoveCompanies, DeletePeople: plan.RemovePeople, DeleteSequences: plan.RemoveSequences,
+		CRM: store.CRMChange{Deals: p.Deals, Activities: p.Activities, Notes: p.Notes, Mail: p.Mail, Files: p.Files,
+			Submissions: p.Submissions, Duplicates: plan.Duplicates, Undo: []model.UndoEntry{e}}}
 	verb := "restore"
 	if e.Kind != model.UndoDelete {
 		verb = "revert"
