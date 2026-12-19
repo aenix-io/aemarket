@@ -146,7 +146,7 @@ func startQueue(companies []CompanyView, people []PersonView, perDay int, now ti
 // day to day.
 func dayTurn(day, companyID string) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(day + "|" + companyID))
+	_, _ = h.Write([]byte(day + "|" + companyID)) // a hash never fails to write
 	return h.Sum32()
 }
 
