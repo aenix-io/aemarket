@@ -354,7 +354,12 @@ func (s *Service) CreateDeal(actor string, in DealInput) (model.DealView, error)
 	if err := checkDeal(d, &x); err != nil {
 		return model.DealView{}, err
 	}
-	return s.versioned(d, x), s.store.Apply(actor, "add deal "+x.Title, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}})
+	v := s.versioned(d, x)
+	if err := s.store.Apply(actor, "add deal "+x.Title, store.Change{CRM: store.CRMChange{Deals: []model.Deal{x}}}); err != nil {
+		return v, err
+	}
+	s.emit(dealEvent("deal.created", "New deal "+v.Title, actor, v))
+	return v, nil
 }
 
 func (s *Service) dealView(d model.Dataset, x model.Deal) model.DealView {
@@ -429,7 +434,8 @@ func checkLostReason(d model.Dataset, reason string) error {
 // MoveDeal moves a deal to a stage; a won or lost stage closes it, a
 // working one opens it again. A lead moved into a pipeline is converted.
 func (s *Service) MoveDeal(actor, id string, in DealMoveInput) (model.DealView, error) {
-	return s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
+	moved := false
+	v, err := s.dealEdit(actor, id, "", func(d model.Dataset, x *model.Deal) (string, error) {
 		pid := in.PipelineID
 		if pid == "" {
 			pid = x.PipelineID
@@ -453,8 +459,16 @@ func (s *Service) MoveDeal(actor, id string, in DealMoveInput) (model.DealView, 
 		if st.IsKind(model.StageLost) {
 			x.LostReason, x.LostNote = in.LostReason, strings.TrimSpace(in.LostNote)
 		}
+		moved = true
 		return "move deal " + x.Title + " to " + st.Name, nil
 	})
+	if err == nil && moved {
+		s.emit(dealEvent("deal.moved", v.Title+" moved to "+v.StageName, actor, v))
+		if v.Status == model.DealWon {
+			s.emit(dealEvent("deal.won", v.Title+" won", actor, v))
+		}
+	}
+	return v, err
 }
 
 // terminal finds a pipeline's first stage of a kind.

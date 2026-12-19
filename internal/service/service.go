@@ -104,6 +104,9 @@ type Service struct {
 	pd    Pipedrive
 	// Now is the clock; tests pin it.
 	Now func() time.Time
+	// Event, when set, hears what happened to the CRM's records (a deal
+	// created, moved or won), for the users' alert rules.
+	Event func(e Event)
 	// Location is the zone "today" is read in.
 	Location *time.Location
 
@@ -1305,3 +1308,29 @@ func (v Visitor) Role() string {
 
 // OnlyReviewer reports a visitor who reaches nothing but the CFP review.
 func (v Visitor) OnlyReviewer() bool { return v.Reviewer && !v.CanRead }
+
+// Event is something that happened to a record, for the alert rules of
+// the personal assistant: its kind, a title, the route of the record, who
+// did it and the record's fields.
+type Event struct {
+	Kind   string
+	Title  string
+	Link   string
+	Actor  string
+	Fields map[string]any
+}
+
+func (s *Service) emit(e Event) {
+	if s.Event != nil {
+		s.Event(e)
+	}
+}
+
+// dealEvent is a deal's event with the fields a rule may test.
+func dealEvent(kind, title, actor string, x model.DealView) Event {
+	return Event{Kind: kind, Title: title, Link: "/crm/deals/" + x.ID, Actor: actor, Fields: map[string]any{
+		"title": x.Title, "amount_report": x.AmountReport, "currency": x.ReportCurrency, "stage": x.StageName,
+		"stage_kind": string(x.StageKind), "pipeline": x.PipelineName, "owner": x.Owner, "status": string(x.Status),
+		"probability": x.EffectiveProbability,
+	}}
+}

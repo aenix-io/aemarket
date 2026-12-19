@@ -225,6 +225,10 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 		top := strings.SplitN(f.Name, "/", 2)[0]
 		var derr error
 		switch {
+		case top == "assistant":
+			// The users' personal spaces (pkg/platform/assistant), read by
+			// the assistant itself.
+			return nil
 		case isPublishPath(f.Name):
 			_, derr = loadPublish(&pd, paths, f.Name, id, raw)
 		case f.Name == settingsPath:

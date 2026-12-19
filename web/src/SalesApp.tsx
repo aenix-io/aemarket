@@ -33,6 +33,7 @@ import { AppProviders, AppShell, type ShellSection } from "./ui/AppShell";
 import { useCommands } from "./ui/CommandPalette";
 import { useShortcut } from "./ui/Shortcuts";
 import { useLeaveGuard } from "./ui/Unsaved";
+import { useScreenPrefs } from "./ui/assistant/context";
 import { AppCommands } from "./crm/commands";
 import type { IconName } from "./ui/icons";
 import type { Command } from "./ui/palette";
@@ -389,6 +390,29 @@ function SalesShell() {
     routeRef.current = next;
     setRoute(next);
   }, []);
+
+  // The user's own defaults (My settings, or set through Ask AI): a
+  // screen opened without them in its address gets them once, so the
+  // filters the user picks afterwards stay theirs.
+  const dealsPrefs = useScreenPrefs("deals");
+  const tasksPrefs = useScreenPrefs("tasks");
+  const defaultsFor = useRef("");
+  useEffect(() => {
+    const screen = route.view === "crm" && !route.id ? (route.crm ?? "deals") : "";
+    const at = window.location.pathname;
+    if (!screen || defaultsFor.current === at) {
+      if (!screen) defaultsFor.current = "";
+      return;
+    }
+    const prefs = screen === "deals" ? dealsPrefs : screen === "tasks" ? tasksPrefs : null;
+    if (!prefs?.loaded) return;
+    defaultsFor.current = at;
+    const patch: Record<string, string> = {};
+    for (const [k, v] of Object.entries(prefs.filters)) {
+      if (!(k in route.query) && v) patch[k] = v;
+    }
+    if (Object.keys(patch).length > 0) setQuery(patch);
+  }, [route, dealsPrefs, tasksPrefs, setQuery]);
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<RunResult<T>> => {

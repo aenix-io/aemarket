@@ -23,6 +23,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/server"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/assistant"
 	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
 	"github.com/aenix-io/aemarket/web"
 
@@ -122,6 +123,12 @@ type serveConfig struct {
 	// DevFakeConnectors puts the fakes in place of every outside service:
 	// a local demo, loopback only.
 	DevFakeConnectors bool
+	// DevAssistantFake runs the assistant on a scripted demo model (a
+	// local demo and the end-to-end test, loopback only).
+	DevAssistantFake bool
+	// Assistant is the model from ANTHROPIC_API_KEY, nil without one.
+	Assistant        assistant.Model
+	AssistantModelID string
 	// Campaigns: the newsletter's relay, unsubscribe secret and SNS topics.
 	Campaigns campaignConfig
 	// Content: the publisher's OAuth clients and the browser worker.
@@ -255,6 +262,7 @@ func parseServeFlags(args []string, env func(string) string, stderr io.Writer) (
 	}
 	fs.DurationVar(&c.SequenceInterval, "sequence-interval", seqDefault, "how often the sequences run: replies read, drafts made, approved mail sent (AEMARKET_SEQUENCE_INTERVAL)")
 	fs.BoolVar(&c.DevFakeConnectors, "dev-fake-connectors", false, "fakes in place of Apollo, Clay, Gmail, MailReach and Pipedrive (loopback --listen only; a local demo)")
+	fs.BoolVar(&c.DevAssistantFake, "dev-assistant-fake", false, "a scripted demo model in place of the Claude API for the assistant (loopback --listen only; a local demo)")
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(stderr, serveUsage)
 		fs.PrintDefaults()
@@ -299,6 +307,14 @@ func parseOutside(c *serveConfig, env func(string) string) error {
 	c.PipedriveReadOnly = yes(env("AEMARKET_PIPEDRIVE_READONLY"))
 	if c.DevFakeConnectors && !server.IsLoopback(c.Listen) {
 		return errors.New("--dev-fake-connectors stands fakes in for every outside service; it is refused unless --listen is a loopback address")
+	}
+	if c.DevAssistantFake && !server.IsLoopback(c.Listen) {
+		return errors.New("--dev-assistant-fake answers with a scripted model; it is refused unless --listen is a loopback address")
+	}
+	if c.DevAssistantFake {
+		c.Assistant, c.AssistantModelID = server.DemoAssistant(), "demo"
+	} else {
+		c.Assistant, c.AssistantModelID = assistant.FromEnv(env, "AEMARKET")
 	}
 	c.ApolloKey, c.ClayKey, c.MailReachKey = env("AEMARKET_APOLLO_KEY"), env("AEMARKET_CLAY_KEY"), env("AEMARKET_MAILREACH_KEY")
 	c.MailReachWorkspace = env("AEMARKET_MAILREACH_WORKSPACE")
@@ -484,6 +500,12 @@ func newServer(c serveConfig, st *store.Store, svc *service.Service, log *slog.L
 		return out
 	}
 	c.Auth.PublicURL, c.Auth.HookUser, c.Auth.HookPassword = c.PublicURL, c.HookUser, c.HookPassword
+	c.Auth.Assistant = server.AssistantConfig{
+		Model:   c.Assistant,
+		ModelID: c.AssistantModelID,
+		Spaces:  &assistant.GitSpaces{DB: st.DB()},
+		Dir:     filepath.Join(c.FilesDir, "assistant"),
+	}
 	return server.New(c.Auth, svc), nil
 }
 
