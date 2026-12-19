@@ -227,6 +227,10 @@ type Person struct {
 	// Snoozed puts the person off until a day: out of the day's work, back
 	// by itself on the date.
 	Snoozed *Snooze `yaml:"snoozed,omitempty" json:"snoozed,omitempty"`
+	// StartQueued is the day the person entered Start warming. From then
+	// on they stay in it, day after day, until a touch is logged, they are
+	// snoozed or excluded, or their company is parked.
+	StartQueued string `yaml:"start_queued,omitempty" json:"start_queued,omitempty"`
 	// Consent is the person's recorded consent to mail; campaigns that
 	// require consent leave out people without consent for marketing.
 	Consent *Consent `yaml:"consent,omitempty" json:"consent,omitempty"`
@@ -660,6 +664,10 @@ type Settings struct {
 	// (industry, science, foundation, community), who have no company of
 	// their own, the day's Start warming takes besides the company batch.
 	PeopleBatchSize int `yaml:"people_batch_size" json:"people_batch_size"`
+	// WarmPerDay is how many new people of the Dream 100 and integrator
+	// companies join Start warming each day. It never caps the list: the
+	// people who joined earlier and are not worked yet stay on top of it.
+	WarmPerDay int `yaml:"warm_per_day" json:"warm_per_day"`
 	// Mail are the sending rules of the sequences; Enrichment the credit
 	// budget and the Clay routines.
 	Mail       MailSettings       `yaml:"mail" json:"mail"`
@@ -723,6 +731,11 @@ Record nothing you cannot link to a source. Close every company with sales_mark_
 // DefaultPeopleBatchSize is the day's share of people without a company.
 const DefaultPeopleBatchSize = 20
 
+// DefaultWarmPerDay is the day's new people of the companies in Start
+// warming: the forty companies of a research batch at three people each,
+// which is what the list started from.
+const DefaultWarmPerDay = 120
+
 // DefaultLocale is the locale of a workspace that has not chosen one.
 const DefaultLocale = "en-GB"
 
@@ -768,6 +781,7 @@ func DefaultSettings() Settings {
 		PeoplePerCompany:      4,
 		SnoozeReturnsPerDay:   DefaultSnoozeReturnsPerDay,
 		PeopleBatchSize:       DefaultPeopleBatchSize,
+		WarmPerDay:            DefaultWarmPerDay,
 		Mail:                  MailDefaults(),
 		Enrichment:            EnrichmentSettings{MonthlyCredits: 500},
 		Campaigns:             DefaultCampaignSettings(),
@@ -840,6 +854,9 @@ func (s Settings) Normalized() Settings {
 	}
 	if s.PeopleBatchSize <= 0 {
 		s.PeopleBatchSize = d.PeopleBatchSize
+	}
+	if s.WarmPerDay <= 0 {
+		s.WarmPerDay = d.WarmPerDay
 	}
 	if s.Mail.DailyCap <= 0 {
 		s.Mail.DailyCap = d.Mail.DailyCap

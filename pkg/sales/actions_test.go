@@ -312,10 +312,22 @@ func TestStartWarming(t *testing.T) {
 		t.Fatalf("batch %v", v.Today.Batch)
 	}
 	rows := group(t, v, ActionStart)
-	if got, want := itemIDs(rows), []string{"a-cto", "a-vp", "a-champ", "b-dev"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("start %v, want %v (three a company, no alumni, no one touched or already listed)", got, want)
+	// The research batch no longer decides: c, out of the batch, is in. The
+	// companies nobody warmed yet (a, c) come before b, whose person was
+	// touched; three a company, deciders first, no alumni, no one touched
+	// or already listed, nobody of a parked company.
+	got := itemIDs(rows)
+	pos := map[string]int{}
+	for i, id := range got {
+		pos[id] = i
 	}
-	if rows[0].Touch != TouchCommentPost || rows[0].URL != "https://www.linkedin.com/in/acto/recent-activity/all/" || rows[0].CompanyID != "a" {
+	if len(got) != 5 || !reflect.DeepEqual(got[pos["a-cto"]:pos["a-cto"]+3], []string{"a-cto", "a-vp", "a-champ"}) {
+		t.Fatalf("start %v, want a-cto, a-vp, a-champ together, c-out and b-dev", got)
+	}
+	if _, ok := pos["c-out"]; !ok || got[4] != "b-dev" {
+		t.Fatalf("start %v: c-out is in, b-dev comes last", got)
+	}
+	if rows[pos["a-cto"]].Touch != TouchCommentPost || rows[0].URL != "https://www.linkedin.com/in/acto/recent-activity/all/" || rows[0].CompanyID != "a" {
 		t.Fatalf("row %+v", rows[0])
 	}
 	if now := group(t, v, ActionActNow); len(now) != 1 || now[0].PersonID != "b-speaker" {

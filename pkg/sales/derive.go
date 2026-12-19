@@ -181,9 +181,21 @@ type Today struct {
 	// foundation, community), at most PeopleBatchSize: the cold ones,
 	// tier 1 first, the segments taking turns within a tier.
 	People []string `json:"people"`
-	Ready  []string `json:"ready"`
-	Offers []Offer  `json:"offers"`
-	Quiet  []string `json:"quiet"`
+	// Start is Start warming's queue of company people: everyone who
+	// entered it on an earlier day and is still not worked, the oldest
+	// first, then the day's new people (StartNew). StartNew are the day's
+	// new people not yet recorded as queued (Person.StartQueued); the
+	// service records them, so they stay in the queue on the next days.
+	// StartLeft is how many cold people of the Dream 100 and integrator
+	// companies have never entered the queue, across StartLeftCompanies
+	// companies.
+	Start              []string `json:"start"`
+	StartNew           []string `json:"start_new"`
+	StartLeft          int      `json:"start_left"`
+	StartLeftCompanies int      `json:"start_left_companies"`
+	Ready              []string `json:"ready"`
+	Offers             []Offer  `json:"offers"`
+	Quiet              []string `json:"quiet"`
 }
 
 // View is the dataset with every derived field — what the UI draws.
@@ -813,7 +825,7 @@ func BatchSize(st Settings, active int) int {
 // deriveToday builds the day's batch and lists.
 func deriveToday(companies []CompanyView, people []PersonView, st Settings, now time.Time) Today {
 	today := now.Format("2006-01-02")
-	t := Today{Date: today, Batch: []string{}, People: []string{}, Ready: []string{}, Offers: []Offer{}, Quiet: []string{}}
+	t := Today{Date: today, Batch: []string{}, People: []string{}, Start: []string{}, StartNew: []string{}, Ready: []string{}, Offers: []Offer{}, Quiet: []string{}}
 	active := 0
 	var doneToday, due []CompanyView
 	for _, c := range companies {
@@ -857,6 +869,7 @@ func deriveToday(companies []CompanyView, people []PersonView, st Settings, now 
 	}
 
 	t.People = peopleBatch(companies, people, st.PeopleBatchSize)
+	t.Start, t.StartNew, t.StartLeft, t.StartLeftCompanies = startQueue(companies, people, st.WarmPerDay, now)
 
 	ready := []PersonView{}
 	quiet := []PersonView{}

@@ -105,6 +105,7 @@ export function SettingsScreen() {
     people_per_company: String(s.people_per_company ?? 4),
     snooze_returns_per_day: String(s.snooze_returns_per_day ?? 3),
     people_batch_size: String(s.people_batch_size ?? 20),
+    warm_per_day: String(s.warm_per_day ?? 120),
     m_daily_cap: String(s.mail.daily_cap),
     m_ramp_start: String(s.mail.ramp_start),
     m_ramp_per_day: String(s.mail.ramp_per_day),
@@ -137,6 +138,7 @@ export function SettingsScreen() {
       people_per_company: num(v.people_per_company),
       snooze_returns_per_day: num(v.snooze_returns_per_day),
       people_batch_size: num(v.people_batch_size),
+      warm_per_day: num(v.warm_per_day),
       stale_days: num(v.stale_days),
       connect_after_touches: num(v.connect_after_touches),
       connect_after_reactions: num(v.connect_after_reactions),
@@ -220,6 +222,7 @@ export function SettingsScreen() {
         {numField("Public touches before connecting", "connect_after_touches", 0, "settings.connect_after_touches")}
         {numField("Reactions before connecting", "connect_after_reactions", 0, "settings.connect_after_reactions")}
         {numField("Batch size (0 = automatic)", "batch_size", 0, "settings.batch_size")}
+        {numField("New people to start warming per day", "warm_per_day", 1, "settings.warm_per_day")}
         {numField("People without a company per day", "people_batch_size", 1, "settings.people_batch_size")}
         {numField("Research cycle, days", "research_cycle_days", 1, "settings.research_cycle_days")}
         {numField("Offer window, days", "offer_window_days", 1, "settings.offer_window_days")}

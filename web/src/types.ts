@@ -239,6 +239,7 @@ export interface Person {
   created_by?: string;
   excluded?: Exclusion; // out of every list (state.excluded_people)
   snoozed?: Snooze; // the snooze on record; it holds while snoozed_now
+  start_queued?: string; // the day the person entered Start warming
   snoozed_now?: boolean; // out of the day's work until snoozed.until
   post?: PostPick;
   prepared?: Prep;
@@ -365,6 +366,7 @@ export interface Settings {
   people_per_company: number;
   snooze_returns_per_day?: number; // snoozed people back on one day at most; 0 no limit
   people_batch_size?: number; // people without a company in the day's Start warming
+  warm_per_day?: number; // new people of the companies joining Start warming each day
   mail: { daily_cap: number; ramp_start: number; ramp_per_day: number; warmup_floor: number; sender_name?: string };
   enrichment: { monthly_credits: number; clay_people_routine?: string; clay_company_routine?: string };
   /** campaigns: the sending rules of campaigns and of sequence email; only
@@ -471,6 +473,7 @@ export interface ActionGroup {
   kind: ActionKind;
   title: string;
   items: ActionItem[];
+  note?: string; // a line under the title, such as Start warming's pool running out
 }
 export interface SegmentInfo {
   id: Segment;
@@ -494,6 +497,10 @@ export interface Today {
   batch: string[]; // company ids
   due_total: number;
   people?: string[]; // person ids: the day's people without a company
+  start?: string[]; // person ids: Start warming's queue of company people, the oldest first
+  start_new?: string[]; // person ids: the day's new people of the queue
+  start_left?: number; // cold people never queued yet
+  start_left_companies?: number;
   ready: string[]; // person ids
   offers: { person_id: string; reasons: string[] }[];
   quiet: string[]; // person ids, quietest first
