@@ -20,6 +20,7 @@ import type { FieldValue, Option, RecordRef } from "../ui/types";
 import { crmApi, type BulkInput } from "./accountsApi";
 import { exportCsv, type CsvSeparator } from "./csv";
 import { CompanyRecordView } from "./CompanyRecord";
+import { DuplicatesLink } from "./Merge";
 import { errorText, useCompanies, useCrmConfig, usePeople, useViews } from "./hooks";
 import { PersonRecordView } from "./PersonRecord";
 import { accountRow, companyColumns, contactRow, optionsOf, patchFor, personColumns, SEGMENT_OPTIONS, TIER_OPTIONS } from "./records";
@@ -509,18 +510,21 @@ export function RecordList({ entity }: { entity: Entity }) {
         onCreateOption={(_key, label) => ({ value: label, label })}
         onNew={canWrite ? () => setCreating(true) : undefined}
         toolbarEnd={
-          canWrite ? (
-            <a
-              className="ui-btn ui-btn-small ui-btn-ghost"
-              href={routeHref({ view: "import", query: {} })}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(routeHref({ view: "import", query: {} }));
-              }}
-            >
-              Import CSV
-            </a>
-          ) : undefined
+          <>
+            <DuplicatesLink kind={entity} />
+            {canWrite && (
+              <a
+                className="ui-btn ui-btn-small ui-btn-ghost"
+                href={routeHref({ view: "import", query: {} })}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate(routeHref({ view: "import", query: {} }));
+                }}
+              >
+                Import CSV
+              </a>
+            )}
+          </>
         }
         bulkActions={bulkActions}
         height={height}

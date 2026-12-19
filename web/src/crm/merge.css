@@ -1,0 +1,79 @@
+/* Possible duplicates and the merge screen (Merge.tsx). */
+
+.mg-page { max-width: 1080px; display: flex; flex-direction: column; gap: var(--s-4); }
+.mg-page > .crm-rec-head { margin-bottom: 0; }
+.mg-h2 { margin: 0 0 var(--s-2); font: var(--t-h3); }
+.mg-lead { margin: 0; max-width: 72ch; font: var(--t-body); }
+.mg-section { display: flex; flex-direction: column; gap: var(--s-2); }
+
+/* the two records */
+.mg-sides { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--s-3); align-items: center; }
+.mg-side { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg-raised); }
+.mg-side:first-child { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.mg-side-name { font: var(--t-h3); color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+.mg-side-name:hover { text-decoration: underline; }
+
+/* a choice per field */
+.mg-cols, .mg-field { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--s-2); align-items: start; }
+.mg-cols { grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1fr); color: var(--fg-muted); padding-bottom: var(--s-1); border-bottom: 1px solid var(--line); }
+.mg-cols span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-field { margin: 0; padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.mg-label { float: left; padding: 6px 0 0; font: var(--t-ui); font-weight: 600; color: var(--fg); }
+.mg-opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
+.mg-opts-3 > .mg-opt:last-child { grid-column: 1 / -1; }
+.mg-opt { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2); border: 1px solid var(--line); border-radius: var(--r-2); cursor: pointer; min-width: 0; background: var(--bg-raised); }
+.mg-opt:hover { background: var(--bg-hover); }
+.mg-opt-on { border-color: var(--accent); background: var(--accent-soft); }
+.mg-opt-on:hover { background: var(--accent-soft); }
+.mg-opt:has(input:focus-visible) { box-shadow: var(--focus); }
+.mg-opt input { margin: 3px 0 0; accent-color: var(--accent-fill); flex: none; }
+.mg-opt-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mg-opt-who { display: none; color: var(--fg-muted); }
+.mg-opt-text { overflow-wrap: anywhere; white-space: pre-line; }
+
+/* taken without a choice */
+.mg-auto { margin: 0; display: grid; gap: 0; }
+.mg-auto-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--s-2); padding: var(--s-1) 0; border-bottom: 1px solid var(--line-soft); }
+.mg-auto dt { font-weight: 600; }
+.mg-auto dd { margin: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); min-width: 0; }
+.mg-auto-value { overflow-wrap: anywhere; }
+
+.mg-alert { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; padding: var(--s-2) var(--s-3); border-radius: var(--r-2); background: var(--warning-soft); color: var(--fg); }
+.mg-alert p { margin: 0; flex: 1 1 320px; }
+.mg-foot { display: flex; justify-content: flex-end; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); position: sticky; bottom: 0; background: var(--bg); }
+
+/* the list of possible duplicates */
+.mg-dups { display: flex; flex-direction: column; gap: var(--s-3); }
+.mg-dup-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); min-height: 32px; }
+.mg-dup-group { display: flex; flex-direction: column; gap: var(--s-1); }
+.mg-dup-list { list-style: none; margin: 0; padding: 0; }
+.mg-dup { display: grid; grid-template-columns: 24px minmax(0, 2fr) minmax(0, 1.4fr) 140px auto; gap: var(--s-2); align-items: center; padding: var(--s-2) var(--s-1); border-bottom: 1px solid var(--line); }
+.mg-dup:hover, .mg-dup-on { background: var(--bg-subtle); }
+.mg-dup-off { color: var(--fg-muted); }
+.mg-dup-names, .mg-dup-why { min-width: 0; overflow-wrap: anywhere; }
+.mg-dup-act { justify-self: end; }
+
+/* the card's line and the "Merge with…" search */
+.mg-hint { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font: var(--t-small); color: var(--fg-muted); }
+.mg-pick-note { margin: var(--s-2) 0; }
+.mg-pick { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-2); }
+.mg-pick li { padding: var(--s-2); cursor: pointer; border-bottom: 1px solid var(--line-soft); }
+.mg-pick li:last-child { border-bottom: 0; }
+.mg-pick-on { background: var(--bg-selected); }
+.mg-pick-name { font-weight: 600; }
+
+@media (max-width: 720px) {
+  .mg-sides { grid-template-columns: minmax(0, 1fr); }
+  .mg-swap { justify-self: start; }
+  .mg-cols { display: none; }
+  .mg-field, .mg-auto-row { grid-template-columns: minmax(0, 1fr); }
+  .mg-label { float: none; padding: 0; }
+  .mg-opts { grid-template-columns: minmax(0, 1fr); }
+  .mg-opt-who { display: block; }
+  .mg-dup { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "c n a" ". w w" ". s s"; }
+  .mg-dup-check { grid-area: c; }
+  .mg-dup-names { grid-area: n; }
+  .mg-dup-act { grid-area: a; }
+  .mg-dup-why { grid-area: w; }
+  .mg-dup-src { grid-area: s; }
+}

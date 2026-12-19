@@ -23,7 +23,9 @@ export interface SalesCtx {
   people: ReadonlyMap<string, Person>;
   canWrite: boolean;
   route: Route;
-  navigate: (href: string) => void;
+  /** navigate opens an address; with replace it takes the place of the
+   *  current history entry (an old address that now names another record). */
+  navigate: (href: string, opts?: { replace?: boolean }) => void;
   setQuery: (patch: Record<string, string | undefined>) => void;
   /** run: perform a mutation, then refetch the state. Resolves to the
    *  mutation's answer, or to {ok: false} after toasting its error. */

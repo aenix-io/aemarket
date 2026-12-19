@@ -370,7 +370,8 @@ and every block and drill-down list exports to CSV.
   `crm_timeline`, `crm_dashboard`, `crm_forms`, `crm_submissions` (with
   `set_status` and `undo`), `crm_review` (with `abstain`) and `crm_cfp`
   (conflicts for reviewers; closing the review, decisions, their mails and
-  the waiting list for admins).
+  the waiting list for admins), `crm_duplicates` and `crm_propose_merge`
+  (below, "Duplicates and merging"; no tool merges).
 
 ## Migration from Pipedrive
 
@@ -438,6 +439,60 @@ and lists those files; `--partial` undoes the rest and lists what it kept.
 The switch: import, compare counts and sums with Pipedrive on a report, move
 the site forms to the form engine, keep Pipedrive read-only for a month, then
 cancel the subscription.
+
+## Duplicates and merging
+
+The Pipedrive import keeps apart the records it is not sure about and lists
+the pairs in `crm/duplicates.yaml`. The list of possible duplicates joins
+that file with a live check over the records on file: companies with the
+same domain or the same name without the legal form (`NameKey`), people with
+a common email address, the same LinkedIn profile or the same name at the
+same company. A pair is listed once, whichever source found it, and only
+while both records exist. "Not a duplicate" marks a pair as two different
+records in the same file (a live pair is added there, marked), and neither
+the list nor a later import offers it again. The list is in CRM settings
+("Possible duplicates") and under the Companies and People lists; a record
+card with possible duplicates says so, and its "Merge with…" opens the merge
+with any other record of its kind.
+
+A merge keeps one record, the survivor, and folds the other into it. A field
+only one of them fills is taken from that one. A field both fill with
+different values is offered side by side with a default: the survivor's,
+except that Dream 100 wins over another category, the closer tier over the
+farther one, the newer consent or legal basis over the older, and the notes
+are joined. Tags, email addresses, phone numbers, past employers and
+integrator links are joined, with the chosen address and number as the main
+ones. The survivor keeps the earlier creation date, its own Pipedrive link
+when it has one, and in `merged_ids` and `pipedrive_ids` the merged record's
+id and Pipedrive id with those of the records merged into it before.
+
+Every record that pointed at the merged one then points at the survivor in
+the same commit: for a company, the people who work or worked there, the
+deals (as the account and as the partner), tasks, notes, mail threads,
+files, touches, signals, events, content, form submissions, the outreach
+sequence (when both have one, the running one stays and takes in the other's
+history and the people it tried) and its drafts, other companies'
+integrator links and company fields; for a person, the deals (with the main
+contact and the buying-committee roles), tasks, notes, mail, files, touches,
+signals, events, content, submissions, sequences and drafts, and person
+fields. The pairs of the two records leave the list of possible duplicates;
+the merged record's pairs with a third record become the survivor's.
+Attribution, the campaigns a person got and a campaign's named audience
+follow from the moved records and the aliases.
+
+The merge is one read-modify-write: the screen sends the versions it showed,
+and a record changed since refuses the merge with `409 recordChanged`, the
+record as it is now and who changed it. It writes one undo entry of kind
+`merge`, listed in the Trash and in the activity log and kept for 30 days.
+Restoring it, by its author or an admin, puts the merged record back, the
+survivor as it was and every moved record where it was, except a record
+someone changed since, which is named and left as it is. The merged
+record's old address and its Pipedrive id keep working: the record routes,
+the timeline and a later Pipedrive sync find the survivor by them.
+
+The MCP tools list the candidates (`crm_duplicates`) and work a merge out
+(`crm_propose_merge`: the fields, the defaults, what moves and the merge
+screen's address). The merge itself is made only by a person on the screen.
 
 ## Tasks and reminders
 
@@ -552,6 +607,10 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `GET /api/crm/people` | read | one page of person rows: the company's name, the effective segment, the outreach `stage`, open deals, the last activity and the `consent` state (`marketing`, `given`, `none`, or `unsubscribed`, `bounced`, `complained`, `suppressed` from the suppression list). The filters of companies (`country` matches the location) and `company_id`, `no_company=1`, `role`, `stage`, `consent`, `alumni=1\|0`, `excluded=1\|0` |
 | `GET /api/crm/people/{id}` | read | a person's record page: `person`, `row`, the `company` row, `deals`, the `suppression` of their address and the `campaigns` they got |
 | `POST /api/crm/people/bulk` | write | as for companies; an empty `segment` gives them their company's |
+| `GET /api/crm/duplicates` | read | the possible duplicates (`items`, `total`): `kind`, `id`, `of_id`, both names, `reason` (`domain`, `name`, `email`, `linkedin`), `value`, `source` (`pipedrive` or `live`); `?kind=company\|person`, `?id=` (the pairs of one record), `?dismissed=1` (also the pairs marked as different) |
+| `POST /api/crm/duplicates/dismiss` | write | `pairs` of `kind`, `id`, `of_id`: "Not a duplicate"; answers `dismissed`; a pair no longer listed is a 404 |
+| `GET /api/crm/merge/preview` | read | `?kind=&keep=&other=`: both records with their versions, the `fields` both fill differently (key, label, both values and as text, the `default` choice, `both` where the texts may be joined), the survivor as the defaults make it (`result`), the records that move by kind (`moves`), the pairs it settles and the merge screen's `url` |
+| `POST /api/crm/merge` | write | `kind`, `keep_id`, `other_id`, `keep_version`, `other_version`, `choices` (key → `keep`, `other`, `both`); a record changed since its version is a 409 `recordChanged`; answers the survivor's `id` and `version`, `undo_id` and `moves` |
 | `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=` |
 | `GET /api/crm/deals/{id}` | read | one deal view |
 | `POST /api/crm/deals` | write | a deal (`pipeline_id`, `stage_id`; the first pipeline's first working stage when only `status: open`) or a lead (no pipeline); the fields of the Deal table, line items make the amount |
