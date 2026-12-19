@@ -115,7 +115,11 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		api.WriteProblem(w, 403, "originRefused", "origin refused")
 		return false
 	}
-	if write && !v.CanWrite && !reviewing {
+	// A reader asks the assistant and keeps their own dashboards and
+	// settings; whatever it proposes to change in the data checks the
+	// write right again when applied.
+	own := strings.HasPrefix(r.URL.Path, AssistantPrefix)
+	if write && !v.CanWrite && !reviewing && !own {
 		api.WriteProblem(w, 403, "readOnly", "edit access required")
 		return false
 	}

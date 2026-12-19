@@ -37,3 +37,7 @@ export * from "./timeline";
 export * from "./Timeline";
 export * from "./Unsaved";
 export * from "./AccountMenu";
+export { AssistantProvider, useAssistant, useMySpace, useScreenPrefs, type AssistantApi } from "./assistant/context";
+export { AskButton, usePersonalShell } from "./assistant/shell";
+export { orderFields, personalSections, myRoute, dashboardHref } from "./assistant/logic";
+export { assistantApi, type Space as AssistantSpace, type Prefs as AssistantPrefs, type Status as AssistantStatus } from "./assistant/api";

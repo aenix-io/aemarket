@@ -19,6 +19,8 @@ import type { Command } from "./palette";
 import { ShortcutProvider, useShortcut, useShortcutRegistry } from "./Shortcuts";
 import { ToastProvider } from "./Toast";
 import { UnsavedProvider } from "./Unsaved";
+import { AssistantProvider } from "./assistant/context";
+import { AskButton, usePersonalShell } from "./assistant/shell";
 
 const useIsoLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
 
@@ -90,7 +92,9 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <ShortcutProvider>
       <ToastProvider>
         <UnsavedProvider>
-          <CommandPaletteProvider>{children}</CommandPaletteProvider>
+          <CommandPaletteProvider>
+            <AssistantProvider>{children}</AssistantProvider>
+          </CommandPaletteProvider>
         </UnsavedProvider>
       </ToastProvider>
     </ShortcutProvider>
@@ -206,7 +210,8 @@ function SectionTabs({ section, activeTab, link, go }: { section: ShellSection; 
 
 /** AppShell renders inside AppProviders (it registers shortcuts and
  *  navigation commands). */
-export function AppShell(p: AppShellProps) {
+export function AppShell(props: AppShellProps) {
+  const p = usePersonalShell(props);
   const [pinned, setPinned] = useState(() => (typeof window === "undefined" ? false : readPinned()));
   const [peek, setPeek] = useState(false);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW_PX);
@@ -433,6 +438,7 @@ export function AppShell(p: AppShellProps) {
               <span aria-hidden="true" className="ui-kbd ui-search-kbd" data-kbd={formatKeys("mod+k", platformMac()).join(" ")} />
             </button>
           </Tooltip>
+          <AskButton />
           {p.bell}
           {p.account}
         </header>

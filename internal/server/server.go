@@ -69,6 +69,8 @@ type Config struct {
 	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
 	// only behind them do the forms read X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+	// Assistant is the personal assistant's model, spaces and folder.
+	Assistant AssistantConfig
 }
 
 // Server serves aemarket.
@@ -116,6 +118,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
+	s.registerAssistant(mux)
 	s.registerUI(mux)
 	csp := appCSP(productOrigins(cfg.Products))
 	s.handler = authn.CORS(cfg.CORSOrigins, CORSPrefixes, withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

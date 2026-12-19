@@ -21,6 +21,8 @@ import { Menu, Popover, Tooltip, type MenuItem } from "../ui/Overlay";
 import { Avatar, Chip, EmptyState, ErrorState, Skeleton, SkipLink, Tabs, tabPanelProps } from "../ui/primitives";
 import { usePageTitle } from "../ui/AppShell";
 import { RecordFields } from "../ui/RecordFields";
+import { useScreenPrefs } from "../ui/assistant/context";
+import { orderFields } from "../ui/assistant/logic";
 import { MultiSelect, Select } from "../ui/Select";
 import { useShortcut } from "../ui/Shortcuts";
 import { useCommands, usePalette } from "../ui/CommandPalette";
@@ -612,7 +614,9 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
   useShortcut("o", () => editField("owner"), { label: "Change the owner", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
   useShortcut("a", () => editField("amount"), { label: "Change the amount", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
   useShortcut("e", () => editField(firstEmpty()), { label: "Fill in the first empty key field", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
-  const shownLayout = withSections ? (localLayout ?? layout) : { ...layout, sections: [] };
+  const fieldOrder = useScreenPrefs("deals").fieldOrder;
+  const baseLayout = withSections ? (localLayout ?? layout) : { ...layout, sections: [] };
+  const shownLayout = fieldOrder.length ? { ...baseLayout, sections: baseLayout.sections.map((sec) => ({ ...sec, fields: orderFields(sec.fields, (k) => k, fieldOrder) })) } : baseLayout;
   useEffect(() => setLocalLayout(null), [crm.data.layouts.deal]);
 
   const save = async (key: string, v: FieldValue) => {

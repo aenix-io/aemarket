@@ -126,12 +126,12 @@ func (g *gzipWriter) close() {
 	g.gz = nil
 }
 
-// withGzip compresses text answers for clients that accept gzip. MCP
-// streams events and HEAD has no body, so both pass through untouched.
+// withGzip compresses text answers for clients that accept gzip. MCP and
+// the assistant's answers stream events and HEAD has no body, so both pass through untouched.
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
-		if r.Method == http.MethodHead || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if r.Method == http.MethodHead || r.URL.Path == "/mcp" || r.URL.Path == AssistantPrefix+"ask" || strings.HasPrefix(r.URL.Path, "/mcp/") || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return
 		}

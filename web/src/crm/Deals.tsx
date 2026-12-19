@@ -23,8 +23,9 @@ import type { Money } from "../ui/types";
 import { Cancelled, useDealActions } from "./actions";
 import { crmApi, type CrmData } from "./dealsApi";
 import { useViews } from "./hooks";
+import { useScreenPrefs } from "../ui/assistant/context";
 import type { CrmScreenProps } from "./screens";
-import { boardDeals, boardOrder, boardStages, cellChange, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, pipelineTotals, shippedViews } from "./deals";
+import { boardDeals, boardOrder, boardStages, cellChange, DEAL_VIEW_PREFIX, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, pipelineTotals, shippedViews } from "./deals";
 import { useDialogs } from "./dialogs";
 import { DealPage, DealPeek } from "./DealRecord";
 import { NextStepPopover } from "./NextStep";
@@ -84,7 +85,10 @@ export function DealsList({ route }: { route: Route }) {
   const act = useDealActions(dialogs);
   // The deal list's views live with the other lists' (GET and PUT
   // /api/crm/views/deal); the shipped ones show until someone saves.
-  const { views: all, setViews: changeViews } = useViews("deal", crm.canWrite, () => shippedViews(crm.me, crm.today));
+  const { views: saved, setViews: changeViews } = useViews("deal", crm.canWrite, () => shippedViews(crm.me, crm.today));
+  // The user's own columns (My settings) replace those of the shipped views.
+  const myCols = useScreenPrefs("deals").columns;
+  const all = useMemo(() => withMyColumns(saved, myCols), [saved, myCols]);
 
   const activeView = all.find((v) => v.id === route.query.view) ?? all.find((v) => v.isDefault) ?? all[0];
   const pipelines = useMemo(() => livePipelines(crm.data.config.pipelines), [crm.data.config.pipelines]);
@@ -450,4 +454,15 @@ export function DealsList({ route }: { route: Route }) {
 /** moneyOf: a cell's money value, for tests. */
 export function moneyOf(v: unknown): Money | null {
   return v && typeof v === "object" && "amount" in (v as Money) ? (v as Money) : null;
+}
+
+/** withMyColumns gives the shipped views the user's own columns, in the
+ *  user's order, keeping each column's width where the view had it. */
+export function withMyColumns<V extends { id: string; columns: { key: string; width?: number }[] }>(views: V[], keys: readonly string[]): V[] {
+  if (keys.length === 0) return views;
+  return views.map((v) => {
+    if (!v.id.startsWith(DEAL_VIEW_PREFIX)) return v;
+    const width = new Map(v.columns.map((c) => [c.key, c.width]));
+    return { ...v, columns: keys.map((key) => ({ key, width: width.get(key) ?? 140 })) };
+  });
 }
