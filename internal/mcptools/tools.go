@@ -47,6 +47,7 @@ func AddTools(s *mcp.Server, svc *service.Service, who Who) {
 	addPrep(s, t)
 	addCRM(s, t)
 	addForms(s, t)
+	addMerge(s, t)
 	addCampaigns(s, t)
 	addMail(s, t)
 	addContentSection(s, t)

@@ -18,6 +18,7 @@ import { Select } from "../ui/Select";
 import { useToast } from "../ui/Toast";
 import { Icon } from "../ui/icons";
 import { crmApi } from "./accountsApi";
+import { DuplicatesHint, MergeWithDialog } from "./Merge";
 import { errorText, useCompanyRefs, useCrmConfig } from "./hooks";
 import { cardDefs, companyValues, optionsOf, SEGMENT_OPTIONS, TIER_OPTIONS, unprefix } from "./records";
 import { ActivityPanel, Block, Committee, DealList, FieldsPanel, namesOf, recordEnv, type ActivityTarget } from "./RecordParts";
@@ -166,8 +167,17 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
   const acc = useAccount(id);
   const [tab, setTab] = useState(mode === "peek" ? "activity" : "activity");
   const [dealOpen, setDealOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const canWrite = state.can_write;
   const d = acc.detail;
+  // The address of a company merged into another opens the survivor:
+  // the address bar follows it without a history entry.
+  const survivor = d && d.company.id !== id ? d.company.id : null;
+  useEffect(() => {
+    if (survivor && mode === "page") {
+      navigate(crmHref("accounts", survivor), { replace: true });
+    }
+  }, [survivor, mode, navigate]);
   const currency = cfg?.report_currency ?? "USD";
 
   const saved = useCallback(() => {
@@ -260,8 +270,14 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
           <Icon name="plus" size={14} /> Create deal
         </button>
       )}
+      {canWrite && (
+        <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => setMergeOpen(true)}>
+          <Icon name="copy" size={14} /> Merge with…
+        </button>
+      )}
     </div>
   );
+  const mergeDialog = mergeOpen && <MergeWithDialog kind="company" id={c.id} name={c.name} onClose={() => setMergeOpen(false)} />;
 
   const fields = <FieldsPanel entity="company" id={c.id} version={c.version} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
   const committee = <Committee people={d.people} onOpen={(pid) => navigate(crmHref("contacts", pid))} empty="Nobody from this company is on record yet." />;
@@ -312,6 +328,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
           {tab === "deals" && deals}
         </div>
         {dealOpen && <CreateDealDialog detail={d} cfg={cfg} onClose={() => setDealOpen(false)} />}
+        {mergeDialog}
       </div>
     );
   }
@@ -328,6 +345,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
           {actions}
         </div>
         {facts}
+        <DuplicatesHint kind="company" id={c.id} />
       </header>
       <div className="crm-rec-cols">
         <aside className="crm-rec-left" aria-label="Fields and related records">
@@ -374,6 +392,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
         </section>
       </div>
       {dealOpen && <CreateDealDialog detail={d} cfg={cfg} onClose={() => setDealOpen(false)} />}
+      {mergeDialog}
     </div>
   );
 }

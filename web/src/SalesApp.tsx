@@ -353,11 +353,11 @@ function SalesShell() {
     [dismiss],
   );
 
-  const go = useCallback((href: string) => {
+  const go = useCallback((href: string, replace = false) => {
     const raw = new URL(href, window.location.origin);
     const url = isLegacyPath(raw.pathname) ? new URL(routeHref(parseRoute(raw.pathname, raw.search)), window.location.origin) : raw;
     if (url.pathname + url.search !== window.location.pathname + window.location.search) {
-      window.history.pushState(null, "", url.pathname + url.search);
+      window.history[replace ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
     }
     shown.current = url.pathname + url.search;
     setRoute(parseRoute(url.pathname, url.search));
@@ -367,13 +367,13 @@ function SalesShell() {
   // navigate asks about unsaved changes when it leaves the screen (a change
   // of the query alone stays on the screen).
   const navigate = useCallback(
-    (href: string) => {
+    (href: string, opts?: { replace?: boolean }) => {
       const next = new URL(href, window.location.origin);
       if (next.pathname === window.location.pathname || !leave.dirty()) {
-        go(href);
+        go(href, opts?.replace);
         return;
       }
-      void leave.confirmLeave().then((ok) => ok && go(href));
+      void leave.confirmLeave().then((ok) => ok && go(href, opts?.replace));
     },
     [go, leave],
   );

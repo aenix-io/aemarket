@@ -17,6 +17,7 @@ import { TYPE_LABEL } from "../ui/fields";
 import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from "../ui/types";
 import { crmApi, type StageInput } from "./accountsApi";
 import { errorText, reloadConfig, useCrmConfig } from "./hooks";
+import { DuplicatesList } from "./Merge";
 import { ActivitySection, StatusSection, TrashSection } from "./Ops";
 import { TemplatesSection } from "./TemplatesSettings";
 import type { Billing, CRMConfigView, CRMMailbox, CRMTarget, Entity, Lists, Pipeline, Product, StageKind } from "./types";
@@ -1215,6 +1216,15 @@ export function SettingsSection({ cfg, section }: { cfg: CRMConfigView; section:
       return <TemplatesSection />;
     case "status":
       return <StatusSection />;
+    case "duplicates":
+      return (
+        <div className="crm-set-section">
+          <p className="ui-faint crm-set-lead">
+            Companies and people that may be the same record: the pairs the Pipedrive import kept apart, and the pairs that share a domain, a name, an email address or a LinkedIn profile now. Merge a pair, or mark it as two different records.
+          </p>
+          <DuplicatesList />
+        </div>
+      );
     case "trash":
       return <TrashSection />;
     case "activity":

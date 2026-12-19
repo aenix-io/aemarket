@@ -1,6 +1,9 @@
 package sales
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // SkipReason is why a selected person gets no message of a campaign.
 type SkipReason string
@@ -167,7 +170,7 @@ func audienceSelector(a Audience, ds Dataset) func(Person) bool {
 		return false
 	}
 	return func(p Person) bool {
-		if named[p.ID] || submitted[p.ID] {
+		if named[p.ID] || submitted[p.ID] || slices.ContainsFunc(p.MergedIDs, func(id string) bool { return named[id] }) {
 			return true
 		}
 		co, hasCo := companies[p.CompanyID]

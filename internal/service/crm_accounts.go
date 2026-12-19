@@ -187,6 +187,7 @@ func sortDeals(xs []model.DealView) {
 // Account is one company's record page.
 func (s *Service) Account(id string) (AccountDetail, error) {
 	d := s.store.Data()
+	id = resolveCompanyID(d, id) // a merged company's id opens the survivor
 	c, err := s.company(d, id)
 	if err != nil {
 		return AccountDetail{}, err
@@ -229,6 +230,7 @@ func (s *Service) Account(id string) (AccountDetail, error) {
 // Contact is one person's record page.
 func (s *Service) Contact(id string) (ContactDetail, error) {
 	d := s.store.Data()
+	id = resolvePersonID(d, id) // a merged person's id opens the survivor
 	p, err := s.person(d, id)
 	if err != nil {
 		return ContactDetail{}, err
@@ -259,9 +261,16 @@ func (s *Service) Contact(id string) (ContactDetail, error) {
 			out.Suppression = &x
 		}
 	}
-	if cs := model.CampaignsOf(d.CRM.Campaigns, map[string]bool{id: true})[id]; cs != nil {
-		out.Campaigns = cs
+	// The campaigns went to the person under their own id and the ids of
+	// the people merged into them.
+	ids := map[string]bool{id: true}
+	for _, a := range p.MergedIDs {
+		ids[a] = true
 	}
+	for _, cs := range model.CampaignsOf(d.CRM.Campaigns, ids) {
+		out.Campaigns = append(out.Campaigns, cs...)
+	}
+	sort.SliceStable(out.Campaigns, func(i, j int) bool { return out.Campaigns[i].At > out.Campaigns[j].At })
 	return out, nil
 }
 

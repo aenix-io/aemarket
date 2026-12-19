@@ -113,7 +113,12 @@ function UndoList({ kind }: { kind: "delete" | "bulk" }) {
           return (
             <tr key={e.id}>
               <td>
-                {kind === "delete" ? (
+                {kind === "delete" && e.kind === "merge" ? (
+                  <>
+                    <span className="fm-muted">{e.entity === "person" ? "Merged people" : "Merged companies"}</span> {e.title || e.summary}
+                    {e.count > 1 && <span className="fm-muted">, {count(e.count - 1, "linked record")} moved</span>}
+                  </>
+                ) : kind === "delete" ? (
                   <>
                     <span className="fm-muted">{ENTITY_LABEL[e.entity ?? ""] ?? e.entity}</span> {e.title || e.summary}
                     {e.count > 1 && <span className="fm-muted"> with {count(e.count - 1, "linked record")}</span>}
@@ -145,7 +150,7 @@ export function TrashSection() {
   return (
     <div className="crm-set-section">
       <p className="ui-faint crm-set-lead">
-        Deleted companies, people, deals, tasks, notes, files and signals stay here for 30 days. Restore puts the record back with the links the delete removed; a linked record someone changed since is left as it is.
+        Deleted companies, people, deals, tasks, notes, files and signals stay here for 30 days, and so do merges of two companies or two people. Restore puts the record back with the links the delete or the merge changed; a linked record someone changed since is left as it is.
       </p>
       <UndoList kind="delete" />
     </div>

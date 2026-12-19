@@ -18,6 +18,7 @@ import { Chip, EmptyState, ErrorState, Skeleton, Tabs, tabPanelProps } from "../
 import { Select } from "../ui/Select";
 import { useToast } from "../ui/Toast";
 import { crmApi } from "./accountsApi";
+import { DuplicatesHint, MergeWithDialog } from "./Merge";
 import { errorText, useCompanyRefs, useCrmConfig } from "./hooks";
 import { cardDefs, CONSENT_LABEL, CONSENT_OPTIONS, optionsOf, personValues, SEGMENT_OPTIONS, STAGE_OPTIONS, unprefix } from "./records";
 import { DataRequestActions, LegalBasisBlock } from "./PersonCompliance";
@@ -187,8 +188,17 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
   const con = useContact(id);
   const [tab, setTab] = useState("activity");
   const [dealOpen, setDealOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const canWrite = state.can_write;
   const d = con.detail;
+  // The address of a person merged into another opens the survivor: the
+  // address bar follows it without a history entry.
+  const survivor = d && d.person.id !== id ? d.person.id : null;
+  useEffect(() => {
+    if (survivor && mode === "page") {
+      navigate(crmHref("contacts", survivor), { replace: true });
+    }
+  }, [survivor, mode, navigate]);
   const currency = cfg?.report_currency ?? "USD";
 
   const saved = useCallback(() => {
@@ -296,9 +306,15 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
           <Icon name="plus" size={14} /> Create deal
         </button>
       )}
+      {canWrite && (
+        <button type="button" className="ui-btn ui-btn-small ui-btn-ghost" onClick={() => setMergeOpen(true)}>
+          <Icon name="copy" size={14} /> Merge with…
+        </button>
+      )}
       <DataRequestActions p={p} />
     </div>
   );
+  const mergeDialog = mergeOpen && <MergeWithDialog kind="person" id={p.id} name={p.name} onClose={() => setMergeOpen(false)} />;
 
   const fields = <FieldsPanel entity="person" id={p.id} version={p.version} cfg={cfg} defs={defs} values={values} env={env} canEdit={canWrite} keyFacts={KEY_FACTS} onSaved={saved} />;
   const company = d.company ? (
@@ -353,6 +369,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
           {tab === "consent" && consentBlock}
         </div>
         {dealOpen && <CreatePersonDealDialog detail={d} cfg={cfg} onClose={() => setDealOpen(false)} />}
+        {mergeDialog}
       </div>
     );
   }
@@ -370,6 +387,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
         </div>
         {subtitle}
         {facts}
+        <DuplicatesHint kind="person" id={p.id} />
       </header>
       <div className="crm-rec-cols">
         <aside className="crm-rec-left" aria-label="Fields and related records">
@@ -400,6 +418,7 @@ export function PersonRecordView({ id, mode, onChanged }: { id: string; mode: "p
         </section>
       </div>
       {dealOpen && <CreatePersonDealDialog detail={d} cfg={cfg} onClose={() => setDealOpen(false)} />}
+        {mergeDialog}
     </div>
   );
 }

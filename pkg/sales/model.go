@@ -148,6 +148,11 @@ type Company struct {
 	// PipedriveID is the Pipedrive organization the company was imported
 	// from or matched to.
 	PipedriveID int `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// MergedIDs are the ids of the records merged into this one and
+	// PipedriveIDs their Pipedrive ids: old links and a later Pipedrive
+	// sync find this record by them (merge.go).
+	MergedIDs    []string `yaml:"merged_ids,omitempty" json:"merged_ids,omitempty"`
+	PipedriveIDs []int    `yaml:"pipedrive_ids,omitempty" json:"pipedrive_ids,omitempty"`
 	// Extra keeps the keys this version does not know, so a rewrite by an
 	// older server never drops a newer writer's fields.
 	Extra map[string]any `yaml:",inline" json:"-"`
@@ -244,8 +249,13 @@ type Person struct {
 	Fields map[string]any `yaml:"fields,omitempty" json:"fields,omitempty"`
 	// PipedriveID is the Pipedrive person the person was imported from or
 	// matched to.
-	PipedriveID int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
-	Extra       map[string]any `yaml:",inline" json:"-"`
+	PipedriveID int `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// MergedIDs are the ids of the records merged into this one and
+	// PipedriveIDs their Pipedrive ids: old links and a later Pipedrive
+	// sync find this record by them (merge.go).
+	MergedIDs    []string       `yaml:"merged_ids,omitempty" json:"merged_ids,omitempty"`
+	PipedriveIDs []int          `yaml:"pipedrive_ids,omitempty" json:"pipedrive_ids,omitempty"`
+	Extra        map[string]any `yaml:",inline" json:"-"`
 }
 
 // TouchKind is what one interaction was.

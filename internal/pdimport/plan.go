@@ -952,8 +952,11 @@ func (pl *planner) indexCompany(i int) {
 			m[k] = i
 		}
 	}
-	if _, ok := pl.coByPD[c.PipedriveID]; c.PipedriveID != 0 && !ok {
-		pl.coByPD[c.PipedriveID] = i
+	// A company merged into this one brings its Pipedrive id along.
+	for _, pd := range append([]int{c.PipedriveID}, c.PipedriveIDs...) {
+		if _, ok := pl.coByPD[pd]; pd != 0 && !ok {
+			pl.coByPD[pd] = i
+		}
 	}
 	put(pl.coByDom, sales.NormalizeDomain(c.Domain))
 	put(pl.coByName, sales.NameKey(c.Name))
@@ -966,8 +969,10 @@ func (pl *planner) indexPerson(i int) {
 			m[k] = i
 		}
 	}
-	if _, ok := pl.peByPD[p.PipedriveID]; p.PipedriveID != 0 && !ok {
-		pl.peByPD[p.PipedriveID] = i
+	for _, pd := range append([]int{p.PipedriveID}, p.PipedriveIDs...) {
+		if _, ok := pl.peByPD[pd]; pd != 0 && !ok {
+			pl.peByPD[pd] = i
+		}
 	}
 	for _, e := range append([]string{p.Email}, p.Emails...) {
 		if e = strings.ToLower(strings.TrimSpace(e)); e != "" && !slices.Contains(pl.peByEmail[e], i) {
