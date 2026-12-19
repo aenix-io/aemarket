@@ -29,7 +29,7 @@ const (
 	ActionShare   = "share"         // share the piece made for them
 	ActionPing    = "ping"          // they went quiet
 	ActionEngage  = "engage"        // like or comment: warming, no public touch for a week
-	ActionStart   = "start"         // the first comment to the cold people of today's batch
+	ActionStart   = "start"         // the first comment: the queue of cold people, then the day's people without a company
 	ActionNews    = "news"          // react to company news
 	ActionUpdate  = "update"        // today's research batch
 )
@@ -38,8 +38,8 @@ const (
 // of ours before a like or a comment is due.
 const engageAfterDays = 7
 
-// startPerCompany is how many cold people of a batch company the start
-// group lists: the first touch goes to a few people, not to everyone.
+// startPerCompany is how many new people of a company join the start queue
+// on one day: the first touch goes to a few people, not to everyone.
 const startPerCompany = 3
 
 // ActionItem is one row: who, why in words, and what one click records.
@@ -85,6 +85,9 @@ type ActionGroup struct {
 	Kind  string       `json:"kind"`
 	Title string       `json:"title"`
 	Items []ActionItem `json:"items"`
+	// Note is a line under the group's title, such as Start warming's
+	// pool running out.
+	Note string `json:"note,omitempty"`
 }
 
 var actionTitles = []struct{ kind, title string }{
@@ -171,7 +174,11 @@ func BuildActions(v View, now time.Time) []ActionGroup {
 	b.attachPrep()
 	out := make([]ActionGroup, 0, len(actionTitles))
 	for _, g := range actionTitles {
-		out = append(out, ActionGroup{Kind: g.kind, Title: g.title, Items: orEmpty(b.groups[g.kind])})
+		ag := ActionGroup{Kind: g.kind, Title: g.title, Items: orEmpty(b.groups[g.kind])}
+		if g.kind == ActionStart {
+			ag.Note = b.startNote()
+		}
+		out = append(out, ag)
 	}
 	return out
 }
@@ -493,43 +500,25 @@ func tierRank(t int) int {
 // then by tier when set, then the most senior, then by name. Pure.
 func StartPick(people []PersonView) []PersonView {
 	out := append([]PersonView(nil), people...)
-	sort.SliceStable(out, func(i, j int) bool {
-		a, c := out[i], out[j]
-		if r, s := startRoleRank(a.Role), startRoleRank(c.Role); r != s {
-			return r < s
-		}
-		if r, s := tierRank(a.Tier), tierRank(c.Tier); r != s {
-			return r < s
-		}
-		if r, s := levelRank(a.Level), levelRank(c.Level); r != s {
-			return r < s
-		}
-		return lessName(a.Name, c.Name)
-	})
+	sort.SliceStable(out, func(i, j int) bool { return startPickLess(out[i], out[j]) })
 	return out
 }
 
-// start: the first touch. The cold people of today's batch (no touch of any
-// kind yet), at most startPerCompany a company, the companies in batch order;
-// then the day's people without a company (Today.People).
+// start: the first touch. The queue of company people (Today.Start): those
+// who entered it on earlier days and are still not worked, the oldest
+// first, then the day's new ones; then the day's people without a company
+// (Today.People). A person with a post picked is listed by posted, before.
 func (b *actionBuilder) start() {
-	byCompany := map[string][]PersonView{}
-	for _, p := range b.v.People {
-		// A snoozed person frees their place for the next of the company.
-		if p.CompanyID != "" && !p.Alumni && !p.SnoozedNow && p.Stage == StageCold && p.LastTouch == nil && !b.shownPeople[p.ID] && !b.seen["p:"+p.ID] {
-			byCompany[p.CompanyID] = append(byCompany[p.CompanyID], p)
-		}
-	}
-	for _, id := range b.v.Today.Batch {
-		if c, ok := b.companies[id]; !ok || c.Parked {
+	for _, id := range b.v.Today.Start {
+		p, ok := b.people[id]
+		if !ok || b.parked(p) || b.shownPeople[id] {
 			continue
 		}
-		for i, p := range StartPick(byCompany[id]) {
-			if i == startPerCompany {
-				break
-			}
-			b.add(ActionStart, "p:"+p.ID, b.personItem(p, TouchCommentPost, "First touch: comment on a recent post"))
+		why := "First touch: comment on a recent post"
+		if k := dayKey(p.StartQueued); k != "" && k < b.today {
+			why += " — waiting since " + k
 		}
+		b.add(ActionStart, "p:"+p.ID, b.personItem(p, TouchCommentPost, why))
 	}
 	// Then the day's people without a company.
 	for _, id := range b.v.Today.People {
@@ -539,6 +528,19 @@ func (b *actionBuilder) start() {
 		}
 		b.add(ActionStart, "p:"+p.ID, b.personItem(p, TouchCommentPost, "First touch: comment on a recent post"))
 	}
+}
+
+// startNote says, under Start warming, when the cold people never queued
+// are fewer than a day's new ones: the pool is running out.
+func (b *actionBuilder) startNote() string {
+	t, per := b.v.Today, b.v.Settings.Normalized().WarmPerDay
+	if t.StartLeft >= per {
+		return ""
+	}
+	if t.StartLeft == 0 {
+		return "No cold people left to start warming in the Dream 100 and integrator companies"
+	}
+	return fmt.Sprintf("%s left to start warming across %s", plural(t.StartLeft, "person", "people"), plural(t.StartLeftCompanies, "company", "companies"))
 }
 
 // news: companies with news nobody acted on, the newest news first.

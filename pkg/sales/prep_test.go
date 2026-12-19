@@ -174,7 +174,9 @@ func TestPersonWithAPostStaysUntilTheComment(t *testing.T) {
 	d := Dataset{Settings: st, Companies: []Company{a, b}, People: []Person{cold, warm, nopost},
 		Touches: []Touch{touch("1", "b-warm", "b", "comment_post", "2026-11-30")}}
 	v := Derive(d, day)
-	if got := itemIDs(group(t, v, ActionStart)); !reflect.DeepEqual(got, []string{"b-cold"}) {
+	// b-cold, with a post, comes first; b-nopost is a new person of the
+	// day's queue.
+	if got := itemIDs(group(t, v, ActionStart)); !reflect.DeepEqual(got, []string{"b-cold", "b-nopost"}) {
 		t.Fatalf("start %v", got)
 	}
 	if got := itemIDs(group(t, v, ActionEngage)); !reflect.DeepEqual(got, []string{"b-warm"}) {

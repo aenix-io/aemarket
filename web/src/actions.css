@@ -253,3 +253,8 @@
 .sales-act-idle .help-tip {
   margin: 0;
 }
+
+/* A line under a group's title, such as Start warming's pool running out. */
+.sales-act-note {
+  margin: 0 0 0.5rem;
+}

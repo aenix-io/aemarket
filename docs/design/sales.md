@@ -361,10 +361,23 @@ each person or company once, in the most urgent group it qualifies for:
 7. **Like or comment** — warming people with no public touch of ours for
    seven days or more, the most interested first, with a link to their
    LinkedIn activity;
-8. **Start warming** — the first touch: the cold people (no touch at all) of
-   the companies in today's batch, at most three a company, picked by role
-   (decision maker, champion, technical, influencer, then the rest), then
-   tier, then seniority; a comment on their recent post. Then the day's
+8. **Start warming** — the first touch, a comment on a recent post. Its
+   company people are a queue kept in the data (`pkg/sales/warming.go`): a
+   person's `start_queued` is the day they entered it, and they stay in it
+   on every following day until a touch is logged, they are snoozed or
+   excluded, or their company is parked; the oldest entries come first.
+   Each day adds `warm_per_day` new people (default 120) on top of everyone
+   still waiting, so the list only grows by the day's new people and only
+   shrinks by the people worked. The new people come from all the active
+   Dream 100 and integrator companies, not from the research batch: at most
+   three a company, picked by role (decision maker, champion, technical,
+   influencer, then the rest), then tier, then seniority; the companies by
+   tier, those with nobody waiting first, then those nobody warmed yet, in
+   a turn that changes by the day. The view picks them; the service writes
+   them down once a day (`internal/service/warming.go`, from the reminders
+   loop). When fewer cold people are left than a day's new ones, the group
+   says how many and across how many companies. A cold person with a post
+   picked is listed until the comment, before the queue. Then the day's
    people without a company (industry, science, foundation, community),
    `people_batch_size` of them (default 20): cold and untouched, not working
    at an active Dream 100 or integrator company, tier 1 first, the segments

@@ -353,6 +353,7 @@ function Group({
         </h2>
         <HelpTip id={`actions.group.${group.kind}`} />
       </div>
+      {group.note && <p className="sales-muted sales-act-note">{group.note}</p>}
       {open && !empty && (
         <ul id={id} className="sales-act-rows">
           {shown.map((item, i) => (
