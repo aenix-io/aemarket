@@ -104,6 +104,17 @@ async function settle() {
   }
 }
 
+// until waits for a selector: the panel is loaded lazily, and a slow
+// runner needs more than a fixed number of turns.
+async function until(selector: string) {
+  for (let i = 0; i < 100 && !document.querySelector(selector); i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+  }
+  await settle();
+}
+
 const button = (name: string) => Array.from(document.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim().startsWith(name)) as HTMLButtonElement | undefined;
 
 describe("the assistant in the shell", () => {
@@ -127,7 +138,7 @@ describe("the assistant in the shell", () => {
     serve({ ...STATUS, connected: false });
     await mountShell();
     await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
-    await settle();
+    await until(".ai-off");
     expect(document.querySelector(".ai-off")?.textContent).toContain("The assistant is not connected");
     expect((document.querySelector(".ai-compose textarea") as HTMLTextAreaElement).disabled).toBe(true);
   });
@@ -149,7 +160,7 @@ describe("the assistant in the shell", () => {
     });
     await mountShell("/crm/deals");
     await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
-    await settle();
+    await until(".ai-compose textarea");
     const ta = document.querySelector(".ai-compose textarea") as HTMLTextAreaElement;
     await act(async () => {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -157,7 +168,7 @@ describe("the assistant in the shell", () => {
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await settle();
+    await until(".ai-prop");
     const ask = calls.find((c) => c.url.endsWith("/ask"));
     expect(ask?.body).toEqual({ text: "How many open deals do I have?", route: "/crm/deals" });
     expect(document.querySelector(".ai-step-done")?.textContent).toContain("Reading the deals");
@@ -180,11 +191,13 @@ describe("the assistant in the shell", () => {
   it("draws My dashboards and a dashboard's widgets with links", async () => {
     serve(STATUS);
     await mountShell("/my/dashboards");
+    await until(".ai-dlist");
     expect(document.querySelector("h1")?.textContent).toBe("My dashboards");
     expect(document.body.textContent).not.toContain("The product's screen");
     expect(document.querySelector(".ai-dlist")?.textContent).toContain("My open deals");
     act(() => root?.unmount());
     await mountShell("/my/dashboards/mine");
+    await until(".ai-wtable a");
     expect(document.querySelector("h1")?.textContent).toBe("My open deals");
     expect(document.querySelector(".ai-kpi")?.textContent).toBe("7");
     expect(document.querySelector(".ai-kpi")?.getAttribute("href")).toBe("/crm/deals?view=deals.mine");
@@ -195,6 +208,7 @@ describe("the assistant in the shell", () => {
   it("shows My settings with the rules and the change log, and saves a preference", async () => {
     const calls = serve(STATUS, (c) => (c.method === "PUT" && c.url.endsWith("/prefs") ? json(SPACE) : undefined));
     await mountShell("/my/settings");
+    await until(".ai-log");
     expect(document.querySelector(".ai-rules")?.textContent).toContain("Big deal moves");
     expect(document.querySelector(".ai-log")?.textContent).toContain("Create the dashboard");
     const sel = document.querySelector('select[aria-label="Start page"]') as HTMLSelectElement;
