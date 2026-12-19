@@ -7,7 +7,8 @@ import (
 
 // DemoRule is one scripted exchange of the demo model: a question that
 // contains any of Match makes the model call Calls in one round, and the
-// answer is Answer of the tool results (each result's text, in call order).
+// answer is Answer of the tool results (each result's text, in call order)
+// followed by the question itself, so an answer can read numbers from it.
 type DemoRule struct {
 	Match  []string
 	Calls  []DemoCall
@@ -48,6 +49,7 @@ func NewDemoModel(rules []DemoRule, fallback string) *FakeModel {
 			for i, b := range results {
 				texts[i] = b.Text
 			}
+			texts = append(texts, LastUserText(req))
 			return ModelReply{Blocks: []Block{{Type: "text", Text: rule.Answer(texts)}}}
 		}
 		var blocks []Block
