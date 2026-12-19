@@ -347,8 +347,7 @@ func MergePerson(keep, other Person, choices map[string]string) (Person, error) 
 	}
 	out.ID, out.Version = keep.ID, ""
 	out.Tags = joinStrings(strings.ToLower, keep.Tags, other.Tags)
-	email := func(s string) string { return strings.ToLower(s) }
-	out.Emails = joinStrings(email, []string{keep.Email, other.Email}, keep.Emails, other.Emails)
+	out.Emails = joinStrings(strings.ToLower, []string{keep.Email, other.Email}, keep.Emails, other.Emails)
 	out.Emails = slices.DeleteFunc(out.Emails, func(s string) bool { return strings.EqualFold(s, strings.TrimSpace(out.Email)) })
 	digits := func(s string) string {
 		var b strings.Builder
@@ -679,25 +678,7 @@ func RelinkPerson(d Dataset, from, to string) MergeMoves {
 			m.People = append(m.People, x)
 		}
 	}
-	for _, x := range d.CRM.Deals {
-		ids, hit := swapIDs(x.PersonIDs, from, to)
-		x.PersonIDs = ids
-		hit = swapID(&x.PrimaryPersonID, from, to) || hit
-		if roles, ok := x.PersonRoles[from]; ok {
-			rs := make(map[string][]string, len(x.PersonRoles))
-			for k, v := range x.PersonRoles {
-				rs[k] = v
-			}
-			delete(rs, from)
-			rs[to] = joinIDs(rs[to], roles)
-			x.PersonRoles = rs
-			hit = true
-		}
-		hit = swapFields(&x.Fields, peKeys(EntityDeal), from, to) || hit
-		if hit {
-			m.Deals = append(m.Deals, x)
-		}
-	}
+	relinkPersonDeals(d, peKeys(EntityDeal), from, to, &m)
 	for _, x := range d.CRM.Activities {
 		if ids, ok := swapIDs(x.PersonIDs, from, to); ok {
 			x.PersonIDs = ids
@@ -754,6 +735,38 @@ func RelinkPerson(d Dataset, from, to string) MergeMoves {
 			m.Drafts = append(m.Drafts, x)
 		}
 	}
+	relinkPersonSequences(d, from, to, &m)
+	return m
+}
+
+// relinkPersonDeals moves a person's places on the deals: on the deal,
+// as the main contact, their roles and the deal fields naming them.
+func relinkPersonDeals(d Dataset, keys []string, from, to string, m *MergeMoves) {
+	for _, x := range d.CRM.Deals {
+		ids, hit := swapIDs(x.PersonIDs, from, to)
+		x.PersonIDs = ids
+		hit = swapID(&x.PrimaryPersonID, from, to) || hit
+		if roles, ok := x.PersonRoles[from]; ok {
+			rs := make(map[string][]string, len(x.PersonRoles))
+			for k, v := range x.PersonRoles {
+				rs[k] = v
+			}
+			delete(rs, from)
+			rs[to] = joinIDs(rs[to], roles)
+			x.PersonRoles = rs
+			hit = true
+		}
+		hit = swapFields(&x.Fields, keys, from, to) || hit
+		if hit {
+			m.Deals = append(m.Deals, x)
+		}
+	}
+}
+
+// relinkPersonSequences moves a person's places in the outreach
+// sequences: the current person, the people tried, declined or bounced,
+// the history and a graph playbook's positions.
+func relinkPersonSequences(d Dataset, from, to string, m *MergeMoves) {
 	for _, x := range d.Sequences {
 		hit := swapID(&x.PersonID, from, to)
 		for _, l := range []*[]string{&x.Tried, &x.Declined, &x.Bounced} {
@@ -788,7 +801,6 @@ func RelinkPerson(d Dataset, from, to string) MergeMoves {
 			m.Sequences = append(m.Sequences, x)
 		}
 	}
-	return m
 }
 
 // RelinkDuplicates is the list of possible duplicates after merging from

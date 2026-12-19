@@ -131,24 +131,24 @@ func mergeText(d model.Dataset, key string, v any) string {
 }
 
 // mergePair finds the two records of a merge in d by their own ids.
-func mergePair(d model.Dataset, in MergeInput) (keep, other any, entity model.FieldEntity, err error) {
+func mergePair(d model.Dataset, in MergeInput) (keep, other any, err error) {
 	if in.KeepID == "" || in.OtherID == "" {
-		return nil, nil, "", invalid("Choose the record to keep and the record to merge into it.")
+		return nil, nil, invalid("Choose the record to keep and the record to merge into it.")
 	}
 	if in.KeepID == in.OtherID {
-		return nil, nil, "", invalid("A record cannot be merged with itself.")
+		return nil, nil, invalid("A record cannot be merged with itself.")
 	}
 	switch in.Kind {
 	case "company":
 		k, ok1 := findCompany(d, in.KeepID)
 		if !ok1 {
-			return nil, nil, "", NotFound("company", in.KeepID)
+			return nil, nil, NotFound("company", in.KeepID)
 		}
 		o, ok2 := findCompany(d, in.OtherID)
 		if !ok2 {
-			return nil, nil, "", NotFound("company", in.OtherID)
+			return nil, nil, NotFound("company", in.OtherID)
 		}
-		return k, o, model.EntityCompany, nil
+		return k, o, nil
 	case "person":
 		var k, o *model.Person
 		for i := range d.People {
@@ -160,14 +160,14 @@ func mergePair(d model.Dataset, in MergeInput) (keep, other any, entity model.Fi
 			}
 		}
 		if k == nil {
-			return nil, nil, "", NotFound("person", in.KeepID)
+			return nil, nil, NotFound("person", in.KeepID)
 		}
 		if o == nil {
-			return nil, nil, "", NotFound("person", in.OtherID)
+			return nil, nil, NotFound("person", in.OtherID)
 		}
-		return *k, *o, model.EntityPerson, nil
+		return *k, *o, nil
 	}
-	return nil, nil, "", invalid("kind is company or person")
+	return nil, nil, invalid("kind is company or person")
 }
 
 // mergePlan is a merge worked out on the data: the survivor, the moves
@@ -181,7 +181,7 @@ type mergePlan struct {
 
 // planMerge works a merge out on d without writing it.
 func planMerge(d model.Dataset, in MergeInput) (mergePlan, error) {
-	keep, other, _, err := mergePair(d, in)
+	keep, other, err := mergePair(d, in)
 	if err != nil {
 		return mergePlan{}, err
 	}
@@ -294,7 +294,7 @@ func (s *Service) Merge(actor string, in MergeInput) (MergeResult, error) {
 	var out MergeResult
 	err := s.store.UpdateTx(actor, "merge "+in.Kind, func(tx *store.Tx) (store.Change, error) {
 		d := *tx.Data
-		keep, other, _, err := mergePair(d, in)
+		keep, other, err := mergePair(d, in)
 		if err != nil {
 			return store.Change{}, err
 		}
