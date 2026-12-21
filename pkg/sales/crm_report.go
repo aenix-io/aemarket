@@ -74,6 +74,16 @@ type Dashboard struct {
 	Forms                 []DashForm         `json:"forms"`
 	Outreach              []DashOutreachLine `json:"outreach"`
 	Owners                []DashOwner        `json:"owners"`
+	// The blocks of docs/design/dashboards-v2.md (crm_report_motion.go).
+	Movement  DashMovement      `json:"movement"`
+	Contact   DashContact       `json:"contact"`
+	Aging     []DashAging       `json:"aging"`
+	Work      []DashWorkWeek    `json:"work"`
+	Funnel    []DashFunnel      `json:"funnel"`
+	Gaps      []DashGap         `json:"gaps"`
+	Accounts  []DashAccount     `json:"accounts"`
+	Breakdown DashBreakdown     `json:"breakdown"`
+	Inbound   []DashInboundWeek `json:"inbound"`
 }
 
 // DashOwner is one owner's line: the open pipeline now, what they won and
@@ -252,6 +262,9 @@ type DashSources struct {
 	BySource   []DashSourceRow `json:"by_source"`
 	ByCampaign []DashSourceRow `json:"by_campaign"`
 	ByForm     []DashSourceRow `json:"by_form"`
+	// ByDetail groups by the source's detail: the form, event or import
+	// that brought the deal, as Pipedrive and the forms record it.
+	ByDetail []DashSourceRow `json:"by_detail"`
 }
 
 // DashDealRef is one open deal on a hygiene list. Days is how long it has
@@ -464,6 +477,16 @@ func BuildCRMDashboard(d Dataset, q DashboardQuery, now time.Time) Dashboard {
 	out.Forms = b.forms()
 	out.Outreach = b.outreach()
 	out.Owners = b.owners(out.Hygiene)
+	ix := b.contacts()
+	out.Movement = b.movement()
+	out.Contact = b.contact(ix)
+	out.Aging = b.aging()
+	out.Work = b.work()
+	out.Funnel = b.funnel()
+	out.Gaps = b.gaps()
+	out.Accounts = b.accounts(ix)
+	out.Breakdown = b.breakdown()
+	out.Inbound = b.inbound()
 	for c := range b.unknown {
 		out.UnconvertedCurrencies = append(out.UnconvertedCurrencies, c)
 	}
@@ -1108,6 +1131,7 @@ func (b *dashBuilder) sources() DashSources {
 		{key: func(d Deal) string { return d.Source }},
 		{key: func(d Deal) string { return d.UTM.Campaign }},
 		{key: func(d Deal) string { return d.FormID }},
+		{key: func(d Deal) string { return d.SourceDetail }},
 	}
 	for _, g := range gs {
 		g.rows, g.at = []DashSourceRow{}, map[string]int{}
@@ -1160,7 +1184,7 @@ func (b *dashBuilder) sources() DashSources {
 			return a.Key < c.Key
 		})
 	}
-	return DashSources{BySource: gs[0].rows, ByCampaign: gs[1].rows, ByForm: gs[2].rows}
+	return DashSources{BySource: gs[0].rows, ByCampaign: gs[1].rows, ByForm: gs[2].rows, ByDetail: gs[3].rows}
 }
 
 func newHygieneList() DashHygieneList {
