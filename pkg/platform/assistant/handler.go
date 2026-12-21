@@ -3,7 +3,6 @@ package assistant
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -16,14 +15,26 @@ const Prefix = "/api/assistant"
 // Who resolves the signed-in caller of a request.
 type Who func(r *http.Request) (Caller, error)
 
-// Status is what the panel needs to start.
+// Status is what the UI needs to start: the product, what may be
+// personalised, the MCP endpoint the user's Claude connects to and how many
+// proposals wait.
 type Status struct {
-	Connected   bool     `json:"connected"`
-	Model       string   `json:"model,omitempty"`
-	Product     string   `json:"product"`
-	Suggestions []string `json:"suggestions"`
-	Catalog     Catalog  `json:"catalog"`
-	CanWrite    bool     `json:"can_write"`
+	Product  string  `json:"product"`
+	Title    string  `json:"title"`
+	Catalog  Catalog `json:"catalog"`
+	CanWrite bool    `json:"can_write"`
+	Admin    bool    `json:"admin"`
+	MCPURL   string  `json:"mcp_url,omitempty"`
+	Pending  int     `json:"pending"`
+	// Prompts are the prompt templates the user's Claude will list.
+	Prompts []PromptInfo `json:"prompts"`
+}
+
+// PromptInfo is a prompt as the "Connect your Claude" page lists it.
+type PromptInfo struct {
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
 }
 
 // Register adds the routes to mux. The product's own guard has already
@@ -45,30 +56,33 @@ func (a *Assistant) Register(mux *http.ServeMux, who Who) {
 		})
 	}
 	route("GET "+Prefix+"/status", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		st := Status{Connected: a.Connected(), Model: a.cfg.ModelID, Product: a.cfg.Product.Name, Suggestions: a.cfg.Product.Suggestions, Catalog: a.cfg.Product.Catalog, CanWrite: c.Write}
-		if st.Suggestions == nil {
-			st.Suggestions = []string{}
+		n, err := a.PendingCount(c)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		st := Status{Product: a.cfg.Product.Name, Title: a.cfg.Product.Title, Catalog: a.cfg.Product.Catalog, CanWrite: c.Write, Admin: c.Admin, MCPURL: a.cfg.MCPURL, Pending: n, Prompts: []PromptInfo{}}
+		for _, p := range a.Prompts(c) {
+			st.Prompts = append(st.Prompts, PromptInfo{Name: p.Name, Title: p.Title, Description: p.Description})
 		}
 		problem.JSON(w, http.StatusOK, st)
 	})
-	route("POST "+Prefix+"/ask", a.ask)
-	route("GET "+Prefix+"/conversations", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		list, err := a.cfg.Files.Conversations(c.Login)
-		reply(w, map[string]any{"conversations": list}, err)
+	route("GET "+Prefix+"/proposals", func(w http.ResponseWriter, r *http.Request, c Caller) {
+		list, err := a.Proposals(c, r.URL.Query().Get("status"))
+		reply(w, map[string]any{"proposals": list}, err)
 	})
-	route("GET "+Prefix+"/conversations/{id}", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		conv, err := a.cfg.Files.Conversation(c.Login, r.PathValue("id"))
-		reply(w, conv, err)
-	})
-	route("DELETE "+Prefix+"/conversations/{id}", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		reply(w, map[string]bool{"deleted": true}, a.cfg.Files.DeleteConversation(c.Login, r.PathValue("id")))
-	})
-	route("POST "+Prefix+"/conversations/{id}/proposals/{pid}/apply", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		p, ch, err := a.ApplyProposal(r.Context(), c, r.PathValue("id"), r.PathValue("pid"))
+	route("POST "+Prefix+"/proposals/{id}/apply", func(w http.ResponseWriter, r *http.Request, c Caller) {
+		p, ch, err := a.ApplyProposal(r.Context(), c, r.PathValue("id"))
 		reply(w, map[string]any{"proposal": p, "change": ch}, err)
 	})
-	route("POST "+Prefix+"/conversations/{id}/proposals/{pid}/discard", func(w http.ResponseWriter, r *http.Request, c Caller) {
-		p, err := a.DiscardProposal(c, r.PathValue("id"), r.PathValue("pid"))
+	route("POST "+Prefix+"/proposals/{id}/discard", func(w http.ResponseWriter, r *http.Request, c Caller) {
+		var x struct {
+			Reason string `json:"reason"`
+		}
+		if !decode(w, r, &x) {
+			return
+		}
+		p, err := a.DiscardProposal(c, r.PathValue("id"), x.Reason)
 		reply(w, map[string]any{"proposal": p}, err)
 	})
 	route("GET "+Prefix+"/space", func(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -197,47 +211,5 @@ func reply(w http.ResponseWriter, v any, err error) {
 		problem.Write(w, p.Status, code, p.Detail)
 	default:
 		problem.Write(w, http.StatusInternalServerError, "failed", err.Error())
-	}
-}
-
-// ask answers a question as a stream of server-sent events.
-func (a *Assistant) ask(w http.ResponseWriter, r *http.Request, c Caller) {
-	var in struct {
-		Conversation string `json:"conversation"`
-		Text         string `json:"text"`
-		Route        string `json:"route"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if !a.Connected() {
-		problem.Write(w, http.StatusServiceUnavailable, "notConnected", "The assistant is not connected: an administrator adds the Claude API key.")
-		return
-	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		problem.Write(w, http.StatusInternalServerError, "noStream", "This server cannot stream the answer.")
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	fl.Flush()
-	emit := func(event string, data any) {
-		raw, err := json.Marshal(data)
-		if err != nil {
-			return
-		}
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
-		fl.Flush()
-	}
-	if err := a.Ask(r.Context(), c, in.Conversation, in.Text, in.Route, emit); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			err = errors.New("this conversation no longer exists; start a new one")
-		}
-		a.cfg.Log.Info("assistant: answer failed", "login", c.Login, "err", err)
-		emit("error", map[string]string{"detail": err.Error()})
 	}
 }
