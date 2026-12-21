@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
-// The assistant in the shell against a stubbed server: the Ask AI button in
-// the top bar, the not-connected state, a streamed answer with its tool
-// steps and links, a proposal applied and undone, the palette's Ask row,
+// The assistant in the shell against a stubbed server: the Assistant button
+// in the top bar with what waits, the inbox of proposals the user's Claude
+// made (applied and undone, discarded with a reason), Connect your Claude,
 // My dashboards with widgets and My settings with the change log.
 
 import { act } from "react";
@@ -10,17 +10,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppProviders, AppShell } from "../AppShell";
-import type { Space, Status, WidgetData } from "./api";
+import type { Proposal, Space, Status, WidgetData } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 
 const STATUS: Status = {
-  connected: true,
-  model: "demo",
   product: "aemarket",
-  suggestions: ["Which Dream 100 companies went cold this month?"],
+  title: "aemarket",
+  admin: false,
+  mcp_url: "https://market.example/mcp",
+  pending: 1,
+  prompts: [{ name: "dashboard", title: "Build me a dashboard", description: "Build a personal dashboard." }],
   catalog: {
     sections: [{ id: "crm", label: "CRM" }],
     landings: [{ id: "/crm/deals", label: "CRM › Deals" }],
@@ -43,10 +45,16 @@ const DATA: WidgetData[] = [
   { id: "t", kind: "table", title: "Deals", columns: [{ field: "title" }], rows: [{ cells: { title: "Acme" }, link: "/crm/deals/d1" }], total: 1 },
 ];
 
-function sse(events: [string, unknown][]): Response {
-  const body = events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("");
-  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-}
+const PROPOSAL: Proposal = {
+  id: "p1",
+  kind: "dashboard",
+  summary: "Create the dashboard “My open deals” with 2 widgets",
+  reason: "You open the Deals list filtered to your deals every morning.",
+  details: ["Open deals (kpi)", "Deals (table)"],
+  payload: {},
+  status: "pending",
+  at: "2026-12-22T09:00:00Z",
+};
 
 type Call = { method: string; url: string; body?: unknown };
 
@@ -62,6 +70,7 @@ function serve(status: Status, extra: (c: Call) => Response | undefined = () => 
       if (url.endsWith("/status")) return json(status);
       if (url.endsWith("/space")) return json(SPACE);
       if (url.endsWith("/alerts")) return json({ alerts: [], unread: 2 });
+      if (url.endsWith("/proposals?status=pending")) return json({ proposals: [PROPOSAL] });
       if (url.endsWith("/dashboards/mine/data")) return json({ widgets: DATA });
       return new Response("{}", { status: 404 });
     }),
@@ -118,12 +127,14 @@ async function until(selector: string) {
 const button = (name: string) => Array.from(document.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim().startsWith(name)) as HTMLButtonElement | undefined;
 
 describe("the assistant in the shell", () => {
-  it("shows Ask AI in the top bar with the unread alerts, and My space in the sidebar", async () => {
+  it("shows the Assistant button with what waits, and My space in the sidebar", async () => {
     serve(STATUS);
     await mountShell();
-    const ask = document.querySelector(".ui-topbar .ui-ask-button");
-    expect(ask?.textContent).toContain("Ask AI");
-    expect(ask?.querySelector(".ui-ask-badge")?.textContent).toBe("2");
+    const btn = document.querySelector(".ui-topbar .ui-ask-button");
+    expect(btn?.textContent).toContain("Assistant");
+    const badge = btn?.querySelector(".ui-ask-badge");
+    expect(badge?.textContent).toBe("3");
+    expect(badge?.getAttribute("aria-label")).toBe("1 proposals waiting, 2 unread alerts");
     expect(document.querySelector(".ui-nav")?.textContent).toContain("My space");
   });
 
@@ -134,58 +145,68 @@ describe("the assistant in the shell", () => {
     expect(document.body.textContent).toContain("The product's screen");
   });
 
-  it("says plainly when the assistant is not connected", async () => {
-    serve({ ...STATUS, connected: false });
-    await mountShell();
-    await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
-    await until(".ai-off");
-    expect(document.querySelector(".ai-off")?.textContent).toContain("The assistant is not connected");
-    expect((document.querySelector(".ai-compose textarea") as HTMLTextAreaElement).disabled).toBe(true);
-  });
-
-  it("streams an answer with tool steps and links, and applies and undoes a proposal", async () => {
+  it("applies a proposal from the user's Claude and undoes it", async () => {
     const calls = serve(STATUS, (c) => {
-      if (c.url.endsWith("/ask"))
-        return sse([
-          ["conversation", { id: "conv1234", title: "q" }],
-          ["tool", { id: "t1", name: "crm_deals", label: "Reading the deals", status: "running" }],
-          ["tool", { id: "t1", name: "crm_deals", label: "Reading the deals", status: "done" }],
-          ["text", { delta: "You have [7 open deals](/crm/deals?view=deals.mine)." }],
-          ["proposal", { id: "p1", kind: "dashboard", summary: "Create the dashboard “My open deals”", payload: {}, status: "pending", at: "" }],
-          ["done", { conversation: "conv1234" }],
-        ]);
-      if (c.url.endsWith("/proposals/p1/apply")) return json({ proposal: { id: "p1", kind: "dashboard", summary: "Create the dashboard “My open deals”", payload: {}, status: "applied", change_id: "c1", at: "" }, change: { id: "c1" } });
+      if (c.url.endsWith("/proposals/p1/apply")) return json({ proposal: { ...PROPOSAL, status: "applied", change_id: "c1" }, change: { id: "c1" } });
       if (c.url.endsWith("/changes/c1/undo")) return json({ ...SPACE, dashboards: [] });
       return undefined;
     });
     await mountShell("/crm/deals");
     await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
-    await until(".ai-compose textarea");
-    const ta = document.querySelector(".ai-compose textarea") as HTMLTextAreaElement;
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-      set.call(ta, "How many open deals do I have?");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await until(".ai-prop");
-    const ask = calls.find((c) => c.url.endsWith("/ask"));
-    expect(ask?.body).toEqual({ text: "How many open deals do I have?", route: "/crm/deals" });
-    expect(document.querySelector(".ai-step-done")?.textContent).toContain("Reading the deals");
-    const link = document.querySelector(".ai-md a") as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toBe("/crm/deals?view=deals.mine");
-    expect(document.querySelector(".ai-prop")?.textContent).toContain("Create the dashboard");
+    const card = document.querySelector(".ai-prop")!;
+    expect(card.textContent).toContain("Create the dashboard");
+    expect(card.querySelector(".ai-prop-reason")?.textContent).toContain("every morning");
+    expect(card.querySelectorAll(".ai-prop-details li")).toHaveLength(2);
     await act(async () => button("Apply")!.click());
     await settle();
-    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/conversations/conv1234/proposals/p1/apply"))).toBe(true);
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/assistant/proposals/p1/apply"))).toBe(true);
+    expect(calls.filter((c) => c.url.endsWith("/space")).length).toBeGreaterThan(1);
     expect(document.querySelector(".ai-prop-applied")).not.toBeNull();
+    expect(document.querySelector(".ai-tab")?.querySelector(".ai-badge")).toBeNull();
+    expect(document.querySelector(".ui-ask-badge")?.textContent).toBe("2");
     await act(async () => button("Undo")!.click());
     await settle();
     expect(calls.some((c) => c.url.endsWith("/changes/c1/undo"))).toBe(true);
     expect(document.querySelector(".ai-prop")?.textContent).toContain("Applied, then undone");
-    // a link in the answer moves inside the product
-    await act(async () => link.click());
-    expect(window.location.pathname + window.location.search).toBe("/crm/deals?view=deals.mine");
+  });
+
+  it("discards a proposal with the user's reason", async () => {
+    const calls = serve(STATUS, (c) => (c.url.endsWith("/proposals/p1/discard") ? json({ proposal: { ...PROPOSAL, status: "discarded", note: "not now" } }) : undefined));
+    await mountShell();
+    await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
+    await until(".ai-prop");
+    await act(async () => button("Discard")!.click());
+    const input = document.querySelector(".ai-prop-why input") as HTMLInputElement;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(input, "not now");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => (document.querySelector(".ai-prop-why") as HTMLFormElement).requestSubmit());
+    await settle();
+    expect(calls.find((c) => c.url.endsWith("/proposals/p1/discard"))?.body).toEqual({ reason: "not now" });
+    expect(document.querySelector(".ai-prop-discarded")?.textContent).toContain("Discarded");
+  });
+
+  it("says how to connect a Claude when nothing waits", async () => {
+    serve({ ...STATUS, pending: 0 }, (c) => (c.url.endsWith("/proposals?status=pending") ? json({ proposals: [] }) : undefined));
+    await mountShell();
+    await act(async () => (document.querySelector(".ui-ask-button") as HTMLButtonElement).click());
+    await until(".ai-hello");
+    expect(document.querySelector(".ai-body")?.textContent).toContain("No proposals wait for you.");
+    expect(document.querySelector(".ai-body a")?.getAttribute("href")).toBe("/my/claude");
+  });
+
+  it("shows the Connect your Claude page with the address, the command and the prompts", async () => {
+    serve(STATUS);
+    await mountShell("/my/claude");
+    await until(".ai-connect");
+    expect(document.querySelector("h1")?.textContent).toBe("Connect your Claude");
+    const values = Array.from(document.querySelectorAll(".ui-copy-value")).map((x) => x.textContent);
+    expect(values).toEqual(["https://market.example/mcp", "claude mcp add --transport http aemarket https://market.example/mcp"]);
+    expect(document.querySelector(".ai-prompts")?.textContent).toContain("Build me a dashboard");
+    expect(document.querySelector(".ai-connect")?.textContent).toContain("sees exactly what you can see");
   });
 
   it("draws My dashboards and a dashboard's widgets with links", async () => {

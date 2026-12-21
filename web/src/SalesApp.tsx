@@ -391,7 +391,7 @@ function SalesShell() {
     setRoute(next);
   }, []);
 
-  // The user's own defaults (My settings, or set through Ask AI): a
+  // The user's own defaults (My settings, or proposed by their Claude): a
   // screen opened without them in its address gets them once, so the
   // filters the user picks afterwards stay theirs.
   const dealsPrefs = useScreenPrefs("deals");

@@ -20,7 +20,7 @@ import { ShortcutProvider, useShortcut, useShortcutRegistry } from "./Shortcuts"
 import { ToastProvider } from "./Toast";
 import { UnsavedProvider } from "./Unsaved";
 import { AssistantProvider } from "./assistant/context";
-import { AskButton, usePersonalShell } from "./assistant/shell";
+import { AssistantButton, usePersonalShell } from "./assistant/shell";
 
 const useIsoLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
 
@@ -438,7 +438,7 @@ export function AppShell(props: AppShellProps) {
               <span aria-hidden="true" className="ui-kbd ui-search-kbd" data-kbd={formatKeys("mod+k", platformMac()).join(" ")} />
             </button>
           </Tooltip>
-          <AskButton />
+          <AssistantButton />
           {p.bell}
           {p.account}
         </header>
