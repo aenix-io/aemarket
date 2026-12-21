@@ -673,121 +673,145 @@ func (b *dashBuilder) aging() []DashAging {
 	return out
 }
 
-// work is what was done per trend week: activities, mail, notes, touches.
-func (b *dashBuilder) work() []DashWorkWeek {
-	ws := b.trendWeeks()
-	out := make([]DashWorkWeek, len(ws))
-	deals := make([]map[string]bool, len(ws))
-	for i, w := range ws {
-		out[i] = DashWorkWeek{Week: w.week, WeekStart: w.startDay, DealIDs: []string{}}
-		deals[i] = map[string]bool{}
+// workAcc gathers the work of the trend weeks.
+type workAcc struct {
+	b          *dashBuilder
+	out        []DashWorkWeek
+	deals      []map[string]bool
+	first, end time.Time
+}
+
+// slot is the trend week t falls in, -1 outside them.
+func (w *workAcc) slot(t time.Time, ok bool) int {
+	if !ok || t.Before(w.first) || !t.Before(w.end) {
+		return -1
 	}
-	if len(ws) == 0 {
-		return out
+	return int(days(w.first, t) / 7)
+}
+
+// mark counts a selected deal as worked on in week i.
+func (w *workAcc) mark(i int, dealID string) {
+	if dealID != "" && w.b.dealByID[dealID].d.ID != "" && !w.deals[i][dealID] {
+		w.deals[i][dealID] = true
+		w.out[i].DealIDs = append(w.out[i].DealIDs, dealID)
 	}
-	first, end := ws[0].start, ws[len(ws)-1].end
-	slot := func(t time.Time) int {
-		if t.Before(first) || !t.Before(end) {
-			return -1
-		}
-		return int(days(first, t) / 7)
+}
+
+// keep applies the filters to an item by its deal and its owner: an item
+// on a deal follows the deal's filters, every one the owner filter.
+func (w *workAcc) keep(dealID, owner string) bool {
+	b := w.b
+	if len(b.q.Owners) > 0 && !inList(b.q.Owners, owner) {
+		return false
 	}
-	dealOK := func(id string) bool {
-		if id == "" || !b.allDealByID[id] {
-			return true
-		}
-		_, ok := b.dealByID[id]
-		return ok
+	if dealID == "" || !b.allDealByID[dealID] {
+		return true
 	}
-	ownerOK := func(o string) bool { return len(b.q.Owners) == 0 || inList(b.q.Owners, o) }
-	mark := func(i int, dealID string) {
-		if dealID != "" && b.dealByID[dealID].d.ID != "" && !deals[i][dealID] {
-			deals[i][dealID] = true
-			out[i].DealIDs = append(out[i].DealIDs, dealID)
-		}
-	}
-	for _, a := range b.ds.CRM.Activities {
-		if !a.Done || !b.activitySelected(a) {
+	_, ok := b.dealByID[dealID]
+	return ok
+}
+
+func (w *workAcc) activities() {
+	for _, a := range w.b.ds.CRM.Activities {
+		if !a.Done || !w.b.activitySelected(a) {
 			continue
 		}
-		t, ok := b.moment(a.DoneAt)
+		t, ok := w.b.moment(a.DoneAt)
 		if !ok {
-			t, ok = b.day(a.Due)
+			t, ok = w.b.day(a.Due)
 		}
-		i := -1
-		if ok {
-			i = slot(t)
-		}
+		i := w.slot(t, ok)
 		if i < 0 {
 			continue
 		}
 		switch a.Kind {
 		case ActivityCall:
-			out[i].Calls++
+			w.out[i].Calls++
 		case ActivityMeeting, ActivityLunch:
-			out[i].Meetings++
+			w.out[i].Meetings++
 		case ActivityEmail:
-			out[i].EmailsSent++
+			w.out[i].EmailsSent++
 		default:
-			out[i].Tasks++
+			w.out[i].Tasks++
 		}
-		out[i].ActivityCount++
-		mark(i, a.DealID)
+		w.out[i].ActivityCount++
+		w.mark(i, a.DealID)
 	}
-	for _, th := range b.ds.CRM.Mail {
-		if !dealOK(th.DealID) || !ownerOK(th.Owner) {
+}
+
+func (w *workAcc) mail() {
+	for _, th := range w.b.ds.CRM.Mail {
+		if !w.keep(th.DealID, th.Owner) {
 			continue
 		}
 		for _, msg := range th.Messages {
-			t, ok := b.moment(msg.At)
-			if !ok {
-				continue
-			}
-			i := slot(t)
+			i := w.slot(w.b.moment(msg.At))
 			if i < 0 {
 				continue
 			}
 			if msg.Sent {
-				out[i].EmailsSent++
+				w.out[i].EmailsSent++
 			} else {
-				out[i].EmailsIn++
+				w.out[i].EmailsIn++
 			}
-			mark(i, th.DealID)
+			w.mark(i, th.DealID)
 		}
 	}
-	for _, n := range b.ds.CRM.Notes {
-		if !dealOK(n.DealID) || !ownerOK(n.By) {
+}
+
+func (w *workAcc) notes() {
+	for _, n := range w.b.ds.CRM.Notes {
+		if !w.keep(n.DealID, n.By) {
 			continue
 		}
-		t, ok := b.moment(n.At)
-		if !ok {
-			continue
-		}
-		if i := slot(t); i >= 0 {
-			out[i].Notes++
-			mark(i, n.DealID)
+		if i := w.slot(w.b.moment(n.At)); i >= 0 {
+			w.out[i].Notes++
+			w.mark(i, n.DealID)
 		}
 	}
-	for _, t := range b.ds.Touches {
-		if !ownerOK(t.By) {
+}
+
+func (w *workAcc) touches() {
+	for _, t := range w.b.ds.Touches {
+		if !w.keep("", t.By) {
 			continue
 		}
-		at, ok := b.moment(t.At)
-		if !ok {
-			continue
-		}
-		i := slot(at)
+		i := w.slot(w.b.moment(t.At))
 		if i < 0 {
 			continue
 		}
 		switch {
 		case t.Kind == TouchReplied || t.Kind == TouchCommercialReply:
-			out[i].Replies++
-		case t.Kind.public() || t.Kind == TouchConnectSent || t.Kind == TouchMessage || t.Kind == TouchOffer || t.Kind == TouchEmail:
-			out[i].Touches++
+			w.out[i].Replies++
+		case outreachTouch(t.Kind):
+			w.out[i].Touches++
 		}
 	}
-	return out
+}
+
+// outreachTouch is a touch we made: public, a connection request, a
+// message, an offer or an email.
+func outreachTouch(k TouchKind) bool {
+	return k.public() || k == TouchConnectSent || k == TouchMessage || k == TouchOffer || k == TouchEmail
+}
+
+// work is what was done per trend week: activities, mail, notes, touches.
+func (b *dashBuilder) work() []DashWorkWeek {
+	ws := b.trendWeeks()
+	w := &workAcc{b: b, out: make([]DashWorkWeek, len(ws)), deals: make([]map[string]bool, len(ws))}
+	for i, tw := range ws {
+		w.out[i] = DashWorkWeek{Week: tw.week, WeekStart: tw.startDay, DealIDs: []string{}}
+		w.deals[i] = map[string]bool{}
+	}
+	if len(ws) == 0 {
+		return w.out
+	}
+	w.first, w.end = ws[0].start, ws[len(ws)-1].end
+	w.activities()
+	w.mail()
+	w.notes()
+	w.touches()
+	return w.out
 }
 
 // outreachSegments are the segments the funnel block follows.
@@ -828,49 +852,60 @@ func (b *dashBuilder) funnel() []DashFunnel {
 				add(i, c.ID)
 			}
 		}
-		dealCo, wonCo := map[string]bool{}, map[string]bool{}
-		for _, x := range b.allDeals() {
-			if !inWork[x.CompanyID] {
-				continue
-			}
-			switch x.Status {
-			case DealOpen:
-				f.Steps[6].DealIDs = append(f.Steps[6].DealIDs, x.ID)
-				if !dealCo[x.CompanyID] {
-					dealCo[x.CompanyID] = true
-					add(6, x.CompanyID)
-				}
-			case DealWon:
-				f.Steps[7].DealIDs = append(f.Steps[7].DealIDs, x.ID)
-				if !wonCo[x.CompanyID] {
-					wonCo[x.CompanyID] = true
-					add(7, x.CompanyID)
-				}
-			}
-		}
-		for _, p := range sd.People {
-			if p.StartQueued != "" && inWork[p.CompanyID] {
-				f.Queued++
-			}
-		}
-		for _, t := range sd.Touches {
-			at, ok := b.moment(t.At)
-			if !b.inPeriod(at, ok) {
-				continue
-			}
-			switch {
-			case t.Kind == TouchReplied || t.Kind == TouchCommercialReply:
-				f.Replies++
-			case t.Kind.public() || t.Kind == TouchConnectSent || t.Kind == TouchMessage || t.Kind == TouchOffer || t.Kind == TouchEmail:
-				f.Touches++
-			}
-		}
+		b.funnelDeals(&f, inWork, add)
+		b.funnelOutreach(&f, sd, inWork)
 		for i := range f.Steps {
 			sort.Strings(f.Steps[i].CompanyIDs)
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// funnelDeals adds the open and won deals of the companies in work.
+func (b *dashBuilder) funnelDeals(f *DashFunnel, inWork map[string]bool, add func(int, string)) {
+	dealCo, wonCo := map[string]bool{}, map[string]bool{}
+	for _, x := range b.allDeals() {
+		if !inWork[x.CompanyID] {
+			continue
+		}
+		switch x.Status {
+		case DealOpen:
+			f.Steps[6].DealIDs = append(f.Steps[6].DealIDs, x.ID)
+			if !dealCo[x.CompanyID] {
+				dealCo[x.CompanyID] = true
+				add(6, x.CompanyID)
+			}
+		case DealWon:
+			f.Steps[7].DealIDs = append(f.Steps[7].DealIDs, x.ID)
+			if !wonCo[x.CompanyID] {
+				wonCo[x.CompanyID] = true
+				add(7, x.CompanyID)
+			}
+		}
+	}
+}
+
+// funnelOutreach counts the people waiting in Start warming and the
+// touches and replies of the period.
+func (b *dashBuilder) funnelOutreach(f *DashFunnel, sd Dataset, inWork map[string]bool) {
+	for _, p := range sd.People {
+		if p.StartQueued != "" && inWork[p.CompanyID] {
+			f.Queued++
+		}
+	}
+	for _, t := range sd.Touches {
+		at, ok := b.moment(t.At)
+		if !b.inPeriod(at, ok) {
+			continue
+		}
+		switch {
+		case t.Kind == TouchReplied || t.Kind == TouchCommercialReply:
+			f.Replies++
+		case outreachTouch(t.Kind):
+			f.Touches++
+		}
+	}
 }
 
 // allDeals is every deal by id, the filters aside.
