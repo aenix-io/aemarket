@@ -245,20 +245,50 @@ export function sourceLabel(key: string): string {
   return SOURCE_LABEL[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
 }
 
-/** The shipped dashboards, one per question of crm.md "Dashboards". */
-export type Board = "overview" | "forecast" | "bookings" | "conversion" | "sources" | "activity" | "forms" | "outreach" | "hygiene";
+/** The shipped dashboards (docs/design/dashboards-v2.md): each answers
+ *  the questions of one moment of the week. */
+export type Board = "overview" | "pipeline" | "activity" | "outreach" | "inbound" | "results" | "quality";
 
 export const BOARD_LABEL: Record<Board, string> = {
   overview: "Overview",
-  forecast: "Forecast",
-  bookings: "Bookings",
-  conversion: "Conversion and cycle",
-  sources: "Sources and campaigns",
+  pipeline: "Pipeline",
   activity: "Activity",
-  forms: "Forms",
   outreach: "Outreach to revenue",
-  hygiene: "Hygiene",
+  inbound: "Inbound",
+  results: "Results",
+  quality: "Data quality",
 };
+
+/** BOARD_KEYWORDS: the words the palette finds a board by, the names of
+ *  the first version's boards among them. */
+export const BOARD_KEYWORDS: Record<Board, string[]> = {
+  overview: ["overview", "movement", "going cold", "next step"],
+  pipeline: ["forecast", "stuck deals", "days in stage", "top accounts"],
+  activity: ["tasks done", "work per week"],
+  outreach: ["dream 100 funnel", "integrators funnel"],
+  inbound: ["sources", "forms", "campaigns", "new leads"],
+  results: ["bookings", "win rate", "conversion", "lost reasons"],
+  quality: ["hygiene", "data gaps", "missing fields"],
+};
+
+/** LEGACY_BOARD: the boards of the first version, which links may still
+ *  name, and the board that now holds their blocks. */
+export const LEGACY_BOARD: Record<string, Board> = {
+  forecast: "pipeline",
+  bookings: "results",
+  conversion: "results",
+  sources: "inbound",
+  forms: "inbound",
+  hygiene: "quality",
+};
+
+/** boardOf: the board a ?board= value names, the overview for none. */
+export function boardOf(v: string | undefined): Board {
+  if (v && (Object.keys(BOARD_LABEL) as string[]).includes(v)) {
+    return v as Board;
+  }
+  return (v && LEGACY_BOARD[v]) || "overview";
+}
 
 export const BOARDS = Object.keys(BOARD_LABEL) as Board[];
 
@@ -320,4 +350,46 @@ export function ratesText(rates: readonly { currency: string; rate: number; set_
 /** fxMissingText: the warning about one currency without a rate. */
 export function fxMissingText(m: { currency: string; deals: number }, currency: string): string {
   return `${plural(m.deals, "deal")} in ${m.currency} ${m.deals === 1 ? "has" : "have"} no rate, so ${m.deals === 1 ? "its amount counts" : "their amounts count"} at par with ${currency}.`;
+}
+
+/** CONTACT_LABEL: the buckets of days since the last activity. */
+export const CONTACT_LABEL: Record<string, string> = {
+  week: "This week",
+  month: "8–30 days ago",
+  quarter: "31–90 days ago",
+  older: "More than 90 days ago",
+  never: "Nothing recorded",
+};
+
+/** REGION_LABEL: the regions of the breakdown. */
+export const REGION_LABEL: Record<string, string> = {
+  europe: "Europe",
+  north_america: "North America",
+  cis: "CIS and Central Asia",
+  middle_east: "Middle East",
+  asia_pacific: "Asia-Pacific",
+  latin_america: "Latin America",
+  africa: "Africa",
+  unknown: "No country",
+};
+
+/** FUNNEL_LABEL: the steps of the outreach funnel. */
+export const FUNNEL_LABEL: Record<string, string> = {
+  listed: "In work",
+  researched: "Researched",
+  engaged: "A person warmed up",
+  connected: "Connected",
+  conversation: "In conversation",
+  commercial: "Commercial interest",
+  deal: "Open deal",
+  won: "Won",
+};
+
+/** lastLabel: how long ago the last activity was, and what it was. */
+export function lastLabel(days: number | null | undefined, kind?: string): string {
+  if (days === null || days === undefined) {
+    return "nothing recorded";
+  }
+  const when = days === 0 ? "today" : days === 1 ? "yesterday" : `${count(days, "day")} ago`;
+  return kind ? `${kind} ${when}` : when;
 }

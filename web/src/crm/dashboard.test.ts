@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bucketLabel, chunks, compareRange, delta, monthLabels, moneyFormat, pct, periodRange, rangeLabel, sourceLabel, spanDays, weekLabel } from "./dashboard";
+import { boardOf, bucketLabel, chunks, lastLabel, compareRange, delta, monthLabels, moneyFormat, pct, periodRange, rangeLabel, sourceLabel, spanDays, weekLabel } from "./dashboard";
 
 const TODAY = "2026-12-17";
 
@@ -86,5 +86,28 @@ describe("labels", () => {
 
   it("splits long id lists into chunks", () => {
     expect(chunks([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+});
+
+describe("boards", () => {
+  it("opens the board a link names, and an old board's new home", () => {
+    expect(boardOf(undefined)).toBe("overview");
+    expect(boardOf("pipeline")).toBe("pipeline");
+    expect(boardOf("forecast")).toBe("pipeline");
+    expect(boardOf("bookings")).toBe("results");
+    expect(boardOf("conversion")).toBe("results");
+    expect(boardOf("sources")).toBe("inbound");
+    expect(boardOf("forms")).toBe("inbound");
+    expect(boardOf("hygiene")).toBe("quality");
+    expect(boardOf("nonsense")).toBe("overview");
+  });
+});
+
+describe("last activity", () => {
+  it("says how long ago and what it was", () => {
+    expect(lastLabel(null)).toBe("nothing recorded");
+    expect(lastLabel(0, "call")).toBe("call today");
+    expect(lastLabel(1)).toBe("yesterday");
+    expect(lastLabel(12, "email")).toBe("email 12 days ago");
   });
 });

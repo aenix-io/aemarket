@@ -316,6 +316,9 @@ func TestCRMDashboardSources(t *testing.T) {
 			{Key: "none", Deals: 6, Pipeline: 1200, Won: 2000, DealIDs: []string{"d01", "d03", "d05", "d06", "d08", "d10"}},
 			{Key: "f1", Name: "Contact", Leads: 1, Deals: 1, Pipeline: 1000, DealIDs: []string{"d02", "d07"}},
 		},
+		ByDetail: []DashSourceRow{
+			{Key: "none", Leads: 1, Deals: 7, Pipeline: 2200, Won: 2000, DealIDs: []string{"d01", "d02", "d03", "d05", "d06", "d07", "d08", "d10"}},
+		},
 	}
 	eq(t, "sources", d.Sources, want)
 }

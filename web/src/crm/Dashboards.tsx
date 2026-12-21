@@ -11,11 +11,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ColumnChart, FunnelBars, InlineBar, KpiTile, LineChart, Sparkline, StackedColumnChart, type LineSeries, type Series, type Slot } from "../charts";
 import { useSales } from "../context";
 import { crmHref, routeHref, type Route } from "../routes";
-import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, useToast, type Option } from "../ui";
+import { Chip, DatePicker, EmptyState, ErrorState, Icon, OptionList, PeekPanel, Popover, Select, Skeleton, Tabs, formatDate, type Option } from "../ui";
 import { crmApi, SEGMENTS, type Dashboard, type DashboardQuery, type DashPipeline, type DealView } from "./api";
 import {
   BOARD_LABEL,
   BOARDS,
+  boardOf,
   bucketLabel,
   chunks,
   COMPARE_LABEL,
@@ -40,39 +41,13 @@ import {
   type PeriodPreset,
   type Range,
 } from "./dashboard";
-import { csvName, exportCsv, type CsvCell, type ExportEntity } from "./csv";
+import { csvName, type CsvCell } from "./csv";
 import "./crm.css";
+import { AccountsBlock, AgingBlock, BreakdownBlock, ContactBlock, FunnelBlock, GapsBlock, InboundBlock, MotionKpis, MovementBlock, PlanBlock, WorkBlock } from "./DashMotion";
+import { CsvButton, FILTER_LABEL, Seg, Widget, type BlockCtx, type Drill, type FilterKey, type Filters } from "./dashParts";
+export type { Drill, FilterKey, Filters } from "./dashParts";
 import { formatNumber, formatPercent } from "../ui/format";
-import { errorText } from "./useLoad";
 import { ownerOptions, userName, userSeats } from "../users";
-
-export type FilterKey = "pipeline" | "owner" | "segment" | "source";
-
-export interface Filters {
-  pipeline: string[];
-  owner: string[];
-  segment: string[];
-  source: string[];
-}
-
-const FILTER_LABEL: Record<FilterKey, string> = {
-  pipeline: "Pipeline",
-  owner: "Owner",
-  segment: "Segment",
-  source: "Source",
-};
-
-/** Drill: the deals behind a number, with why they are in the list. */
-export interface Drill {
-  title: string;
-  /** what: the mark's own description ("Stage Demo · Worldwide"). */
-  what?: string;
-  ids: string[];
-  /** filter: the dashboard filter this mark stands for, if any. */
-  filter?: { key: FilterKey; value: string; label: string };
-  /** note: a line about records that are not deals (activities, companies). */
-  note?: string;
-}
 
 function list(v: string | undefined): string[] {
   return v ? v.split(",").filter(Boolean) : [];
@@ -99,7 +74,7 @@ export default function DashboardsScreen({ route }: { route: Route }) {
   const { state, setQuery, navigate } = useSales();
   const q = route.query;
   const today = state.today.date;
-  const board = (BOARDS.includes(q.board as Board) ? q.board : "overview") as Board;
+  const board = boardOf(q.board);
   const preset = (PERIODS.includes(q.period as PeriodPreset) ? q.period : "this_quarter") as PeriodPreset;
   const cmp = (q.cmp === "year" || q.cmp === "none" ? q.cmp : "previous") as CompareMode;
   const range = periodRange(preset, today, { from: q.from, to: q.to }, state.settings.week_start === "sunday" ? "sunday" : "monday");
@@ -399,67 +374,71 @@ function FilterButton({ label, options, value, onChange }: { label: string; opti
 // ---------------------------------------------------------------------------
 // The blocks. Each reads the dashboard and opens its deals through drill.
 
-interface BlockCtx {
-  /** csv: the export of a block, named after its title and the period. */
-  csv: (title: string, rows: () => CsvCell[][]) => CsvExport;
-  dash: Dashboard;
-  prev: Dashboard | null;
-  periodText: string;
-  drill: (d: Drill) => void;
-  filters: Filters;
-  cmpLabel: string;
-}
-
 function BoardBlocks({ board, c }: { board: Board; c: BlockCtx }) {
+  const team = (c.dash.owners ?? []).filter((o) => o.owner).length > 1;
   switch (board) {
     case "overview":
       return (
         <>
-          <Kpis c={c} />
+          <MotionKpis c={c} />
+          <MovementBlock c={c} span={6} />
+          <ContactBlock c={c} span={6} />
+          <PlanBlock c={c} span={6} />
+          <AccountsBlock c={c} span={6} limit={8} />
+          <WorkBlock c={c} span={12} />
+          <GapsBlock c={c} />
+          {team && <OwnersBlock c={c} />}
+        </>
+      );
+    case "pipeline":
+      return (
+        <>
           <PipelineFunnel c={c} span={6} />
+          <BreakdownBlock c={c} span={6} />
+          <AgingBlock c={c} span={12} />
+          <AccountsBlock c={c} span={12} limit={25} />
           <ForecastBlock c={c} span={6} />
-          <ConversionBlock c={c} span={6} />
-          <LostReasons c={c} span={6} />
-          <HygieneTiles c={c} />
-          <OwnersBlock c={c} />
-        </>
-      );
-    case "forecast":
-      return (
-        <>
-          <ForecastBlock c={c} span={12} />
-          <OwnersBlock c={c} />
-          <PipelineFunnel c={c} span={6} />
           <PipelineTable c={c} span={6} />
+          {team && <OwnersBlock c={c} />}
         </>
       );
-    case "bookings":
-      return (
-        <>
-          <Kpis c={c} only={["won", "arr", "lost", "created"]} />
-          <BookingsBlock c={c} />
-          <LostReasons c={c} span={12} />
-        </>
-      );
-    case "conversion":
-      return (
-        <>
-          <Kpis c={c} only={["rate", "cycle", "won", "lost"]} />
-          <WinRateBlock c={c} />
-          <ConversionBlock c={c} span={12} />
-        </>
-      );
-    case "sources":
-      return <SourcesBlock c={c} />;
     case "activity":
-      return <ActivityBlock c={c} />;
-    case "forms":
-      return <FormsBlock c={c} />;
-    case "outreach":
-      return <OutreachBlock c={c} />;
-    case "hygiene":
       return (
         <>
+          <WorkBlock c={c} span={12} />
+          <MovementBlock c={c} span={12} />
+          <ActivityBlock c={c} />
+        </>
+      );
+    case "outreach":
+      return (
+        <>
+          <FunnelBlock c={c} />
+          <OutreachBlock c={c} />
+        </>
+      );
+    case "inbound":
+      return (
+        <>
+          <InboundBlock c={c} />
+          <SourcesBlock c={c} />
+          <FormsBlock c={c} />
+        </>
+      );
+    case "results":
+      return (
+        <>
+          <Kpis c={c} only={["won", "rate", "cycle", "lost"]} />
+          <LostReasons c={c} span={6} />
+          <ConversionBlock c={c} span={6} />
+          <BookingsBlock c={c} />
+          <WinRateBlock c={c} />
+        </>
+      );
+    case "quality":
+      return (
+        <>
+          <GapsBlock c={c} />
           <HygieneTiles c={c} />
           <HygieneLists c={c} />
         </>
@@ -920,7 +899,11 @@ function ForecastBlock({ c, span }: { c: BlockCtx; span: 6 | 12 }) {
         ]}
         values={fc.map((b) => [b.commit, b.best_case, b.pipeline])}
         format={m.compact}
-        empty={total === 0 ? "No open deals with an amount." : undefined}
+        empty={
+          total - (undated?.amount ?? 0) === 0
+            ? "No open deal with an amount has an expected close date. Set the month on the deals to see when the money comes."
+            : undefined
+        }
         onPick={(i) =>
           c.drill({
             title: `Expected to close: ${bucketLabel(fc[i].bucket, true)}`,
@@ -1788,7 +1771,11 @@ function FormsBlock({ c }: { c: BlockCtx }) {
         <p className="crm-widget-empty">There are no forms yet.</p>
       ) : (
         <>
-          {active.length === 0 && <p className="crm-widget-empty">No form was submitted {c.periodText}.</p>}
+          {active.length === 0 && (
+            <p className="crm-widget-empty">
+              {forms.length === 1 ? "The form was not" : `None of the ${forms.length} forms was`} submitted {c.periodText}. Submissions show here once a form is live on the website.
+            </p>
+          )}
           <ul className="crm-multiples">
             {active.map((f) => {
               const series = weeks.map((ws) => f.weeks.find((w) => w.week_start === ws)?.submissions ?? 0);
@@ -1817,7 +1804,7 @@ function FormsBlock({ c }: { c: BlockCtx }) {
               );
             })}
           </ul>
-          {quiet.length > 0 && (
+          {quiet.length > 0 && active.length > 0 && (
             <p className="crm-quiet ui-faint">
               Without submissions {c.periodText}: {quiet.map((f) => f.title).join(", ")}.
             </p>
@@ -1961,71 +1948,6 @@ function OutreachBlock({ c }: { c: BlockCtx }) {
 
 // ---------------------------------------------------------------------------
 
-function Widget({
-  span,
-  title,
-  subtitle,
-  controls,
-  csv,
-  children,
-}: {
-  span: 3 | 4 | 6 | 12;
-  title?: string;
-  subtitle?: ReactNode;
-  controls?: ReactNode;
-  csv?: CsvExport;
-  children: ReactNode;
-}) {
-  return (
-    <section className={`crm-widget crm-w-${span}`} aria-label={title}>
-      {title && (
-        <header className="sales-chart-head">
-          <span className="sales-chart-title">{title}</span>
-          {subtitle && <span className="sales-muted">{subtitle}</span>}
-          {controls}
-        </header>
-      )}
-      {children}
-      {csv && (
-        <div className="crm-widget-foot">
-          <CsvButton csv={csv} />
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** CsvExport: one block's rows for the CSV file, built when asked;
- *  entity is what the audit log calls it ("dashboard" for a block). */
-interface CsvExport {
-  title: string;
-  name: string;
-  rows: () => CsvCell[][];
-  entity?: ExportEntity;
-}
-
-/** CsvButton: exporting needs edit access and is recorded on the server
- *  (exportCsv), so a read-only visitor is not offered it. */
-function CsvButton({ csv }: { csv: CsvExport }) {
-  const { canWrite } = useSales();
-  const toast = useToast();
-  if (!canWrite) {
-    return null;
-  }
-  const run = async () => {
-    try {
-      await exportCsv({ entity: csv.entity ?? "dashboard", name: csv.name, rows: csv.rows(), view: csv.title });
-    } catch (e) {
-      toast.toast({ tone: "error", text: `“${csv.title}” was not exported. ${errorText(e)}` });
-    }
-  };
-  return (
-    <button type="button" className="ui-link-btn crm-csv" aria-label={`Download CSV: ${csv.title}`} onClick={() => void run()}>
-      Download CSV
-    </button>
-  );
-}
-
 /** FxNotes: the currencies without a rate, whose deals count at par, and
  *  the rates the amounts were converted at with the days they were set. */
 function FxNotes({ dash, onDrill }: { dash: Dashboard; onDrill: (d: Drill) => void }) {
@@ -2070,18 +1992,6 @@ function FxNotes({ dash, onDrill }: { dash: Dashboard; onDrill: (d: Drill) => vo
       ))}
       {rates && <p className="ui-faint">{rates}</p>}
     </div>
-  );
-}
-
-function Seg<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
-  return (
-    <span className="ui-seg crm-seg crm-seg-small" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.value} type="button" className={o.value === value ? "ui-seg-on" : ""} aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
-          {o.label}
-        </button>
-      ))}
-    </span>
   );
 }
 
@@ -2260,12 +2170,17 @@ export function DrillPanel({
           )}
         </div>
         {drill.note && <p className="ui-faint">{drill.note}</p>}
+        {drill.companyIds && <DrillCompanies ids={drill.companyIds} />}
         {err ? (
           <ErrorState text={`The deals could not be loaded. ${err}`} onRetry={() => setN((x) => x + 1)} />
         ) : !deals ? (
           <Skeleton shape="row" count={6} columns={3} />
         ) : deals.length === 0 ? (
-          <EmptyState icon="deal" text="No deals stand behind this number." />
+          drill.companyIds ? (
+            <p className="ui-faint">None of these companies has a deal yet.</p>
+          ) : (
+            <EmptyState icon="deal" text="No deals stand behind this number." />
+          )
         ) : (
           groups.map((g) => (
             <section key={g.key || "all"} className="crm-drill-group" aria-label={g.key || "Deals"}>
@@ -2315,5 +2230,41 @@ export function DrillPanel({
         )}
       </div>
     </PeekPanel>
+  );
+}
+
+/** DrillCompanies: the companies behind a number, each a link to its
+ *  record, the first 60 shown. */
+function DrillCompanies({ ids }: { ids: readonly string[] }) {
+  const { state, navigate } = useSales();
+  const byId = useMemo(() => new Map(state.companies.map((c) => [c.id, c])), [state.companies]);
+  const rows = ids.map((id) => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c);
+  rows.sort((a, b) => (a.tier ?? 9) - (b.tier ?? 9) || a.name.localeCompare(b.name));
+  return (
+    <section className="crm-drill-group" aria-label="Companies">
+      <h3 className="crm-drill-head">
+        <span>Companies</span>
+        <span className="ui-faint ui-tnum">{formatNumber(ids.length)}</span>
+      </h3>
+      <ul className="crm-deal-list">
+        {rows.slice(0, 60).map((co) => (
+          <li key={co.id}>
+            <a
+              href={crmHref("accounts", co.id)}
+              onClick={(e) => {
+                if (e.button === 0 && !e.metaKey && !e.ctrlKey) {
+                  e.preventDefault();
+                  navigate(crmHref("accounts", co.id));
+                }
+              }}
+            >
+              {co.name}
+            </a>
+            <span className="ui-faint">{[co.tier ? `tier ${co.tier}` : null, co.country].filter(Boolean).join(" · ")}</span>
+          </li>
+        ))}
+        {rows.length > 60 && <li className="ui-faint">and {formatNumber(rows.length - 60)} more</li>}
+      </ul>
+    </section>
   );
 }

@@ -1393,10 +1393,13 @@ rejection mails by templates, through the campaign engine.
   of 1, 2 or 3 units (120 px). *Edit layout* turns on drag handles and resize
   corners (pointer events, snapping to the grid, other widgets reflow
   downward). Outside edit mode nothing moves under the cursor.
-- Shipped dashboards, one per question crm.md lists: *Sales overview*,
-  *Forecast*, *Bookings*, *Conversion and cycle*, *Sources and campaigns*,
-  *Activity*, *Forms*, *Outreach to revenue*, *Hygiene*. Users duplicate and
-  edit them; a new widget comes from a picker of the metrics in crm.md.
+- Shipped dashboards: *Overview*, *Pipeline*, *Activity*, *Outreach to
+  revenue*, *Inbound*, *Results* and *Data quality*; their widgets and the
+  questions they answer are in dashboards-v2.md, which replaced the first
+  set (*Sales overview*, *Forecast*, *Bookings*, *Conversion and cycle*,
+  *Sources and campaigns*, *Forms*, *Hygiene*) because on imported data most
+  of it stayed empty. Users duplicate and edit them; a new widget comes from
+  a picker of the metrics in crm.md.
 
 ### 10.2 Period and comparison
 

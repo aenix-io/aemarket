@@ -152,11 +152,110 @@ const DASH: Dashboard = {
     { reason: "No budget", count: 2, amount: 30000, deal_ids: ["d7", "d8"] },
     { reason: "Timing", count: 1, amount: 5000, deal_ids: ["d6"] },
   ],
-  sources: { by_source: [{ key: "inbound", leads: 3, deals: 2, pipeline: 40000, won: 12000, deal_ids: ["d1", "d2"] }], by_campaign: [], by_form: [] },
+  sources: {
+    by_source: [{ key: "inbound", leads: 3, deals: 2, pipeline: 40000, won: 12000, deal_ids: ["d1", "d2"] }],
+    by_campaign: [],
+    by_form: [],
+    by_detail: [
+      { key: "Workshop registration", leads: 1, deals: 2, pipeline: 40000, won: 0, deal_ids: ["d1", "d2"] },
+      { key: "none", leads: 2, deals: 0, pipeline: 0, won: 0, deal_ids: ["d4"] },
+    ],
+  },
   hygiene: { no_next_step: { count: 1, amount: 50000, deal_ids: ["d3"], deals: [{ id: "d3", title: "Fabrikam renewal", amount: 50000 }] }, past_expected_close: NONE, rotting: NONE, no_amount: NONE },
   activity: { weeks: [{ week: "2026-W48", week_start: "2026-11-23", owner: "alice", tasks: 4, calls: 2, meetings: 1, other: 0, activity_ids: ["a1"], deal_ids: ["d1"] }], overdue: [] },
   forms: [{ form_id: "f1", title: "Contact us", submissions: 3, with_deal: 1, spam: 1, deal_ids: ["d1"], weeks: [{ week: "2026-W47", week_start: "2026-11-16", submissions: 1, with_deal: 0, deal_ids: [] }, { week: "2026-W48", week_start: "2026-11-23", submissions: 2, with_deal: 1, deal_ids: ["d1"] }] }],
   outreach: [{ segment: "dream100", companies: 40, companies_with_deal: 4, open_deals: 3, pipeline: 90000, won_deals: 1, won: 12000, company_ids: [], deal_ids: ["d1"] }],
+  movement: {
+    created: { count: 4, amount: 0, deal_ids: ["d1", "d2", "d3", "d4"] },
+    advanced: { count: 2, amount: 50000, deal_ids: ["d1", "d3"] },
+    slipped: { count: 1, amount: 0, deal_ids: ["d2"] },
+    won: { count: 1, amount: 12000, deal_ids: ["d9"] },
+    lost: { count: 3, amount: 35000, deal_ids: ["d6", "d7", "d8"] },
+    weeks: [
+      { week: "2026-W47", week_start: "2026-11-16", created: 1, advanced: 1, slipped: 0, won: 0, lost: 1, deal_ids: ["d1", "d7"] },
+      { week: "2026-W48", week_start: "2026-11-23", created: 3, advanced: 1, slipped: 1, won: 1, lost: 2, deal_ids: ["d2", "d3", "d9"] },
+    ],
+  },
+  contact: {
+    buckets: [
+      { key: "week", count: 1, amount: 50000, deal_ids: ["d3"] },
+      { key: "month", count: 0, amount: 0, deal_ids: [] },
+      { key: "quarter", count: 1, amount: 20000, deal_ids: ["d1"] },
+      { key: "older", count: 0, amount: 0, deal_ids: [] },
+      { key: "never", count: 1, amount: 20000, deal_ids: ["d2"] },
+    ],
+    cold: [
+      { id: "d1", title: "Contoso pilot", stage: "Qualified", stage_rank: 0, amount: 20000, last: "2026-10-01", last_kind: "call", days: 62 },
+      { id: "d2", title: "Northwind", stage: "Qualified", stage_rank: 0, amount: 20000, days: null },
+    ],
+    plan: [{ id: "d3", title: "Fabrikam renewal", stage: "Proposal", stage_rank: 1, amount: 50000, last: "2026-12-01", last_kind: "email", days: 1, no_next_step: true }],
+  },
+  aging: [
+    {
+      pipeline_id: "pl1",
+      name: "Enterprise",
+      count: 3,
+      stuck: 1,
+      stages: [
+        {
+          stage_id: "s1",
+          name: "Qualified",
+          count: 2,
+          amount: 40000,
+          median_days: 50,
+          buckets: [
+            { key: "0-14", count: 0, deal_ids: [] },
+            { key: "15-30", count: 1, deal_ids: ["d2"] },
+            { key: "31-90", count: 0, deal_ids: [] },
+            { key: "90+", count: 1, deal_ids: ["d1"] },
+          ],
+          stuck: 1,
+          stuck_ids: ["d1"],
+          limit: 90,
+        },
+      ],
+    },
+  ],
+  work: [
+    { week: "2026-W47", week_start: "2026-11-16", calls: 2, meetings: 1, tasks: 4, emails_sent: 6, emails_in: 3, notes: 2, touches: 5, replies: 1, deal_ids: ["d1"], activity_count: 7 },
+    { week: "2026-W48", week_start: "2026-11-23", calls: 1, meetings: 0, tasks: 3, emails_sent: 2, emails_in: 4, notes: 1, touches: 0, replies: 0, deal_ids: ["d3"], activity_count: 4 },
+  ],
+  funnel: [
+    {
+      segment: "dream100",
+      steps: [
+        { key: "listed", count: 40, company_ids: ["c1", "c2"], deal_ids: [] },
+        { key: "researched", count: 30, company_ids: ["c1"], deal_ids: [] },
+        { key: "engaged", count: 8, company_ids: ["c1"], deal_ids: [] },
+        { key: "connected", count: 5, company_ids: ["c1"], deal_ids: [] },
+        { key: "conversation", count: 3, company_ids: ["c1"], deal_ids: [] },
+        { key: "commercial", count: 2, company_ids: ["c1"], deal_ids: [] },
+        { key: "deal", count: 2, company_ids: ["c1"], deal_ids: ["d1"] },
+        { key: "won", count: 0, company_ids: [], deal_ids: [] },
+      ],
+      queued: 12,
+      touches: 30,
+      replies: 2,
+    },
+  ],
+  gaps: [
+    { key: "amount", count: 1, total: 3, amount: 0, deal_ids: ["d2"] },
+    { key: "expected_close", count: 2, total: 3, amount: 40000, deal_ids: ["d1", "d2"] },
+    { key: "probability", count: 0, total: 3, amount: 0, deal_ids: [] },
+    { key: "company", count: 0, total: 3, amount: 0, deal_ids: [] },
+    { key: "region", count: 3, total: 3, amount: 90000, deal_ids: ["d1", "d2", "d3"] },
+    { key: "source", count: 1, total: 3, amount: 20000, deal_ids: ["d2"] },
+  ],
+  accounts: [{ company_id: "c1", name: "Fabrikam", segment: "dream100", open: 2, amount: 70000, stage: "Proposal", stage_rank: 1, last: "2026-12-01", days: 1, recent: 9, deal_ids: ["d1", "d3"] }],
+  breakdown: {
+    by_source: [{ key: "inbound", count: 2, amount: 70000, deal_ids: ["d1", "d3"] }, { key: "none", count: 1, amount: 20000, deal_ids: ["d2"] }],
+    by_region: [{ key: "europe", count: 2, amount: 70000, deal_ids: ["d1", "d3"] }, { key: "unknown", count: 1, amount: 20000, deal_ids: ["d2"] }],
+    by_segment: [{ key: "dream100", count: 3, amount: 90000, deal_ids: ["d1", "d2", "d3"] }],
+  },
+  inbound: [
+    { week: "2026-W47", week_start: "2026-11-16", total: 1, leads: 0, by_source: { inbound: 1 }, deal_ids: ["d1"] },
+    { week: "2026-W48", week_start: "2026-11-23", total: 3, leads: 1, by_source: { inbound: 2, event: 1 }, deal_ids: ["d2", "d3", "d4"] },
+  ],
 };
 
 function dash(over: Partial<DashboardViewProps> = {}): string {
@@ -194,13 +293,16 @@ describe("the dashboards", () => {
     expect(html).toMatch(/compared with 1 Jul – 2 Sept? 2026/);
     expect(html).toContain("Pipeline:");
     expect(html).toContain("Segment:");
-    expect(html).toContain("Open pipeline by stage");
-    expect(html).toContain("Forecast by expected close month");
-    expect(html).toContain("Lost reasons");
+    expect(html).toContain("Pipeline movement per week");
+    expect(html).toContain("Open deals by last activity");
+    expect(html).toContain("Deals without a next step");
+    expect(html).toContain("Top accounts");
+    expect(html).toContain("Sales work per week");
+    expect(html).toContain("What the forecast is missing");
   });
 
   it("shows the change of a number on the comparison", () => {
-    const html = dash();
+    const html = dash({ board: "results" });
     expect(html).toContain("▲ 100%");
     expect(html).toContain("compared with the previous period");
   });
@@ -208,18 +310,44 @@ describe("the dashboards", () => {
   it("draws every board", () => {
     const want: Record<DashboardViewProps["board"], string> = {
       overview: "Key numbers",
-      forecast: "Open pipeline by pipeline",
-      bookings: "Bookings per month by deal type",
-      conversion: "Win rate per month",
-      sources: "Where deals come from",
+      pipeline: "Days in the stage",
       activity: "Tasks done per week",
-      forms: "Contact us",
-      outreach: "Outreach to revenue by segment",
-      hygiene: "Without a next step",
+      outreach: "Dream 100: from the list to deals",
+      inbound: "New deals and leads per week",
+      results: "Bookings per month by deal type",
+      quality: "Without a next step",
     };
     for (const [board, text] of Object.entries(want)) {
       expect(dash({ board: board as DashboardViewProps["board"] })).toContain(text);
     }
+  });
+
+  it("names the deals going cold with how long ago anything happened", () => {
+    const html = dash();
+    expect(html).toContain("Contoso pilot");
+    expect(html).toContain("call 62 days ago");
+    expect(html).toContain("nothing recorded");
+  });
+
+  it("offers to plan a next step right from the list", () => {
+    expect(dash()).toContain("the next step for Fabrikam renewal");
+  });
+
+  it("explains what each missing field blocks and how to fill it", () => {
+    const html = dash({ board: "quality" });
+    expect(html).toContain("2 of 3 missing");
+    expect(html).toContain("Needed for the forecast by month.");
+    expect(html).toContain("set on every deal");
+  });
+
+  it("says where most outreach companies stop", () => {
+    expect(dash({ board: "outreach" })).toContain("Most companies stop before “A person warmed up”: 22 companies of 30 have not got there yet.");
+  });
+
+  it("lists what brought the new deals and leads", () => {
+    const html = dash({ board: "inbound" });
+    expect(html).toContain("Workshop registration");
+    expect(html).toContain("name no origin");
   });
 
   it("makes the marks pickable so each number opens its deals", () => {
@@ -235,11 +363,11 @@ describe("the dashboards", () => {
   });
 
   it("says how many imported deals the conversion leaves out and why", () => {
-    expect(dash({ board: "conversion" })).toContain("3 deals imported from Pipedrive are left out, because Pipedrive kept only two dates of their stage history.");
+    expect(dash({ board: "results" })).toContain("3 deals imported from Pipedrive are left out, because Pipedrive kept only two dates of their stage history.");
   });
 
   it("offers a CSV export of every block", () => {
-    for (const board of ["overview", "forecast", "bookings", "conversion", "sources", "activity", "forms", "outreach", "hygiene"] as const) {
+    for (const board of ["overview", "pipeline", "activity", "outreach", "inbound", "results", "quality"] as const) {
       const html = dash({ board });
       const blocks = (html.match(/class="crm-widget crm-w-/g) ?? []).length + (html.match(/class="crm-kpis"/g) ?? []).length;
       expect((html.match(/>Download CSV</g) ?? []).length, board).toBe(blocks);
@@ -247,7 +375,7 @@ describe("the dashboards", () => {
   });
 
   it("opens the deals left out of the forecast apart from those it counts", () => {
-    expect(dash({ board: "forecast" })).toContain("left out of the forecast by their owners</button>");
+    expect(dash({ board: "pipeline" })).toContain("left out of the forecast by their owners</button>");
   });
 
   it("says what to do when the dashboard could not be loaded", () => {
