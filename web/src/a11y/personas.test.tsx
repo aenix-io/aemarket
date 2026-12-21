@@ -426,7 +426,7 @@ describe("every run: record actions from the palette", () => {
   it("finds screens and reports by name", () => {
     const cmds = screenCommands(() => undefined, true, true);
     const top = (q: string) => flatten(rank(cmds, q, []))[0]?.label;
-    expect(top("forecast")).toBe("Dashboards › Forecast");
+    expect(top("forecast")).toBe("Dashboards › Pipeline");
     expect(top("dashboards")).toMatch(/^Dashboards › /);
     expect(top("import")).toMatch(/^Import /);
     expect(top("trash")).toBe("CRM settings › Trash");
@@ -434,7 +434,7 @@ describe("every run: record actions from the palette", () => {
     expect(screenCommands(() => undefined, true, false).some((c) => c.label.startsWith("CRM settings"))).toBe(false);
     // a person whose title merely contains the word does not push the report down
     const person: Command = { id: "person:p1", kind: "person", label: "Manuel Viceiro", keywords: ["Team Leader at the Weather Forecasts Centre"] };
-    expect(flatten(rank([person, ...cmds], "forecast", []))[0].label).toBe("Dashboards › Forecast");
+    expect(flatten(rank([person, ...cmds], "forecast", []))[0].label).toBe("Dashboards › Pipeline");
     expect(flatten(rank([person, ...cmds], "manuel", []))[0].label).toBe("Manuel Viceiro");
   });
 });

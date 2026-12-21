@@ -5,7 +5,7 @@
 
 import { request } from "../api";
 import { companyHref, contentHref, crmHref, personHref, routeHref, sectionHref } from "../routes";
-import { BOARD_LABEL, BOARDS } from "./dashboard";
+import { BOARD_KEYWORDS, BOARD_LABEL, BOARDS } from "./dashboard";
 import { SECTIONS } from "./settingsSections";
 import { usePalette, useCommands, useRemoteRecords } from "../ui/CommandPalette";
 import { KIND_WORD, type Command, type CommandKind, type RecentItem } from "../ui/palette";
@@ -173,7 +173,7 @@ export function screenCommands(navigate: (href: string) => void, canWrite: boole
     label: `Dashboards › ${BOARD_LABEL[b]}`,
     kind: "nav",
     icon: "chart",
-    keywords: [BOARD_LABEL[b], `${BOARD_LABEL[b]} report`, `${BOARD_LABEL[b]} dashboard`, "report", "dashboards"],
+    keywords: [BOARD_LABEL[b], `${BOARD_LABEL[b]} report`, `${BOARD_LABEL[b]} dashboard`, ...BOARD_KEYWORDS[b], "report", "dashboards"],
     run: () => navigate(b === "overview" ? crmHref("dashboards") : `${crmHref("dashboards")}?board=${b}`),
   }));
   const imports: Command[] = canWrite

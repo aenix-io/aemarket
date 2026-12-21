@@ -387,12 +387,158 @@ export interface Dashboard {
   win_rate: { period: DashWinGroup; months: DashWinGroup[]; by_source: DashWinGroup[]; by_segment: DashWinGroup[] };
   conversion: DashConversion[];
   lost_reasons: DashLostReason[];
-  sources: { by_source: DashSourceRow[]; by_campaign: DashSourceRow[]; by_form: DashSourceRow[] };
+  sources: { by_source: DashSourceRow[]; by_campaign: DashSourceRow[]; by_form: DashSourceRow[]; by_detail?: DashSourceRow[] };
   hygiene: { no_next_step: DashHygieneList; past_expected_close: DashHygieneList; rotting: DashHygieneList; no_amount: DashHygieneList };
   activity: { weeks: DashActivityWeek[]; overdue: DashOverdue[] };
   forms: DashForm[];
   outreach: DashOutreachLine[];
   owners?: DashOwner[];
+  // The blocks of docs/design/dashboards-v2.md (crm_report_motion.go).
+  movement: DashMovement;
+  contact: DashContact;
+  aging: DashAging[];
+  work: DashWorkWeek[];
+  funnel: DashFunnel[];
+  gaps: DashGap[];
+  accounts: DashAccount[];
+  breakdown: { by_source: DashBreakRow[]; by_region: DashBreakRow[]; by_segment: DashBreakRow[] };
+  inbound: DashInboundWeek[];
+}
+
+export interface DashMoveList {
+  count: number;
+  amount: number;
+  deal_ids: string[];
+}
+
+export interface DashMoveWeek {
+  week: string;
+  week_start: string;
+  created: number;
+  advanced: number;
+  slipped: number;
+  won: number;
+  lost: number;
+  deal_ids: string[];
+}
+
+/** DashMovement: what happened to the deals in the period and per week. */
+export interface DashMovement {
+  created: DashMoveList;
+  advanced: DashMoveList;
+  slipped: DashMoveList;
+  won: DashMoveList;
+  lost: DashMoveList;
+  weeks: DashMoveWeek[];
+}
+
+export type ContactBucket = "week" | "month" | "quarter" | "older" | "never";
+
+export interface DashContactDeal {
+  id: string;
+  title: string;
+  owner?: string;
+  pipeline?: string;
+  stage?: string;
+  stage_rank: number;
+  amount: number;
+  last?: string;
+  last_kind?: string;
+  /** days: since the last activity; null when nothing is recorded. */
+  days: number | null;
+  no_next_step?: boolean;
+}
+
+/** DashContact: open deals by the days since their last activity. */
+export interface DashContact {
+  buckets: { key: ContactBucket; count: number; amount: number; deal_ids: string[] }[];
+  cold: DashContactDeal[];
+  plan: DashContactDeal[];
+}
+
+export interface DashAgingStage {
+  stage_id: string;
+  name: string;
+  count: number;
+  amount: number;
+  median_days: number | null;
+  buckets: { key: string; count: number; deal_ids: string[] }[];
+  stuck: number;
+  stuck_ids: string[];
+  limit: number;
+}
+
+export interface DashAging {
+  pipeline_id: string;
+  name: string;
+  count: number;
+  stuck: number;
+  stages: DashAgingStage[];
+}
+
+export interface DashWorkWeek {
+  week: string;
+  week_start: string;
+  calls: number;
+  meetings: number;
+  tasks: number;
+  emails_sent: number;
+  emails_in: number;
+  notes: number;
+  touches: number;
+  replies: number;
+  deal_ids: string[];
+  activity_count: number;
+}
+
+export type FunnelStep = "listed" | "researched" | "engaged" | "connected" | "conversation" | "commercial" | "deal" | "won";
+
+export interface DashFunnel {
+  segment: Segment;
+  steps: { key: FunnelStep; count: number; company_ids: string[]; deal_ids: string[] }[];
+  queued: number;
+  touches: number;
+  replies: number;
+}
+
+export type GapKey = "amount" | "expected_close" | "probability" | "company" | "region" | "source";
+
+export interface DashGap {
+  key: GapKey;
+  count: number;
+  total: number;
+  amount: number;
+  deal_ids: string[];
+}
+
+export interface DashAccount {
+  company_id: string;
+  name: string;
+  segment: Segment;
+  open: number;
+  amount: number;
+  stage?: string;
+  stage_rank: number;
+  last?: string;
+  days: number | null;
+  recent: number;
+  deal_ids: string[];
+}
+
+export interface DashBreakRow {
+  key: string;
+  count: number;
+  amount: number;
+  deal_ids: string[];
+}
+
+export interface DashInboundWeek {
+  week: string;
+  week_start: string;
+  total: number;
+  leads: number;
+  by_source: Record<string, number>;
+  deal_ids: string[];
 }
 
 /** DashOwner: one owner's open pipeline now, their won and lost in the
