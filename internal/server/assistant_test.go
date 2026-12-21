@@ -1,14 +1,17 @@
 package server
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
@@ -17,15 +20,18 @@ import (
 )
 
 type assistantWorld struct {
-	srv *httptest.Server
-	ids map[string]string
-	f   *salestest.Fixture
+	srv    *httptest.Server
+	s      *Server
+	ids    map[string]string
+	tokens map[string]string
+	f      *salestest.Fixture
 }
 
-// newAssistantWorld is aemarket over the test data repository with the
-// demo model (or none), an editor and a viewer, served on a real socket:
-// the answers stream as they do in the browser.
-func newAssistantWorld(t *testing.T, connected bool) assistantWorld {
+// newAssistantWorld is aemarket over the test data repository with an
+// administrator, an editor and a viewer, served on a real socket: the UI
+// signs in with a session cookie, each user's Claude with an MCP bearer
+// token, as in production.
+func newAssistantWorld(t *testing.T) assistantWorld {
 	t.Helper()
 	f := salestest.New(t)
 	p := access.Policy{Users: map[string]access.User{"editor": {GitHub: "editor", Name: "Eddie Editor"}, "viewer": {GitHub: "viewer"}},
@@ -35,34 +41,27 @@ func newAssistantWorld(t *testing.T, connected bool) assistantWorld {
 	}
 	cfg := Config{PublicURL: "https://market.test", Admins: []string{"github:root"}, UI: fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}}
 	cfg.Assistant = AssistantConfig{Spaces: &assistant.GitSpaces{DB: f.Store.DB()}, Dir: t.TempDir()}
-	if connected {
-		cfg.Assistant.Model, cfg.Assistant.ModelID = DemoAssistant(), "demo"
-	}
 	s := New(cfg, f.Svc)
-	ids := map[string]string{}
+	w := assistantWorld{s: s, ids: map[string]string{}, tokens: map[string]string{}, f: f}
 	for _, login := range []string{"root", "editor", "viewer", "stranger"} {
-		ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		w.ids[login] = s.putSession(persistedSession{Principal: "github:" + login, Created: time.Now()})
+		w.tokens[login] = s.gate.IssueSession("github:"+login, nil, nil, true)
 	}
-	srv := httptest.NewServer(s.Handler())
-	t.Cleanup(srv.Close)
-	return assistantWorld{srv: srv, ids: ids, f: f}
+	w.srv = httptest.NewServer(s.Handler())
+	t.Cleanup(w.srv.Close)
+	return w
 }
 
-func (w assistantWorld) req(t *testing.T, user, method, path string, body any) *http.Response {
+func (w assistantWorld) json(t *testing.T, user, method, path string, body any, want int) map[string]any {
 	t.Helper()
-	var rd *strings.Reader
+	rd := strings.NewReader("")
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = strings.NewReader(string(b))
-	} else {
-		rd = strings.NewReader("")
 	}
 	r, _ := http.NewRequest(method, w.srv.URL+path, rd)
 	r.Header.Set("Origin", "https://market.test")
 	r.Header.Set("Content-Type", "application/json")
-	if strings.HasSuffix(path, "/ask") {
-		r.Header.Set("Accept-Encoding", "gzip") // the stream must still come plain
-	}
 	if user != "" {
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: w.ids[user]})
 	}
@@ -70,12 +69,6 @@ func (w assistantWorld) req(t *testing.T, user, method, path string, body any) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp
-}
-
-func (w assistantWorld) json(t *testing.T, user, method, path string, body any, want int) map[string]any {
-	t.Helper()
-	resp := w.req(t, user, method, path, body)
 	defer resp.Body.Close()
 	var out map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&out)
@@ -85,142 +78,158 @@ func (w assistantWorld) json(t *testing.T, user, method, path string, body any, 
 	return out
 }
 
-type sseEvent struct {
-	name string
-	data map[string]any
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
 }
 
-// ask posts a question and reads the whole event stream.
-func (w assistantWorld) ask(t *testing.T, user, text string) []sseEvent {
+// claude is the user's own Claude connected to /mcp with their token.
+func (w assistantWorld) claude(t *testing.T, user string) *mcp.ClientSession {
 	t.Helper()
-	resp := w.req(t, user, "POST", "/api/assistant/ask", map[string]any{"text": text, "route": "/crm/deals"})
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("ask as %s: %d", user, resp.StatusCode)
+	tr := &mcp.StreamableClientTransport{Endpoint: w.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{w.tokens[user]}}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "claude", Version: "1"}, nil).Connect(context.Background(), tr, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
-		t.Fatalf("the stream is encoded %q; events must arrive as they are written", ce)
-	}
-	var out []sseEvent
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	name := ""
-	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case strings.HasPrefix(line, "event: "):
-			name = strings.TrimPrefix(line, "event: ")
-		case strings.HasPrefix(line, "data: "):
-			var d map[string]any
-			_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &d)
-			out = append(out, sseEvent{name, d})
-		}
-	}
-	return out
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
 }
 
-func find(evs []sseEvent, name string) []map[string]any {
-	var out []map[string]any
-	for _, e := range evs {
-		if e.name == name {
-			out = append(out, e.data)
-		}
+func callTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (map[string]any, string) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
-	return out
+	text := res.Content[0].(*mcp.TextContent).Text
+	if res.IsError {
+		return nil, text
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%s: %q", name, text)
+	}
+	return out, ""
 }
 
-func text(evs []sseEvent) string {
-	var b strings.Builder
-	for _, d := range find(evs, "text") {
-		b.WriteString(d["delta"].(string))
+func names(t *testing.T, cs *mcp.ClientSession) (tools, prompts []string) {
+	t.Helper()
+	tl, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return b.String()
+	for _, x := range tl.Tools {
+		tools = append(tools, x.Name)
+	}
+	pl, err := cs.ListPrompts(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range pl.Prompts {
+		prompts = append(prompts, x.Name)
+	}
+	return tools, prompts
 }
 
-// TestAssistantNotConnected: without a key the status says so, asking
-// answers 503 with the reason, and the rest of the product works.
-func TestAssistantNotConnected(t *testing.T) {
-	w := newAssistantWorld(t, false)
+var openDeals = map[string]any{"dashboard": map[string]any{
+	"id": "my-open-deals", "name": "My open deals", "pinned": true,
+	"widgets": []map[string]any{
+		{"id": "count", "kind": "kpi", "title": "Open deals", "source": map[string]any{"tool": "crm_deals", "args": map[string]any{"status": "open"}, "path": "deals"}, "filters": []map[string]any{{"field": "owner", "op": "eq", "value": "me"}}, "agg": "count", "link": "/crm/deals?view=deals.mine"},
+		{"id": "list", "kind": "table", "title": "Deals", "size": "l", "source": map[string]any{"tool": "crm_deals", "args": map[string]any{"status": "open"}, "path": "deals"}, "columns": []map[string]any{{"field": "title"}, {"field": "amount_report", "label": "Amount", "format": "money"}}, "link": "/crm/deals/{id}"},
+	},
+}, "reason": "You open the Deals list filtered to your deals every day."}
+
+// TestAssistantStatus: the UI learns the MCP address, the prompts and the
+// pending count; a stranger and an anonymous visitor are refused.
+func TestAssistantStatus(t *testing.T) {
+	w := newAssistantWorld(t)
 	st := w.json(t, "viewer", "GET", "/api/assistant/status", nil, 200)
-	if st["connected"] != false || st["product"] != "aemarket" {
+	if st["product"] != "aemarket" || st["mcp_url"] != "https://market.test/mcp" || st["pending"].(float64) != 0 || st["admin"] != false {
 		t.Fatalf("status: %v", st)
 	}
-	out := w.json(t, "viewer", "POST", "/api/assistant/ask", map[string]any{"text": "hi"}, 503)
-	if out["code"] != "notConnected" || !strings.Contains(out["detail"].(string), "not connected") {
-		t.Fatalf("the reason: %v", out)
+	var prompts []string
+	for _, p := range st["prompts"].([]any) {
+		prompts = append(prompts, p.(map[string]any)["name"].(string))
 	}
-	w.json(t, "viewer", "GET", "/api/access", nil, 200)
+	if !slices.Contains(prompts, "next_steps") || slices.Contains(prompts, "company_audit") {
+		t.Fatalf("a viewer's prompts: %v", prompts)
+	}
 	w.json(t, "stranger", "GET", "/api/assistant/status", nil, 403)
 	w.json(t, "", "GET", "/api/assistant/status", nil, 401)
+	w.json(t, "viewer", "POST", "/api/assistant/ask", map[string]any{"text": "hi"}, 404)
 }
 
-// TestAssistantEndToEnd: a viewer asks over the real tools, gets a
-// dashboard proposed, applies it into their own space in the data
-// repository, reads its data and undoes it; an editor's task proposal
-// creates a real task and its undo removes it; a viewer cannot get one.
+// TestAssistantEndToEnd: a viewer's Claude reads over /mcp with the
+// viewer's rights, previews and proposes a dashboard; the viewer applies it
+// in the UI into their own space in the data repository, reads its data
+// and undoes it. An editor's Claude proposes a task that only the editor
+// can apply. Prompts follow the rights.
 func TestAssistantEndToEnd(t *testing.T) {
-	w := newAssistantWorld(t, true)
-
-	evs := w.ask(t, "viewer", "Forecast by owner, please")
-	if tools := find(evs, "tool"); len(tools) != 2 || tools[0]["name"] != "crm_deals" || tools[1]["status"] != "done" {
-		t.Fatalf("the tool steps: %v", tools)
+	w := newAssistantWorld(t)
+	viewer := w.claude(t, "viewer")
+	tools, prompts := names(t, viewer)
+	for _, want := range []string{"crm_deals", "assistant_my_space", "assistant_preview_widget", "assistant_propose_dashboard", "assistant_proposals"} {
+		if !slices.Contains(tools, want) {
+			t.Fatalf("%s missing from the viewer's tools", want)
+		}
 	}
-	if got := text(evs); !strings.Contains(got, "/crm/deals?view=deals.open") {
-		t.Fatalf("the answer links its numbers: %q", got)
+	if slices.Contains(tools, "assistant_propose_create_task") || slices.Contains(prompts, "company_audit") {
+		t.Fatalf("a viewer's Claude got an editor's or an admin's tools: %v %v", tools, prompts)
 	}
-	if done := find(evs, "done"); len(done) != 1 {
-		t.Fatalf("no done event: %v", evs)
+	if _, fail := callTool(t, viewer, "assistant_preview_widget", map[string]any{"widget": openDeals["dashboard"].(map[string]any)["widgets"].([]map[string]any)[0]}); fail != "" {
+		t.Fatal(fail)
 	}
-
-	evs = w.ask(t, "viewer", "Make me a dashboard of my open deals")
-	props := find(evs, "proposal")
-	if len(props) != 1 || props[0]["kind"] != "dashboard" || props[0]["status"] != "pending" {
-		t.Fatalf("the proposal: %v", props)
+	out, fail := callTool(t, viewer, "assistant_propose_dashboard", openDeals)
+	if fail != "" {
+		t.Fatal(fail)
 	}
-	conv := find(evs, "conversation")[0]["id"].(string)
-	pid := props[0]["id"].(string)
+	pid := out["proposal_id"].(string)
 	if sp := w.json(t, "viewer", "GET", "/api/assistant/space", nil, 200); len(sp["dashboards"].([]any)) != 0 {
 		t.Fatalf("a proposal changed the space before Apply: %v", sp)
 	}
-	applied := w.json(t, "viewer", "POST", "/api/assistant/conversations/"+conv+"/proposals/"+pid+"/apply", map[string]any{}, 200)
+	inbox := w.json(t, "viewer", "GET", "/api/assistant/proposals?status=pending", nil, 200)["proposals"].([]any)
+	if len(inbox) != 1 || inbox[0].(map[string]any)["reason"] == "" {
+		t.Fatalf("the inbox: %v", inbox)
+	}
+	if len(w.json(t, "editor", "GET", "/api/assistant/proposals", nil, 200)["proposals"].([]any)) != 0 {
+		t.Fatal("one user's proposal shows in another's inbox")
+	}
+	w.json(t, "editor", "POST", "/api/assistant/proposals/"+pid+"/apply", map[string]any{}, 404)
+	applied := w.json(t, "viewer", "POST", "/api/assistant/proposals/"+pid+"/apply", map[string]any{}, 200)
 	change := applied["change"].(map[string]any)["id"].(string)
 	sp := w.json(t, "viewer", "GET", "/api/assistant/space", nil, 200)
-	dash := sp["dashboards"].([]any)
-	if len(dash) != 1 || dash[0].(map[string]any)["id"] != "my-open-deals" {
+	if dash := sp["dashboards"].([]any); len(dash) != 1 || dash[0].(map[string]any)["id"] != "my-open-deals" {
 		t.Fatalf("the dashboard: %v", sp)
-	}
-	if pins := sp["prefs"].(map[string]any)["pinned"].([]any); len(pins) != 1 || pins[0] != "dashboard:my-open-deals" {
-		t.Fatalf("the pin: %v", sp["prefs"])
 	}
 	if _, err := w.f.Store.DB().Repo().ReadFile(assistant.SpacePath("viewer")); err != nil {
 		t.Fatalf("the space is not in the data repository: %v", err)
 	}
-	if w.json(t, "editor", "GET", "/api/assistant/space", nil, 200)["dashboards"].([]any) != nil && len(w.json(t, "editor", "GET", "/api/assistant/space", nil, 200)["dashboards"].([]any)) != 0 {
-		t.Fatal("one user's dashboard shows in another's space")
+	if ws := w.json(t, "viewer", "GET", "/api/assistant/dashboards/my-open-deals/data", nil, 200)["widgets"].([]any); len(ws) != 2 {
+		t.Fatalf("the widgets' data: %v", ws)
 	}
-	data := w.json(t, "viewer", "GET", "/api/assistant/dashboards/my-open-deals/data", nil, 200)
-	if ws := data["widgets"].([]any); len(ws) != 4 {
-		t.Fatalf("the widgets' data: %v", data)
+	w.json(t, "viewer", "POST", "/api/assistant/proposals/"+pid+"/apply", map[string]any{}, 409)
+	// Claude sees what the user did with its proposal and the change log.
+	space, _ := callTool(t, viewer, "assistant_my_space", map[string]any{})
+	if len(space["changes"].([]any)) != 1 {
+		t.Fatalf("the change log over MCP: %v", space)
 	}
-	w.json(t, "viewer", "POST", "/api/assistant/conversations/"+conv+"/proposals/"+pid+"/apply", map[string]any{}, 409)
 	w.json(t, "viewer", "POST", "/api/assistant/changes/"+change+"/undo", map[string]any{}, 200)
 	if sp := w.json(t, "viewer", "GET", "/api/assistant/space", nil, 200); len(sp["dashboards"].([]any)) != 0 {
 		t.Fatalf("undo left the dashboard: %v", sp)
 	}
 
-	// The viewer has no task tool; the editor's proposal creates a task.
-	evs = w.ask(t, "viewer", "Add a task for me")
-	if len(find(evs, "proposal")) != 0 {
-		t.Fatalf("a viewer got a write proposal: %v", evs)
+	// The editor's Claude proposes a task; only the editor applies it.
+	editor := w.claude(t, "editor")
+	out, fail = callTool(t, editor, "assistant_propose_create_task", map[string]any{"input": map[string]any{"subject": "Review the pipeline before Monday"}})
+	if fail != "" {
+		t.Fatal(fail)
 	}
-	evs = w.ask(t, "editor", "Add a task for me")
-	props = find(evs, "proposal")
-	if len(props) != 1 || props[0]["kind"] != "action:create_task" {
-		t.Fatalf("the task proposal: %v", evs)
-	}
-	conv = find(evs, "conversation")[0]["id"].(string)
-	w.json(t, "viewer", "POST", "/api/assistant/conversations/"+conv+"/proposals/"+props[0]["id"].(string)+"/apply", map[string]any{}, 404)
-	applied = w.json(t, "editor", "POST", "/api/assistant/conversations/"+conv+"/proposals/"+props[0]["id"].(string)+"/apply", map[string]any{}, 200)
+	tid := out["proposal_id"].(string)
+	w.json(t, "viewer", "POST", "/api/assistant/proposals/"+tid+"/apply", map[string]any{}, 404)
+	applied = w.json(t, "editor", "POST", "/api/assistant/proposals/"+tid+"/apply", map[string]any{}, 200)
 	tasks := func() int {
 		n := 0
 		for _, a := range w.f.Svc.View().CRM.Activities {
@@ -238,25 +247,36 @@ func TestAssistantEndToEnd(t *testing.T) {
 		t.Fatal("undo left the task")
 	}
 
-	// Conversations are the user's own.
-	list := w.json(t, "editor", "GET", "/api/assistant/conversations", nil, 200)
-	if n := len(list["conversations"].([]any)); n != 1 {
-		t.Fatalf("the editor's conversations: %d", n)
+	// Discard with a reason, which the Claude reads back.
+	out, _ = callTool(t, editor, "assistant_propose_rule", map[string]any{"rule": map[string]any{"id": "big", "name": "Big deal moves", "event": "deal.moved"}})
+	w.json(t, "editor", "POST", "/api/assistant/proposals/"+out["proposal_id"].(string)+"/discard", map[string]any{"reason": "too noisy"}, 200)
+	hist, _ := callTool(t, editor, "assistant_proposals", map[string]any{"status": "discarded"})
+	if l := hist["proposals"].([]any); len(l) != 1 || l[0].(map[string]any)["note"] != "too noisy" {
+		t.Fatalf("the discarded proposal: %v", hist)
 	}
-	w.json(t, "viewer", "GET", "/api/assistant/conversations/"+conv, nil, 404)
+
+	// The company audit is the administrators'.
+	if _, err := viewer.GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "company_audit"}); err == nil {
+		t.Fatal("a viewer got the company audit")
+	}
+	res, err := w.claude(t, "root").GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "company_audit"})
+	if err != nil || !strings.Contains(res.Messages[0].Content.(*mcp.TextContent).Text, "company audit of aemarket") {
+		t.Fatalf("the admin's company audit: %v", err)
+	}
 }
 
-// TestAssistantAlertOnDealMove: a rule applied through the assistant
-// alerts its owner when someone else moves a matching deal.
+// TestAssistantAlertOnDealMove: a rule the user's Claude proposed and the
+// user applied alerts them when someone else moves a matching deal.
 func TestAssistantAlertOnDealMove(t *testing.T) {
-	w := newAssistantWorld(t, true)
-	evs := w.ask(t, "viewer", "Tell me when a big deal moves")
-	props := find(evs, "proposal")
-	if len(props) != 1 || props[0]["kind"] != "rule" {
-		t.Fatalf("the rule proposal: %v", evs)
+	w := newAssistantWorld(t)
+	out, fail := callTool(t, w.claude(t, "viewer"), "assistant_propose_rule", map[string]any{"rule": map[string]any{
+		"id": "big-deal-moves", "name": "A deal over 50,000 moves", "event": "deal.moved",
+		"conditions": []map[string]any{{"field": "amount_report", "op": "gt", "value": 50000}},
+	}})
+	if fail != "" {
+		t.Fatal(fail)
 	}
-	conv := find(evs, "conversation")[0]["id"].(string)
-	w.json(t, "viewer", "POST", "/api/assistant/conversations/"+conv+"/proposals/"+props[0]["id"].(string)+"/apply", map[string]any{}, 200)
+	w.json(t, "viewer", "POST", "/api/assistant/proposals/"+out["proposal_id"].(string)+"/apply", map[string]any{}, 200)
 
 	three := 3
 	p, err := w.f.Svc.CreatePipeline("root", service.PipelineInput{Name: salestest.Str("Sales"), Stages: &[]service.StageInput{
