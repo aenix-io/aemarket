@@ -91,6 +91,8 @@ type Config struct {
 //
 //	GET     /f/{slug}     the form as a page of its own
 //	GET     /f/{slug}.js  the embed script
+//	GET     /f/{slug}.json  the form's description and a fresh token, for a
+//	                        site that renders the form itself
 //	POST    /f/{slug}     a submission, JSON or form-encoded
 //	OPTIONS /f/{slug}     the CORS preflight of an embedded form
 //	GET     /f/{slug}/edit/{token}  a speaker's private edit page
@@ -160,6 +162,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if slug, ok := strings.CutSuffix(name, ".js"); ok {
 		h.script(w, r, slug)
+		return
+	}
+	if slug, ok := strings.CutSuffix(name, ".json"); ok {
+		h.schema(w, r, slug)
 		return
 	}
 	f, ok := h.activeForm(name)

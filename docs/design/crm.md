@@ -1210,18 +1210,20 @@ with the period (30 or 90 days, the quarter, the year) and the model.
 
 ## Forms: embedding
 
-The form engine serves three public endpoints without sign-in
+The form engine serves these public endpoints without sign-in
 (`internal/forms`, mounted by the server next to the API):
 
 | Endpoint | What it returns |
 | --- | --- |
 | `GET /f/{slug}` | the form as a page of its own: server-rendered HTML that works without JavaScript, with labels, help texts, errors next to each field, the consent checkbox and a layout for phones; `?utm_source=…` and other `utm_*` parameters of the page address, the referring page and answers named by key (`?email=…`) are carried into the form |
 | `GET /f/{slug}.js` | the embed script: vanilla JavaScript without dependencies that renders the form into every `<div data-aemarket-form="{slug}">` of the page |
+| `GET /f/{slug}.json` | the form's description with a fresh token, for a site that renders the form itself and posts the answers here ([headless forms](../forms-headless.md)) |
 | `POST /f/{slug}` | a submission, as JSON (`Content-Type: application/json`) or form-encoded |
 | `OPTIONS /f/{slug}` | the CORS preflight of an embedded form |
 
-An inactive or unknown form answers 404 everywhere. The page and the script
-are never cached, because each carries a freshly signed token.
+An inactive or unknown form answers 404 everywhere. The page, the script and
+the description are never cached, because each carries a freshly signed
+token.
 
 To put a form on one of our sites, add its origin (`https://aenix.io`, no
 path) to the form's `allowed_origins` and paste:
