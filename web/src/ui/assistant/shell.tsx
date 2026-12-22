@@ -1,4 +1,4 @@
-// The shell's side of the assistant: the Ask AI button of the top bar, the
+// The shell's side of the assistant: the Assistant button of the top bar, the
 // user's preferences applied to the sidebar ("My space" with the pinned
 // dashboards, hidden and pinned sections), the start page, and the /my
 // pages in place of the product's screen. AppShell calls usePersonalShell
@@ -12,7 +12,7 @@ import { Tooltip } from "../Overlay";
 import { formatKeys } from "../keys";
 import { platformMac } from "../Overlay";
 import { useAssistant } from "./context";
-import { landingTarget, myRoute, myTab, personalSections } from "./logic";
+import { badgeCount, landingTarget, myRoute, myTab, personalSections } from "./logic";
 import { MyScreen } from "./My";
 
 export function usePersonalShell(props: AppShellProps): AppShellProps {
@@ -42,7 +42,8 @@ export function usePersonalShell(props: AppShellProps): AppShellProps {
   const sections = personalSections(props.sections, a.space.prefs, a.space.dashboards, props.activeSection, (s): ShellSection => ({ ...s, icon: "sparkle" }));
   const my = myRoute(path);
   if (!my) return { ...props, sections };
-  const title = my.page === "settings" ? "My settings" : my.page === "dashboard" ? (a.space.dashboards.find((d) => d.id === my.id)?.name ?? "Dashboard") : "My dashboards";
+  const title =
+    my.page === "settings" ? "My settings" : my.page === "claude" ? "Connect your Claude" : my.page === "dashboard" ? (a.space.dashboards.find((d) => d.id === my.id)?.name ?? "Dashboard") : "My dashboards";
   return {
     ...props,
     sections,
@@ -54,19 +55,22 @@ export function usePersonalShell(props: AppShellProps): AppShellProps {
   };
 }
 
-/** AskButton: the top bar's Ask AI entry, with the count of unread alerts. */
-export function AskButton() {
+/** AssistantButton: the top bar's entry to the proposals your Claude made
+ *  and your alerts, with how many wait for you. */
+export function AssistantButton() {
   const a = useAssistant();
   if (!a?.enabled) return null;
+  const n = badgeCount(a.pending, a.unread);
+  const parts = [a.pending ? `${a.pending} proposals waiting` : "", a.unread ? `${a.unread} unread alerts` : ""].filter(Boolean).join(", ");
   return (
-    <Tooltip label="Ask AI about your data, or build a dashboard" shortcut="mod+.">
+    <Tooltip label="Proposals from your Claude, and your alerts" shortcut="mod+.">
       <button type="button" className="ui-ask-button" aria-keyshortcuts="Meta+Period Control+Period" aria-expanded={a.open} onClick={() => (a.open ? a.closePanel() : a.openPanel())}>
         <Icon name="sparkle" size={14} />
-        <span className="ui-ask-label">Ask AI</span>
+        <span className="ui-ask-label">Assistant</span>
         <span aria-hidden="true" className="ui-kbd ui-search-kbd ui-ask-kbd" data-kbd={formatKeys("mod+.", platformMac()).join(" ")} />
-        {a.unread > 0 && (
-          <span className="ui-ask-badge" aria-label={`${a.unread} unread alerts`}>
-            {a.unread}
+        {n > 0 && (
+          <span className="ui-ask-badge" aria-label={parts}>
+            {n}
           </span>
         )}
       </button>

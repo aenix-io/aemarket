@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 
@@ -142,69 +141,24 @@ func (m *MemSpaces) Update(login, _, _ string, fn func(*Space) error) (Space, er
 	return m.get(login)
 }
 
-// Conversation is one thread of questions and answers of one user.
-type Conversation struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Created   string     `json:"created"`
-	Updated   string     `json:"updated"`
-	Turns     []Turn     `json:"turns"`
-	Proposals []Proposal `json:"proposals"`
-}
-
-// ConversationBrief is a conversation in the history list.
-type ConversationBrief struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Updated string `json:"updated"`
-}
-
-// Files keeps conversations and alerts as JSON files under Dir, one folder
-// per user: they are personal and change with every answer, so they stay
-// out of the data repository.
+// Files keeps the proposals and the alert inbox of every user as JSON
+// files under Dir, one folder per user: they are personal and change often,
+// so they stay out of the data repository.
 type Files struct {
 	Dir string
 	mu  sync.Mutex
-	// amu serialises the read-modify-write of alert inboxes.
+	// amu serialises the read-modify-write of alert inboxes, pmu that of
+	// proposals.
 	amu sync.Mutex
+	pmu sync.Mutex
 }
 
 func (f *Files) userDir(login string) string {
 	return filepath.Join(f.Dir, "assistant", safeName(login))
 }
 
-var convIDRe = regexp.MustCompile(`^[a-z0-9]{8,40}$`)
-
-// ErrNotFound is a missing conversation, proposal, dashboard or change.
+// ErrNotFound is a missing proposal, dashboard or change.
 var ErrNotFound = errors.New("not found")
-
-// Conversation reads one conversation.
-func (f *Files) Conversation(login, id string) (Conversation, error) {
-	var c Conversation
-	if !convIDRe.MatchString(id) {
-		return c, ErrNotFound
-	}
-	raw, err := os.ReadFile(f.convPath(login, id))
-	if errors.Is(err, os.ErrNotExist) {
-		return c, ErrNotFound
-	}
-	if err != nil {
-		return c, err
-	}
-	return c, json.Unmarshal(raw, &c)
-}
-
-// SaveConversation writes a conversation whole.
-func (f *Files) SaveConversation(login string, c Conversation) error {
-	if !convIDRe.MatchString(c.ID) {
-		return fmt.Errorf("bad conversation id %q", c.ID)
-	}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	return f.write(login, "c-"+c.ID+".json", raw)
-}
 
 func (f *Files) write(login, name string, raw []byte) error {
 	f.mu.Lock()
@@ -229,47 +183,40 @@ func (f *Files) write(login, name string, raw []byte) error {
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
-// convPath is a conversation's file: the id matches convIDRe and the
-// login is folded into a safe directory name, so it stays under Dir.
-func (f *Files) convPath(login, id string) string {
-	return filepath.Clean(filepath.Join(f.userDir(login), "c-"+id+".json"))
-}
-
-// DeleteConversation removes a conversation.
-func (f *Files) DeleteConversation(login, id string) error {
-	if !convIDRe.MatchString(id) {
-		return ErrNotFound
-	}
-	err := os.Remove(f.convPath(login, id))
+// Proposals reads a user's proposals, the oldest first.
+func (f *Files) Proposals(login string) ([]Proposal, error) {
+	raw, err := os.ReadFile(filepath.Join(f.userDir(login), "proposals.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return ErrNotFound
-	}
-	return err
-}
-
-// Conversations lists a user's conversations, the latest first.
-func (f *Files) Conversations(login string) ([]ConversationBrief, error) {
-	ents, err := os.ReadDir(f.userDir(login))
-	if errors.Is(err, os.ErrNotExist) {
-		return []ConversationBrief{}, nil
+		return []Proposal{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	out := []ConversationBrief{}
-	for _, e := range ents {
-		name := e.Name()
-		if !strings.HasPrefix(name, "c-") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		c, err := f.Conversation(login, strings.TrimSuffix(strings.TrimPrefix(name, "c-"), ".json"))
-		if err != nil {
-			continue
-		}
-		out = append(out, ConversationBrief{ID: c.ID, Title: c.Title, Updated: c.Updated})
+	var out []Proposal
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
 	return out, nil
+}
+
+// UpdateProposals runs fn on a user's proposals under a lock and writes the
+// result.
+func (f *Files) UpdateProposals(login string, fn func([]Proposal) ([]Proposal, error)) ([]Proposal, error) {
+	f.pmu.Lock()
+	defer f.pmu.Unlock()
+	list, err := f.Proposals(login)
+	if err != nil {
+		return nil, err
+	}
+	list, err = fn(list)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	return list, f.write(login, "proposals.json", raw)
 }
 
 // Alerts reads a user's alert inbox.

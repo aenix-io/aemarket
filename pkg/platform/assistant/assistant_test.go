@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,9 +47,8 @@ func (tp *testProduct) server(c Caller) *mcp.Server {
 func (tp *testProduct) product() Product {
 	return Product{
 		Name: "test", Title: "Test", About: "Deals live at /deals/<id>.",
-		Suggestions: []string{"How are the deals?"},
 		Tools: func(ctx context.Context, c Caller) (Toolset, error) {
-			return MCPTools(ctx, tp.server(c), []ReadTool{{Name: "deals", Label: "Reading deals"}, {Name: "salaries", Label: "Reading salaries"}})
+			return MCPTools(ctx, tp.server(c), []string{"deals", "salaries"})
 		},
 		Catalog: Catalog{
 			Sections: []Option{{ID: "crm", Label: "CRM"}, {ID: "sales", Label: "Dream 100"}},
@@ -85,134 +83,105 @@ func (tp *testProduct) product() Product {
 	}
 }
 
-func newTest(t *testing.T, script func(req ModelRequest) ModelReply) (*Assistant, *FakeModel, *testProduct, *MemSpaces) {
+func newTest(t *testing.T) (*Assistant, *testProduct, *MemSpaces) {
 	t.Helper()
 	tp := &testProduct{}
-	fm := &FakeModel{Reply: script}
 	sp := &MemSpaces{}
-	a := New(Config{Product: tp.product(), Model: fm, ModelID: "fake", Spaces: sp, Files: &Files{Dir: t.TempDir()},
+	a := New(Config{Product: tp.product(), Spaces: sp, Files: &Files{Dir: t.TempDir()},
 		Now: func() time.Time { return time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC) }})
-	return a, fm, tp, sp
-}
-
-func toolUse(id, name, input string) Block {
-	return Block{Type: "tool_use", ID: id, Name: name, Input: json.RawMessage(input)}
-}
-
-type events struct{ list []string }
-
-func (e *events) emit(ev string, data any) {
-	raw, _ := json.Marshal(data)
-	e.list = append(e.list, ev+" "+string(raw))
-}
-
-func (e *events) has(prefix string) bool {
-	return slices.ContainsFunc(e.list, func(s string) bool { return strings.HasPrefix(s, prefix) })
+	return a, tp, sp
 }
 
 var reader = Caller{Login: "bob", Read: true}
 var editor = Caller{Login: "alice", Read: true, Write: true}
 var admin = Caller{Login: "root", Read: true, Write: true, Admin: true}
 
-func TestToolRoutingAndAllowlist(t *testing.T) {
-	a, fm, _, _ := newTest(t, func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "Open pipeline is [20,000.50](/deals)."}}}
+// connect is the user's Claude: an MCP client connected to the product's
+// server built for the caller, with the product's tools and the
+// assistant's, as /mcp serves them.
+func connect(t *testing.T, a *Assistant, tp *testProduct, c Caller) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	srv := tp.server(c)
+	a.AddMCP(srv, c)
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "claude", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close(); _ = ss.Close() })
+	return cs
+}
+
+// call calls a tool and returns its JSON result, or the error text.
+func call(t *testing.T, cs *mcp.ClientSession, name, args string) (out map[string]any, failed string) {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(args), &m); err != nil {
+		t.Fatalf("args of %s: %v", name, err)
+	}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: m})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	if res.IsError {
+		return nil, text
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%s returned %q", name, text)
+	}
+	return out, ""
+}
+
+func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
+	t.Helper()
+	list, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, x := range list.Tools {
+		out = append(out, x.Name)
+	}
+	return out
+}
+
+func TestToolsOverMCP(t *testing.T) {
+	a, tp, _ := newTest(t)
+	got := toolNames(t, connect(t, a, tp, editor))
+	for _, want := range []string{"deals", "assistant_my_space", "assistant_alerts", "assistant_preview_widget", "assistant_propose_dashboard", "assistant_propose_delete_dashboard", "assistant_propose_prefs", "assistant_propose_rule", "assistant_propose_delete_rule", "assistant_propose_create_task", "assistant_proposals", "assistant_withdraw_proposal"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("%s missing from %v", want, got)
 		}
-		return ModelReply{Blocks: []Block{toolUse("t1", "deals", `{}`)}}
-	})
-	var ev events
-	if err := a.Ask(context.Background(), editor, "", "how is the pipeline?", "/crm", ev.emit); err != nil {
-		t.Fatal(err)
 	}
-	req := fm.Requests[0]
-	var tools []string
-	for _, s := range req.Tools {
-		tools = append(tools, s.Name)
+	// A reader is not offered an action that needs edit rights.
+	if slices.Contains(toolNames(t, connect(t, a, tp, reader)), "assistant_propose_create_task") {
+		t.Fatal("a reader cannot propose a task")
 	}
-	if !slices.Contains(tools, "deals") || slices.Contains(tools, "wipe") {
-		t.Fatalf("the model sees %v: deals must be offered and wipe not", tools)
-	}
-	if !slices.Contains(tools, "propose_create_task") || !slices.Contains(tools, "propose_dashboard") {
-		t.Fatalf("an editor gets the propose tools, got %v", tools)
-	}
-	res := LastToolResults(fm.Requests[1])
-	if len(res) != 1 || res[0].IsError || !strings.Contains(res[0].Text, "Equinix") {
-		t.Fatalf("the tool result is %+v", res)
-	}
-	if !ev.has(`tool {"id":"t1","label":"Reading deals","name":"deals","status":"done"}`) || !ev.has("done") || !ev.has(`text {"delta":"Open `) {
-		t.Fatalf("events: %v", ev.list)
-	}
-	if !strings.Contains(req.System, "Deals live at /deals/<id>.") || !strings.Contains(req.System, "alice") {
-		t.Fatal("the system prompt carries the product's routes and the user")
-	}
-	if got := req.Messages[0].Blocks; len(got) != 2 || !strings.Contains(got[1].Text, "/crm") {
-		t.Fatalf("the question carries the screen: %+v", got)
-	}
-	list, _ := a.cfg.Files.Conversations(editor.Login)
-	if len(list) != 1 || list[0].Title != "how is the pipeline?" {
-		t.Fatalf("history: %+v", list)
-	}
-	conv, _ := a.cfg.Files.Conversation(editor.Login, list[0].ID)
-	if len(conv.Turns) != 4 {
-		t.Fatalf("the transcript has %d turns, want question, call, result, answer", len(conv.Turns))
-	}
-	// A follow-up replays the transcript unchanged and appends.
-	fm.Reply = func(req ModelRequest) ModelReply {
-		return ModelReply{Blocks: []Block{{Type: "text", Text: "Yes."}}}
-	}
-	if err := a.Ask(context.Background(), editor, conv.ID, "and?", "", ev.emit); err != nil {
-		t.Fatal(err)
-	}
-	last := fm.Requests[len(fm.Requests)-1]
-	if len(last.Messages) != 5 || LastUserText(last) != "and?" {
-		t.Fatalf("the follow-up sends %d messages", len(last.Messages))
+	// No read access, no assistant tools.
+	if slices.ContainsFunc(toolNames(t, connect(t, a, tp, Caller{Login: "x"})), func(s string) bool { return strings.HasPrefix(s, "assistant_") }) {
+		t.Fatal("no access, no assistant tools")
 	}
 }
 
-func TestPermissionsOfTheCaller(t *testing.T) {
-	a, fm, _, _ := newTest(t, func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "done"}}}
-		}
-		return ModelReply{Blocks: []Block{toolUse("t1", "salaries", `{}`), toolUse("t2", "wipe", `{}`), toolUse("t3", "propose_create_task", `{"subject":"x"}`)}}
-	})
-	if err := a.Ask(context.Background(), reader, "", "salaries?", "", func(string, any) {}); err != nil {
-		t.Fatal(err)
+func TestPreviewWidgetAsTheUser(t *testing.T) {
+	a, tp, _ := newTest(t)
+	cs := connect(t, a, tp, editor)
+	out, fail := call(t, cs, "assistant_preview_widget", `{"widget":{"id":"w","kind":"kpi","title":"Open","source":{"tool":"deals","path":"deals"},"agg":"sum","field":"amount"}}`)
+	if fail != "" || out["value"].(float64) != 70000.5 {
+		t.Fatalf("preview: %v %s", out, fail)
 	}
-	for _, s := range fm.Requests[0].Tools {
-		if s.Name == "propose_create_task" {
-			t.Fatal("a reader is not offered an editor's action")
-		}
+	if _, fail := call(t, cs, "assistant_preview_widget", `{"widget":{"id":"w","kind":"kpi","title":"x","source":{"tool":"wipe"}}}`); !strings.Contains(fail, "not a tool widgets can read") {
+		t.Fatalf("a write tool is not a widget source: %s", fail)
 	}
-	res := LastToolResults(fm.Requests[1])
-	if len(res) != 3 {
-		t.Fatalf("results: %+v", res)
-	}
-	for _, r := range res {
-		if !r.IsError {
-			t.Fatalf("a reader's %s call must fail: %+v", r.ID, r)
-		}
-	}
-	if !strings.Contains(res[0].Text, "administrators only") || !strings.Contains(res[1].Text, `no tool "wipe"`) {
-		t.Fatalf("results: %+v", res)
-	}
-	// An administrator reads the salaries through the same tool.
-	fm.Requests = nil
-	fm.Reply = func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "done"}}}
-		}
-		return ModelReply{Blocks: []Block{toolUse("t1", "salaries", `{}`)}}
-	}
-	if err := a.Ask(context.Background(), admin, "", "salaries?", "", func(string, any) {}); err != nil {
-		t.Fatal(err)
-	}
-	if r := LastToolResults(fm.Requests[1]); r[0].IsError || !strings.Contains(r[0].Text, "salary") {
-		t.Fatalf("an admin reads salaries: %+v", r)
-	}
-	if err := a.Ask(context.Background(), Caller{Login: "x"}, "", "hi", "", func(string, any) {}); err == nil {
-		t.Fatal("a caller without read access is refused")
+	out, _ = call(t, cs, "assistant_preview_widget", `{"widget":{"id":"w","kind":"table","title":"Pay","source":{"tool":"salaries","path":"people"}}}`)
+	if !strings.Contains(out["error"].(string), "administrators only") {
+		t.Fatalf("a widget reads with the user's rights: %v", out)
 	}
 }
 
@@ -221,36 +190,49 @@ const dashJSON = `{"dashboard":{"id":"my-pipeline","name":"My pipeline","pinned"
  {"id":"by-owner","kind":"chart","title":"By owner","source":{"tool":"deals","path":"deals"},"group_by":"owner","agg":"sum","field":"amount","link":"/deals?owner={key}"},
  {"id":"mine","kind":"table","title":"Mine","source":{"tool":"deals","path":"deals"},"filters":[{"field":"owner","op":"eq","value":"me"}],"columns":[{"field":"title"},{"field":"amount","format":"money"}],"sort":"amount","desc":true,"link":"/deals/{id}"}]}}`
 
-func TestProposeThenApplyAndUndo(t *testing.T) {
-	a, _, tp, sp := newTest(t, func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "Proposed."}}}
+func TestProposeListApplyAndUndo(t *testing.T) {
+	a, tp, sp := newTest(t)
+	cs := connect(t, a, tp, editor)
+	for _, x := range [][2]string{
+		{"assistant_propose_dashboard", dashJSON},
+		{"assistant_propose_prefs", `{"patch":{"landing":"/crm/deals","screens":{"deals":{"filters":{"owner":"me"}}}},"summary":"Open on my deals","reason":"You open Deals first every morning."}`},
+		{"assistant_propose_create_task", `{"input":{"subject":"Call Equinix"}}`},
+		{"assistant_propose_rule", `{"rule":{"id":"big","name":"A deal over 50k moves","event":"deal.moved","conditions":[{"field":"amount","op":"gt","value":50000}]}}`},
+	} {
+		if out, fail := call(t, cs, x[0], x[1]); fail != "" || out["proposal_id"] == "" {
+			t.Fatalf("%s: %s", x[0], fail)
 		}
-		return ModelReply{Blocks: []Block{
-			toolUse("t1", "propose_dashboard", dashJSON),
-			toolUse("t2", "propose_preferences", `{"patch":{"landing":"/crm/deals","screens":{"deals":{"filters":{"owner":"me"}}}},"summary":"Open on my deals"}`),
-			toolUse("t3", "propose_create_task", `{"subject":"Call Equinix"}`),
-			toolUse("t4", "propose_alert_rule", `{"rule":{"id":"big","name":"A deal over 50k moves","event":"deal.moved","conditions":[{"field":"amount","op":"gt","value":50000}]}}`),
-		}}
-	})
-	var ev events
-	if err := a.Ask(context.Background(), editor, "", "make me a dashboard", "", ev.emit); err != nil {
-		t.Fatal(err)
 	}
 	if sp.Commits != 0 || len(tp.tasks) != 0 {
 		t.Fatal("nothing is written before Apply")
 	}
-	list, _ := a.cfg.Files.Conversations(editor.Login)
-	conv, _ := a.cfg.Files.Conversation(editor.Login, list[0].ID)
-	if len(conv.Proposals) != 4 || strings.Count(strings.Join(ev.list, "\n"), "proposal ") != 4 {
-		t.Fatalf("proposals: %+v", conv.Proposals)
+	out, _ := call(t, cs, "assistant_proposals", `{"status":"pending"}`)
+	if n := len(out["proposals"].([]any)); n != 4 {
+		t.Fatalf("pending %d", n)
 	}
-	for _, p := range conv.Proposals {
-		if _, _, err := a.ApplyProposal(context.Background(), editor, conv.ID, p.ID); err != nil {
+	list, _ := a.Proposals(editor, StatusPending)
+	if list[0].Kind != "rule" || list[2].Reason != "You open Deals first every morning." || len(list[3].Details) != 3 {
+		t.Fatalf("newest first, with reason and details: %+v", list)
+	}
+	if n, _ := a.PendingCount(editor); n != 4 {
+		t.Fatal(n)
+	}
+	// Another user sees none of them and cannot apply or discard them.
+	if l, _ := a.Proposals(reader, ""); len(l) != 0 {
+		t.Fatal("proposals are personal")
+	}
+	if _, _, err := a.ApplyProposal(context.Background(), reader, list[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user's proposal: %v", err)
+	}
+	if _, err := a.DiscardProposal(admin, list[0].ID, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user's proposal: %v", err)
+	}
+	for _, p := range list {
+		if _, _, err := a.ApplyProposal(context.Background(), editor, p.ID); err != nil {
 			t.Fatalf("apply %s: %v", p.Kind, err)
 		}
 	}
-	if _, _, err := a.ApplyProposal(context.Background(), editor, conv.ID, conv.Proposals[0].ID); err == nil {
+	if _, _, err := a.ApplyProposal(context.Background(), editor, list[0].ID); err == nil {
 		t.Fatal("a proposal applies once")
 	}
 	s, _ := a.Space(editor)
@@ -260,8 +242,12 @@ func TestProposeThenApplyAndUndo(t *testing.T) {
 	if !slices.Contains(s.Prefs.Pinned, "dashboard:my-pipeline") {
 		t.Fatal("a pinned dashboard goes to the sidebar")
 	}
-	if len(tp.tasks) != 1 || len(s.Changes) != 4 {
-		t.Fatalf("tasks %v changes %d", tp.tasks, len(s.Changes))
+	if len(tp.tasks) != 1 || len(s.Changes) != 4 || !s.Changes[0].ByAgent {
+		t.Fatalf("tasks %v changes %+v", tp.tasks, s.Changes)
+	}
+	applied, _ := a.Proposals(editor, StatusApplied)
+	if len(applied) != 4 || applied[0].ChangeID == "" {
+		t.Fatalf("applied: %+v", applied)
 	}
 	// The dashboard's data, evaluated as the user.
 	data, err := a.DashboardData(context.Background(), editor, "my-pipeline")
@@ -277,6 +263,11 @@ func TestProposeThenApplyAndUndo(t *testing.T) {
 	if len(data[2].Rows) != 2 || data[2].Rows[0].Link != "/deals/d1" {
 		t.Fatalf("table for alice: %+v", data[2])
 	}
+	// The space as Claude reads it: the change log too.
+	out, _ = call(t, cs, "assistant_my_space", `{}`)
+	if len(out["changes"].([]any)) != 4 || len(out["dashboards"].([]any)) != 1 {
+		t.Fatalf("my_space: %v", out)
+	}
 	// Undo every change, newest first.
 	for i := len(s.Changes) - 1; i >= 0; i-- {
 		if _, err := a.Undo(context.Background(), editor, s.Changes[i].ID); err != nil {
@@ -287,108 +278,164 @@ func TestProposeThenApplyAndUndo(t *testing.T) {
 	if len(s.Dashboards) != 0 || s.Prefs.Landing != "" || len(s.Rules) != 0 || len(tp.tasks) != 0 || len(s.Prefs.Pinned) != 0 {
 		t.Fatalf("after undo: %+v tasks %v", s, tp.tasks)
 	}
-	if _, err := a.Undo(context.Background(), editor, s.Changes[0].ID); err == nil {
-		t.Fatal("a change is undone once")
+}
+
+func TestDiscardAndWithdraw(t *testing.T) {
+	a, tp, sp := newTest(t)
+	cs := connect(t, a, tp, editor)
+	one, _ := call(t, cs, "assistant_propose_rule", `{"rule":{"id":"big","name":"Big","event":"deal.moved"}}`)
+	two, _ := call(t, cs, "assistant_propose_dashboard", dashJSON)
+	p, err := a.DiscardProposal(editor, one["proposal_id"].(string), "I get these by mail")
+	if err != nil || p.Status != StatusDiscarded || p.Note != "I get these by mail" {
+		t.Fatalf("discard: %+v %v", p, err)
 	}
-	// A reader cannot apply an editor's action that was proposed to them.
-	conv.Proposals = append(conv.Proposals, Proposal{ID: "p9", Kind: "action:create_task", Payload: json.RawMessage(`{"subject":"x"}`), Status: "pending"})
-	_ = a.cfg.Files.SaveConversation(reader.Login, conv)
-	_, _, err = a.ApplyProposal(context.Background(), reader, conv.ID, "p9")
+	if _, _, err := a.ApplyProposal(context.Background(), editor, p.ID); err == nil {
+		t.Fatal("a discarded proposal does not apply")
+	}
+	if _, fail := call(t, cs, "assistant_withdraw_proposal", `{"proposal_id":"`+two["proposal_id"].(string)+`","reason":"replaced"}`); fail != "" {
+		t.Fatal(fail)
+	}
+	if _, fail := call(t, cs, "assistant_withdraw_proposal", `{"proposal_id":"nope"}`); !strings.Contains(fail, "no proposal") {
+		t.Fatal(fail)
+	}
+	if n, _ := a.PendingCount(editor); n != 0 || sp.Commits != 0 {
+		t.Fatalf("pending %d commits %d", n, sp.Commits)
+	}
+	out, _ := call(t, cs, "assistant_proposals", `{}`)
+	if len(out["proposals"].([]any)) != 2 {
+		t.Fatalf("history: %v", out)
+	}
+}
+
+func TestBadProposalsGoBackToClaude(t *testing.T) {
+	a, tp, _ := newTest(t)
+	cs := connect(t, a, tp, editor)
+	for _, x := range [][2]string{
+		{"assistant_propose_dashboard", `{"dashboard":{"id":"x","name":"X","widgets":[{"id":"w","kind":"kpi","title":"W","source":{"tool":"wipe"}}]}}`},
+		{"assistant_propose_dashboard", `{"dashboard":{"id":"x"},"extra":1}`},
+		{"assistant_propose_prefs", `{"patch":{"landing":"https://evil.example"},"summary":"x"}`},
+		{"assistant_propose_rule", `{"rule":{"id":"r","name":"R","event":"nope"}}`},
+		{"assistant_propose_create_task", `{"input":{"subject":""}}`},
+		{"assistant_propose_delete_rule", `{"rule_id":"none"}`},
+	} {
+		if _, fail := call(t, cs, x[0], x[1]); fail == "" {
+			t.Fatalf("%s %s was accepted", x[0], x[1])
+		}
+	}
+	if n, _ := a.PendingCount(editor); n != 0 {
+		t.Fatal("nothing stored")
+	}
+}
+
+func TestReaderCannotApplyAnAction(t *testing.T) {
+	a, tp, _ := newTest(t)
+	// A task proposed while the user could edit, applied after they lost
+	// edit rights.
+	cs := connect(t, a, tp, Caller{Login: "bob", Read: true, Write: true})
+	out, _ := call(t, cs, "assistant_propose_create_task", `{"input":{"subject":"x"}}`)
+	_, _, err := a.ApplyProposal(context.Background(), reader, out["proposal_id"].(string))
 	var p *Problem
-	if !errors.As(err, &p) || p.Status != 403 {
+	if !errors.As(err, &p) || p.Status != 403 || len(tp.tasks) != 0 {
 		t.Fatalf("a reader applying a task: %v", err)
 	}
 }
 
-func TestBadProposalsGoBackToTheModel(t *testing.T) {
-	a, fm, _, _ := newTest(t, func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "ok"}}}
+func TestPrompts(t *testing.T) {
+	a, tp, _ := newTest(t)
+	ctx := context.Background()
+	prompts := func(c Caller) []string {
+		list, err := connect(t, a, tp, c).ListPrompts(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return ModelReply{Blocks: []Block{
-			toolUse("t1", "propose_dashboard", `{"dashboard":{"id":"x","name":"X","widgets":[{"id":"w","kind":"kpi","title":"W","source":{"tool":"wipe"}}]}}`),
-			toolUse("t2", "propose_preferences", `{"patch":{"hidden":["nope"]},"summary":"s"}`),
-			toolUse("t3", "propose_preferences", `{"patch":{"colour":"red"},"summary":"s"}`),
-			toolUse("t4", "preview_widget", `{"widget":{"id":"w","kind":"kpi","title":"Total","source":{"tool":"deals","path":"total"}}}`),
-		}}
-	})
-	if err := a.Ask(context.Background(), editor, "", "x", "", func(string, any) {}); err != nil {
-		t.Fatal(err)
-	}
-	res := LastToolResults(fm.Requests[1])
-	if !res[0].IsError || !strings.Contains(res[0].Text, "not a read tool") {
-		t.Fatalf("a widget on a write tool: %+v", res[0])
-	}
-	if !res[1].IsError || !strings.Contains(res[1].Text, "not a section") {
-		t.Fatalf("an unknown section: %+v", res[1])
-	}
-	if !res[2].IsError || !strings.Contains(res[2].Text, "unknown field") {
-		t.Fatalf("an unknown field: %+v", res[2])
-	}
-	if res[3].IsError || !strings.Contains(res[3].Text, `"value":70000.5`) {
-		t.Fatalf("preview: %+v", res[3])
-	}
-}
-
-func TestNotConnected(t *testing.T) {
-	a := New(Config{Product: (&testProduct{}).product(), Spaces: &MemSpaces{}, Files: &Files{Dir: t.TempDir()}})
-	if err := a.Ask(context.Background(), editor, "", "hi", "", func(string, any) {}); !errors.Is(err, ErrNotConnected) {
-		t.Fatalf("err = %v", err)
-	}
-	mux := http.NewServeMux()
-	a.Register(mux, func(*http.Request) (Caller, error) { return editor, nil })
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", Prefix+"/status", nil))
-	if !strings.Contains(rec.Body.String(), `"connected":false`) {
-		t.Fatalf("status: %s", rec.Body)
-	}
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("POST", Prefix+"/ask", strings.NewReader(`{"text":"hi"}`)))
-	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "not connected") {
-		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
-	}
-	// The space still works without a model.
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("PUT", Prefix+"/prefs", strings.NewReader(`{"prefs":{"density":"compact"}}`)))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"density":"compact"`) {
-		t.Fatalf("prefs: %d %s", rec.Code, rec.Body)
-	}
-}
-
-func TestHTTPStream(t *testing.T) {
-	a, _, _, _ := newTest(t, func(req ModelRequest) ModelReply {
-		if res := LastToolResults(req); len(res) > 0 {
-			return ModelReply{Blocks: []Block{{Type: "text", Text: "Two deals are open."}}}
+		var out []string
+		for _, p := range list.Prompts {
+			out = append(out, p.Name)
 		}
-		return ModelReply{Blocks: []Block{toolUse("t1", "deals", `{}`)}}
-	})
-	mux := http.NewServeMux()
-	a.Register(mux, func(*http.Request) (Caller, error) { return editor, nil })
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	resp, err := http.Post(srv.URL+Prefix+"/ask", "application/json", strings.NewReader(`{"text":"open deals?"}`))
+		return out
+	}
+	if got := prompts(editor); !slices.Contains(got, "dashboard") || !slices.Contains(got, "weekly_audit") || slices.Contains(got, "company_audit") {
+		t.Fatalf("an editor's prompts: %v", got)
+	}
+	if got := prompts(admin); !slices.Contains(got, "company_audit") {
+		t.Fatalf("an admin's prompts: %v", got)
+	}
+	// A non-admin cannot get the company audit, listed or not.
+	if _, err := connect(t, a, tp, editor).GetPrompt(ctx, &mcp.GetPromptParams{Name: "company_audit"}); err == nil {
+		t.Fatal("a non-admin got the company audit")
+	}
+	if _, err := a.PromptText(editor, "company_audit", nil); err == nil {
+		t.Fatal("a non-admin got the company audit text")
+	}
+	// The dashboard prompt needs its topic and carries the product's facts.
+	if _, err := connect(t, a, tp, editor).GetPrompt(ctx, &mcp.GetPromptParams{Name: "dashboard"}); err == nil {
+		t.Fatal("dashboard without about")
+	}
+	res, err := connect(t, a, tp, editor).GetPrompt(ctx, &mcp.GetPromptParams{Name: "dashboard", Arguments: map[string]string{"about": "my open deals"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if resp.Header.Get("Content-Type") != "text/event-stream" {
-		t.Fatalf("content type %q", resp.Header.Get("Content-Type"))
+	text := res.Messages[0].Content.(*mcp.TextContent).Text
+	if !strings.Contains(text, "my open deals") || !strings.Contains(text, "Deals live at /deals/<id>.") || !strings.Contains(text, "alice") {
+		t.Fatal(text)
 	}
-	var evs []string
-	sc := bufio.NewScanner(resp.Body)
-	for sc.Scan() {
-		if ev, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
-			evs = append(evs, ev)
+	// The company audit remembers when it was last started.
+	first, err := a.PromptText(admin, "company_audit", nil)
+	if err != nil || !strings.Contains(first, "no company audit before") {
+		t.Fatal(first, err)
+	}
+	second, _ := a.PromptText(admin, "company_audit", nil)
+	if !strings.Contains(second, "started on 2026-12-19T10:00:00Z by root") {
+		t.Fatal(second)
+	}
+}
+
+func TestHTTPProposals(t *testing.T) {
+	a, tp, _ := newTest(t)
+	mux := http.NewServeMux()
+	who := func(r *http.Request) (Caller, error) {
+		switch r.Header.Get("X-User") {
+		case "alice":
+			return editor, nil
+		case "bob":
+			return reader, nil
 		}
+		return Caller{}, errors.New("anonymous")
 	}
-	got := strings.Join(slices.Compact(evs), ",")
-	if got != "conversation,text,tool,text,done" {
-		t.Fatalf("events %s", got)
+	a.Register(mux, who)
+	do := func(user, method, path, body string) (int, map[string]any) {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("X-User", user)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	out, _ := call(t, connect(t, a, tp, editor), "assistant_propose_rule", `{"rule":{"id":"big","name":"Big","event":"deal.moved"}}`)
+	id := out["proposal_id"].(string)
+	if code, st := do("alice", "GET", Prefix+"/status", ""); code != 200 || st["pending"].(float64) != 1 || len(st["prompts"].([]any)) != 2 {
+		t.Fatalf("status %d %v", code, st)
+	}
+	if code, _ := do("", "GET", Prefix+"/proposals", ""); code != 401 {
+		t.Fatal(code)
+	}
+	if code, l := do("alice", "GET", Prefix+"/proposals?status=pending", ""); code != 200 || len(l["proposals"].([]any)) != 1 {
+		t.Fatalf("%d %v", code, l)
+	}
+	if code, _ := do("bob", "POST", Prefix+"/proposals/"+id+"/apply", "{}"); code != 404 {
+		t.Fatalf("bob applying alice's proposal: %d", code)
+	}
+	if code, r := do("alice", "POST", Prefix+"/proposals/"+id+"/apply", "{}"); code != 200 || r["change"].(map[string]any)["undoable"] != true {
+		t.Fatalf("apply %d %v", code, r)
+	}
+	if code, _ := do("alice", "POST", Prefix+"/proposals/"+id+"/discard", "{}"); code != 409 {
+		t.Fatalf("discarding an applied proposal: %d", code)
 	}
 }
 
 func TestAlerts(t *testing.T) {
-	a, _, _, _ := newTest(t, nil)
+	a, _, _ := newTest(t)
 	if _, err := a.SetPrefs(editor, Prefs{}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -422,9 +469,5 @@ func TestSafeNames(t *testing.T) {
 	}
 	if SpacePath("../../x") == SpacePath("x") || strings.Contains(SpacePath("../../x"), "/..") {
 		t.Fatal("a login cannot leave its folder or collide")
-	}
-	f := &Files{Dir: t.TempDir()}
-	if _, err := f.Conversation("a", "../../etc"); !errors.Is(err, ErrNotFound) {
-		t.Fatal("conversation ids are checked")
 	}
 }

@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 
 import { Icon, type IconName } from "./icons";
 import { Kbd, Portal } from "./Overlay";
-import { flatten, KIND_WORD, merge, withAsk, PALETTE_START, paletteReducer, prefixKinds, rank, rankStep, RECORD_KINDS, remember, CommandRegistry, type Command, type RecentItem, type Ranked, type RemoteSource } from "./palette";
+import { flatten, KIND_WORD, merge, PALETTE_START, paletteReducer, prefixKinds, rank, rankStep, RECORD_KINDS, remember, CommandRegistry, type Command, type RecentItem, type Ranked, type RemoteSource } from "./palette";
 import { useShortcut } from "./Shortcuts";
 
 interface PaletteApi {
@@ -165,7 +165,7 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
       .filter((id) => !have.has(id) && items[id])
       .map((id) => registry.remote?.revive(items[id]) ?? null)
       .filter((c): c is Command => !!c);
-    return withAsk(rank(merge(merge(local, revived), remote), s.query, recent, usage), s.query, registry.ask);
+    return rank(merge(merge(local, revived), remote), s.query, recent, usage);
   }, [registry, s.query, step, recent, usage, remote, items]);
   const flat = flatten(ranked);
 
@@ -266,7 +266,7 @@ export function CommandPalette({ registry, onClose, start }: { registry: Command
           <div id={listId} role="listbox" className="ui-palette-list" aria-label="Results">
             {flat.length === 0 && (
               <p className="ui-palette-empty" role="status">
-                {searching ? "Searching…" : s.query.trim() ? `Nothing matches “${s.query}”. Try fewer letters or another name.` : registry.ask ? "Type a name, a deal, a form or a command, or ask a question ending with ?" : "Type a name, a deal, a form or a command."}
+                {searching ? "Searching…" : s.query.trim() ? `Nothing matches “${s.query}”. Try fewer letters or another name.` : "Type a name, a deal, a form or a command."}
               </p>
             )}
             {ranked.map((g) => (

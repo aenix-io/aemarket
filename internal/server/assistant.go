@@ -18,35 +18,19 @@ import (
 )
 
 // AssistantPrefix is where the personal assistant's routes live; a reader
-// may write there (their own space and conversations), see guardAPI.
+// may write there (their own space and proposals), see guardAPI.
 const AssistantPrefix = assistant.Prefix + "/"
 
-// assistantReadTools are the MCP tools the assistant may call: the ones
-// that only read. Every write goes through a proposal the user applies.
-var assistantReadTools = []assistant.ReadTool{
-	{Name: "sales_today", Label: "Reading today's outreach"},
-	{Name: "sales_actions", Label: "Reading the actions"},
-	{Name: "sales_find", Label: "Searching companies and people"},
-	{Name: "sales_dossier", Label: "Reading a dossier"},
-	{Name: "sales_progress", Label: "Reading the outreach progress"},
-	{Name: "sales_pipeline", Label: "Reading the pipeline report"},
-	{Name: "sales_content", Label: "Reading the content library"},
-	{Name: "sales_sequences", Label: "Reading the sequences"},
-	{Name: "sales_sequence_plan", Label: "Reading the sequence plan"},
-	{Name: "sales_drafts", Label: "Reading the drafts"},
-	{Name: "sales_list_events", Label: "Reading the events"},
-	{Name: "sales_feedback_list", Label: "Reading the feedback"},
-	{Name: "sales_connectors", Label: "Reading the connected services"},
-	{Name: "crm_deals", Label: "Reading the deals"},
-	{Name: "crm_deal", Label: "Reading a deal"},
-	{Name: "crm_timeline", Label: "Reading a timeline"},
-	{Name: "crm_dashboard", Label: "Reading the CRM dashboard"},
-	{Name: "crm_forms", Label: "Reading the forms"},
-	{Name: "crm_campaigns", Label: "Reading the campaigns"},
-	{Name: "crm_deliverability", Label: "Reading the sending setup"},
-	{Name: "crm_duplicates", Label: "Reading possible duplicates"},
-	{Name: "content_articles", Label: "Reading the articles"},
-	{Name: "content_variants", Label: "Reading the article variants"},
+// assistantReadTools are the MCP tools a widget may read: the ones that
+// only read. The user's Claude has every tool over /mcp; widgets evaluated
+// for the UI stay on these.
+var assistantReadTools = []string{
+	"sales_today", "sales_actions", "sales_find", "sales_dossier", "sales_progress", "sales_pipeline",
+	"sales_content", "sales_sequences", "sales_sequence_plan", "sales_drafts", "sales_list_events",
+	"sales_feedback_list", "sales_connectors",
+	"crm_deals", "crm_deal", "crm_timeline", "crm_dashboard", "crm_forms", "crm_campaigns",
+	"crm_deliverability", "crm_duplicates",
+	"content_articles", "content_variants",
 }
 
 const assistantAbout = `aemarket is Ænix's sales workspace: the Dream 100 account outreach (companies, people, LinkedIn touches, signals, events, sequences), the CRM (deals in pipelines, companies, people, tasks, mail, dashboards), email campaigns, forms and content.
@@ -60,15 +44,25 @@ Links inside aemarket (use them for every record and number):
 
 Facts to know: amount_report is a deal's amount in the report currency; weighted is amount_report times the effective probability; "went cold" or "gone quiet" in the outreach is what sales_today lists as quiet; a company's stage and the people's stages come from sales_find and sales_dossier. A forecast by owner groups the open deals by owner and expected close (crm_deals, crm_dashboard).
 
-The only thing the assistant can create in the data is a task (propose_create_task); deals, companies and people are changed in the interface.`
+Through the assistant the only thing to propose in the data is a task (assistant_propose_create_task); the product's own MCP tools write with the user's rights as usual.`
 
-var assistantSuggestions = []string{
-	"Which Dream 100 companies went cold this month?",
-	"Forecast for next quarter by owner",
-	"Which of my deals have no next step?",
-	"Make me a dashboard of my open deals by stage",
-	"Tell me when a deal over $50k moves",
-	"Open the Deals list on My deals by default",
+// assistantPrompts are aemarket's own prompt templates for the user's
+// Claude, next to the platform's.
+var assistantPrompts = []assistant.Prompt{
+	{
+		Name: "next_steps", Title: "Next steps for my deals",
+		Description: "Your Claude finds your open deals without a next step, or with an overdue one, and proposes a task for each.",
+		Text: func(c assistant.Caller, _ map[string]string) (string, error) {
+			return `Go through my open deals in aemarket (crm_deals with view deals.mine, then crm_deal and crm_timeline for each that needs it). For every deal without a next step, or with a next step past its date, propose one CRM task with assistant_propose_create_task: a concrete subject, a due day within the next five working days and the deal_id, with a reason that says what the timeline shows (the last touch and when). Do not propose a task a deal already has. Finish with a table of the deals and what you proposed, each deal linked.`, nil
+		},
+	},
+	{
+		Name: "dream100_week", Title: "My Dream 100 week",
+		Description: "Your Claude summarises your Dream 100 week and proposes a dashboard or an alert where you keep checking by hand.",
+		Text: func(c assistant.Caller, _ map[string]string) (string, error) {
+			return `Summarise my Dream 100 week in aemarket: read sales_progress (this week against the targets), sales_actions and sales_today (what is due and what went quiet). Say in a few sentences what moved, what is behind and the three companies that need me most, each linked. If I keep checking something by hand that a widget or an alert would show me, propose it with assistant_propose_dashboard or assistant_propose_rule.`, nil
+		},
+	},
 }
 
 var assistantCatalog = assistant.Catalog{
@@ -162,11 +156,11 @@ func decodeTask(raw json.RawMessage) (taskInput, error) {
 
 func (s *Server) assistantProduct() assistant.Product {
 	return assistant.Product{
-		Name:        "aemarket",
-		Title:       "aemarket",
-		About:       assistantAbout,
-		Suggestions: assistantSuggestions,
-		Catalog:     assistantCatalog,
+		Name:    "aemarket",
+		Title:   "aemarket",
+		About:   assistantAbout,
+		Catalog: assistantCatalog,
+		Prompts: assistantPrompts,
 		Tools: func(ctx context.Context, c assistant.Caller) (assistant.Toolset, error) {
 			v := service.Visitor{Login: c.Login, CanRead: c.Read, CanWrite: c.Write, CanAdmin: c.Admin}
 			srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
@@ -236,13 +230,7 @@ func (s *Server) assistantCaller(r *http.Request) (assistant.Caller, error) {
 	if !v.CanRead {
 		return assistant.Caller{}, errors.New("view access required")
 	}
-	name := v.Login
-	if p, err := s.svc.AccessPolicy(); err == nil {
-		if n := p.DisplayNames()[v.Login]; n != "" {
-			name = n
-		}
-	}
-	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin}, nil
+	return s.callerOf(v), nil
 }
 
 // canRead reports whether a login still has view access, for alerts: the
@@ -271,9 +259,9 @@ func (s *Server) canRead(login string) bool {
 	return p.Resolve("github:"+strings.ToLower(login), nil, nil, s.cfg.Admins).View
 }
 
-// registerAssistant builds the assistant over the configured model and
-// serves its routes; the service's events feed the alert rules.
-func (s *Server) registerAssistant(mux *http.ServeMux) {
+// newAssistant builds the assistant side of aemarket: the users' spaces,
+// proposals and alerts; the service's events feed the alert rules.
+func (s *Server) newAssistant() *assistant.Assistant {
 	c := s.cfg.Assistant
 	if c.Spaces == nil {
 		c.Spaces = &assistant.MemSpaces{}
@@ -281,16 +269,18 @@ func (s *Server) registerAssistant(mux *http.ServeMux) {
 	if c.Dir == "" {
 		c.Dir = filepath.Join(os.TempDir(), "aemarket-assistant")
 	}
+	mcpURL := ""
+	if s.cfg.PublicURL != "" {
+		mcpURL = strings.TrimRight(s.cfg.PublicURL, "/") + "/mcp"
+	}
 	a := assistant.New(assistant.Config{
 		Product: s.assistantProduct(),
-		Model:   c.Model,
-		ModelID: c.ModelID,
 		Spaces:  c.Spaces,
 		Files:   &assistant.Files{Dir: c.Dir},
+		MCPURL:  mcpURL,
 		Now:     s.cfg.Now,
 		Log:     s.cfg.Logger,
 	})
-	a.Register(mux, s.assistantCaller)
 	prev := s.svc.Event
 	s.svc.Event = func(e service.Event) {
 		if prev != nil {
@@ -298,14 +288,24 @@ func (s *Server) registerAssistant(mux *http.ServeMux) {
 		}
 		go a.Notify(assistant.Occurrence{Event: e.Kind, Title: e.Title, Link: e.Link, Fields: e.Fields, Actor: e.Actor}, s.canRead)
 	}
+	return a
 }
 
-// AssistantConfig is the personal assistant's setup: the model (nil when
-// ANTHROPIC_API_KEY is not set: the panel says so), the users' spaces in
-// the data repository and the folder of conversations and alerts.
+// callerOf is a visitor as the assistant's caller, with the display name
+// from the access policy.
+func (s *Server) callerOf(v service.Visitor) assistant.Caller {
+	name := v.Login
+	if p, err := s.svc.AccessPolicy(); err == nil {
+		if n := p.DisplayNames()[v.Login]; n != "" {
+			name = n
+		}
+	}
+	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin}
+}
+
+// AssistantConfig is the assistant's setup: the users' spaces in the data
+// repository and the folder of proposals and alerts.
 type AssistantConfig struct {
-	Model   assistant.Model
-	ModelID string
-	Spaces  assistant.Spaces
-	Dir     string
+	Spaces assistant.Spaces
+	Dir    string
 }

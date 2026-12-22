@@ -1,207 +1,12 @@
-// The assistant's pure logic: the event stream, the chat built from it or
-// from a stored conversation, the safe Markdown of answers, the user's
-// preferences applied to the shell and the screens, and the formats of
-// widget values. Every function here is pure and tested.
+// The assistant's pure logic: the user's preferences applied to the shell
+// and the screens, the /my routes, the formats of widget values and the
+// commands that connect a Claude to the product. Every function here is
+// pure and tested.
 
-import type { AskEvent, Conversation, Dashboard, Prefs, Proposal, Space } from "./api";
-
-// ---- server-sent events ----
-
-export interface SSEEvent {
-  event: string;
-  data: unknown;
-}
-
-/** parseSSE splits a buffer into complete events and the unfinished rest. */
-export function parseSSE(buf: string): { events: SSEEvent[]; rest: string } {
-  const events: SSEEvent[] = [];
-  const norm = buf.replace(/\r\n/g, "\n");
-  const parts = norm.split("\n\n");
-  const rest = parts.pop() ?? "";
-  for (const part of parts) {
-    let event = "message";
-    const data: string[] = [];
-    for (const line of part.split("\n")) {
-      if (line.startsWith("event:")) {
-        event = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        data.push(line.slice(5).replace(/^ /, ""));
-      }
-    }
-    if (data.length === 0) {
-      continue;
-    }
-    try {
-      events.push({ event, data: JSON.parse(data.join("\n")) });
-    } catch {
-      // a broken event is skipped; the next ones still arrive
-    }
-  }
-  return { events, rest };
-}
-
-// ---- the chat ----
-
-export interface ToolStep {
-  id: string;
-  label: string;
-  status: "running" | "done" | "failed";
-}
-
-export type ChatItem =
-  | { kind: "user"; text: string }
-  | { kind: "answer"; text: string; tools: ToolStep[]; proposals: Proposal[]; error?: string; streaming: boolean };
-
-export interface Chat {
-  conversation?: string;
-  title?: string;
-  items: ChatItem[];
-}
-
-export const EMPTY_CHAT: Chat = { items: [] };
-
-/** startQuestion adds the user's question and an empty answer. */
-export function startQuestion(c: Chat, text: string): Chat {
-  return { ...c, items: [...c.items, { kind: "user", text }, { kind: "answer", text: "", tools: [], proposals: [], streaming: true }] };
-}
-
-function patchLast(c: Chat, f: (a: Extract<ChatItem, { kind: "answer" }>) => Extract<ChatItem, { kind: "answer" }>): Chat {
-  const items = c.items.slice();
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.kind === "answer") {
-      items[i] = f(it);
-      return { ...c, items };
-    }
-  }
-  return c;
-}
-
-/** onEvent folds one event of the stream into the chat. */
-export function onEvent(c: Chat, e: AskEvent): Chat {
-  switch (e.event) {
-    case "conversation":
-      return { ...c, conversation: e.data.id, title: c.title ?? e.data.title };
-    case "text":
-      return patchLast(c, (a) => ({ ...a, text: a.text + e.data.delta }));
-    case "tool":
-      return patchLast(c, (a) => {
-        const i = a.tools.findIndex((t) => t.id === e.data.id);
-        const step = { id: e.data.id, label: e.data.label, status: e.data.status };
-        if (i < 0) {
-          return { ...a, tools: [...a.tools, step] };
-        }
-        const tools = a.tools.slice();
-        tools[i] = step;
-        return { ...a, tools };
-      });
-    case "proposal":
-      return patchLast(c, (a) => ({ ...a, proposals: [...a.proposals.filter((p) => p.id !== e.data.id), e.data] }));
-    case "done":
-      return patchLast(c, (a) => ({ ...a, streaming: false, text: a.text.trim() }));
-    case "error":
-      return patchLast(c, (a) => ({ ...a, streaming: false, error: e.data.detail }));
-  }
-  return c;
-}
-
-/** failLast ends the open answer with an error (the request failed). */
-export function failLast(c: Chat, detail: string): Chat {
-  return patchLast(c, (a) => (a.streaming ? { ...a, streaming: false, error: detail } : a));
-}
-
-/** setProposal replaces a proposal everywhere in the chat (after Apply). */
-export function setProposal(c: Chat, p: Proposal): Chat {
-  return {
-    ...c,
-    items: c.items.map((it) => (it.kind === "answer" && it.proposals.some((x) => x.id === p.id) ? { ...it, proposals: it.proposals.map((x) => (x.id === p.id ? p : x)) } : it)),
-  };
-}
-
-const CONTEXT_NOTE = /^\(The user asked this on the screen /;
-
-/** fromConversation rebuilds the chat of a stored conversation: each
- *  question with the text, the tools and the proposals of its answer. */
-export function fromConversation(conv: Conversation): Chat {
-  const items: ChatItem[] = [];
-  const byId = new Map(conv.proposals.map((p) => [p.id, p]));
-  let answer: Extract<ChatItem, { kind: "answer" }> | null = null;
-  const flush = () => {
-    if (answer) {
-      answer.text = answer.text.trim();
-      items.push(answer);
-      answer = null;
-    }
-  };
-  for (const t of conv.turns) {
-    if (t.role === "user") {
-      const q = t.blocks.filter((b) => b.type === "text" && !CONTEXT_NOTE.test(b.text ?? "")).map((b) => b.text ?? "");
-      for (const b of t.blocks) {
-        if (b.type === "tool_result" && answer) {
-          const a: Extract<ChatItem, { kind: "answer" }> = answer;
-          const step = a.tools.find((s) => s.id === b.id);
-          if (step) {
-            step.status = b.is_error ? "failed" : "done";
-          }
-          const m = /"proposal_id":"([0-9a-f]+)"/.exec(b.text ?? "");
-          const p = m ? byId.get(m[1]) : undefined;
-          if (p) {
-            a.proposals.push(p);
-          }
-        }
-      }
-      if (q.length > 0) {
-        flush();
-        items.push({ kind: "user", text: q.join("\n") });
-        answer = { kind: "answer", text: "", tools: [], proposals: [], streaming: false };
-      }
-      continue;
-    }
-    if (!answer) {
-      answer = { kind: "answer", text: "", tools: [], proposals: [], streaming: false };
-    }
-    const a: Extract<ChatItem, { kind: "answer" }> = answer;
-    for (const b of t.blocks) {
-      if (b.type === "text") {
-        a.text += (a.text ? "\n\n" : "") + (b.text ?? "");
-      } else if (b.type === "tool_use") {
-        a.tools.push({ id: b.id ?? "", label: toolLabel(b.name ?? ""), status: "running" });
-      }
-    }
-  }
-  flush();
-  return { conversation: conv.id, title: conv.title, items };
-}
-
-/** toolLabel names a tool for a stored conversation (the live stream
- *  carries the product's own labels). */
-export function toolLabel(name: string): string {
-  if (name === "my_space") return "Reading your dashboards and settings";
-  if (name === "preview_widget") return "Checking a widget";
-  if (name.startsWith("propose_")) return "Preparing a proposal";
-  return `Reading ${name.replace(/^[a-z]+_/, "").replace(/_/g, " ")}`;
-}
-
-// ---- Markdown of answers ----
-
-export type Inline =
-  | { t: "text"; text: string }
-  | { t: "b"; parts: Inline[] }
-  | { t: "i"; parts: Inline[] }
-  | { t: "code"; text: string }
-  | { t: "link"; text: string; href: string };
-
-export type MdBlock =
-  | { type: "p"; parts: Inline[] }
-  | { type: "h"; parts: Inline[] }
-  | { type: "ul" | "ol"; items: Inline[][] }
-  | { type: "table"; head: Inline[][]; rows: Inline[][][]; align: ("left" | "right")[] }
-  | { type: "code"; text: string };
-
-const INLINE_RE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\s][^*\n]*\*)/g;
+import type { Dashboard, Prefs, Space } from "./api";
 
 /** internalHref: a link inside the product (one leading slash, no scheme),
- *  or null; answers link only inside the product. */
+ *  or null. */
 export function internalHref(href: string): string | null {
   const h = href.trim();
   if (!h.startsWith("/") || h.startsWith("//") || /[\s\\<>"]/.test(h)) {
@@ -210,100 +15,42 @@ export function internalHref(href: string): string | null {
   return h;
 }
 
-/** inlines parses bold, italic, code and links; a link outside the
- *  product becomes its text. */
-export function inlines(text: string): Inline[] {
-  const out: Inline[] = [];
-  let last = 0;
-  for (const m of text.matchAll(INLINE_RE)) {
-    const at = m.index ?? 0;
-    if (at > last) out.push({ t: "text", text: text.slice(last, at) });
-    const s = m[0];
-    if (s.startsWith("**")) {
-      out.push({ t: "b", parts: inlines(s.slice(2, -2)) });
-    } else if (s.startsWith("`")) {
-      out.push({ t: "code", text: s.slice(1, -1) });
-    } else if (s.startsWith("[")) {
-      const mid = s.indexOf("](");
-      const label = s.slice(1, mid);
-      const href = internalHref(s.slice(mid + 2, -1));
-      out.push(href ? { t: "link", text: label, href } : { t: "text", text: label });
-    } else {
-      out.push({ t: "i", parts: inlines(s.slice(1, -1)) });
-    }
-    last = at + s.length;
-  }
-  if (last < text.length) out.push({ t: "text", text: text.slice(last) });
-  return out;
+// ---- connecting a Claude ----
+
+/** mcpURL: the product's MCP endpoint, the server's when it knows its
+ *  public address, else this page's origin. */
+export function mcpURL(fromServer: string | undefined, origin: string): string {
+  return fromServer && /^https?:\/\//.test(fromServer) ? fromServer : `${origin.replace(/\/+$/, "")}/mcp`;
 }
 
-function cells(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+/** connectorName: a short lowercase name for the connector (aemarket,
+ *  aefin), safe in a shell command. */
+export function connectorName(product: string): string {
+  return product.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "product";
 }
 
-/** markdown parses the subset the assistant writes: paragraphs, headings,
- *  lists, tables and code blocks. */
-export function markdown(text: string): MdBlock[] {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const out: MdBlock[] = [];
-  let para: string[] = [];
-  const endPara = () => {
-    if (para.length) {
-      out.push({ type: "p", parts: inlines(para.join(" ")) });
-      para = [];
-    }
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim().startsWith("```")) {
-      endPara();
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) body.push(lines[i++]);
-      out.push({ type: "code", text: body.join("\n") });
-      continue;
-    }
-    if (!line.trim()) {
-      endPara();
-      continue;
-    }
-    const h = /^#{1,6}\s+(.*)$/.exec(line);
-    if (h) {
-      endPara();
-      out.push({ type: "h", parts: inlines(h[1]) });
-      continue;
-    }
-    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      endPara();
-      const head = cells(line);
-      const align = cells(lines[i + 1]).map((c) => (c.endsWith(":") ? "right" : "left") as "left" | "right");
-      i += 2;
-      const rows: Inline[][][] = [];
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        rows.push(cells(lines[i]).map(inlines));
-        i++;
-      }
-      i--;
-      out.push({ type: "table", head: head.map(inlines), rows, align });
-      continue;
-    }
-    const li = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line);
-    if (li) {
-      endPara();
-      const type = li[1] ? "ol" : "ul";
-      const prev = out[out.length - 1];
-      if (prev && prev.type === type) {
-        prev.items.push(inlines(li[2]));
-      } else {
-        out.push({ type, items: [inlines(li[2])] });
-      }
-      continue;
-    }
-    para.push(line.trim());
-  }
-  endPara();
-  return out;
+/** claudeCodeCommand: the Claude Code command that adds the product. */
+export function claudeCodeCommand(product: string, url: string): string {
+  return `claude mcp add --transport http ${connectorName(product)} ${url}`;
 }
+
+// ---- proposals ----
+
+/** proposalIcon: the icon of a proposal's kind. */
+export function proposalIcon(kind: string): "chart" | "bell" | "task" | "settings" | "trash" {
+  if (kind === "dashboard") return "chart";
+  if (kind === "rule") return "bell";
+  if (kind === "delete_dashboard" || kind === "delete_rule") return "trash";
+  if (kind.startsWith("action:")) return "task";
+  return "settings";
+}
+
+/** badgeCount: what the Assistant button counts: proposals waiting for the
+ *  user and unread alerts. */
+export function badgeCount(pending: number, unread: number): number {
+  return Math.max(0, pending) + Math.max(0, unread);
+}
+
 
 // ---- preferences ----
 
@@ -323,8 +70,8 @@ export function dashboardHref(id: string): string {
 
 /** personalSections applies the user's preferences to the sidebar: hidden
  *  sections go (never the active one), pinned ones come first in their
- *  order, and "My space" lists the pinned dashboards, all dashboards and
- *  My settings. */
+ *  order, and "My space" lists the pinned dashboards, all dashboards, My
+ *  settings and the page that connects a Claude. */
 export function personalSections<S extends ShellSectionLike>(sections: S[], prefs: Prefs, dashboards: Dashboard[], active: string | null, make: (s: ShellSectionLike) => S): S[] {
   const hidden = new Set(prefs.hidden);
   const kept = sections.filter((s) => s.bottom || !hidden.has(s.id) || s.id === active);
@@ -343,6 +90,7 @@ export function personalSections<S extends ShellSectionLike>(sections: S[], pref
       ...pinnedDash.map((d) => ({ id: `dashboard:${d.id}`, label: d.name, href: dashboardHref(d.id) })),
       { id: "dashboards", label: "My dashboards", href: `${MY_BASE}/dashboards` },
       { id: "settings", label: "My settings", href: `${MY_BASE}/settings` },
+      { id: "claude", label: "Connect your Claude", href: `${MY_BASE}/claude` },
     ],
   });
   const top = rest.filter((s) => !s.bottom);
@@ -350,12 +98,13 @@ export function personalSections<S extends ShellSectionLike>(sections: S[], pref
   return [...pinned, ...top, my, ...bottom];
 }
 
-/** myRoute reads /my/… paths: the dashboards list, one dashboard or the
- *  settings; null for other paths. */
-export function myRoute(path: string): { page: "dashboards" | "dashboard" | "settings"; id?: string } | null {
+/** myRoute reads /my/… paths: the dashboards list, one dashboard, the
+ *  settings or the page that connects a Claude; null for other paths. */
+export function myRoute(path: string): { page: "dashboards" | "dashboard" | "settings" | "claude"; id?: string } | null {
   const p = path.split("?")[0];
   if (p === `${MY_BASE}` || p === `${MY_BASE}/` || p === `${MY_BASE}/dashboards`) return { page: "dashboards" };
   if (p === `${MY_BASE}/settings`) return { page: "settings" };
+  if (p === `${MY_BASE}/claude`) return { page: "claude" };
   const m = /^\/my\/dashboards\/([^/]+)$/.exec(p);
   return m ? { page: "dashboard", id: decodeURIComponent(m[1]) } : null;
 }
@@ -433,9 +182,4 @@ export function moveItem(ids: string[], id: string, delta: -1 | 1): string[] {
   const out = ids.slice();
   [out[i], out[j]] = [out[j], out[i]];
   return out;
-}
-
-/** pendingCount: the proposals still waiting in a chat. */
-export function pendingCount(c: Chat): number {
-  return c.items.reduce((n, it) => n + (it.kind === "answer" ? it.proposals.filter((p) => p.status === "pending").length : 0), 0);
 }

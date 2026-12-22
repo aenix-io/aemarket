@@ -11,15 +11,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Tool is a tool the model may call. Run gets the input as the model wrote
-// it and returns a JSON-encodable result.
+// Tool is a read tool of the product or one of the assistant's own MCP
+// tools. Run gets the input as the caller wrote it and returns a
+// JSON-encodable result.
 type Tool struct {
 	Name        string
 	Description string
 	InputSchema json.RawMessage
-	// Label is what the panel shows while it runs ("Reading deals").
-	Label string
-	Run   func(ctx context.Context, input json.RawMessage) (any, error)
+	// ReadOnly marks a tool that changes nothing (an MCP annotation).
+	ReadOnly bool
+	Run      func(ctx context.Context, input json.RawMessage) (any, error)
 }
 
 // Toolset is the product's read tools for one caller, and a Close that
@@ -29,18 +30,11 @@ type Toolset struct {
 	Close func()
 }
 
-// ReadTool is one of a product's MCP tools the assistant may read with,
-// and the label the panel shows while it runs.
-type ReadTool struct {
-	Name  string
-	Label string
-}
-
 // MCPTools connects to a product's MCP server built for the caller over an
-// in-memory transport and offers the listed read tools. Every call goes
-// through the product's own handlers, so the same service and permission
-// checks apply as in MCP and the UI.
-func MCPTools(ctx context.Context, srv *mcp.Server, allow []ReadTool) (Toolset, error) {
+// in-memory transport and offers the listed read tools, the ones widgets
+// may read. Every call goes through the product's own handlers, so the same
+// service and permission checks apply as in MCP and the UI.
+func MCPTools(ctx context.Context, srv *mcp.Server, allow []string) (Toolset, error) {
 	ct, st := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)
 	if err != nil {
@@ -63,8 +57,7 @@ func MCPTools(ctx context.Context, srv *mcp.Server, allow []ReadTool) (Toolset, 
 	}
 	var out []Tool
 	for _, t := range list.Tools {
-		i := slices.IndexFunc(allow, func(r ReadTool) bool { return r.Name == t.Name })
-		if i < 0 {
+		if !slices.Contains(allow, t.Name) {
 			continue
 		}
 		schema, err := json.Marshal(t.InputSchema)
@@ -73,7 +66,7 @@ func MCPTools(ctx context.Context, srv *mcp.Server, allow []ReadTool) (Toolset, 
 		}
 		name := t.Name
 		out = append(out, Tool{
-			Name: name, Description: t.Description, InputSchema: schema, Label: allow[i].Label,
+			Name: name, Description: t.Description, InputSchema: schema, ReadOnly: true,
 			Run: func(ctx context.Context, input json.RawMessage) (any, error) {
 				var args map[string]any
 				if len(input) > 0 {

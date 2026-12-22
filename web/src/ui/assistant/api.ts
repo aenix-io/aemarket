@@ -1,7 +1,5 @@
-// The assistant's REST and streaming client (docs/design/assistant.md,
-// "HTTP"). Both products serve the same routes under /api/assistant.
-
-import { parseSSE } from "./logic";
+// The assistant's REST client (docs/design/assistant.md, "HTTP"). Both
+// products serve the same routes under /api/assistant.
 
 export const ASSISTANT_API = "/api/assistant";
 
@@ -37,13 +35,24 @@ export interface Catalog {
   events: EventDef[];
 }
 
+export interface PromptInfo {
+  name: string;
+  title: string;
+  description: string;
+}
+
 export interface Status {
-  connected: boolean;
-  model?: string;
   product: string;
-  suggestions: string[];
+  title: string;
   catalog: Catalog;
   can_write: boolean;
+  admin: boolean;
+  /** mcp_url: the MCP endpoint the user's Claude connects to, when the
+   *  server knows its public address. */
+  mcp_url?: string;
+  /** pending: proposals waiting for the user. */
+  pending: number;
+  prompts: PromptInfo[];
 }
 
 export interface Filter {
@@ -161,39 +170,14 @@ export interface Proposal {
   id: string;
   kind: string;
   summary: string;
+  reason?: string;
+  details?: string[];
   payload: unknown;
-  status: "pending" | "applied" | "discarded";
+  status: "pending" | "applied" | "discarded" | "withdrawn";
   change_id?: string;
+  note?: string;
   at: string;
-}
-
-export interface Block {
-  type: string;
-  text?: string;
-  id?: string;
-  name?: string;
-  input?: unknown;
-  is_error?: boolean;
-}
-
-export interface Turn {
-  role: "user" | "assistant";
-  blocks: Block[];
-}
-
-export interface Conversation {
-  id: string;
-  title: string;
-  created: string;
-  updated: string;
-  turns: Turn[];
-  proposals: Proposal[];
-}
-
-export interface ConversationBrief {
-  id: string;
-  title: string;
-  updated: string;
+  decided?: string;
 }
 
 export interface Alert {
@@ -238,11 +222,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const assistantApi = {
   status: () => call<Status>("GET", "/status"),
   space: () => call<Space>("GET", "/space"),
-  conversations: () => call<{ conversations: ConversationBrief[] }>("GET", "/conversations").then((r) => r.conversations),
-  conversation: (id: string) => call<Conversation>("GET", `/conversations/${encodeURIComponent(id)}`),
-  deleteConversation: (id: string) => call<unknown>("DELETE", `/conversations/${encodeURIComponent(id)}`),
-  apply: (conv: string, id: string) => call<{ proposal: Proposal; change: Change }>("POST", `/conversations/${encodeURIComponent(conv)}/proposals/${encodeURIComponent(id)}/apply`, {}),
-  discard: (conv: string, id: string) => call<{ proposal: Proposal }>("POST", `/conversations/${encodeURIComponent(conv)}/proposals/${encodeURIComponent(id)}/discard`, {}),
+  proposals: (status?: Proposal["status"]) => call<{ proposals: Proposal[] }>("GET", `/proposals${status ? `?status=${status}` : ""}`).then((r) => r.proposals),
+  apply: (id: string) => call<{ proposal: Proposal; change: Change }>("POST", `/proposals/${encodeURIComponent(id)}/apply`, {}),
+  discard: (id: string, reason = "") => call<{ proposal: Proposal }>("POST", `/proposals/${encodeURIComponent(id)}/discard`, { reason }),
   saveDashboard: (d: Dashboard) => call<Space>("PUT", `/dashboards/${encodeURIComponent(d.id)}`, d),
   deleteDashboard: (id: string) => call<Space>("DELETE", `/dashboards/${encodeURIComponent(id)}`),
   orderDashboards: (ids: string[]) => call<Space>("POST", "/dashboards/order", { ids }),
@@ -253,54 +235,3 @@ export const assistantApi = {
   alerts: () => call<{ alerts: Alert[]; unread: number }>("GET", "/alerts"),
   readAlerts: (ids: string[] = []) => call<unknown>("POST", "/alerts/read", { ids }),
 };
-
-export type AskEvent =
-  | { event: "conversation"; data: { id: string; title: string } }
-  | { event: "text"; data: { delta: string } }
-  | { event: "tool"; data: { id: string; name: string; label: string; status: "running" | "done" | "failed" } }
-  | { event: "proposal"; data: Proposal }
-  | { event: "done"; data: { conversation: string } }
-  | { event: "error"; data: { detail: string } };
-
-/** ask posts a question and calls on for every event of the streamed
- *  answer; it resolves when the stream ends. */
-export async function ask(input: { conversation?: string; text: string; route?: string }, on: (e: AskEvent) => void, signal?: AbortSignal): Promise<void> {
-  const r = await fetch(`${ASSISTANT_API}/ask`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify(input),
-    signal,
-  });
-  if (!r.ok || !r.body) {
-    let detail = `The server answered ${r.status}.`;
-    try {
-      const j = (await r.json()) as { detail?: string };
-      if (j.detail) {
-        detail = j.detail;
-      }
-    } catch {
-      // the status says enough
-    }
-    throw new AssistantError(r.status, detail);
-  }
-  const reader = r.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    buf += dec.decode(value, { stream: true });
-    const { events, rest } = parseSSE(buf);
-    buf = rest;
-    for (const e of events) {
-      on(e as AskEvent);
-    }
-  }
-  const { events } = parseSSE(buf + "\n\n");
-  for (const e of events) {
-    on(e as AskEvent);
-  }
-}

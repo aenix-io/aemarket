@@ -1,14 +1,17 @@
 // The assistant's provider (docs/design/assistant.md): the status, the
-// user's space (dashboards, preferences, rules, changes) and alerts, the
-// panel's open state and the shell's navigation. AppProviders mounts it, so
-// every product on the kit gets the Ask AI button, ⌘., the palette's Ask
-// row, the panel, "My space" in the sidebar and the /my pages.
+// user's space (dashboards, preferences, rules, changes), the proposals
+// their own Claude made and their alerts, the panel's open state and the
+// shell's navigation. AppProviders mounts it, so every product on the kit
+// gets the Assistant button, ⌘., the palette's assistant commands, the
+// inbox panel, "My space" in the sidebar and the /my pages.
 
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { usePalette } from "../CommandPalette";
+import { useCommands } from "../CommandPalette";
+import type { Command } from "../palette";
 import { useShortcut } from "../Shortcuts";
 import { assistantApi, AssistantError, EMPTY_SPACE, type Prefs, type Space, type Status } from "./api";
+import { MY_BASE } from "./logic";
 
 const Panel = lazy(() => import("./Panel"));
 
@@ -20,17 +23,20 @@ export interface AssistantApi {
   /** loaded: the space has been read from the server. */
   loaded: boolean;
   unread: number;
+  /** pending: proposals from the user's Claude waiting for Apply or Discard. */
+  pending: number;
   open: boolean;
-  /** openPanel shows the panel; with a question it asks it at once. */
-  openPanel: (question?: string) => void;
+  /** openPanel shows the inbox panel, on the alerts tab when asked. */
+  openPanel: (tab?: "proposals" | "alerts") => void;
   closePanel: () => void;
-  /** pending: a question waiting for the panel to ask it. */
-  pending: string | null;
-  takePending: () => string | null;
+  /** tab: the panel's tab to open on. */
+  tab: "proposals" | "alerts";
   setSpace: (s: Space) => void;
   reloadSpace: () => Promise<void>;
-  reloadAlerts: () => Promise<void>;
+  /** reloadInbox reads the pending count and the unread alerts again. */
+  reloadInbox: () => Promise<void>;
   setUnread: (n: number) => void;
+  setPending: (n: number) => void;
   /** navigate: the shell's, set by AppShell. */
   navigate: (to: string) => void;
   bindNavigate: (nav: (to: string) => void) => void;
@@ -59,7 +65,7 @@ export function useScreenPrefs(screen: string): { filters: Record<string, string
   return useMemo(() => ({ filters: s?.filters ?? {}, columns: s?.columns ?? [], fieldOrder: s?.field_order ?? [], loaded: !!ctx?.loaded }), [s, ctx?.loaded]);
 }
 
-const ALERT_POLL_MS = 60_000;
+const INBOX_POLL_MS = 60_000;
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status | null>(null);
@@ -71,21 +77,23 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setLoaded(true);
   }, []);
   const [unread, setUnread] = useState(0);
+  const [pending, setPending] = useState(0);
   const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState<string | null>(null);
+  const [tab, setTab] = useState<"proposals" | "alerts">("proposals");
   const [active, setActive] = useState(false);
   const navRef = useRef<(to: string) => void>((to) => window.location.assign(to));
-  const palette = usePalette();
 
   const reloadSpace = useCallback(async () => {
     setSpace(await assistantApi.space());
   }, [setSpace]);
-  const reloadAlerts = useCallback(async () => {
+  const reloadInbox = useCallback(async () => {
     try {
-      const a = await assistantApi.alerts();
-      setUnread(a.unread);
+      const [st, al] = await Promise.all([assistantApi.status(), assistantApi.alerts()]);
+      setStatus(st);
+      setPending(st.pending);
+      setUnread(al.unread);
     } catch {
-      // alerts come back with the next poll
+      // the counts come back with the next poll
     }
   }, []);
 
@@ -96,9 +104,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       (s) => {
         if (!alive) return;
         setStatus(s);
+        setPending(s.pending);
         setEnabled(true);
         void reloadSpace().catch(() => undefined);
-        void reloadAlerts();
+        void assistantApi.alerts().then((a) => alive && setUnread(a.unread), () => undefined);
       },
       (e) => {
         // 401 before sign-in, 403 without a seat, 404 on a product without
@@ -109,15 +118,22 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [active, reloadSpace, reloadAlerts]);
+  }, [active, reloadSpace]);
 
+  // The user's Claude works elsewhere; its proposals show up here with the
+  // next poll, or at once when the tab comes back into view.
   useEffect(() => {
     if (!enabled) return;
-    const t = window.setInterval(() => {
-      if (document.visibilityState === "visible") void reloadAlerts();
-    }, ALERT_POLL_MS);
-    return () => window.clearInterval(t);
-  }, [enabled, reloadAlerts]);
+    const tick = () => {
+      if (document.visibilityState === "visible") void reloadInbox();
+    };
+    const t = window.setInterval(tick, INBOX_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [enabled, reloadInbox]);
 
   // The user's density wins over the device's appearance setting.
   useEffect(() => {
@@ -125,29 +141,23 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     if (d) document.documentElement.setAttribute("data-density", d);
   }, [space.prefs.density]);
 
-  const openPanel = useCallback((question?: string) => {
-    if (question && question.trim()) setPending(question.trim());
+  const openPanel = useCallback((t?: "proposals" | "alerts") => {
+    setTab(t ?? "proposals");
     setOpen(true);
   }, []);
   const closePanel = useCallback(() => setOpen(false), []);
-  const takePending = useCallback(() => {
-    let q: string | null = null;
-    setPending((p) => {
-      q = p;
-      return null;
-    });
-    return q;
-  }, []);
 
-  useShortcut("mod+.", () => (open ? closePanel() : openPanel()), { label: "Ask AI", group: "Global", enabled });
+  useShortcut("mod+.", () => (open ? closePanel() : openPanel()), { label: "Assistant proposals", group: "Global", enabled });
 
-  useEffect(() => {
-    if (!palette || !enabled) return;
-    palette.registry.ask = (text) => openPanel(text);
-    return () => {
-      palette.registry.ask = null;
-    };
-  }, [palette, enabled, openPanel]);
+  useCommands((): Command[] =>
+    enabled
+      ? [
+          { id: "assistant:proposals", label: "Assistant proposals", icon: "sparkle", kind: "command", keywords: ["claude", "ai", "apply", "inbox"], detail: pending ? `${pending} waiting` : undefined, shortcut: "mod+.", run: () => openPanel() },
+          { id: "assistant:alerts", label: "My alerts", icon: "bell", kind: "command", keywords: ["notifications"], run: () => openPanel("alerts") },
+          { id: "assistant:connect", label: "Connect your Claude", icon: "link", kind: "nav", keywords: ["mcp", "claude code", "claude desktop", "ai", "assistant"], run: () => navRef.current(`${MY_BASE}/claude`) },
+        ]
+      : [],
+  );
 
   const savePrefs = useCallback(async (p: Prefs, summary: string) => {
     setSpace(await assistantApi.setPrefs(p, summary));
@@ -160,15 +170,16 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       space,
       loaded,
       unread,
+      pending,
       open,
       openPanel,
       closePanel,
-      pending,
-      takePending,
+      tab,
       setSpace,
       reloadSpace,
-      reloadAlerts,
+      reloadInbox,
       setUnread,
+      setPending,
       navigate: (to) => navRef.current(to),
       bindNavigate: (nav) => {
         navRef.current = nav;
@@ -176,7 +187,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       savePrefs,
       activate: () => setActive(true),
     }),
-    [enabled, status, space, loaded, setSpace, unread, open, openPanel, closePanel, pending, takePending, reloadSpace, reloadAlerts, savePrefs],
+    [enabled, status, space, loaded, setSpace, unread, pending, open, openPanel, closePanel, tab, reloadSpace, reloadInbox, savePrefs],
   );
 
   return (

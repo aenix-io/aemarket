@@ -131,7 +131,7 @@ func (g *gzipWriter) close() {
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
-		if r.Method == http.MethodHead || r.URL.Path == "/mcp" || r.URL.Path == AssistantPrefix+"ask" || strings.HasPrefix(r.URL.Path, "/mcp/") || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if r.Method == http.MethodHead || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return
 		}

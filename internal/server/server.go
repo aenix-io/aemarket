@@ -21,6 +21,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/mcptools"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/pkg/platform/assistant"
 	"github.com/aenix-io/aemarket/pkg/platform/authn"
 	"github.com/aenix-io/aemarket/pkg/platform/problem"
 )
@@ -69,7 +70,8 @@ type Config struct {
 	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
 	// only behind them do the forms read X-Forwarded-For.
 	TrustedProxies []netip.Prefix
-	// Assistant is the personal assistant's model, spaces and folder.
+	// Assistant is where the personal assistant keeps spaces, proposals and
+	// alerts.
 	Assistant AssistantConfig
 }
 
@@ -82,6 +84,9 @@ type Server struct {
 	svc      *service.Service
 	handler  http.Handler
 	gate     *authn.Gate
+	// assistant serves the users' spaces and proposals to the UI and the
+	// assistant's tools and prompts over /mcp.
+	assistant *assistant.Assistant
 }
 
 // New builds the server over the service.
@@ -100,6 +105,7 @@ func New(cfg Config, svc *service.Service) *Server {
 		cfg.Now = time.Now
 	}
 	s := &Server{cfg: cfg, svc: svc}
+	s.assistant = s.newAssistant()
 	s.gate = authn.New(s.authConfig())
 	mux := http.NewServeMux()
 	s.gate.Register(mux)
@@ -118,7 +124,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
 	mux.Handle("/mcp", s.mcpHandler())
-	s.registerAssistant(mux)
+	s.assistant.Register(mux, s.assistantCaller)
 	s.registerUI(mux)
 	csp := appCSP(productOrigins(cfg.Products))
 	s.handler = authn.CORS(cfg.CORSOrigins, CORSPrefixes, withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -187,13 +193,17 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-// mcpHandler serves stateless tools to an authenticated bearer principal.
+// mcpHandler serves stateless tools and prompts to an authenticated bearer
+// principal: the product's tools and the assistant's.
 func (s *Server) mcpHandler() http.Handler {
 	inner := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		id, _ := authn.IdentityFrom(r.Context())
 		v := visitorOf(id)
 		srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
 		mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
+		// The employee's own Claude: their personal space, proposals and
+		// prompts, with their rights.
+		s.assistant.AddMCP(srv, s.callerOf(v))
 		return srv
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true,

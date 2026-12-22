@@ -1,18 +1,20 @@
 // The user's own pages: My dashboards (the list: open, rename, reorder,
-// pin to the sidebar, delete), one dashboard with its widgets, and My
-// settings (start page, sidebar, density, per-screen defaults, alert rules
-// and the log of changes with Undo). Nothing here touches other users or
-// the product's global settings.
+// pin to the sidebar, delete), one dashboard with its widgets, My settings
+// (start page, sidebar, density, per-screen defaults, alert rules and the
+// log of changes with Undo) and Connect your Claude (the MCP address, the
+// commands and the prompts). Nothing here touches other users or the
+// product's global settings.
 
 import { useCallback, useEffect, useState } from "react";
 
 import { Icon } from "../icons";
+import { CopyField } from "../Frames";
 import { IconButton } from "../Overlay";
 import { EmptyState, ErrorState, Skeleton } from "../primitives";
 import { useToast } from "../Toast";
 import { assistantApi, type Dashboard, type Prefs, type Screen, type Space, type WidgetData } from "./api";
 import { useAssistant } from "./context";
-import { dashboardHref, moveItem, myRoute } from "./logic";
+import { claudeCodeCommand, connectorName, dashboardHref, mcpURL, moveItem, MY_BASE, myRoute } from "./logic";
 import { WidgetView } from "./Widgets";
 
 function errText(e: unknown): string {
@@ -24,6 +26,7 @@ export function MyScreen({ path }: { path: string }) {
   const r = myRoute(path);
   if (!r) return null;
   if (r.page === "settings") return <MySettings />;
+  if (r.page === "claude") return <ConnectClaude />;
   if (r.page === "dashboard") return <MyDashboard id={r.id ?? ""} />;
   return <MyDashboards />;
 }
@@ -60,16 +63,16 @@ function MyDashboards() {
     <div className="ai-page">
       <header className="ai-page-head">
         <h1>My dashboards</h1>
-        <button type="button" className="ui-btn ui-btn-primary ui-btn-small" onClick={() => a.openPanel()}>
-          <Icon name="sparkle" size={14} /> New with Ask AI
+        <button type="button" className="ui-btn ui-btn-small" onClick={() => a.navigate(`${MY_BASE}/claude`)}>
+          <Icon name="sparkle" size={14} /> Connect your Claude
         </button>
       </header>
-      <p className="ai-page-lead">Dashboards and views you made with the assistant. Only you see them; they read the data with your rights.</p>
+      <p className="ai-page-lead">Dashboards and views your Claude proposed and you applied. Only you see them; they read the data with your rights.</p>
       {list.length === 0 ? (
         <EmptyState
           icon="chart"
-          text="No dashboards yet. Ask the assistant, for example “make me a dashboard of my open deals by stage”."
-          primary={{ label: "Ask AI", run: () => a.openPanel() }}
+          text="No dashboards yet. Ask your Claude, for example “make me a dashboard of my open deals by stage”; it proposes the dashboard and you apply it here."
+          primary={{ label: "Connect your Claude", run: () => a.navigate(`${MY_BASE}/claude`) }}
         />
       ) : (
         <ul className="ai-dlist">
@@ -147,9 +150,6 @@ function MyDashboard({ id }: { id: string }) {
           <button type="button" className="ui-btn ui-btn-small" onClick={load}>
             Refresh
           </button>
-          <button type="button" className="ui-btn ui-btn-small" onClick={() => a.openPanel()}>
-            <Icon name="sparkle" size={14} /> Change with Ask AI
-          </button>
           <IconButton icon="star" label={d.pinned ? "Unpin from the sidebar" : "Pin to the sidebar"} pressed={d.pinned} onClick={() => void run(() => assistantApi.saveDashboard({ ...d, pinned: !d.pinned }))} />
           <IconButton
             icon="trash"
@@ -201,11 +201,8 @@ function MySettings() {
     <div className="ai-page ai-settings">
       <header className="ai-page-head">
         <h1>My settings</h1>
-        <button type="button" className="ui-btn ui-btn-small" onClick={() => a.openPanel()}>
-          <Icon name="sparkle" size={14} /> Change with Ask AI
-        </button>
       </header>
-      <p className="ai-page-lead">How the product looks for you alone. The assistant changes these only after you press Apply; every change is logged below and can be undone.</p>
+      <p className="ai-page-lead">How the product looks for you alone. Your Claude changes these only after you press Apply on its proposal; every change is logged below and can be undone.</p>
 
       <section className="ai-set" aria-labelledby="ai-set-start">
         <h2 id="ai-set-start">Start page</h2>
@@ -320,7 +317,7 @@ function MySettings() {
                 <span className="ai-log-when">{new Date(c.at).toLocaleString()}</span>
                 <span className="ai-log-what">
                   {c.summary}
-                  {c.by_assistant && <span className="ai-tag">Ask AI</span>}
+                  {c.by_assistant && <span className="ai-tag">Claude</span>}
                   {c.undone && <span className="ai-tag">undone</span>}
                 </span>
                 {c.undoable && !c.undone && (
@@ -418,5 +415,65 @@ function ScreenSettings({ screen, prefs, save }: { screen: Screen; prefs: Prefs;
         </div>
       )}
     </section>
+  );
+}
+
+/** ConnectClaude: how the user connects their own Claude to the product
+ *  over MCP, and what it can do once connected. */
+function ConnectClaude() {
+  const a = useAssistant();
+  if (!a) return null;
+  const st = a.status;
+  const title = st?.title || st?.product || "this product";
+  const url = mcpURL(st?.mcp_url, window.location.origin);
+  const name = connectorName(st?.product || "product");
+  return (
+    <div className="ai-page ai-connect">
+      <header className="ai-page-head">
+        <h1>Connect your Claude</h1>
+      </header>
+      <p className="ai-page-lead">
+        The assistant in {title} is your own Claude, in claude.ai, Claude Desktop or Claude Code, signed in to {title} as you. It sees exactly what you can see here and nothing more, and it changes nothing by itself: what it proposes waits in Assistant proposals until you press Apply.
+      </p>
+
+      <section className="ai-set" aria-labelledby="ai-connect-url">
+        <h2 id="ai-connect-url">The address of {title} for Claude</h2>
+        <CopyField value={url} what="the MCP address" block />
+      </section>
+
+      <section className="ai-set" aria-labelledby="ai-connect-code">
+        <h2 id="ai-connect-code">Claude Code</h2>
+        <p>Run this command in a terminal, then type /mcp in Claude Code and choose {name} to sign in: a browser window opens {title}, where you allow the access.</p>
+        <CopyField value={claudeCodeCommand(name, url)} what="the Claude Code command" block />
+      </section>
+
+      <section className="ai-set" aria-labelledby="ai-connect-app">
+        <h2 id="ai-connect-app">claude.ai and Claude Desktop</h2>
+        <ol className="ai-steps-list">
+          <li>Open Settings, then Connectors, and choose Add custom connector.</li>
+          <li>Name it {name} and paste the address above.</li>
+          <li>Press Connect, sign in to {title} and allow the access. On a Team or Enterprise plan an owner of the Claude organisation may have to add the connector first.</li>
+        </ol>
+      </section>
+
+      {st && st.prompts.length > 0 && (
+        <section className="ai-set" aria-labelledby="ai-connect-prompts">
+          <h2 id="ai-connect-prompts">Ready-made jobs</h2>
+          <p>
+            Once connected, your Claude lists these prompts. In Claude Code type /mcp__{name}__ and the name; in claude.ai and Claude Desktop pick them from the connector’s menu.
+          </p>
+          <ul className="ai-prompts">
+            {st.prompts.map((p) => (
+              <li key={p.name}>
+                <code>{p.name}</code>
+                <span>
+                  <strong>{p.title}.</strong> {p.description}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }

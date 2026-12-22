@@ -76,9 +76,6 @@ export class CommandRegistry {
   private sources = new Map<number, CommandSource>();
   private seq = 0;
   remote: RemoteSource | null = null;
-  /** ask hands a question to the assistant (AssistantProvider sets it);
-   *  with it the palette offers "Ask AI" for what was typed. */
-  ask: ((text: string) => void) | null = null;
 
   add(src: CommandSource): () => void {
     const id = ++this.seq;
@@ -321,24 +318,4 @@ export function paletteReducer(s: PaletteState, e: PaletteEvent): PaletteState {
     case "reset":
       return PALETTE_START;
   }
-}
-
-/** withAsk adds the "Ask AI" row for a query: first when the query reads
- *  as a question (a leading or trailing "?", or five words and more),
- *  last otherwise; no row for an empty query or a record prefix. */
-export function withAsk(ranked: Ranked[], query: string, ask: ((text: string) => void) | null): Ranked[] {
-  if (!ask) {
-    return ranked;
-  }
-  const raw = query.trim();
-  if (!raw || /^[>@#$]/.test(raw)) {
-    return ranked;
-  }
-  const text = raw.replace(/^\?\s*/, "");
-  if (!text) {
-    return ranked;
-  }
-  const first = raw.startsWith("?") || raw.endsWith("?") || raw.split(/\s+/).length >= 5 || ranked.length === 0;
-  const row: Ranked = { group: "Assistant", items: [{ id: "assistant:ask", label: `Ask AI: ${text}`, icon: "sparkle", shortcut: undefined, run: () => ask(text) }] };
-  return first ? [row, ...ranked] : [...ranked, row];
 }

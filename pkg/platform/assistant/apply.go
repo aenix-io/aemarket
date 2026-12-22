@@ -81,32 +81,24 @@ func dropDashboard(s *Space, id string) (any, error) {
 	return before, nil
 }
 
-// ApplyProposal applies a pending proposal of one of the caller's
-// conversations and returns the change it made.
-func (a *Assistant) ApplyProposal(ctx context.Context, c Caller, convID, propID string) (Proposal, Change, error) {
-	conv, err := a.cfg.Files.Conversation(c.Login, convID)
+// ApplyProposal applies one of the caller's pending proposals as the
+// caller and returns the change it made. A proposal is found only among
+// the caller's own, so nobody applies another user's.
+func (a *Assistant) ApplyProposal(ctx context.Context, c Caller, id string) (Proposal, Change, error) {
+	p, err := a.proposal(c, id)
 	if err != nil {
-		return Proposal{}, Change{}, err
+		return p, Change{}, err
 	}
-	i := slices.IndexFunc(conv.Proposals, func(p Proposal) bool { return p.ID == propID })
-	if i < 0 {
-		return Proposal{}, Change{}, ErrNotFound
-	}
-	p := conv.Proposals[i]
-	if p.Status != "pending" {
+	if p.Status != StatusPending {
 		return p, Change{}, conflict("this proposal was already %s", p.Status)
 	}
 	ch, err := a.applyKind(ctx, c, p)
 	if err != nil {
 		return p, ch, err
 	}
-	p.Status, p.ChangeID = "applied", ch.ID
-	conv.Proposals[i] = p
-	if err := a.cfg.Files.SaveConversation(c.Login, conv); err != nil {
-		return p, ch, err
-	}
+	p, err = a.decide(c, id, StatusApplied, ch.ID, "")
 	ch.Undoable = true
-	return p, ch, nil
+	return p, ch, err
 }
 
 // applyKind makes the change a proposal describes, by its kind.
@@ -203,23 +195,6 @@ func (a *Assistant) applyKind(ctx context.Context, c Caller, p Proposal) (Change
 		return ch, badRequest("unknown proposal kind %q", p.Kind)
 	}
 	return ch, nil
-}
-
-// DiscardProposal marks a pending proposal discarded.
-func (a *Assistant) DiscardProposal(c Caller, convID, propID string) (Proposal, error) {
-	conv, err := a.cfg.Files.Conversation(c.Login, convID)
-	if err != nil {
-		return Proposal{}, err
-	}
-	i := slices.IndexFunc(conv.Proposals, func(p Proposal) bool { return p.ID == propID })
-	if i < 0 {
-		return Proposal{}, ErrNotFound
-	}
-	if conv.Proposals[i].Status != "pending" {
-		return conv.Proposals[i], conflict("this proposal was already %s", conv.Proposals[i].Status)
-	}
-	conv.Proposals[i].Status = "discarded"
-	return conv.Proposals[i], a.cfg.Files.SaveConversation(c.Login, conv)
 }
 
 func (a *Assistant) action(name string) (Action, bool) {
