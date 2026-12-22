@@ -19,8 +19,8 @@ import (
 //
 // Only the replay of local commits onto a moved remote and the reload that
 // follows it take writeMu. The push sends pushRef, a ref the sync alone
-// writes: the branch ref is rewritten in place by every commit, and a push
-// that read it mid-write would find it empty.
+// writes: the head as the round saw it, which commits made during the push
+// do not move.
 
 // pushRef is the local ref the sync pushes: the head as it stood when the
 // round began. Its name predates the package and is kept, since the

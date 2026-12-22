@@ -17,7 +17,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
-	"github.com/go-git/go-git/v5/plumbing/transport/server"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
@@ -99,11 +98,11 @@ func fileEndpoint(ep *transport.Endpoint) *transport.Endpoint {
 }
 
 func (g *gate) NewUploadPackSession(ep *transport.Endpoint, auth transport.AuthMethod) (transport.UploadPackSession, error) {
-	return server.DefaultServer.NewUploadPackSession(fileEndpoint(ep), auth)
+	return gitdb.FileServer.NewUploadPackSession(fileEndpoint(ep), auth)
 }
 
 func (g *gate) NewReceivePackSession(ep *transport.Endpoint, auth transport.AuthMethod) (transport.ReceivePackSession, error) {
-	s, err := server.DefaultServer.NewReceivePackSession(fileEndpoint(ep), auth)
+	s, err := gitdb.FileServer.NewReceivePackSession(fileEndpoint(ep), auth)
 	if err != nil {
 		return nil, err
 	}
@@ -305,9 +304,9 @@ func TestLooseObjectsArePackedInProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, 10*time.Second, "the remote catches up", func() bool { return remoteHead(t, remote) == st.Head() })
-	if n := gitdb.LooseObjects(dir); n >= 60 {
-		t.Fatalf("%d loose objects left after packing", n)
-	}
+	// The packing runs after the push that moved the remote, so the
+	// remote can catch up a moment before the loose objects are packed.
+	eventually(t, 10*time.Second, "the loose objects left by the last writes are packed", func() bool { return gitdb.LooseObjects(dir) < 60 })
 	fresh := openFresh(t, gitstore.Remote{URL: remote})
 	if got := fresh.count(); got != 61 {
 		t.Fatalf("a fresh clone reads %d items, want 61", got)
