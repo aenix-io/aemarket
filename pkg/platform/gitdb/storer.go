@@ -1,15 +1,14 @@
 package gitdb
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"sync"
 	"time"
 
-	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/storer"
-	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
 // lockedStorer is the clone's on-disk storer with its object store made
@@ -17,16 +16,16 @@ import (
 // in a plain map that a read fills lazily, a new pack adds to and Reindex
 // drops, so a commit, a push, a fetch and a repack running at the same time
 // could corrupt it. Each object operation takes mu; the references are
-// files written whole by one owner each (the branch by commits and replays
-// under writeMu, the tracking and push refs by the sync under syncMu) and
-// pass straight through.
+// written atomically by refStorer (refs.go), one owner each (the branch by
+// commits and replays under writeMu, the tracking and push refs by the
+// sync under syncMu).
 type lockedStorer struct {
-	*filesystem.Storage
+	*refStorer
 	mu sync.Mutex
 }
 
 func newStorer(dir string) *lockedStorer {
-	return &lockedStorer{Storage: filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())}
+	return &lockedStorer{refStorer: newRefStorer(dir)}
 }
 
 func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
@@ -41,11 +40,28 @@ func (s *lockedStorer) DeltaObject(t plumbing.ObjectType, h plumbing.Hash) (plum
 	return s.Storage.DeltaObject(t, h)
 }
 
-func (s *lockedStorer) SetEncodedObject(o plumbing.EncodedObject) (plumbing.Hash, error) {
+// SetEncodedObject writes a loose object. go-git creates the object's
+// fan-out directory (objects/xx) and then renames the finished temporary
+// file into it; an outside git repack -d removes the fan-out directories it
+// emptied, and when it does so between the two steps the rename fails with
+// "no such file or directory". git itself creates the directory again and
+// renames once more in that case; this does the same by writing the object
+// again, a bounded number of times.
+func (s *lockedStorer) SetEncodedObject(o plumbing.EncodedObject) (h plumbing.Hash, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.Storage.SetEncodedObject(o)
+	for range looseWriteAttempts {
+		h, err = s.Storage.SetEncodedObject(o)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return h, err
+		}
+	}
+	return h, err
 }
+
+// looseWriteAttempts bounds the writes of one loose object whose fan-out
+// directory an outside repack removed meanwhile.
+const looseWriteAttempts = 5
 
 func (s *lockedStorer) HasEncodedObject(h plumbing.Hash) error {
 	s.mu.Lock()

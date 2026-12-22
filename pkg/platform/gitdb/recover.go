@@ -21,10 +21,11 @@ import (
 
 // Starting over an existing clone. The clone holds every write the server
 // acknowledged, pushed or not, so it is never deleted while it holds a
-// commit. Its branch ref can still come up empty: go-git rewrites the ref
-// file in place, and a crash or a full volume between the truncation and
-// the write leaves it with no hash. Open then finds the head again from
-// the clone's own objects.
+// commit. Refs are written atomically (refs.go), but a clone written by an
+// earlier version, which let go-git rewrite the ref file in place, can
+// still hold an empty branch ref: a crash or a full volume between the
+// truncation and the write left it with no hash. Open then finds the head
+// again from the clone's own objects.
 
 // ErrUnrecoverable is returned by Open when the clone holds commits but its
 // branch could not be found again; nothing is deleted.

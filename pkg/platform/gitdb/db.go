@@ -66,9 +66,8 @@ type DB struct {
 	kick chan struct{}
 	// syncMu single-flights a sync round (push, fetch, replay).
 	syncMu sync.Mutex
-	// writeMu keeps a commit and a replay or push apart: the on-disk
-	// storer rewrites the branch ref in place, and a push reading it
-	// mid-write finds it empty.
+	// writeMu keeps a commit and a replay apart: both move the branch, and
+	// a replay must see every commit made before it.
 	writeMu sync.Mutex
 	// lastErr is the latest sync failure, for health; nil when in step.
 	errMu   sync.Mutex
@@ -103,6 +102,9 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	}
 	dir, remote, opts := o.Dir, o.Remote, o.Git
 	opts.Dir = dir
+	if err := removeRefTemps(dir); err != nil {
+		return nil, fmt.Errorf("%s: remove the temporary ref files of %s: %w", name, dir, err)
+	}
 	storer := newStorer(dir)
 	repo := gitstore.Open(storer, opts)
 	if repo.Head().IsZero() {
