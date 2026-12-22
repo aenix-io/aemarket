@@ -32,7 +32,7 @@ func (a *Assistant) AddMCP(srv *mcp.Server, c Caller) {
 			}
 			v, err := t.Run(ctx, in)
 			if err != nil {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+				return toolError(err), nil
 			}
 			raw, err := json.Marshal(v)
 			if err != nil {
@@ -391,4 +391,10 @@ func (a *Assistant) proposalTools(c Caller) []Tool {
 			},
 		},
 	}
+}
+
+// toolError is a refusal or a mistake in the input, returned to Claude as
+// the tool's result so it can correct the call, not as a protocol error.
+func toolError(err error) *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
 }
