@@ -82,20 +82,6 @@ func TestRateLimiter(t *testing.T) {
 	}
 }
 
-func TestRateLimiterSweepsIdleKeys(t *testing.T) {
-	l := NewRateLimiter(Rate{Limit: 2, Per: time.Second})
-	for i := 0; i < sweepEvery-1; i++ {
-		l.Allow(strings.Repeat("x", i%50+1), t0)
-	}
-	if l.Len() != 50 {
-		t.Fatalf("tracked %d keys", l.Len())
-	}
-	l.Allow("fresh", t0.Add(time.Hour)) // the sweeping call
-	if l.Len() != 1 {
-		t.Fatalf("after the sweep %d keys", l.Len())
-	}
-}
-
 func TestTurnstile(t *testing.T) {
 	var got map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -15,13 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aenix-io/aemarket/pkg/platform/ratelimit"
 )
 
 // The names of the guard's fields in a submission. Form field keys start
@@ -157,11 +158,11 @@ func (g *Guard) Check(slug, token string, now time.Time) error {
 	return nil
 }
 
-// Rate is one limit: at most Limit requests per Per, refilled evenly.
-type Rate struct {
-	Limit int
-	Per   time.Duration
-}
+// Rate is one limit of a RateLimiter.
+type Rate = ratelimit.Rate
+
+// RateLimiter limits the submissions of a key (pkg/platform/ratelimit).
+type RateLimiter = ratelimit.Limiter
 
 // DefaultRates are the per-IP limits of submissions: 5 a minute and 30 an
 // hour.
@@ -172,104 +173,12 @@ var DefaultRates = []Rate{{Limit: 5, Per: time.Minute}, {Limit: 30, Per: time.Ho
 // traffic and far below what fills the CRM with leads.
 var DefaultFormRates = []Rate{{Limit: 20, Per: time.Minute}, {Limit: 200, Per: time.Hour}}
 
-type bucket struct {
-	tokens []float64
-	last   time.Time
-}
-
-// RateLimiter is a token bucket per key (a visitor's IP) for each rate, in
-// memory: a request passes when every bucket has a token. Idle keys whose
-// buckets are full again are swept away as the limiter is used.
-type RateLimiter struct {
-	mu      sync.Mutex
-	rates   []Rate
-	buckets map[string]*bucket
-	calls   int
-}
-
 // NewRateLimiter makes a limiter with the rates; DefaultRates without any.
 func NewRateLimiter(rates ...Rate) *RateLimiter {
 	if len(rates) == 0 {
 		rates = DefaultRates
 	}
-	return &RateLimiter{rates: rates, buckets: map[string]*bucket{}}
-}
-
-// sweepEvery is how many calls pass between sweeps of idle keys.
-const sweepEvery = 1024
-
-// Allow takes a token from each of the key's buckets at now; when one is
-// empty it takes nothing and returns false with the wait until a token is
-// back.
-func (l *RateLimiter) Allow(key string, now time.Time) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.calls++
-	if l.calls%sweepEvery == 0 {
-		l.sweep(now)
-	}
-	b, ok := l.buckets[key]
-	if !ok {
-		b = &bucket{tokens: make([]float64, len(l.rates)), last: now}
-		for i, r := range l.rates {
-			b.tokens[i] = float64(r.Limit)
-		}
-		l.buckets[key] = b
-	}
-	l.refill(b, now)
-	var wait time.Duration
-	for i, r := range l.rates {
-		if b.tokens[i] < 1 {
-			per := r.Per / time.Duration(r.Limit)
-			w := time.Duration(math.Ceil((1 - b.tokens[i]) * float64(per)))
-			if w > wait {
-				wait = w
-			}
-		}
-	}
-	if wait > 0 {
-		return false, wait
-	}
-	for i := range l.rates {
-		b.tokens[i]--
-	}
-	return true, 0
-}
-
-func (l *RateLimiter) refill(b *bucket, now time.Time) {
-	elapsed := now.Sub(b.last)
-	if elapsed <= 0 {
-		return
-	}
-	for i, r := range l.rates {
-		b.tokens[i] = math.Min(float64(r.Limit), b.tokens[i]+elapsed.Seconds()*float64(r.Limit)/r.Per.Seconds())
-	}
-	b.last = now
-}
-
-// sweep drops the keys whose buckets are full again: they hold nothing a
-// fresh bucket would not.
-func (l *RateLimiter) sweep(now time.Time) {
-	for k, b := range l.buckets {
-		l.refill(b, now)
-		full := true
-		for i, r := range l.rates {
-			if b.tokens[i] < float64(r.Limit) {
-				full = false
-				break
-			}
-		}
-		if full {
-			delete(l.buckets, k)
-		}
-	}
-}
-
-// Len is the number of keys the limiter tracks.
-func (l *RateLimiter) Len() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.buckets)
+	return ratelimit.New(rates...)
 }
 
 // TurnstileEndpoint is Cloudflare's verification endpoint.
