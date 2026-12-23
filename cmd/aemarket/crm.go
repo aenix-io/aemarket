@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,7 @@ const crmUsage = `Usage: aemarket crm <command> [flags]
 Commands:
   dump-pipedrive    download a Pipedrive account into a dump directory
   import-pipedrive  import a dump into the data repository
+  merge-mail        make one of the mail threads imported from Pipedrive and synced from Gmail
   load-forms        load form definitions (YAML) into the data repository
 
 Run "aemarket crm <command> -h" for the flags.
@@ -48,6 +50,8 @@ func runCRM(args []string, env func(string) string, stderr io.Writer) error {
 		err = dumpPipedrive(args[1:], env, stderr)
 	case "import-pipedrive":
 		err = importPipedrive(args[1:], env, stderr)
+	case "merge-mail":
+		err = mergeMail(args[1:], env, stderr)
 	case "load-forms":
 		err = loadForms(args[1:], env, stderr)
 	case "help", "-h", "--help":
@@ -302,6 +306,12 @@ func importPipedrive(args []string, env func(string) string, stderr io.Writer) e
 	}
 	_, _ = fmt.Fprint(stdout, r.Text())
 	if c.DryRun {
+		d := st.Data()
+		ids := mailIDs(r.Mail)
+		d.CRM.Mail = append(slices.DeleteFunc(slices.Clone(d.CRM.Mail), func(t sales.MailThread) bool { return ids[t.ID] }), r.Mail...)
+		if n := len(sales.PlanMailMerge(d, ids).DeleteThreads); n > 0 {
+			_, _ = fmt.Fprintf(stdout, "Mail threads that Gmail has as well, to be merged with those: %d\n", n)
+		}
 		_, _ = fmt.Fprintln(stdout, "\nDry run: nothing written.")
 		return nil
 	}
@@ -425,7 +435,23 @@ func (w importWriter) ApplyImport(actor string, r pdimport.Result) error {
 			return fmt.Errorf("%s: %w", s.what, err)
 		}
 	}
-	return w.applyTargets(actor, r.Targets)
+	if err := w.applyTargets(actor, r.Targets); err != nil {
+		return err
+	}
+	// A conversation the Gmail sync has as well becomes one thread.
+	if m := sales.PlanMailMerge(w.st.Data(), mailIDs(r.Mail)); !m.Empty() {
+		return w.st.Apply(actor, w.summary(fmt.Sprintf("%d mail threads merged with their Gmail records", len(m.DeleteThreads))), mailMergeChange(m))
+	}
+	return nil
+}
+
+// mailIDs names the threads an import writes.
+func mailIDs(ts []sales.MailThread) map[string]bool {
+	ids := map[string]bool{}
+	for _, t := range ts {
+		ids[t.ID] = true
+	}
+	return ids
 }
 
 // applyTargets writes the categories' crm_targets the settings still lack

@@ -1799,6 +1799,9 @@ func (pl *planner) threadIDs() {
 		if x.PipedriveID != 0 {
 			old[x.PipedriveID] = x.ID
 		}
+		for _, id := range x.PipedriveIDs {
+			old[id] = x.ID
+		}
 	}
 	for _, t := range pl.d.MailThreads {
 		id := old[int(t.ID)]
@@ -1820,9 +1823,13 @@ func (pl *planner) threadIDs() {
 
 func (pl *planner) files() {
 	old := map[int]int{}
+	merged := map[int]bool{} // on record as another file of the same bytes
 	for i, x := range pl.ex.CRM.Files {
 		if x.PipedriveID != 0 {
 			old[x.PipedriveID] = i
+		}
+		for _, id := range x.PipedriveIDs {
+			old[id], merged[id] = i, true
 		}
 	}
 	files := append([]PDFile(nil), pl.d.Files...)
@@ -1833,6 +1840,12 @@ func (pl *planner) files() {
 			continue
 		}
 		j, had := old[int(x.ID)]
+		if merged[int(x.ID)] {
+			pl.count(KindFiles, false, false)
+			pl.msgFiles[int(x.MailMessageID)] = append(pl.msgFiles[int(x.MailMessageID)],
+				msgFile{id: pl.ex.CRM.Files[j].ID, cid: strings.Trim(string(x.CID), "<> "), fileName: x.FileName})
+			continue
+		}
 		blob, ok := pl.d.Blobs[int(x.ID)]
 		if !ok {
 			pl.rep.FilesNoBytes++
@@ -2076,7 +2089,12 @@ func (pl *planner) mail() {
 		if x.PipedriveID != 0 {
 			old[x.PipedriveID] = i
 		}
+		for _, id := range x.PipedriveIDs {
+			old[id] = i
+		}
 	}
+	gmail := map[string]sales.MailThread{}
+	have := takenOver(pl.ex.CRM.Mail)
 	pl.mailData = sales.Dataset{People: append([]sales.Person(nil), pl.people...), Companies: append([]sales.Company(nil), pl.companies...)}
 	sort.SliceStable(pl.mailData.People, func(i, j int) bool { return pl.mailData.People[i].ID < pl.mailData.People[j].ID })
 	sort.SliceStable(pl.mailData.Companies, func(i, j int) bool { return pl.mailData.Companies[i].ID < pl.mailData.Companies[j].ID })
@@ -2107,6 +2125,17 @@ func (pl *planner) mail() {
 			th = pl.ex.CRM.Mail[j]
 		}
 		tl := &threadLinks{pl: pl, seen: map[string]bool{}}
+		if had && th.GmailThreadID != "" {
+			// Merged with the Gmail record of the conversation: that one is
+			// kept, and only takes messages it does not have.
+			if g, ok := gmail[th.ID]; ok {
+				th = g
+			}
+			g, added := lacking(th, strings.TrimSpace(string(t.Subject)), pl.messages(msgs, tl), have)
+			gmail[th.ID] = g
+			pl.count(KindMail, false, added)
+			continue
+		}
 		tl.add(t.Parties.From)
 		tl.add(t.Parties.To)
 		tl.add(t.Parties.Cc)
@@ -2139,6 +2168,43 @@ func (pl *planner) mail() {
 			pl.res.Mail = append(pl.res.Mail, th)
 		}
 	}
+	for _, x := range pl.ex.CRM.Mail {
+		if g, ok := gmail[x.ID]; ok && !same(x, g) {
+			pl.res.Mail = append(pl.res.Mail, g)
+		}
+	}
+}
+
+// takenOver are the Pipedrive messages the Gmail threads took over.
+func takenOver(ts []sales.MailThread) map[int]bool {
+	have := map[int]bool{}
+	for _, x := range ts {
+		for _, m := range x.Messages {
+			if x.GmailThreadID != "" && m.PipedriveID != 0 {
+				have[m.PipedriveID] = true
+			}
+		}
+	}
+	return have
+}
+
+// lacking is a merged thread with the messages of its Pipedrive record it
+// does not have yet; false when it has them all.
+func lacking(t sales.MailThread, subject string, msgs []sales.MailMessage, have map[int]bool) (sales.MailThread, bool) {
+	n := len(t.Messages)
+	for _, m := range msgs {
+		if !have[m.PipedriveID] && !slices.ContainsFunc(t.Messages, func(x sales.MailMessage) bool {
+			return x.PipedriveID == 0 && sales.SameMail(x, t.Subject, m, subject)
+		}) {
+			t.Messages = append(slices.Clone(t.Messages), m)
+			t.At = max(t.At, m.At)
+		}
+	}
+	if len(t.Messages) == n {
+		return t, false
+	}
+	sort.SliceStable(t.Messages, func(i, j int) bool { return t.Messages[i].At < t.Messages[j].At })
+	return t, true
 }
 
 // --- checks -----------------------------------------------------------

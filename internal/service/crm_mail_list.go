@@ -256,7 +256,7 @@ func (s *Service) MailThreadWithFiles(who Visitor, id string) (MailThreadView, e
 		}
 	}
 	for _, f := range d.CRM.Files {
-		if f.ThreadID == id || ids[f.ID] {
+		if f.ThreadID == t.ID || ids[f.ID] {
 			v.Files = append(v.Files, f)
 		}
 	}

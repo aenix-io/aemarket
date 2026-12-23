@@ -383,6 +383,13 @@ type MailThread struct {
 	At           string        `yaml:"at" json:"at"` // the latest message
 	Messages     []MailMessage `yaml:"messages" json:"messages"`
 	PipedriveID  int           `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// MergedIDs are the ids of the threads merged into this one, so that
+	// their addresses still work; PipedriveIDs the Pipedrive ids of the
+	// second and later ones (mail_merge.go).
+	MergedIDs    []string `yaml:"merged_ids,omitempty" json:"merged_ids,omitempty"`
+	PipedriveIDs []int    `yaml:"pipedrive_ids,omitempty" json:"-"`
+	// DealPicked: a user chose the thread's deal, or that it has none.
+	DealPicked bool `yaml:"deal_picked,omitempty" json:"-"`
 	// PipedriveSync is what the Pipedrive import last wrote here.
 	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
 	// MailboxID and GmailThreadID name the mailbox the thread lives in and
@@ -405,19 +412,23 @@ type MailThread struct {
 
 // File is one file's metadata; the bytes live in the blob store by SHA256.
 type File struct {
-	ID            string         `yaml:"-" json:"id"`
-	Name          string         `yaml:"name" json:"name"`
-	Size          int64          `yaml:"size" json:"size"`
-	Type          string         `yaml:"type,omitempty" json:"type,omitempty"` // MIME type
-	SHA256        string         `yaml:"sha256" json:"sha256"`
-	Inline        bool           `yaml:"inline,omitempty" json:"inline,omitempty"` // an image inside a mail body
-	By            string         `yaml:"by,omitempty" json:"by,omitempty"`
-	At            string         `yaml:"at" json:"at"`
-	DealID        string         `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	CompanyID     string         `yaml:"company_id,omitempty" json:"company_id,omitempty"`
-	PersonIDs     []string       `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
-	ThreadID      string         `yaml:"thread_id,omitempty" json:"thread_id,omitempty"`
-	PipedriveID   int            `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	ID          string   `yaml:"-" json:"id"`
+	Name        string   `yaml:"name" json:"name"`
+	Size        int64    `yaml:"size" json:"size"`
+	Type        string   `yaml:"type,omitempty" json:"type,omitempty"` // MIME type
+	SHA256      string   `yaml:"sha256" json:"sha256"`
+	Inline      bool     `yaml:"inline,omitempty" json:"inline,omitempty"` // an image inside a mail body
+	By          string   `yaml:"by,omitempty" json:"by,omitempty"`
+	At          string   `yaml:"at" json:"at"`
+	DealID      string   `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
+	CompanyID   string   `yaml:"company_id,omitempty" json:"company_id,omitempty"`
+	PersonIDs   []string `yaml:"person_ids,omitempty" json:"person_ids,omitempty"`
+	ThreadID    string   `yaml:"thread_id,omitempty" json:"thread_id,omitempty"`
+	PipedriveID int      `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	// MergedIDs and PipedriveIDs are those of the other records of the same
+	// bytes that went when their threads were merged (mail_merge.go).
+	MergedIDs     []string       `yaml:"merged_ids,omitempty" json:"merged_ids,omitempty"`
+	PipedriveIDs  []int          `yaml:"pipedrive_ids,omitempty" json:"-"`
 	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
 	Extra         map[string]any `yaml:",inline" json:"-"`
 }

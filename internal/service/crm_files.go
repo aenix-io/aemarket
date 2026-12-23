@@ -100,7 +100,7 @@ func (s *Service) UploadFile(actor, name string, r io.Reader, links FileLinks) (
 // File is one file's metadata.
 func (s *Service) File(id string) (model.File, error) {
 	for _, f := range s.store.Data().CRM.Files {
-		if f.ID == id {
+		if f.ID == id || slices.Contains(f.MergedIDs, id) {
 			return f, nil
 		}
 	}
