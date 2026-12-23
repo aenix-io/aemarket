@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/aenix-io/aemarket/internal/forms"
 	"github.com/aenix-io/aemarket/internal/service"
 )
 
@@ -99,10 +98,7 @@ func (s *Server) confirmPage(w http.ResponseWriter, r *http.Request) {
 
 // confirm records the click of the button.
 func (s *Server) confirm(w http.ResponseWriter, r *http.Request) {
-	// The address goes into the consent record: behind our proxies it is
-	// read from X-Forwarded-For, as the forms read it.
-	ip := forms.ClientIP(r, s.cfg.TrustedProxies)
-	info, err := s.svc.ConfirmConsent(r.URL.Query().Get("t"), ip)
+	info, err := s.svc.ConfirmConsent(r.URL.Query().Get("t"))
 	if err != nil {
 		if _, ok := service.AsError(err); !ok {
 			s.cfg.Logger.Warn("confirm consent", "err", err)

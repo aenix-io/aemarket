@@ -10,7 +10,7 @@ import (
 )
 
 func consented(p Person) Person {
-	p.Consent = &Consent{Source: "form:newsletter", Text: "Send me the newsletter", At: "2026-11-01T10:00:00Z", IP: "192.0.2.1", Marketing: true}
+	p.Consent = &Consent{Source: "form:newsletter", Text: "Send me the newsletter", At: "2026-11-01T10:00:00Z", Marketing: true}
 	return p
 }
 

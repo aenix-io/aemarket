@@ -102,14 +102,14 @@ func TestConsentFromSubmission(t *testing.T) {
 		{"nothing", demo, map[string]any{}, true, false, ""},
 	}
 	for _, c := range cases {
-		got := ConsentFromSubmission(c.form, c.answers, "2026-12-01T10:00:00Z", "192.0.2.7")
+		got := ConsentFromSubmission(c.form, c.answers, "2026-12-01T10:00:00Z", "https://a.io/x")
 		if c.nilWant {
 			if got != nil {
 				t.Errorf("%s: %+v", c.name, got)
 			}
 			continue
 		}
-		if got == nil || got.Marketing != c.marketing || got.Text != c.text || got.Source != "form:"+c.form.Slug || got.IP != "192.0.2.7" {
+		if got == nil || got.Marketing != c.marketing || got.Text != c.text || got.Source != "form:"+c.form.Slug || got.Page != "https://a.io/x" {
 			t.Errorf("%s: %+v", c.name, got)
 		}
 	}

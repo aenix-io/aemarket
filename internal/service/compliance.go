@@ -536,9 +536,8 @@ func (s *Service) ConsentLookup(token string) (ConsentInfo, error) {
 }
 
 // ConfirmConsent records the confirmation click: the pending marketing
-// consent becomes the person's, with the time and the address of the
-// click.
-func (s *Service) ConfirmConsent(token, ip string) (ConsentInfo, error) {
+// consent becomes the person's, with the time of the click.
+func (s *Service) ConfirmConsent(token string) (ConsentInfo, error) {
 	info, err := s.ConsentLookup(token)
 	if err != nil || info.Done {
 		return info, err
@@ -548,7 +547,7 @@ func (s *Service) ConfirmConsent(token, ip string) (ConsentInfo, error) {
 	if err != nil {
 		return info, err
 	}
-	p, _ = model.ConfirmConsent(p, s.stamp(), ip)
+	p, _ = model.ConfirmConsent(p, s.stamp())
 	if err := s.store.Apply(model.FormBy, "confirm the marketing consent of "+p.ID, store.Change{People: []model.Person{p}}); err != nil {
 		return info, err
 	}

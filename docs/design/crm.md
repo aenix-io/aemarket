@@ -241,7 +241,7 @@ thousand separators: "50,000" and, on a German form, "50.000" are 50000; the
 decimal mark follows the form's language.
 
 A submission keeps every answer, the UTM parameters and the page it came from,
-the visitor's IP and user agent, and what it created: `person_id`,
+and what it created: `person_id`,
 `company_id`, `deal_id`, with `created` recording which of them it made and
 a print of each as it was made, and `mailed_at` or `mail_error` once the
 form's mail was sent or could not be (no sender identity, no relay, a
@@ -781,8 +781,9 @@ mailboxes and never from the main domain:
 - the content check before sending flags spam words in the subject, an
   image-only body, a missing plain-text part, too many links and links to
   shorteners;
-- consent is recorded per person (`consent`: source, text, time, IP), and
-  people without consent for marketing are not in a campaign's audience;
+- consent is recorded per person (`consent`: source, text, version of the
+  text, page, method, time), and people without consent for marketing are not
+  in a campaign's audience;
 - bounces and complaints come back by the relay's webhook (SES through SNS)
   and are matched to the recipient.
 
@@ -806,8 +807,9 @@ true unless set to false), `status`, `stats` and the per-recipient
 `from_name`, `from_email` on the sending subdomain, `reply_to`,
 `postal_address`), the suppression list in `crm/suppressions.yaml` (`email`,
 `reason`: `unsubscribed`, `hard_bounce`, `complaint` or `manual`, `at`,
-`source`). A person carries `consent` (`source`, `text`, `at`, `ip`,
-`marketing`). `CRMData` has `Campaigns`, `Senders` and `Suppressions` for the
+`source`). A person carries `consent` (`source`, `text`, `at`, `page`,
+`method`: `checkbox` or `double_opt_in`, `marketing`, `form_version`,
+`confirmed_at`). `CRMData` has `Campaigns`, `Senders` and `Suppressions` for the
 store to fill.
 
 The blocks are `heading` (level 1–3), `text` and `quote` in limited Markdown
@@ -1042,6 +1044,14 @@ the server stopped, push with `--force --mirror`, then replace every clone
 (the server's `--data` directory included). Backups made before the purge
 (bundles, the backup repository) still hold the erased data and must be
 deleted or purged the same way.
+
+The visitor's IP address and user agent are not stored with a submission or
+a consent: the address is read only while the request is answered, by the
+rate limit (in memory) and the captcha check. Older versions stored both.
+Such records still read, and lose the two fields when they are next written;
+`aemarket gdpr scrub-visitors --repo <mirror>` removes them from every
+version of the submissions, the people and the Trash. It is run like the
+purge, and `--dry-run` only counts.
 
 ### Local demo
 

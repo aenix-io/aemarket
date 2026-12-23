@@ -576,22 +576,33 @@ func SuppressionAdds(xs []Suppression) func([]Suppression) []Suppression {
 }
 
 // Consent is a person's recorded consent to mail: where and how it was
-// given, the exact text they agreed to, when and from which address.
-// Marketing false records consent to be contacted about the request only.
+// given, the exact text they agreed to and when. Marketing false records
+// consent to be contacted about the request only.
 type Consent struct {
 	Source    string `yaml:"source" json:"source"`
 	Text      string `yaml:"text,omitempty" json:"text,omitempty"`
 	At        string `yaml:"at" json:"at"`
-	IP        string `yaml:"ip,omitempty" json:"ip,omitempty"`
 	Marketing bool   `yaml:"marketing" json:"marketing"`
+	// Page is the page the form was on, Method how the consent was given.
+	Page   string        `yaml:"page,omitempty" json:"page,omitempty"`
+	Method ConsentMethod `yaml:"method,omitempty" json:"method,omitempty"`
 	// FormID and FormVersion name the form and the version of its consent
 	// wording the person saw (FormConsentVersion).
 	FormID      string `yaml:"form_id,omitempty" json:"form_id,omitempty"`
 	FormVersion string `yaml:"form_version,omitempty" json:"form_version,omitempty"`
-	// ConfirmedAt and ConfirmIP record the double opt-in click.
+	// ConfirmedAt is the time of the double opt-in click.
 	ConfirmedAt string `yaml:"confirmed_at,omitempty" json:"confirmed_at,omitempty"`
-	ConfirmIP   string `yaml:"confirm_ip,omitempty" json:"confirm_ip,omitempty"`
 }
+
+// ConsentMethod is how a consent was given.
+type ConsentMethod string
+
+// The methods: a ticked field of a form, and a ticked field confirmed by
+// the link mailed to the person.
+const (
+	ConsentCheckbox    ConsentMethod = "checkbox"
+	ConsentDoubleOptIn ConsentMethod = "double_opt_in"
+)
 
 // MarketingConsent reports a person who agreed to marketing mail.
 func (p Person) MarketingConsent() bool { return p.Consent != nil && p.Consent.Marketing }
