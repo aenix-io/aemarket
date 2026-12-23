@@ -32,6 +32,8 @@ type lockedStorer struct {
 	// packs are the packs that were on disk just before the pack index was
 	// last dropped to be built again; nil before that. Guarded by mu.
 	packs []plumbing.Hash
+	// deltas are the deltas given out (deltas.go).
+	deltas deltaGraph
 }
 
 func newStorer(dir string) *lockedStorer {
@@ -111,8 +113,14 @@ func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (pl
 	return read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.EncodedObject(t, h)) })
 }
 
+// DeltaObject is the object as its pack stores it, a delta when it is one;
+// the whole object when the delta would close a cycle (deltas.go).
 func (s *lockedStorer) DeltaObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
-	return read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.DeltaObject(t, h)) })
+	o, err := read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.DeltaObject(t, h)) })
+	if d, ok := o.(plumbing.DeltaObject); err == nil && ok && !s.deltas.add(h, d.BaseHash()) {
+		return s.EncodedObject(t, h)
+	}
+	return o, err
 }
 
 // inMemory reads the content of an object go-git only located: for one over
