@@ -207,7 +207,7 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 	if err != nil {
 		return d, paths, extra, ContentData{}, pd, err
 	}
-	err = tree.Files().ForEach(func(f *object.File) error {
+	err = gitdb.WalkFiles(tree, func(f *object.File) error {
 		isTemplate := strings.HasPrefix(f.Name, templatesDir+"/") && strings.HasSuffix(f.Name, ".md")
 		if !strings.HasSuffix(f.Name, ".yaml") && !isTemplate && !isContentPath(f.Name) {
 			return nil

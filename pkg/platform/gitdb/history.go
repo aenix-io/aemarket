@@ -63,7 +63,7 @@ func (d *DB) FileAt(hash, p string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	f, err := c.File(p)
+	f, err := File(c, p)
 	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, false, nil
 	}

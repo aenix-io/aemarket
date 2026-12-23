@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/storer"
@@ -54,7 +53,7 @@ type refStorer struct {
 }
 
 func newRefStorer(dir string) *refStorer {
-	return &refStorer{Storage: filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault()), dir: dir}
+	return &refStorer{Storage: filesystem.NewStorage(newDirFS(dir), cache.NewObjectLRUDefault()), dir: dir}
 }
 
 // SetReference writes r atomically.
@@ -180,12 +179,13 @@ func removeRefTemps(dir string) error {
 }
 
 // fileServer serves a data repository on the local disk in process, as
-// go-git's server.DefaultServer does, with refStorer under it: a push the
+// go-git's server.DefaultServer does, with lockedStorer under it: a push the
 // server is killed in the middle of leaves the repository's branch at its
-// old hash or its new one.
+// old hash or its new one, and a fetch goes on while git repacks the
+// repository.
 var fileServer = server.NewServer(refLoader{})
 
-// refLoader is go-git's filesystem loader returning a refStorer.
+// refLoader is go-git's filesystem loader returning a lockedStorer.
 type refLoader struct{}
 
 // Load opens the repository at the endpoint's path: a bare repository, or
@@ -198,5 +198,5 @@ func (refLoader) Load(ep *transport.Endpoint) (storer.Storer, error) {
 			return nil, transport.ErrRepositoryNotFound
 		}
 	}
-	return newRefStorer(dir), nil
+	return newStorer(dir), nil
 }

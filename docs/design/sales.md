@@ -98,6 +98,13 @@ then removes them; this runs without the write lock. When packs exceed 50 and
 the git program is present, `git repack -a -d` merges them under the write
 lock.
 
+An outside `git repack` or `git gc` may run in the clone and in the data
+repository at any moment, also while the server starts. A read that finds a
+pack gone, or an object missing while the packs on disk have changed, lists
+the packs again and is repeated, up to six times. An object that is really
+missing, or a damaged pack, is an error: the server refuses to start and names
+the clone, rather than load a part of the data.
+
 A file that does not decode is skipped when the clone is loaded, so the rest
 of the data stays usable, but it is not hidden: `/healthz` answers
 `{"status": "degraded", "broken_files": [...]}` (still 200, so the readiness
