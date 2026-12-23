@@ -24,6 +24,8 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.13.2
+      - name: The portal module cannot reach past pkg/crmapi
+        run: hack/check-portal-imports.sh
 
   build:
     name: build & test

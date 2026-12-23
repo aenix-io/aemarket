@@ -22,6 +22,7 @@ backend:
 ## lint: run golangci-lint (CI pins v2.13.2, .golangci.yaml)
 lint:
 	nice golangci-lint run
+	hack/check-portal-imports.sh
 
 ## test: run the Go tests
 test:
