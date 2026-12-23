@@ -434,9 +434,11 @@ type Mailbox struct {
 	Paused      bool   `yaml:"paused,omitempty" json:"paused"`
 	ConnectedAt string `yaml:"connected_at" json:"connected_at"`
 	ConnectedBy string `yaml:"connected_by,omitempty" json:"connected_by,omitempty"`
-	// Cursor is where reply detection read up to (Gmail's history id).
+	// Cursor is where reply detection read up to (Gmail's history id) as of
+	// the last commit; the executor's state file has it since.
 	Cursor string `yaml:"cursor,omitempty" json:"-"`
 	// Warm-up: the account at the warm-up service, its state and score.
+	// WarmupAt and HealthAt are when the check last found a change.
 	WarmupID    string   `yaml:"warmup_id,omitempty" json:"warmup_id,omitempty"`
 	WarmupState string   `yaml:"warmup_state,omitempty" json:"warmup_state,omitempty"`
 	WarmupScore *float64 `yaml:"warmup_score,omitempty" json:"warmup_score,omitempty"`

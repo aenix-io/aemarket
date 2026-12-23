@@ -78,6 +78,9 @@ type ArticlePublication struct {
 type publishState struct {
 	// tickMu single-flights a tick of the loop.
 	tickMu sync.Mutex
+	// holdChecked is when each Kubernetes blog post was last looked for on
+	// the blog, by variant (guarded by tickMu).
+	holdChecked map[string]time.Time
 	// mu guards the OAuth starts and the uploads.
 	mu      sync.Mutex
 	oauth   map[string]contentOAuth

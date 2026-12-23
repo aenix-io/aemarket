@@ -19,6 +19,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/secretbox"
+	"github.com/aenix-io/aemarket/internal/statefile"
 	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
@@ -31,6 +32,12 @@ const Actor = "aemarket"
 // healthEvery is how often the warm-up scores and the mailboxes' health
 // are read.
 const healthEvery = time.Hour
+
+// cursorKeep is how old the committed reply cursor may get. A round that
+// finds no reply commits nothing, but a server restored without its state
+// directory reads replies from the committed cursor, and Gmail keeps the
+// history for a week at least.
+const cursorKeep = 5 * 24 * time.Hour
 
 // Hooks are what the executor asks of the rest of the system when a
 // sequence's decision carries an intent: the CRM service creates the deal
@@ -70,9 +77,52 @@ type Executor struct {
 	Log      *slog.Logger
 	// Hooks receive the intents of the decisions (NoHooks by default).
 	Hooks Hooks
+	// StateDir keeps the reply cursors between commits; empty keeps them
+	// in memory.
+	StateDir string
 
 	mu         sync.Mutex
 	lastHealth time.Time
+	cursors    map[string]replyCursor // by mailbox id
+}
+
+// replyCursor is where reply detection stands in a mailbox. It counts while
+// Base, committed at BaseAt, is the cursor on the mailbox's record: after a
+// crash or a restore the record's is right.
+type replyCursor struct {
+	Cursor string    `json:"cursor"`
+	Base   string    `json:"base"`
+	BaseAt time.Time `json:"base_at"`
+}
+
+// RepliesPath is the file of a mailbox's reply cursor.
+func RepliesPath(stateDir, mailboxID string) string {
+	return statefile.Path(stateDir, "mailsync", mailboxID, ".replies.json")
+}
+
+// cursor is where to read a mailbox's replies from; the caller holds mu.
+func (e *Executor) cursor(mb model.Mailbox) replyCursor {
+	c, ok := e.cursors[mb.ID]
+	if !ok {
+		if _, err := statefile.Load(RepliesPath(e.StateDir, mb.ID), &c); err != nil {
+			e.Log.Warn("sequences: a reply cursor does not read; the committed one is used", "mailbox", mb.Email, "err", err)
+		}
+	}
+	if c.Base != mb.Cursor || c.Cursor == "" {
+		c = replyCursor{Cursor: mb.Cursor, Base: mb.Cursor, BaseAt: e.Now()}
+	}
+	return c
+}
+
+// keepCursor keeps it in memory and on disk; the caller holds mu.
+func (e *Executor) keepCursor(mb model.Mailbox, c replyCursor) {
+	if e.cursors == nil {
+		e.cursors = map[string]replyCursor{}
+	}
+	e.cursors[mb.ID] = c
+	if err := statefile.Save(RepliesPath(e.StateDir, mb.ID), c); err != nil {
+		e.Log.Warn("sequences: a reply cursor could not be written", "mailbox", mb.Email, "err", err)
+	}
 }
 
 // New is an executor over a store and the connectors.
@@ -478,7 +528,8 @@ func (e *Executor) sendOne(ctx context.Context, dr model.Draft, mb model.Mailbox
 
 // readReplies reads every signed-in mailbox from its cursor and records
 // what came: a reply (or a negative one) as a replied touch, a bounce and
-// an out-of-office on the sequence.
+// an out-of-office on the sequence. The new cursor is committed with what
+// was found, and by itself only on the first read and every cursorKeep.
 func (e *Executor) readReplies(ctx context.Context) (int, error) {
 	if e.Reg == nil || e.Reg.Mail == nil {
 		return 0, nil
@@ -495,32 +546,27 @@ func (e *Executor) readReplies(ctx context.Context) (int, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", mb.Email, err))
 			continue
 		}
-		in, cursor, err := e.Reg.Mail.Open(mb.Email, token).Replies(ctx, mb.Cursor)
+		at := e.cursor(mb)
+		in, cursor, err := e.Reg.Mail.Open(mb.Email, token).Replies(ctx, at.Cursor)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %s", mb.Email, connectors.Redact(err.Error(), token)))
 			continue
 		}
 		ch := e.replies(d, mb, in)
 		n += len(ch.Touches) + len(ch.Sequences)
-		mb.Cursor = cursor
-		if cursor != e.cursorOf(d, mb.ID) || len(ch.Drafts) > 0 {
+		at.Cursor = cursor
+		found := len(ch.Drafts)+len(ch.Touches)+len(ch.Sequences) > 0
+		if found || (cursor != mb.Cursor && (mb.Cursor == "" || e.Now().Sub(at.BaseAt) >= cursorKeep)) {
+			mb.Cursor, at.Base, at.BaseAt = cursor, cursor, e.Now()
 			ch.Mailboxes = []model.Mailbox{mb}
 			if err := e.Store.Apply(Actor, "replies in "+mb.Email, ch); err != nil {
 				return n, err
 			}
 			d = e.Store.Data()
 		}
+		e.keepCursor(mb, at)
 	}
 	return n, errors.Join(errs...)
-}
-
-func (e *Executor) cursorOf(d model.Dataset, id string) string {
-	for _, m := range d.Mailboxes {
-		if m.ID == id {
-			return m.Cursor
-		}
-	}
-	return ""
 }
 
 func address(s string) string {
@@ -651,7 +697,9 @@ func (e *Executor) optOut(st *replyState, d model.Dataset, dr model.Draft, msg c
 }
 
 // matchDraft is the sent draft a message answers: the same thread, else
-// our latest email to its sender from this mailbox.
+// our latest email to its sender from this mailbox. An email sent after the
+// message arrived is not answered by it: a restored server reads messages
+// again that came before the email.
 func matchDraft(drafts []model.Draft, mailboxID string, msg connectors.Incoming) (model.Draft, bool) {
 	var best model.Draft
 	from := address(msg.From)
@@ -665,11 +713,24 @@ func matchDraft(drafts []model.Draft, mailboxID string, msg connectors.Incoming)
 			}
 			continue
 		}
-		if best.ThreadID != msg.ThreadID && strings.EqualFold(d.To, from) && d.SentAt > best.SentAt {
+		if best.ThreadID != msg.ThreadID && strings.EqualFold(d.To, from) && !sentAfter(d, msg) && d.SentAt > best.SentAt {
 			best = d
 		}
 	}
 	return best, best.ID != ""
+}
+
+// clockSkew is how far our clock and Gmail's may be apart.
+const clockSkew = 5 * time.Minute
+
+// sentAfter reports a draft sent after the message arrived.
+func sentAfter(d model.Draft, msg connectors.Incoming) bool {
+	sent, err := time.Parse(time.RFC3339, d.SentAt)
+	if err != nil {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, msg.At)
+	return err == nil && sent.After(at.Add(clockSkew))
 }
 
 // involves reports a sequence that works or worked on the person.
@@ -695,23 +756,24 @@ func has(xs []string, x string) bool {
 }
 
 // refreshMailboxes reads the warm-up scores and checks each mailbox's
-// sign-in.
+// sign-in; a check that finds everything as it was commits nothing.
 func (e *Executor) refreshMailboxes(ctx context.Context) error {
 	d := e.Store.Data()
 	var ch store.Change
 	var errs []error
 	for _, mb := range d.Mailboxes {
-		before := mb
+		changed := false
 		if e.Reg != nil && e.Reg.Warmup != nil && mb.WarmupID != "" {
 			score, state, err := e.Reg.Warmup.Score(ctx, mb.WarmupID)
 			if err != nil {
 				errs = append(errs, err)
-			} else {
+			} else if mb.WarmupAt == "" || mb.WarmupScore == nil || *mb.WarmupScore != score || mb.WarmupState != state {
 				mb.WarmupScore, mb.WarmupState, mb.WarmupAt = &score, state, e.stamp()
+				changed = true
 			}
 		}
 		if e.Reg != nil && e.Reg.Mail != nil && mb.Token != "" {
-			mb.HealthAt, mb.HealthError = e.stamp(), ""
+			health := ""
 			token, err := e.Box.Open(mb.Token)
 			if err == nil {
 				err = e.Reg.Mail.Open(mb.Email, token).Health(ctx)
@@ -720,10 +782,14 @@ func (e *Executor) refreshMailboxes(ctx context.Context) error {
 				}
 			}
 			if err != nil {
-				mb.HealthError = err.Error()
+				health = err.Error()
+			}
+			if mb.HealthAt == "" || mb.HealthError != health {
+				mb.HealthAt, mb.HealthError = e.stamp(), health
+				changed = true
 			}
 		}
-		if mb.WarmupAt != before.WarmupAt || mb.HealthAt != before.HealthAt {
+		if changed {
 			ch.Mailboxes = append(ch.Mailboxes, mb)
 		}
 	}

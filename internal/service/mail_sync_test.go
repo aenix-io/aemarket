@@ -179,10 +179,7 @@ func TestFirstReadDoesNotBlockOthers(t *testing.T) {
 		close(stopped)
 	}()
 	<-held
-	waitFor(t, "the other mailbox is read", func() bool { _, n := views(); return n == 1 })
-	if busy, _ := views(); busy != 1 {
-		t.Fatalf("one first read in progress, got %d", busy)
-	}
+	waitFor(t, "the other mailbox is read, this one in progress", func() bool { busy, n := views(); return n == 1 && busy == 1 })
 	req, done := context.WithCancel(context.Background())
 	start := time.Now()
 	if err := svc.SyncMail(req, ""); err != nil || time.Since(start) > 5*time.Second {
@@ -250,5 +247,122 @@ func TestFirstReadWithChangesMeanwhile(t *testing.T) {
 	got, err := svc.MailThread(thread.ID)
 	if err != nil || len(got.Messages) != 3 || !got.Shared || got.Messages[2].MessageID != "<crm@x>" {
 		t.Fatalf("thread: %+v %v", got, err)
+	}
+}
+
+// commits counts the commits of the data repository.
+func commits(t *testing.T, st *store.Store) int {
+	t.Helper()
+	n := 0
+	if err := st.History(func(store.Commit) (bool, error) { n++; return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Rounds that bring no mail for the CRM make no commit, a restart goes on
+// from the cursor they reached, and a server restored without the state
+// directory reads again from the committed one and adds nothing twice.
+func TestQuietRoundsMakeNoCommit(t *testing.T) {
+	w := longMailbox(t, 3)
+	svc, ctx := w.f.Svc, context.Background()
+	now := svc.Now()
+	svc.Now = func() time.Time { return now }
+	sync := func(svc *service.Service) {
+		t.Helper()
+		if err := svc.SyncMail(ctx, "tim"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from := func(id string) gmailMsg {
+		return gmailMsg{id: id, thread: "t0", from: "anna@acme.com", to: "tim@aenix.io", subject: "s", msgID: "<" + id + "@x>", html: "<p>hi</p>"}
+	}
+	messages := func() int {
+		n := 0
+		for _, th := range w.f.Store.Data().CRM.Mail {
+			n += len(th.Messages)
+		}
+		return n
+	}
+	reads := map[string]int{}
+	var starts []string
+	w.g.gate = func(_ http.ResponseWriter, r *http.Request) bool {
+		if id := messageID(r); id != "" {
+			reads[id]++
+		}
+		if s := r.URL.Query().Get("startHistoryId"); s != "" {
+			starts = append(starts, s)
+		}
+		return false
+	}
+	sync(svc)
+	before := commits(t, w.f.Store)
+	for i := range 100 {
+		now = now.Add(2 * time.Minute)
+		if i%10 == 0 {
+			w.g.add(gmailMsg{id: fmt.Sprintf("n%d", i), thread: fmt.Sprintf("n%d", i), from: "news@random.org", to: "tim@aenix.io", subject: "s", msgID: fmt.Sprintf("<n%d@x>", i), html: "<p>hi</p>"})
+		}
+		sync(svc)
+	}
+	if n := commits(t, w.f.Store); n != before {
+		t.Fatalf("%d commits in 100 rounds without mail", n-before)
+	}
+	st := syncView(svc)
+	if st.SyncedAt != now.UTC().Format(time.RFC3339) || st.BackfilledAt == "" || st.Threads != 1 {
+		t.Fatalf("the state is shown: %+v", st)
+	}
+
+	// A failed round commits nothing either, and is shown after a restart.
+	gate := w.g.gate
+	w.g.gate = func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(http.StatusForbidden); return true }
+	if err := svc.SyncMail(ctx, "tim"); err == nil {
+		t.Fatal("the failure is reported")
+	}
+	w.g.gate = gate
+	again := restarted(w)
+	again.StateDir = svc.StateDir
+	if v := syncView(again); v.Error == "" || v.SyncedAt != st.SyncedAt || commits(t, w.f.Store) != before {
+		t.Fatalf("after a failure and a restart: %+v", v)
+	}
+	starts = nil
+	sync(again)
+	if len(starts) != 1 || starts[0] != "13" || syncView(again).Error != "" || commits(t, w.f.Store) != before {
+		t.Fatalf("a restart goes on from the last cursor: %v", starts)
+	}
+
+	// Mail commits the cursor with it.
+	w.g.add(from("a1"))
+	sync(again)
+	if messages() != 2 || commits(t, w.f.Store) != before+1 || w.f.Store.Data().CRM.MailSync[0].Cursor != "14" {
+		t.Fatalf("mail is committed with the cursor: %d messages, %+v", messages(), w.f.Store.Data().CRM.MailSync)
+	}
+
+	// Restored without the state directory: from the committed cursor.
+	w.g.add(gmailMsg{id: "n200", thread: "n200", from: "news@random.org", to: "tim@aenix.io", subject: "s", msgID: "<n200@x>", html: "<p>hi</p>"})
+	sync(again)
+	w.g.add(from("a2"))
+	restored := restarted(w)
+	restored.StateDir = t.TempDir()
+	starts = nil
+	sync(restored)
+	if len(starts) != 1 || starts[0] != "14" || messages() != 3 || reads["a1"] != 1 {
+		t.Fatalf("restored: from %v, %d messages, a1 read %d times", starts, messages(), reads["a1"])
+	}
+
+	// The same when Gmail no longer keeps that cursor: a first read.
+	w.g.add(from("a3"))
+	w.g.expired = w.f.Store.Data().CRM.MailSync[0].Cursor
+	restored = restarted(w)
+	restored.StateDir = t.TempDir()
+	sync(restored)
+	if messages() != 4 || len(w.f.Store.Data().CRM.Mail) != 1 || reads["a1"] != 1 || reads["a2"] != 1 || len(w.g.queries) != 2 {
+		t.Fatalf("restored with an expired cursor: %d messages in %d threads, reads %v", messages(), len(w.f.Store.Data().CRM.Mail), reads)
+	}
+
+	// A state directory older or newer than the repository does not count.
+	w.g.add(from("a4"))
+	sync(again)
+	if messages() != 5 {
+		t.Fatalf("a stale state directory: %d messages", messages())
 	}
 }
