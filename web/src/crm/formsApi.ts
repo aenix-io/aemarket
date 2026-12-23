@@ -192,6 +192,8 @@ export interface ReceiptView {
   body: string;
   problem?: string;
   last_error?: string;
+  /** already_sent_at: the CRM's mail holds this mail to this address on the talk's deal. */
+  already_sent_at?: string;
 }
 
 /** ProposalItem: what bringing one deal into a form does. */
@@ -281,6 +283,8 @@ export interface Submission {
   /** receipt: where the form's mail to the sender stands; absent when the form sends none. */
   receipt?: Receipt;
   mailed_at?: string;
+  /** mail_marked_by: who recorded by hand that the mail had gone some other way. */
+  mail_marked_by?: string;
   mail_error?: string;
   /** speakers_hidden: the answers that tell who sent the talk are left out (a blind review). */
   speakers_hidden?: boolean;
@@ -372,6 +376,7 @@ export const formsApi = {
   setConfirmation: (id: string, confirmation: Confirmation | "") => request<Submission>("POST", `/api/crm/submissions/${enc(id)}/confirmation`, { confirmation }),
   receipts: (form: string) => request<ReceiptView[]>("GET", `/api/crm/forms/${enc(form)}/receipts`),
   sendReceipts: (form: string, ids: string[]) => request<{ queued: number; skipped: number }>("POST", `/api/crm/forms/${enc(form)}/receipts/send`, { ids }),
+  markReceipts: (form: string, b: { ids: string[]; date?: string; undo?: boolean }) => request<{ marked: number; skipped: number }>("POST", `/api/crm/forms/${enc(form)}/receipts/mark`, b),
   importProposals: (form: string, b: { pipeline_id?: string; deal_ids?: string[]; dry_run?: boolean }) => request<ProposalImport>("POST", `/api/crm/forms/${enc(form)}/import-deals`, b),
   promoteWaitlist: (form: string) => request<Submission>("POST", `/api/crm/forms/${enc(form)}/waitlist/promote`, {}),
 

@@ -921,6 +921,9 @@ type Submission struct {
 	// confirmation, FormMail) went; MailError why it did not.
 	MailedAt  string `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
 	MailError string `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	// MailMarkedBy is who recorded by hand that the mail had gone some other
+	// way, on MailedAt (a moment or a day): aemarket sent none itself.
+	MailMarkedBy string `yaml:"mail_marked_by,omitempty" json:"mail_marked_by,omitempty"`
 	// MailPending marks a mail that is still to go: at once, or at
 	// MailNextAt after MailAttempts temporary failures. It waits while the
 	// submission is held. MailSendingAt is when it was handed over, recorded

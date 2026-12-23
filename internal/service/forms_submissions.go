@@ -215,7 +215,7 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 		b := model.BlindSubmission(f, x)
 		b.Reviews, b.Conflicts = v.Reviews, v.Conflicts
 		b.Decision, b.DecisionAt, b.DecisionSent, b.DecisionSentAt = x.Decision, x.DecisionAt, x.DecisionSent, x.DecisionSentAt
-		b.Confirmation, b.MailedAt = x.Confirmation, x.MailedAt
+		b.Confirmation, b.MailedAt, b.MailMarkedBy = x.Confirmation, x.MailedAt, x.MailMarkedBy
 		v.Submission = b
 		v.SpeakersHidden = true
 		return v

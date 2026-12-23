@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Session, Speaker } from "./conferencesApi";
-import { conferenceDays, decidable, endOf, freshId, nextStart, receiptable, speakerConfirmed, talkState, talkTable, trackColumns } from "./conflogic";
+import { conferenceDays, decidable, endOf, freshId, nextStart, receiptable, receiptLine, speakerConfirmed, talkState, talkTable, trackColumns } from "./conflogic";
 import { formBody, type FormView, type Submission } from "./formsApi";
 import { notifyProblem, sameForm, talkFacet, talkMinutes } from "./formlogic";
 import { listedDeals, livePipelines } from "./deals";
@@ -48,6 +48,13 @@ describe("the talks of a conference", () => {
     expect(no.map((s) => s.id)).toEqual(["s1", "s3"]);
     expect(receiptable(xs).map((s) => s.id)).toEqual(["s2"]);
     expect(receiptable(xs, ["s4"])).toEqual([]);
+  });
+
+  it("says who recorded a receipt by hand, and keeps the error of one that failed", () => {
+    const when = (at: string) => `on ${at}`;
+    expect(receiptLine({ receipt: "sent", mailed_at: "2026-12-23" }, when)).toBe("Sent on 2026-12-23");
+    expect(receiptLine({ receipt: "sent", mailed_at: "2026-12-23", mail_marked_by: "tim", mail_error: "no mailbox" }, when)).toBe("Sent on 2026-12-23, not by aemarket: recorded by hand by tim");
+    expect(receiptLine({ receipt: "failed", mail_error: "no mailbox" }, when)).toBe("Failed: no mailbox");
   });
 
   it("reads the track by its CRM field and the length by the format", () => {

@@ -68,3 +68,7 @@ button.cf-session:focus-visible { outline: none; box-shadow: var(--focus); }
 @media (max-width: 460px) {
   .cf-pair { grid-template-columns: 1fr; }
 }
+
+/* The receipts recorded by hand. */
+.cf-dialog .cf-bar { margin: 0; }
+.cf-day { width: 150px; }

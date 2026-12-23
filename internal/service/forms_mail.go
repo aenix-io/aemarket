@@ -320,6 +320,10 @@ type ReceiptView struct {
 	// Problem says why the mail cannot go; LastError why it did not before.
 	Problem   string `json:"problem,omitempty"`
 	LastError string `json:"last_error,omitempty"`
+	// AlreadySentAt is when a mail with this subject went to this address, on
+	// the talk's deal, according to the CRM's mail: the speaker most likely
+	// has the receipt.
+	AlreadySentAt string `json:"already_sent_at,omitempty"`
 }
 
 // receiptDue reports a submission an admin may send the form's mail to: not
@@ -371,7 +375,7 @@ func (s *Service) Receipts(v Visitor, ref string, ids []string) ([]ReceiptView, 
 			r.Talk = model.TalkTitle(f, blindAnswers(f, x))
 		}
 		m, _ := model.FormMailOf(f, answers, name, link)
-		r.Subject, r.Body = m.Subject, m.Body
+		r.Subject, r.Body, r.AlreadySentAt = m.Subject, m.Body, receiptInMail(d, f, x)
 		out = append(out, r)
 	}
 	return out, nil
@@ -428,5 +432,109 @@ func (s *Service) SendReceipts(actor, ref string, ids []string) (ReceiptResult, 
 	if err == nil && res.Queued > 0 {
 		s.kickNotifier()
 	}
+	return res, err
+}
+
+// receiptInMail is when the form's mail to a submission's sender appears in
+// the CRM's mail: a message to their address, on the submission's deal, with
+// the subject the form gives it; the latest, "" without one.
+func receiptInMail(d model.Dataset, f model.Form, x model.Submission) string {
+	name, email := submissionSender(d, f, x)
+	m, ok := model.FormMailOf(f, x.Answers, name, "")
+	if !ok || email == "" || x.DealID == "" {
+		return ""
+	}
+	want, at := model.Fold(m.Subject), ""
+	for _, t := range d.CRM.Mail {
+		if t.DealID != x.DealID {
+			continue
+		}
+		for _, msg := range t.Messages {
+			subject := msg.Subject
+			if subject == "" {
+				subject = t.Subject
+			}
+			to := slices.ContainsFunc(msg.To, func(a string) bool { return sameAddress(a, email) })
+			if to && model.Fold(strings.Join(strings.Fields(subject), " ")) == want && msg.At > at {
+				at = msg.At
+			}
+		}
+	}
+	return at
+}
+
+// sameAddress compares a recipient, "Name <address>" or bare, with an address.
+func sameAddress(recipient, email string) bool {
+	if a, err := mail.ParseAddress(recipient); err == nil {
+		recipient = a.Address
+	}
+	return strings.EqualFold(strings.TrimSpace(recipient), strings.TrimSpace(email))
+}
+
+// ReceiptMarkInput records that submissions had their receipt some other way.
+type ReceiptMarkInput struct {
+	IDs  []string `json:"ids" jsonschema:"the submissions"`
+	Date string   `json:"date,omitempty" jsonschema:"the day it was sent, YYYY-MM-DD; without it the date of the mail found in the CRM, else now"`
+	Undo bool     `json:"undo,omitempty" jsonschema:"take the record back: the submissions count as without a receipt again"`
+}
+
+// ReceiptMarkResult says how many submissions MarkReceipts changed.
+type ReceiptMarkResult struct {
+	Marked int `json:"marked"`
+	// Skipped counts those that have had the mail, wait for it, are spam or
+	// held; with undo, those nobody recorded by hand.
+	Skipped int `json:"skipped"`
+}
+
+// MarkReceipts records by hand that the senders of chosen submissions have
+// had the form's mail, with the date and who says so, and sends nothing.
+// Undo takes such a record back; a mail aemarket sent itself stays recorded.
+func (s *Service) MarkReceipts(actor, ref string, in ReceiptMarkInput) (ReceiptMarkResult, error) {
+	res := ReceiptMarkResult{}
+	f, ok := formByRef(s.store.Data(), ref)
+	in.Date = strings.TrimSpace(in.Date)
+	switch {
+	case !ok:
+		return res, NotFound("form", ref)
+	case !in.Undo && !model.SendsMail(f):
+		return res, noFormMail(f)
+	case len(in.IDs) == 0:
+		return res, invalid("Choose the submissions that have had the mail.")
+	case in.Date != "" && !isDay(in.Date):
+		return res, invalid("The day the mail was sent is not a date. Write it as YYYY-MM-DD.")
+	case in.Date > s.Today():
+		return res, invalid("The day the mail was sent is in the future.")
+	}
+	what := "form " + f.Slug + ": receipts sent by hand"
+	if in.Undo {
+		what = "form " + f.Slug + ": receipts were not sent by hand"
+	}
+	err := s.store.UpdateTx(actor, what, func(tx *store.Tx) (store.Change, error) {
+		res = ReceiptMarkResult{}
+		ch := store.Change{}
+		for _, x := range tx.Data.CRM.Submissions {
+			if x.FormID != f.ID || !slices.Contains(in.IDs, x.ID) {
+				continue
+			}
+			switch {
+			case in.Undo && x.MailMarkedBy != "":
+				x.MailedAt, x.MailMarkedBy = "", ""
+			case !in.Undo && receiptDue(x):
+				x.MailedAt, x.MailMarkedBy = in.Date, actor
+				if x.MailedAt == "" {
+					x.MailedAt = receiptInMail(*tx.Data, f, x)
+				}
+				if x.MailedAt == "" {
+					x.MailedAt = s.stamp()
+				}
+			default:
+				res.Skipped++
+				continue
+			}
+			ch.CRM.Submissions = append(ch.CRM.Submissions, x)
+			res.Marked++
+		}
+		return ch, nil
+	})
 	return res, err
 }

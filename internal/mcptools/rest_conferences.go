@@ -60,7 +60,7 @@ var restConferenceTools = []restTool{
 	},
 	{
 		Name: "crm_receipts", Hints: reads,
-		Doc: "Preview the form's own mail to the people who sent submissions and have had none (proposals brought in from deals, a mail that failed): the address, the subject and the text of each. While a review is open the speakers are not named. The state of each submission's mail is receipt in crm_submissions.",
+		Doc: "Preview the form's own mail to the people who sent submissions and have had none (proposals brought in from deals, a mail that failed): the address, the subject and the text of each, and already_sent_at when the CRM's mail holds this mail to the same address on the same deal: do not send it again, record it with crm_receipts_mark. While a review is open the speakers are not named. The state of each submission's mail is receipt in crm_submissions.",
 		Args: struct {
 			Form string   `json:"form" jsonschema:"the form's id or slug"`
 			IDs  []string `json:"ids,omitempty" jsonschema:"only these submissions"`
@@ -75,5 +75,14 @@ var restConferenceTools = []restTool{
 			IDs  []string `json:"ids" jsonschema:"the submissions"`
 		}{},
 		Ops: []op{{Route: "POST /crm/forms/{form}/receipts/send", Need: []string{"ids"}, Body: "*", Admin: true, Confirm: true}},
+	},
+	{
+		Name: "crm_receipts_mark", Hints: writes,
+		Doc: "Record that chosen submissions have had the form's mail some other way (sent by hand from a mailbox), with the date and the caller's name, and send nothing; undo: true takes such a record back. crm_receipts tells which have it in the CRM's mail already (already_sent_at).",
+		Args: struct {
+			Form string `json:"form" jsonschema:"the form's id or slug"`
+			service.ReceiptMarkInput
+		}{},
+		Ops: []op{{Route: "POST /crm/forms/{form}/receipts/mark", Need: []string{"ids"}, Body: "*", Admin: true}},
 	},
 }
