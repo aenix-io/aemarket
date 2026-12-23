@@ -37,10 +37,15 @@ type PromptInfo struct {
 	Description string `json:"description"`
 }
 
+// Router takes routes: an *http.ServeMux, or one that also lists them.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // Register adds the routes to mux. The product's own guard has already
 // checked the sign-in and the request's origin for writes; every route
 // here needs read access and acts only on the caller's own space.
-func (a *Assistant) Register(mux *http.ServeMux, who Who) {
+func (a *Assistant) Register(mux Router, who Who) {
 	route := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, c Caller)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			c, err := who(r)

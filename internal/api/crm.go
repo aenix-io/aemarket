@@ -31,7 +31,7 @@ func (h *Handler) admin(fn route) http.HandlerFunc {
 	})
 }
 
-func (h *Handler) registerCRM(mux *http.ServeMux) {
+func (h *Handler) registerCRM(mux Router) {
 	h.registerCRMConfig(mux)
 	h.registerDeals(mux)
 	h.registerActivities(mux)
@@ -47,7 +47,7 @@ func (h *Handler) registerCRM(mux *http.ServeMux) {
 	h.registerSearch(mux)
 }
 
-func (h *Handler) registerCRMConfig(mux *http.ServeMux) {
+func (h *Handler) registerCRMConfig(mux Router) {
 	read, write, admin := h.read, h.write, h.admin
 
 	mux.HandleFunc("GET "+Prefix+"/crm", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
@@ -151,7 +151,7 @@ func (h *Handler) registerCRMConfig(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerDeals(mux *http.ServeMux) {
+func (h *Handler) registerDeals(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/crm/deals", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
@@ -234,7 +234,7 @@ func (h *Handler) registerDeals(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerActivities(mux *http.ServeMux) {
+func (h *Handler) registerActivities(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/crm/reminders", read(func(w http.ResponseWriter, _ *http.Request, v Visitor) {
@@ -306,7 +306,7 @@ func spoolFailed(err error) bool {
 	return errors.As(err, &pe)
 }
 
-func (h *Handler) registerFiles(mux *http.ServeMux) {
+func (h *Handler) registerFiles(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("POST "+Prefix+"/files", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

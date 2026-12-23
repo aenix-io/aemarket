@@ -7,7 +7,7 @@ import (
 
 // registerSearch adds GET /api/crm/search?q=&kind=&limit=, the command
 // palette's search over deals, companies, people, forms and campaigns.
-func (h *Handler) registerSearch(mux *http.ServeMux) {
+func (h *Handler) registerSearch(mux Router) {
 	mux.HandleFunc("GET "+Prefix+"/crm/search", h.read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		q := r.URL.Query()
 		limit := 0

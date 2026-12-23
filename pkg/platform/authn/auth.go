@@ -114,7 +114,7 @@ func (a *authManager) cookie(w http.ResponseWriter, name, value string, age int)
 func (gate *Gate) SameOrigin(r *http.Request) bool {
 	return gate.cfg.PublicURL != "" && r.Header.Get("Origin") == strings.TrimRight(gate.cfg.PublicURL, "/")
 }
-func (gate *Gate) registerAuth(mux *http.ServeMux) {
+func (gate *Gate) registerAuth(mux Router) {
 	mux.HandleFunc("GET /auth/login", gate.loginPage)
 	mux.HandleFunc("GET /auth/login/{provider}", gate.login)
 	mux.HandleFunc("GET /auth/callback/{provider}", gate.callback)

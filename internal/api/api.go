@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -157,8 +158,33 @@ type PipedriveInfo struct {
 	ReadOnly   bool   `json:"read_only,omitempty"`
 }
 
+// Router takes routes: an *http.ServeMux, or one that also lists them.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+// ActionRoutes are the values of {action} each route that ends in it
+// serves. The routes refuse any other, so the list is complete; the MCP
+// parity test expands the routes with it.
+var ActionRoutes = map[string][]string{
+	"POST " + Prefix + "/sequences/{company}/{action}":   {"start", "pause", "resume", "switch", "task-done"},
+	"POST " + Prefix + "/content/variants/{id}/{action}": {"submit", "approve", "unapprove", "schedule", "retry", "published", "reset", "prepare"},
+	"POST " + Prefix + "/content/accounts/{id}/{action}": {"refresh", "login"},
+}
+
+// listed refuses an action ActionRoutes does not name.
+func listed(fn route) route {
+	return func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		if !slices.Contains(ActionRoutes[r.Pattern], r.PathValue("action")) {
+			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such action: "+r.PathValue("action"))
+			return
+		}
+		fn(w, r, v)
+	}
+}
+
 // Register adds the routes to mux.
-func (h *Handler) Register(mux *http.ServeMux) {
+func (h *Handler) Register(mux Router) {
 	h.registerReads(mux)
 	h.registerCompanies(mux)
 	h.registerPeople(mux)
@@ -215,7 +241,7 @@ type Access struct {
 	Role  string `json:"role"`
 }
 
-func (h *Handler) registerReads(mux *http.ServeMux) {
+func (h *Handler) registerReads(mux Router) {
 	read := h.read
 
 	mux.HandleFunc("GET "+Prefix+"/access", func(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +265,7 @@ func (h *Handler) registerReads(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerCompanies(mux *http.ServeMux) {
+func (h *Handler) registerCompanies(mux Router) {
 	write := h.write
 
 	mux.HandleFunc("POST "+Prefix+"/companies", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -282,7 +308,7 @@ func (h *Handler) registerCompanies(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerPeople(mux *http.ServeMux) {
+func (h *Handler) registerPeople(mux Router) {
 	write := h.write
 
 	mux.HandleFunc("POST "+Prefix+"/people", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -312,7 +338,7 @@ func (h *Handler) registerPeople(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerRecords(mux *http.ServeMux) {
+func (h *Handler) registerRecords(mux Router) {
 	write := h.write
 
 	mux.HandleFunc("POST "+Prefix+"/touches", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -378,7 +404,7 @@ func (h *Handler) registerRecords(mux *http.ServeMux) {
 	}))
 }
 
-func (h *Handler) registerAdmin(mux *http.ServeMux) {
+func (h *Handler) registerAdmin(mux Router) {
 	write := h.write
 
 	// The body is laid over the settings on record, except the fx table: a
@@ -489,7 +515,7 @@ func replyEmpty(w http.ResponseWriter, err error) {
 
 // registerV2 adds the score history, the content made for targets and the
 // feedback on the interface.
-func (h *Handler) registerV2(mux *http.ServeMux) {
+func (h *Handler) registerV2(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/history", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

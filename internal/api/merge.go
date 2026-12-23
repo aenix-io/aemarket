@@ -9,7 +9,7 @@ import (
 // registerMerge: the possible duplicates and the merge of two companies or
 // two people (service/merge.go; docs/design/crm.md, "Duplicates and
 // merging").
-func (h *Handler) registerMerge(mux *http.ServeMux) {
+func (h *Handler) registerMerge(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/crm/duplicates", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

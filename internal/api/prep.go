@@ -9,7 +9,7 @@ import (
 // registerPrep adds what an assistant prepares for the owner's day:
 // excluding people, the post to comment on, and today's rows marked as
 // prepared. Design: docs/design/assistant-prep.md.
-func (h *Handler) registerPrep(mux *http.ServeMux) {
+func (h *Handler) registerPrep(mux Router) {
 	write := h.write
 
 	mux.HandleFunc("POST "+Prefix+"/people/{id}/exclude", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

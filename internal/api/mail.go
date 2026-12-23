@@ -10,7 +10,7 @@ import (
 // The mail routes of the CRM (docs/design/crm.md, "REST"): the caller's
 // mailboxes and their sync, a thread's links, and writing with undo.
 
-func (h *Handler) registerMail(mux *http.ServeMux) {
+func (h *Handler) registerMail(mux Router) {
 	read, write := h.read, h.write
 	base := Prefix + "/crm/mail"
 

@@ -40,14 +40,14 @@ func (h *Handler) contentRedirect(r *http.Request, d pub.Destination) string {
 
 var contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
 
-func (h *Handler) registerPublish(mux *http.ServeMux) {
+func (h *Handler) registerPublish(mux Router) {
 	h.registerVariantRoutes(mux)
 	h.registerMediaRoutes(mux)
 	h.registerAccountRoutes(mux)
 }
 
 // registerVariantRoutes serves the destinations and the variants.
-func (h *Handler) registerVariantRoutes(mux *http.ServeMux) {
+func (h *Handler) registerVariantRoutes(mux Router) {
 	read, write := h.read, h.write
 	p := Prefix + "/content"
 
@@ -106,7 +106,7 @@ func (h *Handler) registerVariantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+p+"/variants/{id}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		replyEmpty(w, h.svc.DeleteVariant(v.Login, r.PathValue("id")))
 	}))
-	mux.HandleFunc("POST "+p+"/variants/{id}/{action}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+	mux.HandleFunc("POST "+p+"/variants/{id}/{action}", write(listed(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		id := r.PathValue("id")
 		var in struct {
 			Hash        string `json:"hash"`
@@ -135,12 +135,9 @@ func (h *Handler) registerVariantRoutes(mux *http.ServeMux) {
 			x, err = h.svc.ResetVariant(v.Login, id)
 		case "prepare":
 			x, err = h.svc.PrepareVariant(r.Context(), v.Login, id)
-		default:
-			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such action: "+r.PathValue("action"))
-			return
 		}
 		reply(w, http.StatusOK, x, err)
-	}))
+	})))
 	mux.HandleFunc("POST "+p+"/checks", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		var in struct {
 			Variant pub.Variant `json:"variant"`
@@ -157,7 +154,7 @@ func (h *Handler) registerVariantRoutes(mux *http.ServeMux) {
 }
 
 // registerMediaRoutes serves the videos, the uploads and the media.
-func (h *Handler) registerMediaRoutes(mux *http.ServeMux) {
+func (h *Handler) registerMediaRoutes(mux Router) {
 	read, write := h.read, h.write
 	p := Prefix + "/content"
 
@@ -260,7 +257,7 @@ func (h *Handler) registerMediaRoutes(mux *http.ServeMux) {
 }
 
 // registerAccountRoutes serves the accounts and the browser jobs.
-func (h *Handler) registerAccountRoutes(mux *http.ServeMux) {
+func (h *Handler) registerAccountRoutes(mux Router) {
 	read, admin := h.read, h.admin
 	p := Prefix + "/content"
 
@@ -329,7 +326,7 @@ func (h *Handler) registerAccountRoutes(mux *http.ServeMux) {
 	}))
 	// One pattern for the account actions, so it stays less specific than
 	// accounts/connect/{destination} and its siblings.
-	mux.HandleFunc("POST "+p+"/accounts/{id}/{action}", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+	mux.HandleFunc("POST "+p+"/accounts/{id}/{action}", admin(listed(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		switch r.PathValue("action") {
 		case "refresh":
 			a, err := h.svc.RefreshAccount(r.Context(), v.Login, r.PathValue("id"))
@@ -337,10 +334,8 @@ func (h *Handler) registerAccountRoutes(mux *http.ServeMux) {
 		case "login":
 			j, err := h.svc.LoginJob(v.Login, r.PathValue("id"))
 			reply(w, http.StatusCreated, j, err)
-		default:
-			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such action: "+r.PathValue("action"))
 		}
-	}))
+	})))
 
 	// ---- the browser ----
 	mux.HandleFunc("GET "+p+"/browser/jobs", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

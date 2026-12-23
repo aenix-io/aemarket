@@ -13,7 +13,7 @@ import (
 
 // registerV3 adds the connectors, enrichment, mailboxes, playbooks,
 // templates, sequences and drafts.
-func (h *Handler) registerV3(mux *http.ServeMux) {
+func (h *Handler) registerV3(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/connectors", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
@@ -81,7 +81,7 @@ func (h *Handler) redirectURI(r *http.Request) string {
 	return base + Prefix + "/mailboxes/callback"
 }
 
-func (h *Handler) registerMailboxes(mux *http.ServeMux) {
+func (h *Handler) registerMailboxes(mux Router) {
 	write := h.write
 
 	mux.HandleFunc("POST "+Prefix+"/mailboxes/connect", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
@@ -143,7 +143,7 @@ func callbackPage(w http.ResponseWriter, ok bool, email, detail string) {
 		`if(m.ok){setTimeout(function(){window.close();location.replace("/mailboxes")},400)}</script></body>`))
 }
 
-func (h *Handler) registerSequences(mux *http.ServeMux) {
+func (h *Handler) registerSequences(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/playbooks/{id}", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
@@ -199,7 +199,7 @@ func (h *Handler) registerSequences(mux *http.ServeMux) {
 	// company the CRM list's filter in the query string selects
 	// (?segment=dream100&tier=1&tag=…, as GET /crm/companies reads it).
 	mux.HandleFunc("POST "+Prefix+"/sequences/enrol", write(h.enrolSequences))
-	mux.HandleFunc("POST "+Prefix+"/sequences/{company}/{action}", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+	mux.HandleFunc("POST "+Prefix+"/sequences/{company}/{action}", write(listed(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in struct {
 			Playbook string `json:"playbook"`
 			PersonID string `json:"person_id"`
@@ -222,10 +222,8 @@ func (h *Handler) registerSequences(mux *http.ServeMux) {
 		case "task-done":
 			t, err := h.svc.TaskDone(v.Login, company, in.PersonID)
 			reply(w, http.StatusOK, t, err)
-		default:
-			WriteProblem(w, http.StatusNotFound, "unknownRoute", "no such route: "+r.Method+" "+r.URL.Path)
 		}
-	}))
+	})))
 
 	mux.HandleFunc("GET "+Prefix+"/drafts", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.Drafts(r.URL.Query().Get("status")))

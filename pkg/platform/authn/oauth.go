@@ -71,7 +71,7 @@ func (o *oauthServer) saveLocked() error {
 	}
 	return nil
 }
-func (gate *Gate) registerOAuth(mux *http.ServeMux) {
+func (gate *Gate) registerOAuth(mux Router) {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", gate.oauthMetadata)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", gate.resourceMetadata)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", gate.resourceMetadata)
@@ -312,8 +312,8 @@ func (gate *Gate) Bearer(r *http.Request) (Identity, error) {
 	if gate.cfg.DevLogin != "" {
 		return gate.Visitor(r)
 	}
-	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
+	token, ok := bearerToken(r)
+	if !ok {
 		return Identity{}, errors.New("bearer token required")
 	}
 	session, ok := gate.refreshSession(r.Context(), token)

@@ -8,7 +8,7 @@ import (
 
 // The audit routes: an export is recorded on the server before the
 // browser builds the file (edit access), and admins read the log.
-func (h *Handler) registerAudit(mux *http.ServeMux) {
+func (h *Handler) registerAudit(mux Router) {
 	mux.HandleFunc("POST "+Prefix+"/crm/exports", h.write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.ExportInput
 		if decode(w, r, &in) {

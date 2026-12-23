@@ -10,7 +10,7 @@ import (
 // The data subject requests (an admin exports or erases a person) and the
 // local demo's outbox of the fake relay.
 
-func (h *Handler) registerCompliance(mux *http.ServeMux) {
+func (h *Handler) registerCompliance(mux Router) {
 	admin := h.admin
 	mux.HandleFunc("GET "+Prefix+"/people/{id}/export", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		b, name, err := h.svc.ExportPerson(v.Login, r.PathValue("id"))

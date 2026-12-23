@@ -181,7 +181,7 @@ func stateView(v model.View) model.View {
 	return v
 }
 
-func (h *Handler) registerCached(mux *http.ServeMux) {
+func (h *Handler) registerCached(mux Router) {
 	read := h.read
 	// A visitor with only the reviewer role reaches /me and /state too, and
 	// gets an empty state with the CFP review (as before the cache).

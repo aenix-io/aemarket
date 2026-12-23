@@ -12,13 +12,13 @@ import (
 // writers, senders and the suppression list for the admins, the
 // deliverability report for everyone.
 
-func (h *Handler) registerCampaigns(mux *http.ServeMux) {
+func (h *Handler) registerCampaigns(mux Router) {
 	h.registerCampaignRoutes(mux)
 	h.registerSendingRoutes(mux)
 }
 
 // registerCampaignRoutes serves the campaigns themselves: editing, previews and sending.
-func (h *Handler) registerCampaignRoutes(mux *http.ServeMux) {
+func (h *Handler) registerCampaignRoutes(mux Router) {
 	read, write := h.read, h.write
 	base := Prefix + "/crm/campaigns"
 
@@ -123,7 +123,7 @@ func (h *Handler) registerCampaignRoutes(mux *http.ServeMux) {
 
 // registerSendingRoutes serves the senders, the suppression list, the seed
 // tests and the deliverability report.
-func (h *Handler) registerSendingRoutes(mux *http.ServeMux) {
+func (h *Handler) registerSendingRoutes(mux Router) {
 	read, write, admin := h.read, h.write, h.admin
 	base := Prefix + "/crm/campaigns"
 
