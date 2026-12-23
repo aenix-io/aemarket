@@ -258,7 +258,11 @@ reported, not repeated. A temporary failure is tried again after 1, 5, 30 and
 120 minutes (`mail_attempts`, `mail_next_at`); a refusal is final. A held
 submission's mail waits for its release, and spam gets none. An admin can
 send the mail to submissions that have had none (`GET …/receipts`,
-`POST …/receipts/send`).
+`POST …/receipts/send`). When the mail went some other way (written by hand
+from a mailbox), the admin records that instead: `mailed_at` with
+`mail_marked_by`, nothing sent, and the record can be taken back. The preview
+warns when the CRM's mail holds a message to the same address, on the same
+deal, with the subject the form gives (`already_sent_at`).
 
 **Talk proposals that arrive as deals.** While a call for papers still runs
 through a Pipedrive web form, each proposal is a deal. `POST
@@ -696,8 +700,9 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
 | `POST /api/crm/forms/{id}/import-deals` | admin | `deal_ids`, `pipeline_id` (the form's source pipeline without both), `dry_run`; answers `created`, `held`, `skipped` and `items` of `deal_id`, `title`, `at`, `action` (create, hold, skip), `submission_id`, `missing`, `suspect` and `warnings`; never the speaker |
-| `GET /api/crm/forms/{id}/receipts` | admin | the form's mail for the submissions that have had none: `submission_id`, `talk`, `to`, `subject`, `body`, `problem`, `last_error`; without the speaker's data while the review is open; `409 noConfirmationMail` for a form that sends none |
+| `GET /api/crm/forms/{id}/receipts` | admin | the form's mail for the submissions that have had none: `submission_id`, `talk`, `to`, `subject`, `body`, `problem`, `last_error`, `already_sent_at`; without the speaker's data while the review is open; `409 noConfirmationMail` for a form that sends none |
 | `POST /api/crm/forms/{id}/receipts/send` | admin | `{"ids": […]}`: puts the mail of each on its way once; answers `queued` and `skipped` |
+| `POST /api/crm/forms/{id}/receipts/mark` | admin | `ids`, `date` (a day; else the date of the mail found in the CRM, else now), `undo`: records by hand that the mail went, or takes that back; sends nothing; answers `marked` and `skipped` |
 | `GET /api/crm/conferences` | read, review | the conferences, each with its `calls` (the forms, the progress of each reviewer, `mine`) and the counts of its talks; a reviewer gets those whose forms name them, with those forms and their own progress only |
 | `GET /api/crm/conferences/{id}` | read, review | one conference, by id or slug |
 | `POST /api/crm/conferences` | admin | a conference: `name`, `slug`, `starts`, `ends`, `time_zone`, `online`, `place`, `url`, `status`, `form_ids`, `decision_date`, `notes` |

@@ -14,6 +14,7 @@ import (
 func (h *Handler) registerForms(mux Router) {
 	h.registerFormRoutes(mux)
 	h.registerSubmissionRoutes(mux)
+	h.registerProposalRoutes(mux)
 	h.registerCRMHomeRoutes(mux)
 }
 
@@ -152,6 +153,30 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 			reply(w, http.StatusOK, x, err)
 		}
 	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/decisions", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
+		list, err := h.svc.DecisionMails(r.PathValue("id"))
+		reply(w, http.StatusOK, list, err)
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/decisions/send", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			IDs []string `json:"ids,omitempty"`
+		}
+		if decode(w, r, &in) {
+			res, err := h.svc.SendDecisions(r.Context(), v.Login, r.PathValue("id"), in.IDs)
+			reply(w, http.StatusOK, res, err)
+		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/waitlist/promote", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		x, err := h.svc.PromoteWaitlist(v, r.PathValue("id"))
+		reply(w, http.StatusOK, x, err)
+	}))
+}
+
+// registerProposalRoutes brings proposals in from deals and sends, or
+// records, the mail that tells the speakers their proposal arrived.
+func (h *Handler) registerProposalRoutes(mux Router) {
+	admin := h.admin
+
 	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/import-deals", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.ProposalImportInput
 		if decode(w, r, &in) {
@@ -172,22 +197,12 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 			reply(w, http.StatusOK, res, err)
 		}
 	}))
-	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/decisions", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
-		list, err := h.svc.DecisionMails(r.PathValue("id"))
-		reply(w, http.StatusOK, list, err)
-	}))
-	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/decisions/send", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		var in struct {
-			IDs []string `json:"ids,omitempty"`
-		}
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/receipts/mark", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in service.ReceiptMarkInput
 		if decode(w, r, &in) {
-			res, err := h.svc.SendDecisions(r.Context(), v.Login, r.PathValue("id"), in.IDs)
+			res, err := h.svc.MarkReceipts(v.Login, r.PathValue("id"), in)
 			reply(w, http.StatusOK, res, err)
 		}
-	}))
-	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/waitlist/promote", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
-		x, err := h.svc.PromoteWaitlist(v, r.PathValue("id"))
-		reply(w, http.StatusOK, x, err)
 	}))
 }
 

@@ -11,7 +11,7 @@ import { Chip, DataTable, EmptyState, ErrorState, Icon, PeekPanel, peekNeighbour
 import { HelpTip } from "../HelpTip";
 import { count, formatDateTime, withZone } from "../ui/format";
 import { DECISION_LABEL, ReviewList, speakerOf, StatsLine } from "./CfpReview";
-import { decidable, receiptable, RECEIPT_STATES, TALK_STATES, talkState, talkTable } from "./conflogic";
+import { decidable, receiptable, receiptLine, TALK_STATES, talkState, talkTable } from "./conflogic";
 import type { Conference } from "./conferencesApi";
 import { formsApi, type Decision, type FormView, type Submission } from "./formsApi";
 import { ImportProposals, ReceiptDialog } from "./ProposalDialogs";
@@ -68,6 +68,15 @@ export default function ConferenceTalks({ c, forms, config, route, onChanged, on
       await Promise.all([...before].map(([id, was]) => formsApi.setDecision(id, was as Decision | "")));
       await changed();
     });
+  };
+  const unmark = async (s: Submission) => {
+    try {
+      await formsApi.markReceipts(s.form_id, { ids: [s.id], undo: true });
+      await changed();
+      toast.toast({ text: "The talk counts as without a receipt again." });
+    } catch (e) {
+      toast.toast({ tone: "error", text: `The receipt was not changed: ${errorText(e)}` });
+    }
   };
 
   if (subs.error && !subs.data) {
@@ -197,10 +206,13 @@ export default function ConferenceTalks({ c, forms, config, route, onChanged, on
               <section>
                 <h3 className="ui-micro">Receipt</h3>
                 <p>
-                  {RECEIPT_STATES.find((o) => o.value === s.receipt)?.label}
-                  {s.mailed_at ? ` ${withZone(formatDateTime(s.mailed_at))}` : ""}
-                  {s.mail_error ? `: ${s.mail_error}` : ""}
+                  {receiptLine(s, (at) => (at.length > 10 ? withZone(formatDateTime(at)) : formatDateTime(at)))}
                 </p>
+                {admin && s.mail_marked_by && (
+                  <button type="button" className="ui-btn ui-btn-small" onClick={() => void unmark(s)}>
+                    <Icon name="undo" size={14} /> It was not sent
+                  </button>
+                )}
                 {admin && receiptable([s]).length > 0 && (
                   <button type="button" className="ui-btn ui-btn-small" onClick={() => setReceipts([s])}>
                     <Icon name="send" size={14} /> Send the receipt
@@ -232,6 +244,7 @@ export default function ConferenceTalks({ c, forms, config, route, onChanged, on
             setReceipts(null);
             void changed();
           }}
+          onUndone={() => void changed()}
         />
       )}
     </div>

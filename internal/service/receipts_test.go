@@ -279,3 +279,60 @@ func TestReceiptsOfImportedProposals(t *testing.T) {
 		t.Fatalf("closed, the admin sees the address: %+v", list)
 	}
 }
+
+// A receipt sent by hand is found in the CRM's mail by its deal, address and
+// subject, recorded without sending anything, and taken back.
+func TestReceiptsRecordedByHand(t *testing.T) {
+	w := newProposals(t)
+	f := w.f
+	withReceipt(t, w)
+	connectServiceBox(t, f)
+	hub := f.Svc.V3.FakeHub
+	salestest.Must[service.ProposalImport](t)(f.Svc.ImportProposals("tim", "cfp", service.ProposalImportInput{}))
+	subs := w.submissions()
+	d1, d2 := subs["d1"].ID, subs["d2"].ID
+	thread := func(id, deal, to, subject string) model.MailThread {
+		return model.MailThread{ID: id, Subject: subject, DealID: deal, At: "2026-11-20T09:00:00Z",
+			Messages: []model.MailMessage{{From: "tim@aenix.io", To: []string{to}, Subject: subject, At: "2026-11-20T09:00:00Z", Sent: true}}}
+	}
+	if err := f.Store.Apply("tim", "mail", store.Change{CRM: store.CRMChange{Mail: []model.MailThread{
+		thread("m1", "d1", "Ann Berg <Ann@orbital.dev>", "We received “Etcd at scale”"),
+		thread("m2", "d2", "cy@cyco.dev", "Another matter"), thread("m3", "d4", "cy@cyco.dev", "We received “Cilium in anger”"),
+		thread("m4", "d2", "someone@else.dev", "We received “Cilium in anger”")}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range salestest.Must[[]service.ReceiptView](t)(f.Svc.Receipts(w.tim(), "cfp", nil)) {
+		if want := map[string]string{d1: "2026-11-20T09:00:00Z"}[r.SubmissionID]; r.AlreadySentAt != want {
+			t.Fatalf("only the same address, deal and subject: %+v", r)
+		}
+	}
+	for _, bad := range []service.ReceiptMarkInput{{}, {IDs: []string{d1}, Date: "soon"}, {IDs: []string{d1}, Date: "2027-01-01"}} {
+		_, err := f.Svc.MarkReceipts("tim", "cfp", bad)
+		code(t, err, "invalid")
+	}
+	res := salestest.Must[service.ReceiptMarkResult](t)(f.Svc.MarkReceipts("tim", "cfp", service.ReceiptMarkInput{IDs: []string{d1, subs["d3"].ID}}))
+	if x := byID(t, f, d1); res.Marked != 1 || res.Skipped != 1 || x.MailedAt != "2026-11-20T09:00:00Z" || x.MailMarkedBy != "tim" {
+		t.Fatalf("the date of the mail found, the held test left out: %+v %+v", res, x)
+	}
+	salestest.Must[service.ReceiptMarkResult](t)(f.Svc.MarkReceipts("tim", "cfp", service.ReceiptMarkInput{IDs: []string{d2}, Date: "2026-11-21"}))
+	if v := salestest.Must[service.SubmissionView](t)(f.Svc.Submission(w.tim(), d2)); v.Receipt != service.ReceiptSent || v.MailedAt != "2026-11-21" || v.MailMarkedBy != "tim" || !v.SpeakersHidden {
+		t.Fatalf("shown as sent, by whom: %+v", v)
+	}
+	if res := salestest.Must[service.ReceiptResult](t)(f.Svc.SendReceipts("tim", "cfp", []string{d1, d2})); res.Queued != 0 {
+		t.Fatalf("not sent again: %+v", res)
+	}
+	formMailTick(t, f)
+	if len(hub.Sent) != 0 {
+		t.Fatal("nothing goes")
+	}
+	// Taken back, it can be sent; a mail that went stays recorded.
+	undo := service.ReceiptMarkInput{IDs: []string{d2}, Undo: true}
+	if res := salestest.Must[service.ReceiptMarkResult](t)(f.Svc.MarkReceipts("tim", "cfp", undo)); res.Marked != 1 || byID(t, f, d2).MailedAt != "" {
+		t.Fatalf("undone: %+v", res)
+	}
+	salestest.Must[service.ReceiptResult](t)(f.Svc.SendReceipts("tim", "cfp", []string{d2}))
+	formMailTick(t, f)
+	if res := salestest.Must[service.ReceiptMarkResult](t)(f.Svc.MarkReceipts("tim", "cfp", undo)); res.Marked != 0 || byID(t, f, d2).MailedAt == "" || len(hub.Sent) != 1 {
+		t.Fatalf("a real one stays: %+v", res)
+	}
+}

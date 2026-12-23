@@ -116,6 +116,17 @@ export function receiptable(subs: readonly Submission[], ids?: readonly string[]
   return subs.filter((s) => (s.receipt === "none" || s.receipt === "failed") && s.status !== "held" && s.status !== "spam" && (!ids || ids.includes(s.id)));
 }
 
+/** receiptLine: where a talk's receipt stands, in words: when it was sent,
+ *  or who recorded by hand that it was, or why it failed. */
+export function receiptLine(s: Pick<Submission, "receipt" | "mailed_at" | "mail_error" | "mail_marked_by">, when: (at: string) => string): string {
+  const label = RECEIPT_STATES.find((o) => o.value === s.receipt)?.label ?? "";
+  const at = s.mailed_at ? ` ${when(s.mailed_at)}` : "";
+  if (s.mail_marked_by) {
+    return `${label}${at}, not by aemarket: recorded by hand by ${s.mail_marked_by}`;
+  }
+  return `${label}${at}${s.mail_error ? `: ${s.mail_error}` : ""}`;
+}
+
 /** conferenceDays: the days of a conference; those its slots name when it has no dates. */
 export function conferenceDays(c: Pick<Conference, "starts" | "ends">, slots: readonly Pick<Slot, "day">[]): string[] {
   const days = new Set(slots.map((s) => s.day));
