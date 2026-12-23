@@ -211,7 +211,7 @@ func (s *Service) Tasks(f TaskFilter) (TaskList, error) {
 		if x.Owner != "" {
 			owners[x.Owner] = true
 		}
-		if f.Done || x.Status != model.DealOpen || (x.NextStep == "" && x.NextStepAt == "") || (f.Owner != "" && x.Owner != f.Owner) {
+		if f.Done || x.Status != model.DealOpen || d.CRM.Config.IsProposal(x) || (x.NextStep == "" && x.NextStepAt == "") || (f.Owner != "" && x.Owner != f.Owner) {
 			continue
 		}
 		subject := x.NextStep
@@ -266,7 +266,7 @@ func (s *Service) careList(d model.Dataset, f TaskFilter, q string) []DealCareVi
 	}
 	st := d.Settings.Normalized()
 	now := s.Now()
-	for _, x := range d.CRM.Deals {
+	for _, x := range model.DealsWithoutProposals(d) {
 		if x.Status != model.DealOpen || (f.Owner != "" && x.Owner != f.Owner) {
 			continue
 		}

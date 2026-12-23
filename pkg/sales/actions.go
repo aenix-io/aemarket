@@ -278,7 +278,7 @@ func (v View) PersonCanHandOver(personID string) (PersonView, bool, string) {
 		}
 	}
 	for _, d := range v.CRM.Deals {
-		if d.Status != DealLost && (d.PrimaryPersonID == p.ID || containsString(d.PersonIDs, p.ID)) {
+		if d.Status != DealLost && !d.Proposal && (d.PrimaryPersonID == p.ID || containsString(d.PersonIDs, p.ID)) {
 			return p, false, p.Name + " already has the deal " + d.Title
 		}
 	}

@@ -62,6 +62,7 @@ notes/<yyyy>/<mm>/<id>.yaml         one note
 mail/<yyyy>/<mm>/<thread-id>.yaml   one mail thread with its messages
 files/<yyyy>/<mm>/<id>.yaml         one file's metadata; the bytes live in the blob store
 forms/<id>.yaml                     one form definition
+conferences/<id>.yaml               one conference of the company with its schedule
 submissions/<yyyy>/<mm>/<id>.yaml   one form submission
 campaigns/<id>.yaml                 one campaign without its recipients
 campaigns/<id>/recipients/<xx>.yaml a campaign's recipients whose address hashes to shard xx
@@ -204,8 +205,12 @@ settings:
   map there), or nothing (kept on the submission only);
 - `target`: `lead` or `deal` with `pipeline_id` and `stage_id`, the `source`,
   the deal title template (`{company} — {form}`) and the `owner`;
-- `redirect_url` or a thank-you message, `notify` (logins mailed on each
-  submission), `allowed_origins` for embedding, `active`;
+- `redirect_url` or a thank-you message, `notify` (who hears of each
+  submission: a login gets a bell entry, and a mail when the service mailbox
+  is set; an email address gets the mail alone, and nothing without the
+  mailbox or when a login in the list has that address; a reviewer of the
+  form gets the notice without what tells who the speaker is),
+  `allowed_origins` for embedding, `active`;
 - `privacy_url`, a full http(s) address shown as a "Privacy policy" link
   under the button;
 - `download`, the files a lead magnet hands out: a `title` and `files`,
@@ -218,10 +223,11 @@ settings:
   field key as placeholders (a select shows its option's label, a hidden
   field its default). A form with a `download` and no `confirmation_mail`
   mails a standard text in its language: "Your copy: {title}" with the links.
-  The mail goes through the campaign relay from the first sender identity,
-  as transactional mail (no unsubscribe link, the postal address in the
-  footer), and is skipped for an address suppressed for a bounce or a
-  complaint;
+  `{edit_link}` is a private edit link of the mail's own (only its hash is
+  stored, as `mail_edit_key`); when the form gives none (no deadline ahead,
+  no public address) the lines that use it are left out. `reply_to` is where
+  the answers to this mail and to the decision mails go. See "The form's
+  own mail" below;
 - `deadline` (RFC 3339; a call for papers states it in AoE, UTC−12) and
   `closed_message`: after the deadline the page shows the message and a
   submission is refused with 410; before it, each sender gets a private edit
@@ -239,6 +245,52 @@ field and says so in its notification. A ticked checkbox or consent fills a
 select field of a single option (a code of conduct's "Yes"). Numbers accept
 thousand separators: "50,000" and, on a German form, "50.000" are 50000; the
 decimal mark follows the form's language.
+
+**The form's own mail.** Processing a submission marks its mail
+`mail_pending` in the same commit; the reminders loop, woken at once, sends
+it. It goes through the campaign relay from the first sender identity, as
+transactional mail (no unsubscribe link, the postal address in the footer),
+when the server has a relay and an identity, else from the service mailbox.
+An address suppressed for a bounce, a complaint or an erasure gets none. The
+hand-over is recorded before it happens (`mail_sending_at`) and the result
+after (`mailed_at` or `mail_error`), so a mail interrupted by a restart is
+reported, not repeated. A temporary failure is tried again after 1, 5, 30 and
+120 minutes (`mail_attempts`, `mail_next_at`); a refusal is final. A held
+submission's mail waits for its release, and spam gets none. An admin can
+send the mail to submissions that have had none (`GET …/receipts`,
+`POST …/receipts/send`).
+
+**Talk proposals that arrive as deals.** While a call for papers still runs
+through a Pipedrive web form, each proposal is a deal. `POST
+/api/crm/forms/{id}/import-deals` turns chosen deals, or those of a pipeline,
+into submissions of a form (`sales.ProposalReader`): each question takes the
+value of the CRM field it names in `maps_to`, from the deal, its main contact
+or its company; the co-speakers are the deal's other people, else the lines
+of a deal field keyed `co_speaker…`; the time is the deal's creation. An
+option the form does not offer is kept as written and reported. The
+submission is linked to the person, the company and the deal
+(`from_deal: true`), creates nothing, notifies nobody and mails nobody. A
+deal that a submission belongs to is skipped, whatever the form. One that
+looks like a test or a duplicate (the same speaker and title) is held for
+review.
+
+A form with a `source_pipeline_id` takes the new deals of that pipeline by
+itself: a step of the reminders loop, every minute, brings in the deals the
+form does not know (`source_known`, those the pipeline held when it was
+chosen and those brought in since), with a notification to the `notify` list
+and the form's mail to the speaker. It reads the deals in our store, so it
+runs after whatever brought them there. The Pipedrive import itself is not
+scheduled: it is `aemarket crm import-pipedrive`, run by hand, and
+`/hooks/pipedrive` only updates companies already handed over. Pipedrive is
+never written to.
+
+A pipeline of `kind: cfp` holds talk proposals (`CRMConfig.IsProposal`): the
+deal list and the board, the forecast, the dashboards, the pipeline report,
+the attribution, the reminders of next steps, the "deals to plan" list and
+the open-deal counts leave its deals out, unless the pipeline is named, the
+deals are asked for by id, company, person or title, or `proposals=1`. The
+tasks someone put on such a deal stay on their list. The import from
+Pipedrive keeps the kind.
 
 A submission keeps every answer, the UTM parameters and the page it came from,
 and what it created: `person_id`,
@@ -280,7 +332,9 @@ scores the talk, and their score leaves the statistics. Closing the review
 locks the scores and shows the speakers and the conflicts to the admins;
 the admins then decide on each talk, preview and send the decision mails
 from the service mailbox (to the speaker and the co-speakers), and promote
-the best scored talk from the waiting list.
+the best scored talk from the waiting list. A held submission gets neither a
+decision nor its mail, and the decision mails, which name the speakers, are
+not shown while the review is open.
 
 Public endpoints, without sign-in, CORS limited to the form's origins:
 
@@ -615,7 +669,7 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/duplicates/dismiss` | write | `pairs` of `kind`, `id`, `of_id`: "Not a duplicate"; answers `dismissed`; a pair no longer listed is a 404 |
 | `GET /api/crm/merge/preview` | read | `?kind=&keep=&other=`: both records with their versions, the `fields` both fill differently (key, label, both values and as text, the `default` choice, `both` where the texts may be joined), the survivor as the defaults make it (`result`), the records that move by kind (`moves`), the pairs it settles and the merge screen's `url` |
 | `POST /api/crm/merge` | write | `kind`, `keep_id`, `other_id`, `keep_version`, `other_version`, `choices` (key → `keep`, `other`, `both`); a record changed since its version is a 409 `recordChanged`; answers the survivor's `id` and `version`, `undo_id` and `moves` |
-| `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=` |
+| `GET /api/crm/deals` | read | deal views, newest first: `?status=&pipeline_id=&stage_id=&owner=&company_id=&person_id=&q=&stale=1&due=1&limit=&proposals=1`; the talk proposals only when asked for (see "Talk proposals that arrive as deals") |
 | `GET /api/crm/deals/{id}` | read | one deal view |
 | `POST /api/crm/deals` | write | a deal (`pipeline_id`, `stage_id`; the first pipeline's first working stage when only `status: open`) or a lead (no pipeline); the fields of the Deal table, line items make the amount |
 | `PATCH /api/crm/deals/{id}` | write | edit a deal; its stage and status change only by the routes below |
@@ -641,7 +695,20 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/forms` | admin | a form (the fields of "Forms and submissions"), checked with `ValidateForm`; a taken slug is `409 slugTaken`, a problem `400 invalidForm` with every problem named |
 | `PUT /api/crm/forms/{id}` | admin | replace a form's definition; the id and the creation stay |
 | `DELETE /api/crm/forms/{id}` | admin | remove a form without submissions; with them `409 formHasSubmissions` (switch it off instead) |
-| `GET /api/crm/submissions` | read, review | `?form=` (id or slug), `status=` (new, processed, held, spam; every one but spam by default), `q=` (in the answers the caller may see), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews. A reviewer gets only the submissions of their forms that are neither spam nor held. While a form's review is blind every caller (an admin until it is closed) gets the talk without its speakers (`BlindSubmission`, `speakers_hidden: true`), and a talk the caller has a conflict with is left out |
+| `POST /api/crm/forms/{id}/import-deals` | admin | `deal_ids`, `pipeline_id` (the form's source pipeline without both), `dry_run`; answers `created`, `held`, `skipped` and `items` of `deal_id`, `title`, `at`, `action` (create, hold, skip), `submission_id`, `missing`, `suspect` and `warnings`; never the speaker |
+| `GET /api/crm/forms/{id}/receipts` | admin | the form's mail for the submissions that have had none: `submission_id`, `talk`, `to`, `subject`, `body`, `problem`, `last_error`; without the speaker's data while the review is open; `409 noConfirmationMail` for a form that sends none |
+| `POST /api/crm/forms/{id}/receipts/send` | admin | `{"ids": […]}`: puts the mail of each on its way once; answers `queued` and `skipped` |
+| `GET /api/crm/conferences` | read, review | the conferences, each with its `calls` (the forms, the progress of each reviewer, `mine`) and the counts of its talks; a reviewer gets those whose forms name them, with those forms and their own progress only |
+| `GET /api/crm/conferences/{id}` | read, review | one conference, by id or slug |
+| `POST /api/crm/conferences` | admin | a conference: `name`, `slug`, `starts`, `ends`, `time_zone`, `online`, `place`, `url`, `status`, `form_ids`, `decision_date`, `notes` |
+| `PATCH /api/crm/conferences/{id}` | admin | change the fields given |
+| `DELETE /api/crm/conferences/{id}` | admin | remove it with its schedule; the forms and the submissions stay |
+| `GET /api/crm/conferences/{id}/speakers` | read | one entry a person with their talks, the decisions and the confirmations; `hidden` counts the talks whose speakers the review hides from the caller |
+| `GET /api/crm/conferences/{id}/schedule` | read | the JSON export: `tracks`, `sessions` in order (`starts_at`, `ends_at`, `title`, `speakers` unless hidden, `problem`) and `clashes` |
+| `PUT /api/crm/conferences/{id}/schedule` | admin | `tracks`, `slots` and the `updated_at` it was made on (`409 scheduleChanged` when it is older); only accepted talks are placed |
+| `GET /api/crm/conferences/{id}/schedule.ics` | read | the same as an iCalendar file |
+| `POST /api/crm/submissions/{id}/confirmation` | admin | `{"confirmation": "confirmed" \| "declined" \| ""}`: the answer of the speakers of an accepted talk |
+| `GET /api/crm/submissions` | read, review | `?form=` (id or slug), `conference=` (id or slug), `status=` (new, processed, held, spam; every one but spam by default), `q=` (in the answers the caller may see), `since=` (a day), `sort=new` or `score`, `limit=`; each with `form_slug`, `person`, `company`, `deal`, and the caller's view of the reviews. A reviewer gets only the submissions of their forms that are neither spam nor held. While a form's review is blind every caller (an admin until it is closed) gets the talk without its speakers (`BlindSubmission`, `speakers_hidden: true`), and a talk the caller has a conflict with is left out |
 | `GET /api/crm/submissions/{id}` | read, review | one submission (a reviewer: `404` outside their forms; a conflict `403 conflictOfInterest`); reviews are blind: `my_review`, and the others' `reviews` and `stats` (`count`, `average`, `stdev`, `split`) only once the caller reviewed it (`blind: false`) or the review is closed; before that `stats` has the count only |
 | `POST /api/crm/submissions/{id}/status` | write | `{"status": "new" \| "processed" \| "spam", "undo": false}`; releasing a held or spam submission that never went through processes it; spam with `undo: true` removes what it created and nobody changed |
 | `GET /api/crm/submissions/{id}/undo` | read | what marking it spam would remove: `items` of `kind`, `id`, `name`, `remove` and `why` it stays |

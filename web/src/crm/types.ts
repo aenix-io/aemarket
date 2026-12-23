@@ -21,6 +21,8 @@ export interface Stage {
 export interface Pipeline {
   id: string;
   name: string;
+  /** kind: "cfp" is a pipeline of talk proposals, which the sales screens leave out. */
+  kind?: "cfp";
   order?: number;
   archived?: boolean;
   stages: Stage[];

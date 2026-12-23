@@ -1352,6 +1352,35 @@ rejection mails by templates, through the campaign engine.
 - Comparison-style ranking that cannot be revised (Sessionize's comparison
   mode): our scores stay editable until the phase ends.
 
+### 9.9 Conferences
+
+A section of its own in the sidebar for the company's events, so a call for
+papers is worked on where its conference is and not inside Forms. A
+conference is a record: name, days, time zone, place or online, site, status,
+its calls for papers, the day the speakers hear from us, notes.
+
+- **Talks**: every submission of its calls in the record table (4), with the
+  track, format and topics as columns, the state, the average, the number
+  of scores, their spread and the receipt; a talk opens in the side panel; a
+  selection is accepted, rejected or put on the waiting list once the review
+  is closed. "Bring in proposals" shows a dry run first and leaves tests
+  and duplicates unticked.
+- **Evaluation**: the review screen of 9.7 with the progress of each
+  reviewer above it. The tab counts what is left for the visitor.
+- **Decisions**: the results of 9.7, with the preview and the sending of the
+  decision mails.
+- **Speakers**: one row a person with their talks and whether they
+  confirmed; an admin records the answers.
+- **Schedule**: a day at a time, tracks as columns, the accepted talks
+  without a place in a list beside them. "Place" proposes the talk's own
+  track, the end of its last slot and the length its format names. Clashes
+  are listed, never refused. Exports: iCalendar and JSON.
+
+The review hides the speakers here as everywhere: the server leaves them out
+of every answer until it is closed, and shows them to the admins only. A
+reviewer by role sees the conferences whose forms name them, with Talks and
+Evaluation.
+
 ### Sources
 
 - Tally conditional logic and actions: https://tally.so/help/conditional-form-logic

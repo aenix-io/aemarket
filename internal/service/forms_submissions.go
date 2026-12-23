@@ -23,10 +23,12 @@ import (
 
 // SubmissionFilter selects submissions.
 type SubmissionFilter struct {
-	Form   string `json:"form,omitempty" jsonschema:"a form's id or slug"`
-	Status string `json:"status,omitempty" jsonschema:"new, processed, held (needs review) or spam; without it every one but spam"`
-	Query  string `json:"q,omitempty" jsonschema:"a substring of the answers"`
-	Since  string `json:"since,omitempty" jsonschema:"the first day, YYYY-MM-DD"`
+	Form string `json:"form,omitempty" jsonschema:"a form's id or slug"`
+	// Conference keeps the submissions of a conference's calls for papers.
+	Conference string `json:"conference,omitempty" jsonschema:"a conference's id or slug: the submissions of its calls for papers"`
+	Status     string `json:"status,omitempty" jsonschema:"new, processed, held (needs review) or spam; without it every one but spam"`
+	Query      string `json:"q,omitempty" jsonschema:"a substring of the answers"`
+	Since      string `json:"since,omitempty" jsonschema:"the first day, YYYY-MM-DD"`
 	// Sort is new (newest first, the default) or score (the highest
 	// average review first; the caller's blind ones last).
 	Sort  string `json:"sort,omitempty" jsonschema:"new (newest first) or score (the highest review average first)"`
@@ -58,9 +60,36 @@ type SubmissionView struct {
 	// Conflicts are shown only to admins once the review is closed (with
 	// the found ones); MyConflict is the viewer's own.
 	MyConflict *model.Conflict `json:"my_conflict,omitempty"`
+	// Receipt is where the form's mail to the sender stands: sent, waiting,
+	// failed, none, or empty when the form sends none.
+	Receipt string `json:"receipt,omitempty"`
 	// Excluded counts the reviews left out of the statistics because
 	// their reviewers have a conflict of interest.
 	Excluded int `json:"excluded,omitempty"`
+}
+
+// The states of the form's mail to who sent a submission.
+const (
+	ReceiptSent    = "sent"
+	ReceiptWaiting = "waiting" // on its way, or held with the submission
+	ReceiptFailed  = "failed"
+	ReceiptNone    = "none" // never sent
+)
+
+// receiptState is where the form's mail to the sender stands, "" for a form
+// that sends none.
+func receiptState(f model.Form, x model.Submission) string {
+	switch {
+	case x.MailedAt != "":
+		return ReceiptSent
+	case x.MailPending:
+		return ReceiptWaiting
+	case x.MailError != "":
+		return ReceiptFailed
+	case model.SendsMail(f):
+		return ReceiptNone
+	}
+	return ""
 }
 
 // reviewScope works out conflicts and visibility for one request.
@@ -126,6 +155,7 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 	d := r.d
 	v := SubmissionView{Submission: x}
 	f, _ := formByRef(d, x.FormID)
+	v.Receipt = receiptState(f, x)
 	v.FormSlug, v.FormTitle, v.Reviewing, v.ReviewClosed = f.Slug, f.Title, f.Review, reviewClosed(f)
 	// The reviews of reviewers with a conflict of interest are left out.
 	var counted []model.Review
@@ -185,6 +215,7 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 		b := model.BlindSubmission(f, x)
 		b.Reviews, b.Conflicts = v.Reviews, v.Conflicts
 		b.Decision, b.DecisionAt, b.DecisionSent, b.DecisionSentAt = x.Decision, x.DecisionAt, x.DecisionSent, x.DecisionSentAt
+		b.Confirmation, b.MailedAt = x.Confirmation, x.MailedAt
 		v.Submission = b
 		v.SpeakersHidden = true
 		return v
@@ -218,6 +249,14 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 		}
 		formID = f.ID
 	}
+	var calls []string
+	if q.Conference != "" {
+		c, err := s.conferenceFor(d, v, q.Conference)
+		if err != nil {
+			return nil, err
+		}
+		calls = c.FormIDs
+	}
 	switch model.SubmissionStatus(q.Status) {
 	case "", model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam, model.SubmissionHeld:
 	default:
@@ -234,7 +273,8 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 	out := []SubmissionView{}
 	for _, x := range d.CRM.Submissions {
 		switch {
-		case formID != "" && x.FormID != formID:
+		case formID != "" && x.FormID != formID,
+			q.Conference != "" && !slices.Contains(calls, x.FormID):
 			continue
 		case q.Status == "" && x.Status == model.SubmissionSpam:
 			continue
@@ -367,7 +407,6 @@ func (s *Service) SetSubmissionStatus(v Visitor, id, status string, undo bool) (
 		}
 		s.kickNotifier()
 		s.confirmPending(f, ch)
-		s.mailSender(f, ch)
 	case st == model.SubmissionSpam && undo && x.Created != nil:
 		u := model.PlanSubmissionUndo(d, x)
 		ch := store.Change{}
@@ -411,6 +450,9 @@ func (s *Service) SetSubmissionStatus(v Visitor, id, status string, undo bool) (
 		x.Status = st
 		if err := s.store.Apply(v.Login, "submission "+string(st), store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}); err != nil {
 			return SubmissionView{}, err
+		}
+		if x.MailPending { // a proposal held on its way in: its receipt goes now
+			s.kickNotifier()
 		}
 	}
 	x, _ = s.submission(s.store.Data(), id)
@@ -607,11 +649,16 @@ func (s *Service) SetDecision(v Visitor, id, decision string) (SubmissionView, e
 		return SubmissionView{}, errf(http.StatusConflict, "reviewOpen", "Close the review of “%s” before deciding.", f.Title)
 	case x.Status == model.SubmissionSpam:
 		return SubmissionView{}, errf(http.StatusConflict, "spamSubmission", "A submission marked as spam gets no decision.")
+	case x.Status == model.SubmissionHeld && dc != "":
+		return SubmissionView{}, errf(http.StatusConflict, "heldSubmission", "The submission is held for review. Release it before deciding on it.")
 	}
 	if x.Decision != dc {
 		x.Decision, x.DecisionBy, x.DecisionAt = dc, v.Login, s.stamp()
 		if dc == "" {
 			x.DecisionBy, x.DecisionAt = "", ""
+		}
+		if dc != model.DecisionAccept {
+			x.Confirmation, x.ConfirmationAt, x.ConfirmationBy = "", "", ""
 		}
 		if err := s.store.Apply(v.Login, fmt.Sprintf("decision %q on a talk of %s", dc, f.Slug), store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}); err != nil {
 			return SubmissionView{}, err
@@ -674,10 +721,14 @@ func (s *Service) DecisionMails(ref string) ([]DecisionMailView, error) {
 	}
 	out := []DecisionMailView{}
 	for _, x := range d.CRM.Submissions {
-		if x.FormID != f.ID || x.Decision == "" || x.Decision == x.DecisionSent || x.Status == model.SubmissionSpam {
+		if x.FormID != f.ID || x.Decision == "" || x.Decision == x.DecisionSent || !isTalk(x) {
 			continue
 		}
 		out = append(out, decisionMail(d, f, x))
+	}
+	// The mails name the speakers, whom an open review hides.
+	if len(out) > 0 && f.Review && !reviewClosed(f) {
+		return nil, errf(http.StatusConflict, "reviewOpen", "Close the review of “%s” before reading the decision mails.", f.Title)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Decision != out[j].Decision {
@@ -798,7 +849,7 @@ func (s *Service) SendDecisions(ctx context.Context, actor, ref string, ids []st
 			var failed []string
 			for _, to := range m.To {
 				sctx, cancel := context.WithTimeout(ctx, mailTimeout)
-				_, serr := box.Send(sctx, connectors.Message{FromName: f.Title, To: to, Subject: m.Subject, Body: m.Body})
+				_, serr := box.Send(sctx, connectors.Message{FromName: f.Title, To: to, Subject: m.Subject, Body: m.Body, Headers: replyHeaders(f)})
 				cancel()
 				if serr != nil {
 					failed = append(failed, to+": "+connectors.Redact(serr.Error(), token))
@@ -830,7 +881,7 @@ func (s *Service) EditableSubmission(f model.Form, token string) (model.Submissi
 	}
 	key := model.EditKey(token)
 	for _, x := range s.store.Data().CRM.Submissions {
-		if x.FormID == f.ID && x.EditKey == key && x.Status != model.SubmissionSpam {
+		if x.FormID == f.ID && (x.EditKey == key || x.MailEditKey == key) && x.Status != model.SubmissionSpam {
 			return x, true
 		}
 	}
@@ -866,7 +917,7 @@ func (s *Service) EditSubmission(_ context.Context, f model.Form, token string, 
 	}
 	x.Answers, x.EditedAt = answers, at
 	ch := store.Change{}
-	if x.DealID != "" && x.RepeatOf == "" {
+	if x.DealID != "" && x.RepeatOf == "" && !x.FromDeal { // a proposal's deal stays as Pipedrive has it
 		for _, dl := range d.CRM.Deals {
 			if dl.ID != x.DealID {
 				continue

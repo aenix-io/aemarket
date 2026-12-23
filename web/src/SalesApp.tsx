@@ -16,7 +16,7 @@ import { OpsBanner } from "./crm/Ops";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
 import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
-  OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type Tab } from "./routes";
+  OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type SectionView, type Tab } from "./routes";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
 import type { SalesState } from "./types";
 import "./base.css";
@@ -224,9 +224,9 @@ function CrmScreen({ route }: { route: Route }) {
   );
 }
 
-/** SectionScreen: the Email campaigns and Forms sections. */
+/** SectionScreen: the Email campaigns, Forms and Conferences sections. */
 function SectionScreen({ route }: { route: Route }) {
-  const Built = SECTION_SCREENS[route.view as "campaigns" | "forms"];
+  const Built = SECTION_SCREENS[route.view as SectionView];
   return (
     <Suspense fallback={<p className="sales-center-note sales-muted" role="status">Loading…</p>}>
       <Built route={route} id={route.id} />
@@ -449,12 +449,13 @@ function SalesShell() {
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
   const view = route.view;
-  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "content" || view === "ui" ? null : tabOf(view);
+  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "conferences" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!me?.can_write : !!me?.can_admin);
-  // A reviewer sees the CFP review of the forms naming them and nothing else.
+  // A reviewer sees the CFP review of the forms naming them and the
+  // conferences of those forms, and nothing else.
   const reviewer = me?.role === "reviewer";
-  const reviewing = view === "forms" && route.sub === "review" && !route.id;
+  const reviewing = view === "conferences" || (view === "forms" && route.sub === "review" && !route.id);
   useEffect(() => {
     if (reviewer && !reviewing) {
       window.history.replaceState(null, "", sectionHref("forms", "review"));
@@ -469,7 +470,11 @@ function SalesShell() {
     load.kind === "noaccess"
       ? []
       : reviewer
-        ? [{ id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] }, ...productSections]
+        ? [
+            { id: "forms", label: "CFP review", icon: "form", href: sectionHref("forms", "review"), tabs: [] },
+            { id: "conferences", label: "Conferences", icon: "event", href: sectionHref("conferences"), tabs: [] },
+            ...productSections,
+          ]
         : [
           {
             id: "dream100",
@@ -518,6 +523,14 @@ function SalesShell() {
             tabs: FORMS_TABS.map((t) => ({ id: t.tab, label: t.label, href: sectionHref("forms", t.tab) })),
           },
           {
+            id: "conferences",
+            label: "Conferences",
+            icon: "event",
+            href: sectionHref("conferences"),
+            chord: "e",
+            tabs: [],
+          },
+          {
             id: "content",
             label: "Content",
             icon: "text",
@@ -536,7 +549,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" || view === "conferences" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
   const shellSection = sections.find((x) => x.id === section);
   const shellTab = shellSection?.tabs.find((t) => t.id === activeTab);
@@ -633,7 +646,7 @@ function SalesShell() {
                 <CrmScreen route={route} />
               ) : view === "content" ? (
                 <ContentScreen route={route} />
-              ) : view === "campaigns" || view === "forms" ? (
+              ) : view === "campaigns" || view === "forms" || view === "conferences" ? (
                 <SectionScreen route={route} />
               ) : view === "ui" ? (
                 state.can_admin ? (

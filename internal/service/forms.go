@@ -149,7 +149,6 @@ func (s *Service) submit(f model.Form, answers map[string]any, meta forms.Submis
 	}
 	s.kickNotifier()
 	s.confirmPending(f, ch)
-	s.mailSender(f, ch)
 	sub.EditToken = token
 	return sub, nil
 }
@@ -281,6 +280,7 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		created.Options = added
 	}
 	sub.AppliedAt = now.UTC().Format(time.RFC3339)
+	sub.MailPending = model.SendsMail(f) // sent by the reminders loop, which the caller wakes
 	sub.Created = created
 	ch.CRM.Submissions = []model.Submission{*sub}
 	ch.CRM.Notifications = s.submissionNotifications(d, f, *sub, plan, now)
@@ -464,13 +464,15 @@ func sameFields(a, b map[string]any) bool {
 	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
-// heldNotifications tell a form's notify logins that a submission waits
+// heldNotifications tell a form's notify list that a submission waits
 // for review.
 func (s *Service) heldNotifications(d model.Dataset, f model.Form, sub model.Submission, now time.Time) []model.Notification {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Someone has filled in the form “%s” at %s. The submission is held for review (%s), so it has created nothing yet. Release it from Submissions → For review, or mark it as spam.\n\n", f.Title, s.mailMoment(now), sub.SpamReason)
+	opening := fmt.Sprintf("Someone has filled in the form “%s” at %s. The submission is held for review (%s), so it has created nothing yet. Release it from Submissions → For review, or mark it as spam.", f.Title, s.mailMoment(now), sub.SpamReason)
+	b.WriteString(opening + "\n\n")
 	writeAnswers(&b, f, sub)
-	return s.notifyLogins(d, f, sub, "The form “"+f.Title+"”: a submission needs review", b.String(), now)
+	subject := "The form “" + f.Title + "”: a submission needs review"
+	return s.notifyForm(d, f, sub, formNotice{subject: subject, body: b.String(), blindSubject: subject, opening: opening}, now)
 }
 
 // writeAnswers lists the visible answers of a submission, one per line.
@@ -488,28 +490,85 @@ func writeAnswers(b *strings.Builder, f model.Form, sub model.Submission) {
 	}
 }
 
-// notifyLogins is one notification per notify login of the form.
-func (s *Service) notifyLogins(d model.Dataset, f model.Form, sub model.Submission, subject, body string, now time.Time) []model.Notification {
+// formNotice is what a form's notify list is told of a submission. A
+// reviewer of the form gets the blind version: the opening and the answers
+// that do not tell who the speaker is.
+type formNotice struct {
+	subject, body         string
+	blindSubject, opening string
+}
+
+// notifyForm is one notification per entry of the form's notify list. A
+// login gets it in their bell, and by mail when the service mailbox is set;
+// an address gets the mail alone, so nothing without a service mailbox, nor
+// when it is the address of a login in the list.
+func (s *Service) notifyForm(d model.Dataset, f model.Form, sub model.Submission, msg formNotice, now time.Time) []model.Notification {
 	mail := d.Settings.CRM.ServiceMailbox != ""
-	var out []model.Notification
-	seen := map[string]bool{}
-	for _, login := range f.Notify {
-		login = strings.TrimSpace(login)
-		if login == "" || seen[login] {
+	reviewers := map[string]bool{}
+	for _, login := range f.Reviewers {
+		reviewers[login] = true
+		if e := strings.ToLower(s.userEmail(d, login)); e != "" {
+			reviewers[e] = true
+		}
+	}
+	var logins, addresses []string
+	mailed := map[string]bool{}
+	for _, entry := range cleanStrings(f.Notify) {
+		if s.notifyAddress(entry) {
+			addresses = append(addresses, entry)
 			continue
 		}
-		seen[login] = true
-		n := model.Notification{ID: newID(now), Login: login, Kind: model.NotifySubmission, At: sub.At, Subject: subject,
-			Body: strings.TrimSpace(body), FormID: f.ID, SubmissionID: sub.ID, DealID: sub.DealID, CompanyID: sub.CompanyID, Mail: mail}
-		if sub.PersonID != "" {
-			n.PersonIDs = []string{sub.PersonID}
+		logins = append(logins, entry)
+		mailed[strings.ToLower(s.userEmail(d, entry))] = true
+	}
+	at := sub.At
+	if sub.FromDeal { // sent days ago perhaps, but heard of now
+		at = now.UTC().Format(time.RFC3339)
+	}
+	var out []model.Notification
+	add := func(to string, only bool) {
+		n := model.Notification{ID: newID(now), Login: to, Kind: model.NotifySubmission, At: at, FormID: f.ID, SubmissionID: sub.ID,
+			Mail: mail, MailOnly: only}
+		if f.Review && reviewers[to] {
+			var b strings.Builder
+			b.WriteString(msg.opening + "\n\n")
+			writeAnswers(&b, f, model.BlindSubmission(f, sub))
+			n.Subject, n.Body = msg.blindSubject, strings.TrimSpace(b.String())
+		} else {
+			n.Subject, n.Body = msg.subject, strings.TrimSpace(msg.body)
+			n.DealID, n.CompanyID = sub.DealID, sub.CompanyID
+			if sub.PersonID != "" {
+				n.PersonIDs = []string{sub.PersonID}
+			}
 		}
 		out = append(out, n)
+	}
+	for _, l := range logins {
+		add(l, false)
+	}
+	for _, a := range addresses {
+		if mail && !mailed[strings.ToLower(a)] {
+			add(a, true)
+		}
 	}
 	return out
 }
 
-// submissionNotifications are the bell entries of a form's notify logins:
+// notifyAddress reports an entry of a notify list that is an address and
+// not the login of a user (who may sign in with an address).
+func (s *Service) notifyAddress(entry string) bool {
+	if !strings.Contains(entry, "@") || strings.HasPrefix(entry, "oidc:") {
+		return false
+	}
+	if p, err := s.store.Policy(); err == nil {
+		if _, ok := p.Users[entry]; ok {
+			return false
+		}
+	}
+	return true
+}
+
+// submissionNotifications are what a form's notify list gets:
 // what was submitted and what it created (for a repeat, the deal it was
 // added to; the options it added to fields), mailed when the service
 // mailbox is set.
@@ -564,12 +623,14 @@ func (s *Service) submissionNotifications(d model.Dataset, f model.Form, sub mod
 	if plan.Repeat != nil {
 		subject += " (again)"
 	}
+	blind := subject
 	if plan.Person != nil {
 		subject += ": " + plan.Person.Name
 	} else if plan.Company != nil {
 		subject += ": " + plan.Company.Name
 	}
-	return s.notifyLogins(d, f, sub, subject, b.String(), now)
+	opening := fmt.Sprintf("Someone has filled in the form “%s” at %s.", f.Title, s.mailMoment(now))
+	return s.notifyForm(d, f, sub, formNotice{subject: subject, body: b.String(), blindSubject: blind, opening: opening}, now)
 }
 
 func hoursText(w time.Duration) string {
@@ -636,6 +697,9 @@ type FormView struct {
 	Warnings []string `json:"warnings"`
 	// Closed: the deadline has passed.
 	Closed bool `json:"closed"`
+	// Proposals counts the deals of the source pipeline that are no
+	// submission yet.
+	Proposals int `json:"proposals"`
 }
 
 func formView(d model.Dataset, f model.Form, now time.Time) FormView {
@@ -665,6 +729,7 @@ func formView(d model.Dataset, f model.Form, now time.Time) FormView {
 		v.Warnings = []string{}
 	}
 	v.Closed = model.FormClosed(f, now)
+	v.Proposals = proposalsWaiting(d, f)
 	return v
 }
 
@@ -705,6 +770,8 @@ func checkForm(d model.Dataset, f *model.Form) error {
 	f.Slug = strings.TrimSpace(f.Slug)
 	f.Title = strings.TrimSpace(f.Title)
 	f.Reviewers = cleanStrings(f.Reviewers)
+	f.Notify = cleanStrings(f.Notify)
+	f.ReplyTo = strings.TrimSpace(f.ReplyTo)
 	if err := model.ValidateForm(*f, d.CRM.Config); err != nil {
 		return errf(http.StatusBadRequest, "invalidForm", "%s", err.Error())
 	}
@@ -721,6 +788,7 @@ func (s *Service) CreateForm(actor string, f model.Form) (FormView, error) {
 	d := s.store.Data()
 	f.ID = newID(s.Now())
 	f.CreatedAt, f.CreatedBy = s.stamp(), actor
+	setSource(d, model.Form{}, &f)
 	if err := checkForm(d, &f); err != nil {
 		return FormView{}, err
 	}
@@ -741,6 +809,7 @@ func (s *Service) UpdateForm(actor, ref string, f model.Form) (FormView, error) 
 	f.ID, f.CreatedAt, f.CreatedBy, f.Extra = old.ID, old.CreatedAt, old.CreatedBy, old.Extra
 	// Closing the review has its own route (CloseReview).
 	f.ReviewClosedAt, f.ReviewClosedBy = old.ReviewClosedAt, old.ReviewClosedBy
+	setSource(d, old, &f)
 	if f.PipedriveID == "" {
 		f.PipedriveID = old.PipedriveID
 	}
@@ -812,9 +881,10 @@ func (s *Service) LoadForms(actor string, fs []model.Form, files []string, dryRu
 				f.Extra = old.Extra
 			}
 		} else {
-			exists = false
+			exists, old = false, model.Form{}
 			f.ID, f.CreatedAt, f.CreatedBy = newID(s.Now()), s.stamp(), actor
 		}
+		setSource(d, old, &f)
 		if err := checkForm(d, &f); err != nil {
 			r.Action, r.Problem = "invalid", err.Error()
 			out = append(out, r)
@@ -859,7 +929,7 @@ func reviewerForm(d model.Dataset, f model.Form, now time.Time) FormView {
 	v.Form = model.Form{ID: f.ID, Slug: f.Slug, Title: f.Title, Description: f.Description, Language: f.Language,
 		Fields: v.Fields, Active: f.Active, Review: f.Review, Reviewers: f.Reviewers, Deadline: f.Deadline,
 		ReviewClosedAt: f.ReviewClosedAt}
-	v.Spam, v.Held, v.Warnings = 0, 0, []string{}
+	v.Spam, v.Held, v.Proposals, v.Warnings = 0, 0, 0, []string{}
 	return v
 }
 

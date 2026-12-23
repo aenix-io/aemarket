@@ -49,7 +49,8 @@ value passes through the conversation and is never returned.
 | Area | Read | Change | Delete, send or publish |
 | --- | --- | --- | --- |
 | Workspace | `crm_whoami`, `crm_config`, `crm_access`, `crm_audit_log`, `crm_ops_status`, `crm_notifications`, `crm_trash`, `crm_directory`, `sales_state`, `assistant_dashboard_data` | `crm_settings_save`, `sales_settings_save`, `crm_notifications_seen`, `crm_undo`, `assistant_space_update` | `crm_access_policy_save` |
-| Forms | `crm_form_preview`, `crm_submission_undo_preview` | `crm_form_save` | `crm_form_delete` |
+| Forms | `crm_form_preview`, `crm_submission_undo_preview`, `crm_receipts` | `crm_form_save`, `crm_import_proposals` | `crm_form_delete`, `crm_receipts_send` |
+| Conferences | `crm_conferences` | `crm_conference_save` | `crm_conference_delete` |
 | CRM | `crm_companies`, `crm_people`, `crm_search`, `crm_tasks`, `crm_deal_record`, `crm_views`, `crm_file` | `crm_pipeline_save`, `crm_field_save`, `crm_set_fields`, `crm_bulk_edit`, `crm_create_deal_from_person`, `crm_update_activity`, `crm_update_note`, `crm_file_upload`, `crm_dismiss_duplicates`, `crm_person_export`, `crm_import_pipedrive` | `crm_delete`, `crm_pipeline_delete`, `crm_views_save`, `crm_merge`, `crm_person_erase` |
 | Mail | `crm_mailboxes`, `crm_mail_threads`, `crm_mail_pending`, `crm_mail_templates` | `crm_mailbox_connect`, `crm_mailbox_update`, `crm_mail_sync`, `crm_mail_link`, `crm_mail_cancel`, `crm_mail_template_save` | `crm_mailbox_remove` |
 | Campaigns | `crm_campaign_info`, `crm_sending` | `crm_campaign_save`, `crm_campaign_cancel`, `crm_sender_save`, `crm_suppress` | `crm_campaign_send`, `crm_unsuppress`, `crm_sending_resume` |

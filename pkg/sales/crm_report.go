@@ -612,6 +612,11 @@ func (b *dashBuilder) selected(x dashDeal) bool {
 	if len(q.PipelineIDs) > 0 && !inList(q.PipelineIDs, x.d.PipelineID) {
 		return false
 	}
+	// Talk proposals are no sales: they count only when their pipeline is
+	// asked for by name.
+	if len(q.PipelineIDs) == 0 && b.ds.CRM.Config.IsProposal(x.d) {
+		return false
+	}
 	if len(q.Owners) > 0 && !inList(q.Owners, x.d.Owner) {
 		return false
 	}
@@ -797,7 +802,7 @@ func (b *dashBuilder) pipelines() []DashPipeline {
 				s.DealIDs = append(s.DealIDs, x.d.ID)
 			}
 		}
-		if p.Archived && dp.Count == 0 {
+		if (p.Archived || p.Kind == PipelineCFP) && dp.Count == 0 {
 			continue
 		}
 		out = append(out, dp)

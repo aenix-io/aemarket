@@ -14,13 +14,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSales } from "../context";
 import { crmHref, sectionHref, type Route } from "../routes";
 import { Badge, Chip, EmptyState, ErrorState, Icon, Kbd, Modal, Segmented, Select, Skeleton, useShortcut, useToast } from "../ui";
-import { formsApi, type DealOption, type Decision, type DecisionMailView, type FormView, type Submission } from "./formsApi";
+import { formsApi, type DealOption, type Decision, type DecisionMailView, type FormView, type Review, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
 import { answerText, BLIND_TEXT, CONFLICT_TEXT, isIdentityField, REVIEWER_ROLE_TEXT, nextUnscored, reviewOrder, SCORE_LABEL, speakerLabels, titleOf } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 import { count, formatDateTime } from "../ui/format";
 
-const DECISION_LABEL: Record<Decision, string> = { accepted: "Accepted", rejected: "Rejected", waitlisted: "Waiting list" };
+export const DECISION_LABEL: Record<Decision, string> = { accepted: "Accepted", rejected: "Rejected", waitlisted: "Waiting list" };
 
 /** ReviewSetup: who reviews, how it is blind, how conflicts are handled
  *  and when the form closes, with the way to change it in Settings. */
@@ -61,13 +61,26 @@ export function ReviewSetup({ form }: { form: FormView }) {
   );
 }
 
-export default function CfpReview({ form: initial, route, config }: { form: FormView; route: Route; config?: CRMConfig }) {
+/** CfpReview: the committee's scoring and its results, as the two modes of a
+ *  switch; with only, one of them alone (a conference's Evaluation and
+ *  Decisions tabs). onChanged hears of a score, a decision and the review
+ *  being closed or opened. */
+export default function CfpReview({ form: initial, route, config, only, onChanged }: { form: FormView; route: Route; config?: CRMConfig; only?: "review" | "results"; onChanged?: () => void }) {
   const { setQuery, state } = useSales();
-  const mode = route.query.mode === "results" ? "results" : "review";
+  const mode = only ?? (route.query.mode === "results" ? "results" : "review");
   // The form as the committee's actions change it (closing the review).
   const [form, setForm] = useState(initial);
   useEffect(() => setForm(initial), [initial]);
-  const subs = useLoad(() => formsApi.submissions({ form: form.id, limit: 1000 }), [form.id]);
+  // What is held for review (a test, a duplicate) is not the committee's yet.
+  const subs = useLoad(() => formsApi.submissions({ form: form.id, limit: 1000 }).then((xs) => xs.filter((x) => x.status !== "held")), [form.id]);
+  const saved = (s: Submission) => {
+    subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)));
+    onChanged?.();
+  };
+  const changed = () => {
+    void subs.reload();
+    onChanged?.();
+  };
   if (!form.review) {
     return <EmptyState icon="star" text="Reviews are off for this form. Switch on scoring by the program committee in Settings and publish." secondary={{ label: "Open Settings", run: () => setQuery({ tab: "settings" }) }} />;
   }
@@ -76,7 +89,8 @@ export default function CfpReview({ form: initial, route, config }: { form: Form
   }
   return (
     <div className="cfp">
-      {state.role !== "reviewer" && <ReviewSetup form={form} />}
+      {state.role !== "reviewer" && !only && <ReviewSetup form={form} />}
+      {!only && (
       <div className="fs-bar">
         <Segmented
           label="Review mode"
@@ -88,6 +102,7 @@ export default function CfpReview({ form: initial, route, config }: { form: Form
           ]}
         />
       </div>
+      )}
       {!subs.data && <Skeleton shape="text" count={8} />}
       {subs.data && subs.data.length === 0 && <EmptyState icon="form" text="No talk has been submitted yet. Submissions appear here as they come in." />}
       {subs.data && subs.data.length > 0 && mode === "review" && (
@@ -95,13 +110,16 @@ export default function CfpReview({ form: initial, route, config }: { form: Form
           form={form}
           subs={subs.data}
           route={route}
-          onSaved={(s) => subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)))}
-          onLeft={(id) => subs.set((xs) => xs.filter((x) => x.id !== id))}
-          reload={() => void subs.reload()}
+          onSaved={saved}
+          onLeft={(id) => {
+            subs.set((xs) => xs.filter((x) => x.id !== id));
+            onChanged?.();
+          }}
+          reload={changed}
         />
       )}
       {subs.data && subs.data.length > 0 && mode === "results" && (
-        <Results form={form} setForm={setForm} subs={subs.data} config={config} onSaved={(s) => subs.set((xs) => xs.map((x) => (x.id === s.id ? s : x)))} reload={() => void subs.reload()} />
+        <Results form={form} setForm={setForm} subs={subs.data} config={config} onSaved={saved} reload={changed} openTalk={(id) => setQuery(only ? { tab: undefined, talk: id } : { mode: undefined, sub: id })} />
       )}
     </div>
   );
@@ -333,20 +351,7 @@ function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormVie
           ) : (
             <>
               <StatsLine s={s} />
-              <ul className="cfp-reviews">
-                {(s.reviews ?? [])
-                  .filter((r) => r.by !== me)
-                  .map((r) => (
-                    <li key={r.by}>
-                      <span className="cfp-r-score ui-tnum">{r.abstain ? "–" : r.score}</span>
-                      <span className="cfp-r-by">
-                        {r.by}
-                        {r.abstain ? " abstained" : ""}
-                      </span>
-                      {r.comment && <p className="ui-multiline">{r.comment}</p>}
-                    </li>
-                  ))}
-              </ul>
+              <ReviewList reviews={(s.reviews ?? []).filter((r) => r.by !== me)} />
             </>
           )}
         </section>
@@ -355,7 +360,25 @@ function Scoring({ form, subs, route, onSaved, onLeft, reload }: { form: FormVie
   );
 }
 
-function StatsLine({ s }: { s: Submission }) {
+/** ReviewList: the scores and comments, one a reviewer. */
+export function ReviewList({ reviews }: { reviews: Review[] }) {
+  return (
+    <ul className="cfp-reviews">
+      {reviews.map((r) => (
+        <li key={r.by}>
+          <span className="cfp-r-score ui-tnum">{r.abstain ? "–" : r.score}</span>
+          <span className="cfp-r-by">
+            {r.by}
+            {r.abstain ? " abstained" : ""}
+          </span>
+          {r.comment && <p className="ui-multiline">{r.comment}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function StatsLine({ s }: { s: Submission }) {
   const f = (x: number | null) => (x === null || x === undefined ? "–" : x.toFixed(x % 1 ? 2 : 0));
   return (
     <p className="cfp-stats ui-tnum">
@@ -375,7 +398,7 @@ function StatsLine({ s }: { s: Submission }) {
 
 /** speakerOf: the speaker, their company and the co-speakers, from the
  *  answers the server sends once the review is closed (to admins only). */
-function speakerOf(form: FormView, s: Submission): string {
+export function speakerOf(form: FormView, s: Submission): string {
   const name = form.fields.find((f) => f.maps_to === "person.name") ?? form.fields.find((f) => f.maps_to === "person.first_name");
   const last = form.fields.find((f) => f.maps_to === "person.last_name");
   const co = form.fields.find((f) => f.type === "speakers");
@@ -384,8 +407,8 @@ function speakerOf(form: FormView, s: Submission): string {
   return `${n}${s.company ? `, ${s.company}` : ""}${others ? ` with ${others}` : ""}`;
 }
 
-function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormView; setForm: (f: FormView) => void; subs: Submission[]; config?: CRMConfig; onSaved: (s: Submission) => void; reload: () => void }) {
-  const { state, navigate, setQuery, canWrite } = useSales();
+function Results({ form, setForm, subs, config, onSaved, reload, openTalk }: { form: FormView; setForm: (f: FormView) => void; subs: Submission[]; config?: CRMConfig; onSaved: (s: Submission) => void; reload: () => void; openTalk: (id: string) => void }) {
+  const { state, navigate, canWrite } = useSales();
   const admin = !!state.can_admin;
   const toast = useToast();
   const closed = !!form.review_closed_at;
@@ -397,7 +420,7 @@ function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormV
   const stages = (pipeline?.stages ?? []).filter((s) => !s.kind || s.kind === "open");
   const shortlist = stages.find((s) => /short/i.test(s.name)) ?? stages[Math.min(2, stages.length - 1)];
   const [stage, setStage] = useState<string | null>(shortlist?.id ?? null);
-  const deals = useLoad<DealOption[]>(() => (pipeline ? formsApi.deals({ status: "", limit: 2000 }) : Promise.resolve([])), [pipeline?.id]);
+  const deals = useLoad<DealOption[]>(() => (pipeline ? formsApi.deals({ pipeline_id: pipeline.id, limit: 2000 }) : Promise.resolve([])), [pipeline?.id]);
   const dealStage = new Map((deals.data ?? []).map((d) => [d.id, d.stage_name ?? ""]));
   const labels = useMemo(() => speakerLabels(subs), [subs]);
   const scoredByMe = subs.filter((s) => s.my_review).length;
@@ -555,7 +578,7 @@ function Results({ form, setForm, subs, config, onSaved, reload }: { form: FormV
                     />
                   </td>
                   <td>
-                    <button type="button" className="ui-link-btn cfp-tlink" onClick={() => setQuery({ mode: undefined, sub: s.id })}>
+                    <button type="button" className="ui-link-btn cfp-tlink" onClick={() => openTalk(s.id)}>
                       {titleOf(form, s)}
                     </button>
                   </td>

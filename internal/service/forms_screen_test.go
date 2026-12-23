@@ -510,3 +510,14 @@ func TestCFPReviewerRole(t *testing.T) {
 	_, err = f.Svc.ReviewSubmission(service.Visitor{Login: "ro", CanRead: true}, w.ann.ID, service.ReviewInput{Score: 3})
 	code(t, err, "readOnly")
 }
+
+// connectServiceBox connects a mailbox and makes it the service mailbox.
+func connectServiceBox(t *testing.T, f *salestest.Fixture) {
+	t.Helper()
+	u, _ := f.Svc.ConnectMailbox("tim", "pc@aenix.io", "http://x/cb")
+	q, _ := url.Parse(u)
+	mb := salestest.Must[model.Mailbox](t)(f.Svc.FinishMailbox(context.Background(), "tim", q.Query().Get("state"), q.Query().Get("code")))
+	if _, err := f.Svc.SetCRMSettings("tim", model.CRMSettings{ServiceMailbox: mb.ID}); err != nil {
+		t.Fatal(err)
+	}
+}

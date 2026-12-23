@@ -46,7 +46,13 @@ func activityHash(x sales.Activity) string { x.PipedriveSync = nil; return hashO
 func noteHash(x sales.Note) string         { x.PipedriveSync = nil; return hashOf(x) }
 func threadHash(x sales.MailThread) string { x.PipedriveSync = nil; return hashOf(x) }
 func fileHash(x sales.File) string         { x.PipedriveSync = nil; return hashOf(x) }
-func pipelineHash(x sales.Pipeline) string { x.PipedriveSync = nil; return hashOf(x) }
+
+// pipelineHash leaves the kind out: only aemarket sets it, and a pipeline
+// marked as a call for papers must still get its new stages.
+func pipelineHash(x sales.Pipeline) string {
+	x.PipedriveSync, x.Kind = nil, ""
+	return hashOf(x)
+}
 func stamped(written, src string) *sales.PipedriveSync {
 	return &sales.PipedriveSync{Written: written, Source: src}
 }

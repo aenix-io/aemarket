@@ -125,12 +125,34 @@ func ValidateForm(f Form, cfg CRMConfig) error {
 		}
 	}
 	for _, n := range f.Notify {
-		if strings.TrimSpace(n) == "" {
-			add("One of the people to notify is empty.")
+		if err := checkNotify(n); err != "" {
+			add("%s", err)
+		}
+	}
+	if f.SourcePipelineID != "" {
+		if _, ok := cfg.Pipeline(f.SourcePipelineID); !ok {
+			add("The pipeline the proposals come from, \"%s\", does not exist any more. Choose another one.", f.SourcePipelineID)
 		}
 	}
 	validateFormDelivery(f, add)
 	return errors.Join(errs...)
+}
+
+// checkNotify says what is wrong with an entry of a notify list: a user's
+// login, or an email address that gets the mail alone.
+func checkNotify(n string) string {
+	n = strings.TrimSpace(n)
+	switch {
+	case n == "":
+		return "One of the people to notify is empty."
+	case strings.Contains(n, "@"):
+		if _, ok := NormalizeEmail(strings.TrimPrefix(n, "oidc:")); !ok {
+			return fmt.Sprintf("\"%s\" in the list to notify is not an email address.", n)
+		}
+	case strings.ContainsAny(n, " \t\r\n<>,;"):
+		return fmt.Sprintf("\"%s\" in the list to notify is neither a login nor an email address.", n)
+	}
+	return ""
 }
 
 // formProblem reports one problem of a form definition.

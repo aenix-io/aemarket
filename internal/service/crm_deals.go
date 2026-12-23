@@ -649,6 +649,10 @@ type DealFilter struct {
 	Stale      bool   `json:"stale,omitempty" jsonschema:"only open deals rotting in their stage or past the expected close"`
 	Due        bool   `json:"due,omitempty" jsonschema:"only open deals whose next step is due today or overdue"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"at most this many, newest first; 0 is all"`
+	// Proposals lists the talk proposals too (deals of a pipeline of kind
+	// cfp). Without it they are left out unless the filter points at
+	// records: a pipeline, a stage, ids, a company, a person or a title.
+	Proposals bool `json:"proposals,omitempty" jsonschema:"also the talk proposals, the deals of pipelines of kind cfp; without it they are left out unless pipeline_id, stage_id, ids, company_id, person_id or q is given"`
 	// IDs keeps only these deals (a dashboard's drill-down); empty keeps all.
 	IDs []string `json:"ids,omitempty" jsonschema:"only these deal ids"`
 }
@@ -666,9 +670,12 @@ func (s *Service) Deals(f DealFilter) ([]model.DealView, error) {
 			only[id] = true
 		}
 	}
+	sales := !f.Proposals && f.PipelineID == "" && f.StageID == "" && f.CompanyID == "" && f.PersonID == "" && q == "" && only == nil
 	out := []model.DealView{}
 	for _, x := range s.CRM().Deals {
 		switch {
+		case sales && x.Proposal:
+			continue
 		case only != nil && !only[x.ID]:
 			continue
 		case f.Status != "" && string(x.Status) != f.Status,

@@ -17,6 +17,9 @@ type DealView struct {
 	PipelineName string    `json:"pipeline_name,omitempty"`
 	StageName    string    `json:"stage_name,omitempty"`
 	StageKind    StageKind `json:"stage_kind,omitempty"`
+	// Proposal is a talk proposal, on a pipeline of kind PipelineCFP: the
+	// sales screens leave it out.
+	Proposal bool `json:"proposal,omitempty"`
 	// AmountReport is the amount in ReportCurrency, by the fx table of
 	// sales.yaml; a currency without a rate counts at par and sets
 	// FXMissing, so the numbers skew visibly instead of hiding the deal.
@@ -160,7 +163,7 @@ func DeriveDeal(d Deal, cfg CRMConfig, st Settings, now time.Time) DealView {
 	var stage Stage
 	hasStage := false
 	if hasPipeline {
-		v.PipelineName = p.Name
+		v.PipelineName, v.Proposal = p.Name, p.Kind == PipelineCFP
 		if s, _, ok := p.Stage(d.StageID); ok {
 			stage, hasStage = s, true
 			v.StageName = s.Name

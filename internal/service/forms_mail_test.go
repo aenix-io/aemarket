@@ -12,6 +12,16 @@ import (
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
+// formMailTick runs a round of the form mails, as the reminders loop does.
+func formMailTick(t *testing.T, f *salestest.Fixture) (sent, failed int) {
+	t.Helper()
+	sent, failed, err := f.Svc.FormMailTick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sent, failed
+}
+
 // magnetForm is a lead magnet as on aenix.io: the work email only, the
 // resource on the lead, the file on the thank-you and in the mail.
 func magnetForm(t *testing.T, w *campaignWorld) model.Form {
@@ -55,6 +65,7 @@ func TestLeadMagnetMailsTheDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	formMailTick(t, w.f)
 	raw := body(t, mailTo(t, w, "eve@contoso.com"))
 	for _, want := range []string{"Your copy: DORA Compliance Cloud Architecture Checklist", "https://aenix.io/downloads/aenix-dora-compliance-checklist.pdf",
 		`<a href="https://aenix.io/downloads/aenix-dora-compliance-checklist.pdf">`, "X-Form-Mail: dora", "Hello,"} {
@@ -103,6 +114,7 @@ func TestFormMailWaitsForReleaseAndRecordsFailure(t *testing.T) {
 	if _, err := w.f.Svc.SetSubmissionStatus(service.Visitor{Login: "tim"}, sub.ID, "new", false); err != nil {
 		t.Fatal(err)
 	}
+	formMailTick(t, w.f)
 	got := storedSubmission(t, w, sub.ID)
 	if got.DealID == "" || got.MailedAt != "" || !strings.Contains(got.MailError, "sender identity") {
 		t.Fatalf("the release processes it and records the failed mail: %+v", got)
@@ -114,6 +126,7 @@ func TestFormMailWaitsForReleaseAndRecordsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	formMailTick(t, w.f)
 	mailTo(t, w, "later@contoso.com")
 	if storedSubmission(t, w, sub2.ID).MailedAt == "" {
 		t.Fatal("mailed once a sender exists")
@@ -155,6 +168,7 @@ func TestNoteAnswersAndConfirmationMail(t *testing.T) {
 	if note.DealID != got.DealID || note.Body != "I'm interested in: AI, Training\nBrief context: Forty hosts." {
 		t.Fatalf("the note holds the answers on the lead: %+v (submission %+v)", note, got)
 	}
+	formMailTick(t, w.f)
 	raw := body(t, mailTo(t, w, "nora@contoso.com"))
 	for _, want := range []string{"Subject: We got your message, Nora Note", "Hello Nora Note,", "we meet in Prague. You asked about: AI, Training."} {
 		if !strings.Contains(raw, want) {

@@ -65,9 +65,18 @@ export function isOpenStage(s: CrmStage): boolean {
   return !s.kind || s.kind === "open";
 }
 
-/** livePipelines: the pipelines a user works in, by order. */
+/** livePipelines: the pipelines a user works in, by order, those of talk
+ *  proposals after the sales ones. */
 export function livePipelines(ps: CrmPipeline[]): CrmPipeline[] {
-  return ps.filter((p) => !p.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+  const cfp = (p: CrmPipeline) => (p.kind === "cfp" ? 1 : 0);
+  return ps.filter((p) => !p.archived).sort((a, b) => cfp(a) - cfp(b) || (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+}
+
+/** listedDeals: the deals of the list and the board: the sales without the
+ *  talk proposals, or, when the address names a pipeline of proposals, only
+ *  its own. */
+export function listedDeals<D extends { pipeline_id?: string; proposal?: boolean }>(deals: readonly D[], named: Pick<CrmPipeline, "id" | "kind"> | undefined): D[] {
+  return named?.kind === "cfp" ? deals.filter((d) => d.pipeline_id === named.id) : deals.filter((d) => !d.proposal);
 }
 
 /** boardStages: the working stages of a pipeline as board columns; won and

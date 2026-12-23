@@ -52,6 +52,7 @@ export interface PipelineInput {
   order?: number;
   archived?: boolean;
   stages?: StageInput[];
+  kind?: "sales" | "cfp";
 }
 
 export interface FieldInput {

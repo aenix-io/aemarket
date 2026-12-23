@@ -19,6 +19,8 @@ export interface CrmStage {
 export interface CrmPipeline {
   id: string;
   name: string;
+  /** kind: "cfp" is a pipeline of talk proposals, which the sales screens leave out. */
+  kind?: "cfp";
   order?: number;
   archived?: boolean;
   stages: CrmStage[];
@@ -110,6 +112,8 @@ export interface FxUse {
 
 export interface DealView extends Deal {
   pipeline_name?: string;
+  /** proposal: a talk proposal, on a pipeline of kind cfp. */
+  proposal?: boolean;
   stage_name?: string;
   stage_kind?: StageKind;
   amount_report: number;

@@ -45,8 +45,10 @@ type crmState struct {
 	submitMu sync.Mutex
 	// remindMu single-flights a tick.
 	remindMu sync.Mutex
-	kickOnce sync.Once
-	kick     chan struct{}
+	// formMailMu keeps two rounds from sending one form mail twice.
+	formMailMu sync.Mutex
+	kickOnce   sync.Once
+	kick       chan struct{}
 }
 
 func (s *Service) kicker() chan struct{} {
@@ -83,6 +85,8 @@ func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
 	kick := s.kicker()
 	for {
 		s.drainFormQueueQuietly()
+		s.importNewProposalsQuietly()
+		s.formMailTickQuietly(ctx)
 		s.pruneUndo()
 		s.keepStartQueueQuietly()
 		if _, err := s.RemindTick(ctx); err != nil {
@@ -142,7 +146,7 @@ func (s *Service) RemindTick(ctx context.Context) (RemindResult, error) {
 				CompanyID: a.CompanyID, PersonIDs: a.PersonIDs, Mail: mailOn})
 		}
 		for _, x := range d.CRM.Deals {
-			if x.Status != model.DealOpen || x.NextStepAt == "" || x.NextStepRemindedFor == x.NextStepAt {
+			if x.Status != model.DealOpen || d.CRM.Config.IsProposal(x) || x.NextStepAt == "" || x.NextStepRemindedFor == x.NextStepAt {
 				continue
 			}
 			at, err := time.Parse(time.RFC3339, DefaultRemindAt(x.NextStepAt, "", s.Location))
@@ -468,7 +472,7 @@ const maxBell = 200
 func (s *Service) Notifications(login string, all bool) Bell {
 	out := Bell{Notifications: []model.Notification{}}
 	for _, n := range s.store.Data().CRM.Notifications {
-		if n.Login != login {
+		if n.Login != login || n.MailOnly {
 			continue
 		}
 		if n.SeenAt == "" {

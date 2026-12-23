@@ -291,7 +291,7 @@ func attrDeals(d Dataset, st Settings, ix attrIndex, in func(string) bool, now t
 		forms[f.ID] = f.Title
 	}
 	var out []AttrOutcome
-	for _, x := range d.CRM.Deals {
+	for _, x := range DealsWithoutProposals(d) {
 		day := dayKey(x.CreatedAt)
 		if !in(day) {
 			continue

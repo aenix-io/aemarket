@@ -29,15 +29,17 @@ import {
 } from "../ui";
 import { formsApi, type Form, type FormView, type Submission } from "./formsApi";
 import type { CRMConfig } from "./types";
-import { aoeInput, BLIND_TEXT, CONFLICT_TEXT, embedSnippet, REVIEWER_ROLE_TEXT, emptyForm, parseProblems, problemCount, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
+import { aoeInput, BLIND_TEXT, CONFLICT_TEXT, embedSnippet, REVIEWER_ROLE_TEXT, emptyForm, notifyProblem, parseProblems, problemCount, RECEIPT_TEXT, sameForm, slugOf, styleSnippet, STYLE_VARS, type FormProblems } from "./formlogic";
 import { errorText, useLoad } from "./useLoad";
 
 import "./forms.css";
-import { formatDateTime } from "../ui/format";
+import { count, formatDateTime } from "../ui/format";
+import { HelpTip } from "../HelpTip";
 
 const FormBuilder = lazy(() => import("./FormBuilder"));
 const Submissions = lazy(() => import("./Submissions"));
 const CfpReview = lazy(() => import("./CfpReview"));
+const ImportProposals = lazy(() => import("./ProposalDialogs").then((m) => ({ default: m.ImportProposals })));
 
 export function formHref(id: string, tab?: string, extra: Record<string, string> = {}): string {
   return sectionHref("forms", undefined, id, { ...(tab ? { tab } : {}), ...extra });
@@ -426,6 +428,7 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
   const [draft, setDraftState] = useState<Form | null>(null);
   const [problems, setProblems] = useState<FormProblems | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [importing, setImporting] = useState(false);
   const tab = (route.query.tab as WorkTab) || "build";
 
   useEffect(() => {
@@ -595,18 +598,34 @@ function FormWorkspace({ id, route }: { id: string; route: Route }) {
       <div className="fm-work-body">
         <Suspense fallback={<Skeleton shape="text" />}>
           {tab === "build" && <FormBuilder draft={draft} setDraft={setDraft} config={config.data} problems={problems} readOnly={!admin} />}
-          {tab === "settings" && <FormSettings draft={draft} setDraft={setDraft} config={config.data} problems={problems} readOnly={!admin} me={state.me} />}
+          {tab === "settings" && (
+            <FormSettings draft={draft} setDraft={setDraft} config={config.data} problems={problems} readOnly={!admin} me={state.me} waiting={draft.source_pipeline_id === f.source_pipeline_id ? (f.proposals ?? 0) : 0} onImport={() => setImporting(true)} />
+          )}
           {tab === "share" && <FormShare form={f} />}
           {tab === "submissions" && <Submissions form={f} route={route} />}
           {tab === "review" && <CfpReview form={f} route={route} config={config.data} />}
         </Suspense>
       </div>
+      {importing && config.data && (
+        <Suspense fallback={null}>
+        <ImportProposals
+          forms={[f]}
+          pipelines={config.data.pipelines}
+          onClose={() => setImporting(false)}
+          onPipelines={() => void config.reload()}
+          onDone={() => {
+            setImporting(false);
+            void saved.reload();
+          }}
+        />
+        </Suspense>
+      )}
     </div>
   );
 }
 
 function stripView(f: FormView | Form): Form {
-  const { path: _p, submissions: _s, new: _n, spam: _sp, held: _h, warnings: _w, closed: _c, review_closed_at: _ra, review_closed_by: _rb, ...rest } = f as FormView;
+  const { path: _p, submissions: _s, new: _n, spam: _sp, held: _h, warnings: _w, closed: _c, proposals: _pr, review_closed_at: _ra, review_closed_by: _rb, ...rest } = f as FormView;
   return rest;
 }
 
@@ -616,7 +635,7 @@ const PLACEHOLDERS = ["{company}", "{person}", "{form}"];
 
 const SEGMENTS: Option[] = ["dream100", "integrator", "foundation", "community", "industry", "science", "other"].map((s) => ({ value: s, label: s === "dream100" ? "Dream 100" : s.charAt(0).toUpperCase() + s.slice(1) }));
 
-function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { draft: Form; setDraft: (fn: (f: Form) => Form) => void; config?: CRMConfig; problems: FormProblems | null; readOnly: boolean; me: string }) {
+function FormSettings({ draft, setDraft, config, problems, readOnly, me, waiting, onImport }: { draft: Form; setDraft: (fn: (f: Form) => Form) => void; config?: CRMConfig; problems: FormProblems | null; readOnly: boolean; me: string; waiting: number; onImport: () => void }) {
   const { navigate } = useSales();
   const titleRef = useRef<HTMLInputElement>(null);
   const t = draft.target;
@@ -627,6 +646,7 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
   const stages = (pipeline?.stages ?? []).filter((s) => !s.kind || s.kind === "open");
   const list = (xs: string[] | undefined): Option[] => (xs ?? []).map((x) => ({ value: x, label: x }));
   const [after, setAfter] = useState<"thanks" | "redirect">(draft.redirect_url ? "redirect" : "thanks");
+  const notifyBad = (draft.notify ?? []).map(notifyProblem).find(Boolean) ?? "";
   const originProblem = (draft.allowed_origins ?? []).find((o) => !/^https?:\/\/[^/\s]+$/.test(o));
   return (
     <div className="fm-settings">
@@ -757,10 +777,18 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
           <span className="fm-label">Notify</span>
           <span className="fm-col">
             <MultiSelect label="Notify" value={draft.notify ?? []} disabled={readOnly} placeholder="Nobody" options={[me, ...(draft.notify ?? [])].filter((v, i, a) => a.indexOf(v) === i).map((x) => ({ value: x, label: x }))} onCreate={(x) => set({ notify: [...(draft.notify ?? []), x.trim()] })} onChange={(v) => set({ notify: v })} />
-            <span className="fm-hint">Each of these logins gets a notification on every submission.</span>
+            {notifyBad ? (
+              <span className="ui-field-error">{notifyBad}</span>
+            ) : (
+              <span className="fm-hint">
+                Logins and email addresses. A login gets every submission in the bell and by mail, an address by mail alone. <HelpTip id="forms.notify" />
+              </span>
+            )}
           </span>
         </div>
       </section>
+
+      <SenderMail draft={draft} set={set} readOnly={readOnly} />
 
       <section className="fm-card" aria-labelledby="fm-s-embed">
         <h2 id="fm-s-embed" className="fm-h2">
@@ -814,6 +842,22 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
                 >
                   Add a person as Reviewer in Access
                 </a>
+              )}
+            </span>
+          </div>
+        )}
+        {draft.review && (
+          <div className="fm-row">
+            <span className="fm-label">Proposals from</span>
+            <span className="fm-col">
+              <Select label="Proposals from" value={draft.source_pipeline_id ?? null} clearable disabled={readOnly} placeholder="Only this form" options={(config?.pipelines ?? []).map((p) => ({ value: p.id, label: p.name }))} onChange={(v) => set({ source_pipeline_id: v ?? undefined })} />
+              <span className="fm-hint">
+                For proposals that still arrive in Pipedrive: a new deal of this pipeline becomes a submission by itself, with a notification. <HelpTip id="forms.source" />
+              </span>
+              {draft.source_pipeline_id && !readOnly && waiting > 0 && (
+                <button type="button" className="ui-link-btn" onClick={onImport}>
+                  Bring in the {count(waiting, "deal")} already there
+                </button>
               )}
             </span>
           </div>
@@ -884,6 +928,48 @@ function FormSettings({ draft, setDraft, config, problems, readOnly, me }: { dra
   );
 }
 
+/** SenderMail: the mail to whoever sent the form, and where the answers go. */
+function SenderMail({ draft, set, readOnly }: { draft: Form; set: (patch: Partial<Form>) => void; readOnly: boolean }) {
+  const m = draft.confirmation_mail;
+  const setMail = (patch: { subject?: string; body?: string }) => set({ confirmation_mail: { ...m, ...patch } });
+  const replyBad = draft.reply_to && (!draft.reply_to.includes("@") || notifyProblem(draft.reply_to)) ? "This is not an email address." : "";
+  return (
+    <section className="fm-card" aria-labelledby="fm-s-mail">
+      <h2 id="fm-s-mail" className="fm-h2">
+        Mail to the sender <HelpTip id="forms.receipt" />
+      </h2>
+      <label className="fm-check">
+        <input type="checkbox" disabled={readOnly} checked={!!m} onChange={(e) => set({ confirmation_mail: e.target.checked ? (draft.review ? { ...RECEIPT_TEXT } : { subject: "", body: "" }) : undefined })} />
+        <span>Tell the person who sent the form that it has arrived.</span>
+      </label>
+      {m && (
+        <>
+          <div className="fm-row">
+            <span className="fm-label">Subject</span>
+            <input className="ui-input" disabled={readOnly} value={m.subject ?? ""} placeholder={draft.title} aria-label="Subject of the mail to the sender" onChange={(e) => setMail({ subject: e.target.value })} />
+          </div>
+          <div className="fm-row">
+            <span className="fm-label">Text</span>
+            <span className="fm-col">
+              <textarea className="ui-input fm-textarea" rows={8} disabled={readOnly} value={m.body ?? ""} aria-label="Text of the mail to the sender" onChange={(e) => setMail({ body: e.target.value })} />
+              <span className="fm-hint">
+                {"{name}"}, {"{form}"} and {"{edit_link}"} are filled in, and so is the answer to a question by its short name, such as {"{" + (draft.fields[0]?.key ?? "email") + "}"}. A line with {"{edit_link}"} is left out when the form gives no edit link.
+              </span>
+              {!m.body?.trim() && <span className="ui-field-error">The mail needs a text.</span>}
+            </span>
+          </div>
+        </>
+      )}
+      <div className="fm-row">
+        <span className="fm-label">Replies go to</span>
+        <span className="fm-col">
+          <input className="ui-input" type="email" disabled={readOnly} value={draft.reply_to ?? ""} placeholder="The mailbox the mail goes from" aria-label="Address for replies" onChange={(e) => set({ reply_to: e.target.value.trim() || undefined })} />
+          {replyBad ? <span className="ui-field-error">{replyBad}</span> : <span className="fm-hint">The answers to this mail{draft.review ? " and to the decision mails" : ""}.</span>}
+        </span>
+      </div>
+    </section>
+  );
+}
 
 // ---- share ----
 

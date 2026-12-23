@@ -52,9 +52,13 @@ type Notification struct {
 	ContentAccountID string `yaml:"content_account_id,omitempty" json:"content_account_id,omitempty"`
 	SeenAt           string `yaml:"seen_at,omitempty" json:"seen_at,omitempty"`
 	Mail             bool   `yaml:"mail,omitempty" json:"mail,omitempty"`
-	MailedAt         string `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
-	MailError        string `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
-	MailAttempts     int    `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
+	// MailOnly is a notification for an address nobody signs in with (a
+	// shared mailbox in a form's notify list): Login holds the address, and
+	// no bell shows it.
+	MailOnly     bool   `yaml:"mail_only,omitempty" json:"mail_only,omitempty"`
+	MailedAt     string `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError    string `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	MailAttempts int    `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
 	// MailSendingAt is when the mail was handed to the mailbox, recorded
 	// before it was: one left without MailedAt was interrupted and is not
 	// mailed again (it may have gone).

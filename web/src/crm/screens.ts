@@ -5,7 +5,7 @@
 
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 
-import type { CrmTab, Route } from "../routes";
+import type { CrmTab, Route, SectionView } from "../routes";
 import "./crm.css";
 
 export interface CrmScreenProps {
@@ -27,8 +27,9 @@ export const CRM_SCREENS: Partial<Record<CrmTab, CrmScreenComponent>> = {
   mail: lazy(() => import("./Mail")),
 };
 
-/** SECTION_SCREENS: the sections with their own address, /campaigns and /forms. */
-export const SECTION_SCREENS: Record<"campaigns" | "forms", CrmScreenComponent> = {
+/** SECTION_SCREENS: the sections with their own address, /campaigns, /forms and /conferences. */
+export const SECTION_SCREENS: Record<SectionView, CrmScreenComponent> = {
   campaigns: lazy(() => import("./Campaigns")),
   forms: lazy(() => import("./Forms")),
+  conferences: lazy(() => import("./Conferences")),
 };

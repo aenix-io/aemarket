@@ -39,7 +39,7 @@ func crmPipelineReport(d model.Dataset, now time.Time) model.Report {
 
 	var deals []model.Deal
 	openOn := map[string]bool{}
-	for _, x := range d.CRM.Deals {
+	for _, x := range model.DealsWithoutProposals(d) {
 		if x.Status == model.DealLead {
 			continue
 		}
@@ -174,7 +174,7 @@ func reportPipelines(d model.Dataset, openOn map[string]bool) (pdPipes []model.P
 	pipeID, stageID = map[string]int64{}, map[string]int64{}
 	var nextStage int64
 	for _, p := range pipes {
-		if p.Archived && !openOn[p.ID] {
+		if p.Kind == model.PipelineCFP || p.Archived && !openOn[p.ID] {
 			continue
 		}
 		id := int64(len(pdPipes) + 1)

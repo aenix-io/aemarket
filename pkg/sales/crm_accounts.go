@@ -219,7 +219,7 @@ func AccountRows(d Dataset) []AccountRow {
 			}
 		}
 	}
-	for _, x := range d.CRM.Deals {
+	for _, x := range DealsWithoutProposals(d) {
 		i, ok := at[x.CompanyID]
 		if !ok || x.CompanyID == "" {
 			continue
@@ -280,7 +280,7 @@ func ContactRows(d Dataset, now time.Time) []ContactRow {
 		}
 	}
 	open := map[string]int{}
-	for _, x := range d.CRM.Deals {
+	for _, x := range DealsWithoutProposals(d) {
 		if x.Status == DealOpen {
 			for _, p := range x.PersonIDs {
 				open[p]++

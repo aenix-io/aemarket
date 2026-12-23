@@ -5,81 +5,212 @@ import (
 	"errors"
 	"html"
 	"log/slog"
+	"net/http"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/mailsend"
 	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 // The mail a form sends to the person who filled it in: the download of a
-// lead magnet, the confirmation of a workshop with its date and place
-// (sales.FormMailOf). It goes through the transactional relay from the
-// first sender identity, as the double opt-in confirmation does, after the
-// submission's commit, on every path that processes a submission (at once,
-// from the queue, on release from the held queue); a held or spam
-// submission sends nothing. The result is recorded on the submission
-// (MailedAt or MailError) in a commit of its own.
+// lead magnet, the receipt of a talk proposal, the confirmation of a
+// workshop with its date and place (sales.FormMailOf). Processing a
+// submission marks its mail pending in the same commit, and the reminders
+// loop, woken at once, sends it: through the transactional relay from the
+// first sender identity when the server has both, else from the service
+// mailbox. A held or spam submission sends nothing; a held one's mail goes
+// when someone releases it.
+//
+// Each mail is recorded as being sent before it is handed over and as sent
+// or failed after, on the submission, so a restart sends none twice. A
+// temporary failure is tried again, a few times and less and less often.
 
-// mailSender mails the processed submission of ch its form's mail, when
-// the form has one.
-func (s *Service) mailSender(f model.Form, ch store.Change) {
-	if len(ch.CRM.Submissions) == 0 {
-		return
+// formMailDelays are the waits after each temporary failure; after the last
+// one the mail is given up, and an admin can send it again (SendReceipts).
+var formMailDelays = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour}
+
+// maxFormMails bounds one round, so the reminders are never held up long.
+const maxFormMails = 50
+
+// mailFailure is why a form mail did not go; Temporary when trying again may
+// help.
+type mailFailure struct {
+	err       error
+	temporary bool
+}
+
+// FormMailTick sends the form mails that are due. It returns how many went
+// and how many failed.
+func (s *Service) FormMailTick(ctx context.Context) (sent, failed int, err error) {
+	s.crm.formMailMu.Lock()
+	defer s.crm.formMailMu.Unlock()
+	d := s.store.Data()
+	now := s.Now()
+	for _, x := range d.CRM.Submissions {
+		if !x.MailPending || !isTalk(x) || sent+failed >= maxFormMails || ctx.Err() != nil {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, x.MailNextAt); err == nil && at.After(now) {
+			continue
+		}
+		f, _ := formByRef(d, x.FormID)
+		if x.MailSendingAt != "" {
+			// The mutex is held, so nobody is sending it now.
+			failed++
+			if err := s.recordFormMail(f, x.ID, &mailFailure{err: errors.New(mailInterrupted)}); err != nil {
+				return sent, failed, err
+			}
+			continue
+		}
+		fail, err := s.sendFormMail(ctx, d, f, x)
+		if err != nil {
+			return sent, failed, err
+		}
+		if fail == nil {
+			sent++
+			continue
+		}
+		failed++
+		if fail.temporary {
+			break // the others would most likely meet the same failure
+		}
 	}
-	sub := ch.CRM.Submissions[0]
-	if sub.Status == model.SubmissionSpam || sub.Status == model.SubmissionHeld || sub.AppliedAt == "" {
-		return
+	return sent, failed, nil
+}
+
+func (s *Service) formMailTickQuietly(ctx context.Context) {
+	if _, _, err := s.FormMailTick(ctx); err != nil {
+		slog.Warn("forms: the mails to the senders were not all recorded; will retry", "err", err)
 	}
-	name, email := "", ""
-	for _, p := range ch.People {
-		if p.ID == sub.PersonID {
+}
+
+// sendFormMail sends one submission's mail and records what came of it; err
+// is a failed write.
+func (s *Service) sendFormMail(ctx context.Context, d model.Dataset, f model.Form, x model.Submission) (*mailFailure, error) {
+	name, email := submissionSender(d, f, x)
+	token, link := "", ""
+	if model.UsesEditLink(f) && model.FormEditable(f, s.Now()) && s.PublicURL != "" {
+		// A link of the mail's own: the token shown after sending is not
+		// kept, only its hash.
+		token = newToken()
+		link = strings.TrimRight(s.PublicURL, "/") + "/f/" + f.Slug + "/edit/" + token
+	}
+	m, ok := model.FormMailOf(f, x.Answers, name, link)
+	send, fail := s.formMailer(d, f, name, email)
+	if !ok {
+		fail = &mailFailure{err: errors.New("the form sends no mail any more")}
+	}
+	if fail != nil {
+		return fail, s.recordFormMail(f, x.ID, fail)
+	}
+	mine := false
+	err := s.editSubmission("form "+f.Slug+": mailing the sender", x.ID, func(cur *model.Submission) bool {
+		if mine = cur.MailPending && cur.MailedAt == "" && isTalk(*cur); !mine {
+			return false // marked as spam in the meantime
+		}
+		cur.MailSendingAt = s.Now().UTC().Format(time.RFC3339)
+		if token != "" {
+			cur.MailEditKey = model.EditKey(token)
+		}
+		return true
+	})
+	if err != nil || !mine {
+		return nil, err
+	}
+	sctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	fail = send(sctx, m)
+	cancel()
+	return fail, s.recordFormMail(f, x.ID, fail)
+}
+
+// submissionSender is the name and address of who sent a submission: the
+// address they gave, which the person on record may not have (one found by
+// name keeps their own), else the record's.
+func submissionSender(d model.Dataset, f model.Form, x model.Submission) (name, email string) {
+	for _, p := range d.People {
+		if p.ID == x.PersonID {
 			name, email = p.Name, p.Email
 		}
 	}
-	if email == "" {
-		for _, p := range s.store.Data().People {
-			if p.ID == sub.PersonID {
-				name, email = p.Name, p.Email
-			}
+	for _, ff := range f.Fields {
+		if a, ok := x.Answers[ff.Key].(string); ok && ff.MapsTo == "person.email" && a != "" {
+			email = a
 		}
 	}
 	if name == email {
 		name = ""
 	}
-	m, ok := model.FormMailOf(f, sub.Answers, name)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	err := s.sendFormMail(ctx, f, m, name, email)
-	cancel()
-	s.recordFormMail(f, sub.ID, err)
+	return name, email
 }
 
-// sendFormMail sends one form mail to the address; an address suppressed
-// for a reason other than an unsubscribe (a hard bounce, a complaint, an
-// erasure) gets none.
-func (s *Service) sendFormMail(ctx context.Context, f model.Form, m model.MailText, name, email string) error {
+// formMailer is how a form's mail to an address goes: through the relay
+// from the first sender identity, else from the service mailbox; or why it
+// cannot. An address suppressed for a reason other than an unsubscribe (a
+// hard bounce, a complaint, an erasure) gets none.
+func (s *Service) formMailer(d model.Dataset, f model.Form, name, email string) (func(context.Context, model.MailText) *mailFailure, *mailFailure) {
 	email, ok := model.NormalizeEmail(email)
 	if !ok {
-		return errors.New("the submission has no email address to mail")
+		return nil, &mailFailure{err: errors.New("the submission has no email address to mail")}
 	}
-	d := s.store.Data()
 	for _, x := range d.CRM.Suppressions {
 		if x.Active() && x.Reason != model.SuppressUnsubscribed && x.Matches(email) {
-			return errors.New("the address is suppressed (" + string(x.Reason) + ")")
+			return nil, &mailFailure{err: errors.New("the address is suppressed (" + string(x.Reason) + ")")}
 		}
 	}
-	if s.Campaigns.Mailer == nil {
-		return errNoRelay
+	if s.Campaigns.Mailer != nil && len(d.CRM.Senders) > 0 {
+		return func(ctx context.Context, m model.MailText) *mailFailure {
+			return asMailFailure(s.relayFormMail(ctx, d, f, m, name, email))
+		}, nil
 	}
-	if len(d.CRM.Senders) == 0 {
-		return errors.New("no sender identity to mail from")
+	box, token, why, retry := s.serviceBox(d)
+	if box == nil {
+		if s.Campaigns.Mailer != nil {
+			why = "no sender identity to mail from, and " + why
+		}
+		return nil, &mailFailure{err: errors.New(why), temporary: retry}
 	}
+	return func(ctx context.Context, m model.MailText) *mailFailure {
+		_, err := box.Send(ctx, connectors.Message{FromName: f.Title, To: email, Subject: m.Subject, Body: m.Body, Headers: replyHeaders(f)})
+		fail := asMailFailure(err)
+		if fail != nil {
+			fail.err = errors.New(connectors.Redact(err.Error(), token))
+		}
+		return fail
+	}, nil
+}
+
+// replyHeaders send the answers to a form's mail to its reply address.
+func replyHeaders(f model.Form) map[string]string {
+	if f.ReplyTo == "" {
+		return nil
+	}
+	return map[string]string{"Reply-To": f.ReplyTo}
+}
+
+// asMailFailure tells a refusal that trying again will not change (a
+// relay's 5xx, a provider's 4xx about the message) from the rest.
+func asMailFailure(err error) *mailFailure {
+	if err == nil {
+		return nil
+	}
+	var ce *connectors.Error
+	if errors.As(err, &ce) {
+		switch ce.Status {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+			return &mailFailure{err: err}
+		}
+	}
+	return &mailFailure{err: err, temporary: !mailsend.Permanent(err)}
+}
+
+// relayFormMail sends one form mail through the transactional relay.
+func (s *Service) relayFormMail(ctx context.Context, d model.Dataset, f model.Form, m model.MailText, name, email string) error {
 	snd := d.CRM.Senders[0]
 	co := s.companyName(d)
 	addr := strings.TrimSpace(snd.PostalAddress)
@@ -87,8 +218,12 @@ func (s *Service) sendFormMail(ctx context.Context, f model.Form, m model.MailTe
 	if co != "" || addr != "" {
 		text += "\n\n--\n" + strings.TrimSpace(co+"\n"+addr) + "\n"
 	}
+	replyTo := snd.ReplyTo
+	if f.ReplyTo != "" {
+		replyTo = f.ReplyTo
+	}
 	msg := mailsend.Message{From: mail.Address{Name: snd.FromName, Address: snd.FromEmail}, To: mail.Address{Name: name, Address: email},
-		ReplyTo: snd.ReplyTo, Subject: m.Subject, HTML: formMailHTML(m.Body, co, addr), Text: text,
+		ReplyTo: replyTo, Subject: m.Subject, HTML: formMailHTML(m.Body, co, addr), Text: text,
 		MessageIDDomain: campaignSettings(d).SendingDomain, Date: s.Now(), Headers: map[string]string{"X-Form-Mail": f.Slug},
 		Transactional: true}
 	res := s.Campaigns.Mailer.SendBatch(ctx, []mailsend.Message{msg})
@@ -135,23 +270,163 @@ func linkify(line string) string {
 	return b.String()
 }
 
-// recordFormMail notes on the submission whether its mail went.
-func (s *Service) recordFormMail(f model.Form, id string, sendErr error) {
-	x, err := s.submission(s.store.Data(), id)
-	if err != nil {
-		return
-	}
-	if sendErr != nil {
-		x.MailError = sendErr.Error()
-		slog.Warn("forms: the mail to the sender was not sent", "form", f.Slug, "submission", id, "err", sendErr)
-	} else {
-		x.MailedAt, x.MailError = s.Now().UTC().Format(time.RFC3339), ""
-	}
+// editSubmission changes one submission as it is when the write happens;
+// fn answers false to leave it.
+func (s *Service) editSubmission(what, id string, fn func(*model.Submission) bool) error {
+	return s.store.UpdateTx(model.FormBy, what, func(tx *store.Tx) (store.Change, error) {
+		x, err := s.submission(*tx.Data, id)
+		if err != nil || !fn(&x) {
+			return store.Change{}, nil //nolint:nilerr // deleted in the meantime: nothing to change
+		}
+		return store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}, nil
+	})
+}
+
+// recordFormMail notes on the submission what came of its mail; a temporary
+// failure sets the time of the next try, while there is one.
+func (s *Service) recordFormMail(f model.Form, id string, fail *mailFailure) error {
 	what := "form " + f.Slug + ": mailed the sender"
-	if sendErr != nil {
+	if fail != nil {
 		what = "form " + f.Slug + ": the mail to the sender failed"
+		slog.Warn("forms: the mail to the sender was not sent", "form", f.Slug, "submission", id, "err", fail.err)
 	}
-	if err := s.store.Apply(model.FormBy, what, store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}); err != nil {
-		slog.Warn("forms: recording the sender's mail failed", "form", f.Slug, "submission", id, "err", err)
+	return s.editSubmission(what, id, func(x *model.Submission) bool {
+		x.MailPending, x.MailSendingAt, x.MailNextAt = false, "", ""
+		if fail == nil {
+			x.MailedAt, x.MailError, x.MailAttempts = s.Now().UTC().Format(time.RFC3339), "", 0
+			return true
+		}
+		x.MailError = fail.err.Error()
+		if fail.temporary && x.MailAttempts < len(formMailDelays) {
+			x.MailPending, x.MailNextAt = true, s.Now().Add(formMailDelays[x.MailAttempts]).UTC().Format(time.RFC3339)
+			x.MailAttempts++
+		}
+		return true
+	})
+}
+
+// ---- receipts on request ----
+
+// ReceiptView is the mail a submission that has had none would get.
+type ReceiptView struct {
+	SubmissionID string `json:"submission_id"`
+	Talk         string `json:"talk"`
+	// To is empty, and the speaker's answers in the text are named instead
+	// of shown, while a review hides the speakers from the caller.
+	To             string `json:"to,omitempty"`
+	SpeakersHidden bool   `json:"speakers_hidden,omitempty"`
+	Subject        string `json:"subject"`
+	Body           string `json:"body"`
+	// Problem says why the mail cannot go; LastError why it did not before.
+	Problem   string `json:"problem,omitempty"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+// receiptDue reports a submission an admin may send the form's mail to: not
+// spam, not held (a test, a duplicate), without one sent or on its way.
+func receiptDue(x model.Submission) bool {
+	return isTalk(x) && x.MailedAt == "" && !x.MailPending
+}
+
+// Receipts previews the form's mail for the submissions that have had none:
+// those brought in from deals, those whose mail failed. ids limits it to
+// some of them.
+func (s *Service) Receipts(v Visitor, ref string, ids []string) ([]ReceiptView, error) {
+	d := s.store.Data()
+	f, ok := formByRef(d, ref)
+	if !ok {
+		return nil, NotFound("form", ref)
 	}
+	if !model.SendsMail(f) {
+		return nil, noFormMail(f)
+	}
+	hidden := speakersHidden(f, v)
+	link := ""
+	if model.UsesEditLink(f) && model.FormEditable(f, s.Now()) && s.PublicURL != "" {
+		link = "(the private edit link)"
+	}
+	sc := s.scope(d, v)
+	out := []ReceiptView{}
+	for _, x := range d.CRM.Submissions {
+		if x.FormID != f.ID || !receiptDue(x) || (len(ids) > 0 && !slices.Contains(ids, x.ID)) || sc.hiddenFor(f, x) {
+			continue
+		}
+		name, email := submissionSender(d, f, x)
+		r := ReceiptView{SubmissionID: x.ID, Talk: model.TalkTitle(f, x.Answers), To: email, SpeakersHidden: hidden, LastError: x.MailError}
+		if _, fail := s.formMailer(d, f, name, email); fail != nil {
+			r.Problem = fail.err.Error()
+		}
+		answers := x.Answers
+		if hidden {
+			answers = blindAnswers(f, x)
+			for _, ff := range f.Fields {
+				if _, shown := answers[ff.Key]; !shown && x.Answers[ff.Key] != nil {
+					answers[ff.Key] = "(" + ff.Label + ")"
+				}
+			}
+			name, r.To, r.LastError = "(name)", "", ""
+			if x.MailError != "" {
+				r.LastError = "the last try failed"
+			}
+			r.Talk = model.TalkTitle(f, blindAnswers(f, x))
+		}
+		m, _ := model.FormMailOf(f, answers, name, link)
+		r.Subject, r.Body = m.Subject, m.Body
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func noFormMail(f model.Form) error {
+	return errf(http.StatusConflict, "noConfirmationMail", "The form “%s” sends no mail. Write one in its Settings under Mail to the sender.", f.Title)
+}
+
+// ReceiptResult says how many mails SendReceipts put on their way.
+type ReceiptResult struct {
+	Queued int `json:"queued"`
+	// Skipped counts the submissions that have had the mail, wait for it, or
+	// are spam or held.
+	Skipped int `json:"skipped"`
+}
+
+// SendReceipts sends the form's mail to chosen submissions that have had
+// none. The mails go in the background like any other form mail, each once.
+func (s *Service) SendReceipts(actor, ref string, ids []string) (ReceiptResult, error) {
+	res := ReceiptResult{}
+	d := s.store.Data()
+	f, ok := formByRef(d, ref)
+	switch {
+	case !ok:
+		return res, NotFound("form", ref)
+	case !model.SendsMail(f):
+		return res, noFormMail(f)
+	case len(ids) == 0:
+		return res, invalid("Choose the submissions the mail goes to.")
+	}
+	if s.Campaigns.Mailer == nil || len(d.CRM.Senders) == 0 {
+		if box, _, why, _ := s.serviceBox(d); box == nil {
+			return res, errf(http.StatusConflict, "noServiceMailbox", "%s. Choose one in Settings → Mail.", why)
+		}
+	}
+	err := s.store.UpdateTx(actor, "form "+f.Slug+": send the receipts", func(tx *store.Tx) (store.Change, error) {
+		res = ReceiptResult{}
+		ch := store.Change{}
+		for _, x := range tx.Data.CRM.Submissions {
+			if x.FormID != f.ID || !slices.Contains(ids, x.ID) {
+				continue
+			}
+			if !receiptDue(x) {
+				res.Skipped++
+				continue
+			}
+			x.MailPending, x.MailAttempts, x.MailNextAt, x.MailSendingAt = true, 0, "", ""
+			ch.CRM.Submissions = append(ch.CRM.Submissions, x)
+			res.Queued++
+		}
+		return ch, nil
+	})
+	if err == nil && res.Queued > 0 {
+		s.kickNotifier()
+	}
+	return res, err
 }

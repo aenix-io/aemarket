@@ -81,6 +81,8 @@ func TestReviewerRole(t *testing.T) {
 		{"rev", "GET", "/api/crm/submissions?form=cfp", 200}, {"rev", "GET", "/api/crm/submissions?form=other", 404},
 		{"rev", "GET", "/api/crm/submissions/s1", 200}, {"rev", "GET", "/api/crm/submissions/s2", 404}, {"rev", "GET", "/api/crm/submissions/s3", 404},
 		{"rev", "POST", "/api/crm/submissions/s3/review", 404}, {"rev", "POST", "/api/crm/submissions/s1/status", 403},
+		{"rev", "GET", "/api/me", 200}, {"rev", "POST", "/api/crm/submissions/s1/conflict", 204}, {"rev", "DELETE", "/api/crm/submissions/s1/conflict", 204},
+		{"rev", "POST", "/api/crm/submissions/s3/conflict", 404}, {"rev", "POST", "/api/crm/submissions/s1/confirmation", 403},
 		{"rev", "GET", "/api/crm/deals", 403}, {"rev", "GET", "/api/crm/mail/threads", 403}, {"rev", "GET", "/api/crm/dashboard", 403},
 		{"rev", "GET", "/api/crm/notifications", 403}, {"rev", "GET", "/api/crm/config", 403}, {"rev", "POST", "/api/companies", 403},
 		{"rev", "GET", "/api/crm/timeline?company_id=x", 403}, {"rev", "GET", "/api/files/x", 403}, {"rev", "PUT", "/api/crm/forms/cfp", 403},
