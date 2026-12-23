@@ -39,6 +39,7 @@ func (h *Handler) registerCRM(mux Router) {
 	h.registerMailTemplates(mux)
 	h.registerFiles(mux)
 	h.registerForms(mux)
+	h.registerConferences(mux)
 	h.registerCampaigns(mux)
 	h.registerCompliance(mux)
 	h.registerMail(mux)

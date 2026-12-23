@@ -22,6 +22,7 @@ import (
 //	mail/<yyyy>/<mm>/<thread-id>.yaml
 //	files/<yyyy>/<mm>/<id>.yaml
 //	forms/<id>.yaml
+//	conferences/<id>.yaml
 //	submissions/<yyyy>/<mm>/<id>.yaml
 //	notifications/<login>/<yyyy>/<mm>/<id>.yaml
 //	audit/<yyyy>/<mm>/<id>.yaml
@@ -44,12 +45,15 @@ const (
 	filesDir         = "files"
 	formsDir         = "forms"
 	submissionsDir   = "submissions"
+	conferencesDir   = "conferences"
 	notificationsDir = "notifications"
 	auditDir         = "audit"
 )
 
 func dealPath(id string) string { return dealsDir + "/" + id + ".yaml" }
 func formPath(id string) string { return formsDir + "/" + id + ".yaml" }
+
+func conferencePath(id string) string { return conferencesDir + "/" + id + ".yaml" }
 
 // notificationPath files a user's notification under their login, made
 // safe for a path, then the year and month.
@@ -193,6 +197,8 @@ func loadCRMRecord(c *model.CRMData, paths map[string]string, name, top, id stri
 		return true, dated(loadRecord(raw, func(x *model.File) { x.ID = id }, &c.Files))
 	case formsDir:
 		return true, loadRecord(raw, func(x *model.Form) { x.ID = id }, &c.Forms)
+	case conferencesDir:
+		return true, loadRecord(raw, func(x *model.Conference) { x.ID = id }, &c.Conferences)
 	case notificationsDir:
 		return true, dated(loadRecord(raw, func(x *model.Notification) { x.ID = id }, &c.Notifications))
 	case auditDir:
@@ -230,6 +236,7 @@ func sortCRM(d *model.Dataset) {
 	sort.Slice(c.Mail, func(i, j int) bool { return c.Mail[i].ID < c.Mail[j].ID })
 	sort.Slice(c.Files, func(i, j int) bool { return c.Files[i].ID < c.Files[j].ID })
 	sort.Slice(c.Forms, func(i, j int) bool { return c.Forms[i].ID < c.Forms[j].ID })
+	sort.Slice(c.Conferences, func(i, j int) bool { return c.Conferences[i].ID < c.Conferences[j].ID })
 	sort.Slice(c.Submissions, func(i, j int) bool { return c.Submissions[i].ID < c.Submissions[j].ID })
 	sort.Slice(c.Notifications, func(i, j int) bool { return c.Notifications[i].ID < c.Notifications[j].ID })
 	sortUndo(d)
@@ -250,6 +257,7 @@ func copyCRM(c model.CRMData) model.CRMData {
 	c.Files = append([]model.File(nil), c.Files...)
 	c.Forms = append([]model.Form(nil), c.Forms...)
 	c.Submissions = append([]model.Submission(nil), c.Submissions...)
+	c.Conferences = append([]model.Conference(nil), c.Conferences...)
 	c.Notifications = append([]model.Notification(nil), c.Notifications...)
 	c.Undo = append([]model.UndoEntry(nil), c.Undo...)
 	c.Audit = append([]model.AuditEvent(nil), c.Audit...)
@@ -275,6 +283,7 @@ type CRMChange struct {
 	Files       []model.File
 	Forms       []model.Form
 	Submissions []model.Submission
+	Conferences []model.Conference
 	// Notifications are put only; nothing deletes one.
 	Notifications []model.Notification
 	// Audit records are written once; nothing changes or deletes one.
@@ -287,6 +296,7 @@ type CRMChange struct {
 	DeleteFiles       []string
 	DeleteForms       []string
 	DeleteSubmissions []string
+	DeleteConferences []string
 
 	// The newsletter service and the mail sync (campaign.go).
 	Campaigns       []model.Campaign
@@ -316,9 +326,9 @@ type CRMChange struct {
 
 func (c CRMChange) empty() bool {
 	return c.Pipelines == nil && c.Fields == nil && c.Layouts == nil && c.Lists == nil && c.Views == nil && c.Duplicates == nil &&
-		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Notifications)+len(c.Audit)+
+		len(c.Deals)+len(c.Activities)+len(c.Notes)+len(c.Mail)+len(c.Files)+len(c.Forms)+len(c.Submissions)+len(c.Conferences)+len(c.Notifications)+len(c.Audit)+
 			len(c.DeleteDeals)+len(c.DeleteActivities)+len(c.DeleteNotes)+len(c.DeleteMail)+len(c.DeleteFiles)+
-			len(c.DeleteForms)+len(c.DeleteSubmissions)+len(c.Undo)+len(c.DeleteUndo) == 0 && c.emptyCampaigns()
+			len(c.DeleteForms)+len(c.DeleteSubmissions)+len(c.DeleteConferences)+len(c.Undo)+len(c.DeleteUndo) == 0 && c.emptyCampaigns()
 }
 
 // writesCRM are the file writes of a change's CRM records; newPaths gets
@@ -351,6 +361,9 @@ func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.F
 	}
 	for _, id := range c.DeleteForms {
 		del(formPath(id))
+	}
+	for _, id := range c.DeleteConferences {
+		del(conferencePath(id))
 	}
 	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,
 		filesDir: c.DeleteFiles, submissionsDir: c.DeleteSubmissions} {
@@ -443,6 +456,11 @@ func (s *Store) writesCRMRecords(c CRMChange, newPaths map[string]string, put fu
 			return err
 		}
 	}
+	for _, x := range c.Conferences {
+		if err := put(conferencePath(x.ID), x); err != nil {
+			return err
+		}
+	}
 	for _, x := range c.Submissions {
 		if err := dated(submissionsDir, x.ID, x.At, x); err != nil {
 			return err
@@ -508,6 +526,7 @@ func (s *Store) applyCRM(c CRMChange) {
 	d.Files = upsert(d.Files, c.Files, func(x model.File) string { return x.ID }, c.DeleteFiles)
 	d.Forms = upsert(d.Forms, c.Forms, func(x model.Form) string { return x.ID }, c.DeleteForms)
 	d.Submissions = upsert(d.Submissions, c.Submissions, func(x model.Submission) string { return x.ID }, c.DeleteSubmissions)
+	d.Conferences = upsert(d.Conferences, c.Conferences, func(x model.Conference) string { return x.ID }, c.DeleteConferences)
 	d.Notifications = upsert(d.Notifications, c.Notifications, func(x model.Notification) string { return x.ID }, nil)
 	d.Audit = upsert(d.Audit, c.Audit, func(x model.AuditEvent) string { return x.ID }, nil)
 	for dir, ids := range map[string][]string{activitiesDir: c.DeleteActivities, notesDir: c.DeleteNotes, mailDir: c.DeleteMail,

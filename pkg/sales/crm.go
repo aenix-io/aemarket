@@ -803,6 +803,15 @@ func (d Decision) Valid() bool {
 	return d == DecisionAccept || d == DecisionReject || d == DecisionWaitlist
 }
 
+// Confirmation is what the speakers of an accepted talk answered.
+type Confirmation string
+
+// The confirmations.
+const (
+	ConfirmationYes Confirmation = "confirmed"
+	ConfirmationNo  Confirmation = "declined"
+)
+
 // CoSpeaker is one co-speaker of a talk.
 type CoSpeaker struct {
 	Name  string `yaml:"name" json:"name"`
@@ -900,6 +909,11 @@ type Submission struct {
 	DecisionSent      Decision `yaml:"decision_sent,omitempty" json:"decision_sent,omitempty"`
 	DecisionSentAt    string   `yaml:"decision_sent_at,omitempty" json:"decision_sent_at,omitempty"`
 	DecisionMailError string   `yaml:"decision_mail_error,omitempty" json:"decision_mail_error,omitempty"`
+	// Confirmation is the speakers' answer to an acceptance: confirmed or
+	// declined, as an admin recorded it.
+	Confirmation   Confirmation `yaml:"confirmation,omitempty" json:"confirmation,omitempty"`
+	ConfirmationAt string       `yaml:"confirmation_at,omitempty" json:"confirmation_at,omitempty"`
+	ConfirmationBy string       `yaml:"confirmation_by,omitempty" json:"confirmation_by,omitempty"`
 	// MailedAt is when the form's mail to the sender (the download or the
 	// confirmation, FormMail) went; MailError why it did not.
 	MailedAt  string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
@@ -973,6 +987,8 @@ type CRMData struct {
 	Files       []File
 	Forms       []Form
 	Submissions []Submission
+	// Conferences are the company's own events (conference.go).
+	Conferences []Conference
 	// Campaigns: the newsletter service (campaign.go).
 	Campaigns    []Campaign
 	Senders      []SenderIdentity

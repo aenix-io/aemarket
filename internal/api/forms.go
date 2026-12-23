@@ -80,7 +80,7 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 		if form == "" {
 			form = q.Get("form_id")
 		}
-		list, err := h.svc.Submissions(v, service.SubmissionFilter{Form: form, Status: q.Get("status"), Query: q.Get("q"),
+		list, err := h.svc.Submissions(v, service.SubmissionFilter{Form: form, Conference: q.Get("conference"), Status: q.Get("status"), Query: q.Get("q"),
 			Since: q.Get("since"), Sort: q.Get("sort"), Limit: limit})
 		reply(w, http.StatusOK, list, err)
 	}))
@@ -141,6 +141,15 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 		if decode(w, r, &in) {
 			f, err := h.svc.CloseReview(v.Login, r.PathValue("id"), in.Closed)
 			reply(w, http.StatusOK, f, err)
+		}
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/submissions/{id}/confirmation", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			Confirmation string `json:"confirmation"`
+		}
+		if decode(w, r, &in) {
+			x, err := h.svc.SetConfirmation(v, r.PathValue("id"), in.Confirmation)
+			reply(w, http.StatusOK, x, err)
 		}
 	}))
 	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/import-deals", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {

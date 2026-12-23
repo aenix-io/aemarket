@@ -23,10 +23,12 @@ import (
 
 // SubmissionFilter selects submissions.
 type SubmissionFilter struct {
-	Form   string `json:"form,omitempty" jsonschema:"a form's id or slug"`
-	Status string `json:"status,omitempty" jsonschema:"new, processed, held (needs review) or spam; without it every one but spam"`
-	Query  string `json:"q,omitempty" jsonschema:"a substring of the answers"`
-	Since  string `json:"since,omitempty" jsonschema:"the first day, YYYY-MM-DD"`
+	Form string `json:"form,omitempty" jsonschema:"a form's id or slug"`
+	// Conference keeps the submissions of a conference's calls for papers.
+	Conference string `json:"conference,omitempty" jsonschema:"a conference's id or slug: the submissions of its calls for papers"`
+	Status     string `json:"status,omitempty" jsonschema:"new, processed, held (needs review) or spam; without it every one but spam"`
+	Query      string `json:"q,omitempty" jsonschema:"a substring of the answers"`
+	Since      string `json:"since,omitempty" jsonschema:"the first day, YYYY-MM-DD"`
 	// Sort is new (newest first, the default) or score (the highest
 	// average review first; the caller's blind ones last).
 	Sort  string `json:"sort,omitempty" jsonschema:"new (newest first) or score (the highest review average first)"`
@@ -185,6 +187,7 @@ func (r *reviewScope) view(x model.Submission) SubmissionView {
 		b := model.BlindSubmission(f, x)
 		b.Reviews, b.Conflicts = v.Reviews, v.Conflicts
 		b.Decision, b.DecisionAt, b.DecisionSent, b.DecisionSentAt = x.Decision, x.DecisionAt, x.DecisionSent, x.DecisionSentAt
+		b.Confirmation = x.Confirmation
 		v.Submission = b
 		v.SpeakersHidden = true
 		return v
@@ -218,6 +221,14 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 		}
 		formID = f.ID
 	}
+	var calls []string
+	if q.Conference != "" {
+		c, err := s.conferenceFor(d, v, q.Conference)
+		if err != nil {
+			return nil, err
+		}
+		calls = c.FormIDs
+	}
 	switch model.SubmissionStatus(q.Status) {
 	case "", model.SubmissionNew, model.SubmissionProcessed, model.SubmissionSpam, model.SubmissionHeld:
 	default:
@@ -234,7 +245,8 @@ func (s *Service) Submissions(v Visitor, q SubmissionFilter) ([]SubmissionView, 
 	out := []SubmissionView{}
 	for _, x := range d.CRM.Submissions {
 		switch {
-		case formID != "" && x.FormID != formID:
+		case formID != "" && x.FormID != formID,
+			q.Conference != "" && !slices.Contains(calls, x.FormID):
 			continue
 		case q.Status == "" && x.Status == model.SubmissionSpam:
 			continue
@@ -612,6 +624,9 @@ func (s *Service) SetDecision(v Visitor, id, decision string) (SubmissionView, e
 		x.Decision, x.DecisionBy, x.DecisionAt = dc, v.Login, s.stamp()
 		if dc == "" {
 			x.DecisionBy, x.DecisionAt = "", ""
+		}
+		if dc != model.DecisionAccept {
+			x.Confirmation, x.ConfirmationAt, x.ConfirmationBy = "", "", ""
 		}
 		if err := s.store.Apply(v.Login, fmt.Sprintf("decision %q on a talk of %s", dc, f.Slug), store.Change{CRM: store.CRMChange{Submissions: []model.Submission{x}}}); err != nil {
 			return SubmissionView{}, err
