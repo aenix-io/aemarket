@@ -41,7 +41,7 @@ func newRolesWorld(t *testing.T) rolesWorld {
 		Notify: []string{"tim@aenix.io"}, Target: model.FormTarget{Kind: model.TargetNone}}
 	other := model.Form{ID: "other", Slug: "other", Title: "Other CFP", Fields: fields, Review: true, Active: true, Target: model.FormTarget{Kind: model.TargetNone}}
 	subs := []model.Submission{
-		{ID: "s1", FormID: "cfp", At: "2026-12-01T10:00:00Z", Status: model.SubmissionNew, IP: "1.2.3.4", PersonID: "p1",
+		{ID: "s1", FormID: "cfp", At: "2026-12-01T10:00:00Z", Status: model.SubmissionNew, PersonID: "p1",
 			Answers: map[string]any{"name": "Anna Berg", "email": "anna@acme.com", "talk_title": "VMs on Kubernetes", "abstract": "How"}},
 		{ID: "s2", FormID: "cfp", At: "2026-12-02T10:00:00Z", Status: model.SubmissionSpam, Answers: map[string]any{"name": "Bot"}},
 		{ID: "s3", FormID: "other", At: "2026-12-02T10:00:00Z", Status: model.SubmissionNew, Answers: map[string]any{"name": "Carl", "talk_title": "Other"}},

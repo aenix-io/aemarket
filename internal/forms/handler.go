@@ -19,15 +19,15 @@ import (
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
-// SubmissionMeta is what a submission carries besides the answers.
+// SubmissionMeta is what a submission carries besides the answers. It is
+// stored, so the visitor's IP address, which only the rate limit and the
+// captcha need, is not in it.
 type SubmissionMeta struct {
-	At        time.Time
-	UTM       sales.UTM
-	Page      string // the page the form was on
-	Referrer  string // the page before it
-	IP        string
-	UserAgent string
-	Origin    string // the embedding site, when the form was embedded
+	At       time.Time
+	UTM      sales.UTM
+	Page     string // the page the form was on
+	Referrer string // the page before it
+	Origin   string // the embedding site, when the form was embedded
 	// Spam marks a submission the guard caught (a filled honeypot, a form
 	// sent sooner than a person can fill it in); SpamReason says which.
 	// The visitor sees a success; the service stores it with status spam
@@ -451,13 +451,6 @@ func (h *Handler) trusted(a netip.Addr) bool {
 	return false
 }
 
-// ClientIP is the visitor's address by the same rule as the forms' (see
-// clientIP), for the other public pages that record it, such as the
-// double opt-in confirmation.
-func ClientIP(r *http.Request, proxies []netip.Prefix) string {
-	return (&Handler{c: Config{TrustedProxies: proxies}}).clientIP(r)
-}
-
 // clientIP is the visitor's address. A peer that is not one of our
 // proxies is the visitor, whatever headers it sends. Behind our proxies
 // the X-Forwarded-For hops are read from the right, each appended by the
@@ -536,8 +529,8 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "cannot read the submission"})
 		return
 	}
-	meta := h.submissionMeta(r, raw, origin, ip, now)
-	if !h.screen(w, r, f, raw, &meta, asJSON) {
+	meta := h.submissionMeta(r, raw, origin, now)
+	if !h.screen(w, r, f, raw, &meta, ip, asJSON) {
 		return
 	}
 
@@ -643,8 +636,8 @@ func (h *Handler) limited(w http.ResponseWriter, f sales.Form, ip string, now ti
 
 // submissionMeta is what the server knows of a submission besides its
 // answers: when, from where, the page and the campaign tags.
-func (h *Handler) submissionMeta(r *http.Request, raw map[string]any, origin, ip string, now time.Time) SubmissionMeta {
-	meta := SubmissionMeta{At: now, IP: ip, UserAgent: clip(r.UserAgent(), 512), Page: clip(str(raw[fieldPage]), 2048),
+func (h *Handler) submissionMeta(r *http.Request, raw map[string]any, origin string, now time.Time) SubmissionMeta {
+	meta := SubmissionMeta{At: now, Page: clip(str(raw[fieldPage]), 2048),
 		Referrer: clip(str(raw[fieldReferrer]), 2048)}
 	if origin != "" && !strings.EqualFold(origin, h.origin(r)) {
 		meta.Origin = origin
@@ -663,7 +656,7 @@ func (h *Handler) submissionMeta(r *http.Request, raw map[string]any, origin, ip
 // screen runs the guard: it records the spam signals in meta, and answers
 // (returning false) a submission with an expired token or a failed
 // captcha.
-func (h *Handler) screen(w http.ResponseWriter, r *http.Request, f sales.Form, raw map[string]any, meta *SubmissionMeta, asJSON bool) bool {
+func (h *Handler) screen(w http.ResponseWriter, r *http.Request, f sales.Form, raw map[string]any, meta *SubmissionMeta, ip string, asJSON bool) bool {
 	formErr := func(msg string) sales.FieldErrors {
 		return sales.FieldErrors{sales.FormErrorKey: sales.FormMessage(f.Language, msg)}
 	}
@@ -692,7 +685,7 @@ func (h *Handler) screen(w http.ResponseWriter, r *http.Request, f sales.Form, r
 		meta.Spam, meta.SpamReason = true, strings.Join(meta.Signals, ", ")
 	}
 	if !meta.Spam && h.c.Turnstile != nil {
-		switch err := h.c.Turnstile.Verify(r.Context(), str(raw[TurnstileField]), meta.IP); {
+		switch err := h.c.Turnstile.Verify(r.Context(), str(raw[TurnstileField]), ip); {
 		case errors.Is(err, ErrCaptcha):
 			h.reject(w, r, f, raw, formErr(sales.MsgCaptcha), asJSON)
 			return false

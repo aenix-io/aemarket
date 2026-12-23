@@ -94,7 +94,7 @@ func (s *Service) submit(f model.Form, answers map[string]any, meta forms.Submis
 		id = newID(now)
 	}
 	sub := model.Submission{ID: id, FormID: f.ID, At: now.UTC().Format(time.RFC3339), Answers: answers, UTM: meta.UTM,
-		Page: meta.Page, Referrer: meta.Referrer, IP: meta.IP, UserAgent: meta.UserAgent, Origin: meta.Origin, Note: meta.Note,
+		Page: meta.Page, Referrer: meta.Referrer, Origin: meta.Origin, Note: meta.Note,
 		Status: model.SubmissionNew}
 	signals := append([]string(nil), meta.Signals...)
 	if meta.Spam && meta.SpamReason != "" && len(signals) == 0 {
@@ -297,7 +297,7 @@ func submissionPerson(f model.Form, sub *model.Submission, p *model.Person, plan
 	fields := m.merge(model.EntityPerson, p.Fields, plan.PersonFields)
 	// A checked consent field records the person's consent; a
 	// marketing consent given once is never withdrawn by a later form.
-	given := model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.IP)
+	given := model.ConsentFromSubmission(f, sub.Answers, now.UTC().Format(time.RFC3339), sub.Page)
 	// On a double opt-in form the marketing part waits for the link
 	// mailed to the person (confirmPending, after the commit); the
 	// consent to be contacted counts now.

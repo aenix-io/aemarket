@@ -3,6 +3,8 @@ package sales
 import (
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The CRM: pipelines and stages, deals and leads, activities, notes, mail,
@@ -832,7 +834,9 @@ type Review struct {
 	At      string `yaml:"at" json:"at"`
 }
 
-// Submission is one filled-in form.
+// Submission is one filled-in form. The visitor's IP address and browser
+// are not part of it: the spam guard reads the address while it answers
+// the request, and the data repository would keep them in its history.
 type Submission struct {
 	ID        string           `yaml:"-" json:"id"`
 	FormID    string           `yaml:"form_id" json:"form_id"`
@@ -841,8 +845,6 @@ type Submission struct {
 	UTM       UTM              `yaml:"utm,omitempty" json:"utm,omitempty"`
 	Page      string           `yaml:"page,omitempty" json:"page,omitempty"`
 	Referrer  string           `yaml:"referrer,omitempty" json:"referrer,omitempty"`
-	IP        string           `yaml:"ip,omitempty" json:"ip,omitempty"`
-	UserAgent string           `yaml:"user_agent,omitempty" json:"user_agent,omitempty"`
 	Status    SubmissionStatus `yaml:"status" json:"status"`
 	PersonID  string           `yaml:"person_id,omitempty" json:"person_id,omitempty"`
 	CompanyID string           `yaml:"company_id,omitempty" json:"company_id,omitempty"`
@@ -884,6 +886,21 @@ type Submission struct {
 	MailedAt  string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
 	MailError string         `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
 	Extra     map[string]any `yaml:",inline" json:"-"`
+}
+
+// UnmarshalYAML reads a submission without the visitor's IP address and
+// user agent, which older versions stored: Extra would write them back.
+func (s *Submission) UnmarshalYAML(n *yaml.Node) error {
+	type plain Submission
+	if err := n.Decode((*plain)(s)); err != nil {
+		return err
+	}
+	delete(s.Extra, "ip")
+	delete(s.Extra, "user_agent")
+	if len(s.Extra) == 0 {
+		s.Extra = nil
+	}
+	return nil
 }
 
 // AverageScore is the mean review score, abstentions left out; ok is

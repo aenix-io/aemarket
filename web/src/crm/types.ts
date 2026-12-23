@@ -206,14 +206,15 @@ export interface Consent {
   source: string;
   text?: string;
   at: string;
-  ip?: string;
   marketing: boolean;
+  /** page: the page the form was on; method: how the consent was given. */
+  page?: string;
+  method?: "checkbox" | "double_opt_in";
   form_id?: string;
   /** form_version: a hash of the consent text the person saw. */
   form_version?: string;
   /** confirmed_at: when the person opened the double opt-in link. */
   confirmed_at?: string;
-  confirm_ip?: string;
 }
 
 export type LegalBasisKind = "consent" | "legitimate_interest" | "contract" | "none";

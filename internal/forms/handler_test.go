@@ -284,7 +284,7 @@ func TestSubmitJSON(t *testing.T) {
 		t.Fatal("the token is kept as an answer")
 	}
 	mt := s.meta
-	if mt.Spam || mt.IP != "203.0.113.7" || mt.Page != "https://aenix.io/demo?utm_source=li&utm_campaign=q1" || mt.Referrer != "https://google.com/" ||
+	if mt.Spam || mt.Page != "https://aenix.io/demo?utm_source=li&utm_campaign=q1" || mt.Referrer != "https://google.com/" ||
 		mt.UTM != (sales.UTM{Source: "li", Campaign: "q1"}) || mt.Origin != "https://aenix.io" || !mt.At.Equal(hs.now) {
 		t.Fatalf("meta %+v", mt)
 	}
@@ -477,16 +477,12 @@ func TestClientIPBehindProxy(t *testing.T) {
 		{"IPv6", ingress, "203.0.113.7:1", []string{"2001:db8::1"}, "2001:db8::1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hs := newHarness(t, func(c *Config) { c.TrustedProxies = tc.proxies })
-			r := jsonPost("demo", hs.validJSON("demo"), "")
+			r := jsonPost("demo", nil, "")
 			r.RemoteAddr = tc.peer
 			for _, v := range tc.xff {
 				r.Header.Add("X-Forwarded-For", v)
 			}
-			if w := hs.do(r); w.Code != 200 {
-				t.Fatalf("%d %s", w.Code, w.Body)
-			}
-			if got := hs.b.got[0].meta.IP; got != tc.want {
+			if got := (&Handler{c: Config{TrustedProxies: tc.proxies}}).clientIP(r); got != tc.want {
 				t.Fatalf("ip %q, want %q", got, tc.want)
 			}
 		})

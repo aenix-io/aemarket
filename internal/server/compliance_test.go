@@ -71,7 +71,7 @@ func TestClickAndConfirmRoutes(t *testing.T) {
 		t.Fatalf("confirm: %d %s", resp.StatusCode, body)
 	}
 	got := f.Store.Data().People[0]
-	if !got.MarketingConsent() || got.Consent.ConfirmIP != "127.0.0.1" || got.Consent.FormVersion != "abc" {
+	if !got.MarketingConsent() || got.Consent.ConfirmedAt == "" || got.Consent.FormVersion != "abc" {
 		t.Fatalf("recorded: %+v", got.Consent)
 	}
 	if resp, _ := do("POST", "/confirm?t=forged"); resp.StatusCode != http.StatusBadRequest {

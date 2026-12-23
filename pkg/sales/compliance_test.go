@@ -216,7 +216,7 @@ func TestTemplateOptOutAndFooter(t *testing.T) {
 func TestConsentVersionAndDoubleOptIn(t *testing.T) {
 	f := Form{ID: "f1", Slug: "news", Marketing: true, Fields: []FormField{{Key: "email", Type: FieldEmail, Label: "Email"},
 		{Key: "agree", Type: FieldConsent, Label: "I agree to get the newsletter"}}}
-	c := ConsentFromSubmission(f, map[string]any{"agree": true}, "2026-12-17T10:00:00Z", "203.0.113.1")
+	c := ConsentFromSubmission(f, map[string]any{"agree": true}, "2026-12-17T10:00:00Z", "https://a.io/news")
 	v1 := FormConsentVersion(f)
 	if c.FormID != "f1" || c.FormVersion != v1 || len(v1) != 16 {
 		t.Fatalf("%+v", c)
@@ -243,8 +243,8 @@ func TestConsentVersionAndDoubleOptIn(t *testing.T) {
 	f.DoubleOptIn = nil
 	_, pending = SplitForDoubleOptIn(f, c)
 	p.PendingConsent = pending
-	p, ok := ConfirmConsent(p, "2026-12-17T10:05:00Z", "203.0.113.9")
-	if !ok || !p.MarketingConsent() || p.PendingConsent != nil || p.Consent.ConfirmedAt == "" || p.Consent.ConfirmIP != "203.0.113.9" {
+	p, ok := ConfirmConsent(p, "2026-12-17T10:05:00Z")
+	if !ok || !p.MarketingConsent() || p.PendingConsent != nil || p.Consent.ConfirmedAt == "" || p.Consent.Method != ConsentDoubleOptIn || p.Consent.Page != "https://a.io/news" {
 		t.Fatalf("confirmed: %+v", p.Consent)
 	}
 }

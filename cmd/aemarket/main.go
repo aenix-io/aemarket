@@ -45,7 +45,7 @@ func usage(w io.Writer) {
 Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
   aemarket crm <command>    import Pipedrive, load forms: the CRM tools
-  aemarket gdpr purge       rewrite the data history without erased people
+  aemarket gdpr <command>   rewrite the data history without erased people or visitors' IPs
   aemarket content <command>  import the articles, sync them with the project folders
   aemarket version          print the version
 

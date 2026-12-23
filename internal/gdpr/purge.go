@@ -76,9 +76,18 @@ func (e Erased) Drops(path string) bool {
 // data scrubbed, the erased people's files dropped from the commits. It
 // counts the blobs and messages it changed.
 func (e Erased) Filter(r io.Reader, w io.Writer) (int, error) {
+	return filter(r, w, func(_ string, data []byte) []byte { return e.Scrub(data) }, e.Drops)
+}
+
+// filter copies a git fast-export stream to w. scrub gets the data of each
+// blob, with its object id when the stream has them (--show-original-ids),
+// and of each message, with an empty id; drops names the files to leave out
+// of the commits.
+func filter(r io.Reader, w io.Writer, scrub func(oid string, data []byte) []byte, drops func(path string) bool) (int, error) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	bw := bufio.NewWriterSize(w, 1<<20)
 	changed := 0
+	blob, oid := false, ""
 	for {
 		line, err := br.ReadString('\n')
 		if err == io.EOF && line == "" {
@@ -88,6 +97,14 @@ func (e Erased) Filter(r io.Reader, w io.Writer) (int, error) {
 			return changed, err
 		}
 		switch {
+		case line == "blob\n":
+			blob, oid = true, ""
+			if _, werr := bw.WriteString(line); werr != nil {
+				return changed, werr
+			}
+		case blob && strings.HasPrefix(line, "original-oid "):
+			// fast-import has no use for it.
+			oid = strings.TrimSpace(strings.TrimPrefix(line, "original-oid "))
 		case strings.HasPrefix(line, "data "):
 			n, perr := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "data ")))
 			if perr != nil {
@@ -97,7 +114,8 @@ func (e Erased) Filter(r io.Reader, w io.Writer) (int, error) {
 			if _, err := io.ReadFull(br, buf); err != nil {
 				return changed, err
 			}
-			out := e.Scrub(buf)
+			out := scrub(oid, buf)
+			blob, oid = false, ""
 			if !bytes.Equal(out, buf) {
 				changed++
 			}
@@ -110,7 +128,7 @@ func (e Erased) Filter(r io.Reader, w io.Writer) (int, error) {
 		case strings.HasPrefix(line, "M "):
 			// M <mode> <dataref> <path>
 			parts := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 4)
-			if len(parts) == 4 && e.Drops(parts[3]) {
+			if len(parts) == 4 && drops(parts[3]) {
 				continue
 			}
 			if _, werr := bw.WriteString(line); werr != nil {
@@ -219,53 +237,58 @@ func Purge(ctx context.Context, repo string, dryRun bool) (Result, error) {
 	if e.Empty() {
 		return res, nil
 	}
-	exp := exec.CommandContext(ctx, "git", "-C", repo, "fast-export", "--all", "--signed-tags=strip", "--tag-of-filtered-object=rewrite", "--reencode=yes")
+	res.Changed, err = rewrite(ctx, repo, dryRun, e.Filter)
+	return res, err
+}
+
+// rewrite replays every ref of the repository through a filter of its
+// fast-export stream, then expires the reflogs and prunes the old objects;
+// it returns the filter's count. dryRun only runs the filter.
+func rewrite(ctx context.Context, repo string, dryRun bool, filter func(io.Reader, io.Writer) (int, error)) (int, error) {
+	exp := exec.CommandContext(ctx, "git", "-C", repo, "fast-export", "--all", "--signed-tags=strip", "--tag-of-filtered-object=rewrite", "--reencode=yes", "--show-original-ids")
 	stream, err := exp.StdoutPipe()
 	if err != nil {
-		return res, err
+		return 0, err
 	}
 	var expErr bytes.Buffer
 	exp.Stderr = &expErr
 	if err := exp.Start(); err != nil {
-		return res, err
+		return 0, err
 	}
 	if dryRun {
-		n, ferr := e.Filter(stream, io.Discard)
-		werr := exp.Wait()
-		res.Changed = n
-		return res, errors.Join(ferr, waitErr(werr, &expErr))
+		n, ferr := filter(stream, io.Discard)
+		return n, errors.Join(ferr, waitErr(exp.Wait(), &expErr))
 	}
 	imp := exec.CommandContext(ctx, "git", "-C", repo, "fast-import", "--force", "--quiet")
 	in, err := imp.StdinPipe()
 	if err != nil {
-		return res, err
+		return 0, err
 	}
 	var impErr bytes.Buffer
 	imp.Stderr = &impErr
 	if err := imp.Start(); err != nil {
-		return res, err
+		return 0, err
 	}
-	n, ferr := e.Filter(stream, in)
+	n, ferr := filter(stream, in)
 	_ = in.Close()
 	werr := exp.Wait()
 	ierr := imp.Wait()
-	res.Changed = n
 	if err := errors.Join(ferr, waitErr(werr, &expErr), waitErr(ierr, &impErr)); err != nil {
-		return res, err
+		return n, err
 	}
 	if _, err := git(ctx, repo, "reflog", "expire", "--expire=now", "--all"); err != nil {
-		return res, err
+		return n, err
 	}
 	if _, err := git(ctx, repo, "gc", "--prune=now", "--quiet"); err != nil {
-		return res, err
+		return n, err
 	}
 	// A working copy's files follow the rewritten HEAD.
 	if out, err := git(ctx, repo, "rev-parse", "--is-bare-repository"); err == nil && strings.TrimSpace(string(out)) == "false" {
 		if _, err := git(ctx, repo, "reset", "--hard", "--quiet", "HEAD"); err != nil {
-			return res, err
+			return n, err
 		}
 	}
-	return res, nil
+	return n, nil
 }
 
 func waitErr(err error, stderr *bytes.Buffer) error {

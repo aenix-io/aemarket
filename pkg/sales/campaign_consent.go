@@ -14,7 +14,7 @@ const MarketingConsentKey = "marketing_consent"
 // a newsletter sign-up) and any consent field is checked. The forms
 // service calls it on every real submission and stores the result with
 // MergeConsent on the person.
-func ConsentFromSubmission(f Form, answers map[string]any, at, ip string) *Consent {
+func ConsentFromSubmission(f Form, answers map[string]any, at, page string) *Consent {
 	var texts []string
 	marketing := false
 	for _, ff := range f.Fields {
@@ -29,7 +29,7 @@ func ConsentFromSubmission(f Form, answers map[string]any, at, ip string) *Conse
 	if len(texts) == 0 {
 		return nil
 	}
-	return &Consent{Source: "form:" + f.Slug, Text: strings.Join(texts, "\n"), At: at, IP: ip, Marketing: marketing,
+	return &Consent{Source: "form:" + f.Slug, Text: strings.Join(texts, "\n"), At: at, Page: page, Method: ConsentCheckbox, Marketing: marketing,
 		FormID: f.ID, FormVersion: FormConsentVersion(f)}
 }
 
@@ -49,13 +49,13 @@ func SplitForDoubleOptIn(f Form, c *Consent) (now, pending *Consent) {
 }
 
 // ConfirmConsent turns a pending marketing consent into the person's
-// consent, stamped with the click's time and address.
-func ConfirmConsent(p Person, at, ip string) (Person, bool) {
+// consent, stamped with the click's time.
+func ConfirmConsent(p Person, at string) (Person, bool) {
 	if p.PendingConsent == nil {
 		return p, false
 	}
 	c := *p.PendingConsent
-	c.ConfirmedAt, c.ConfirmIP = at, ip
+	c.ConfirmedAt, c.Method = at, ConsentDoubleOptIn
 	p.Consent = MergeConsent(p.Consent, &c)
 	p.PendingConsent = nil
 	return p, true

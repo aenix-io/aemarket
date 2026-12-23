@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aenix-io/aemarket/internal/gdpr"
 	"github.com/aenix-io/aemarket/internal/pdimport"
 	"github.com/aenix-io/aemarket/internal/store"
 	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
@@ -55,7 +56,10 @@ func undoImport(ctx context.Context, st *store.Store, c importConfig, filesDir s
 	for _, r := range u.Restore {
 		w := gitstore.FileWrite{Path: r.Path}
 		if !r.Delete {
-			w.Data = r.Data
+			// An old version may hold what is no longer stored.
+			if w.Data, err = gdpr.WithoutVisitor(r.Path, r.Data); err != nil {
+				return fmt.Errorf("%s: %w", r.Path, err)
+			}
 		}
 		writes = append(writes, w)
 	}

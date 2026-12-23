@@ -301,7 +301,7 @@ func TestDoubleOptIn(t *testing.T) {
 		Fields: []model.FormField{{Key: "email", Label: "Email", Type: model.FieldEmail, Required: true, MapsTo: "person.email"},
 			{Key: "agree", Label: "Send me the newsletter", Type: model.FieldConsent}}}
 	fv := salestest.Must[service.FormView](t)(svc.CreateForm("tim", form))
-	if _, err := svc.Submit(ctx, fv.Form, map[string]any{"email": "fay@example.org", "agree": true}, forms.SubmissionMeta{IP: "203.0.113.5"}); err != nil {
+	if _, err := svc.Submit(ctx, fv.Form, map[string]any{"email": "fay@example.org", "agree": true}, forms.SubmissionMeta{Page: "https://aenix.io/news"}); err != nil {
 		t.Fatal(err)
 	}
 	var fay model.Person
@@ -322,7 +322,7 @@ func TestDoubleOptIn(t *testing.T) {
 	if info := salestest.Must[service.ConsentInfo](t)(svc.ConsentLookup(tok)); info.Done {
 		t.Fatal("opening the link changes nothing")
 	}
-	if info := salestest.Must[service.ConsentInfo](t)(svc.ConfirmConsent(tok, "198.51.100.7")); !info.Done {
+	if info := salestest.Must[service.ConsentInfo](t)(svc.ConfirmConsent(tok)); !info.Done {
 		t.Fatal("confirmed")
 	}
 	var p model.Person
@@ -331,10 +331,10 @@ func TestDoubleOptIn(t *testing.T) {
 			p = x
 		}
 	}
-	if !p.MarketingConsent() || p.Consent.ConfirmedAt == "" || p.Consent.ConfirmIP != "198.51.100.7" || p.Consent.FormVersion != fay.PendingConsent.FormVersion {
+	if !p.MarketingConsent() || p.Consent.ConfirmedAt == "" || p.Consent.Method != model.ConsentDoubleOptIn || p.Consent.Page != "https://aenix.io/news" || p.Consent.FormVersion != fay.PendingConsent.FormVersion {
 		t.Fatalf("recorded: %+v", p.Consent)
 	}
-	if _, err := svc.ConfirmConsent("forged", ""); err == nil {
+	if _, err := svc.ConfirmConsent("forged"); err == nil {
 		t.Fatal("a forged confirmation is refused")
 	}
 
