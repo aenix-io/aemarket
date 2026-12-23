@@ -87,6 +87,31 @@ type Server struct {
 	// assistant serves the users' spaces and proposals to the UI and the
 	// assistant's tools and prompts over /mcp.
 	assistant *assistant.Assistant
+	// patterns are the registered routes, for the MCP parity test.
+	patterns []string
+	// mcpFor builds the MCP server of an admitted request.
+	mcpFor func(*http.Request) *mcp.Server
+}
+
+// router takes the server's routes.
+type router interface {
+	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+// routes is the server's mux, which can say what is registered on it.
+type routes struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *routes) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routes) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
 }
 
 // New builds the server over the service.
@@ -107,7 +132,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	s := &Server{cfg: cfg, svc: svc}
 	s.assistant = s.newAssistant()
 	s.gate = authn.New(s.authConfig())
-	mux := http.NewServeMux()
+	mux := &routes{ServeMux: http.NewServeMux()}
 	s.gate.Register(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
@@ -123,9 +148,10 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerCampaigns(mux)
 	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
-	mux.Handle("/mcp", s.mcpHandler())
+	mux.Handle("/mcp", s.mcpHandler(mux))
 	s.assistant.Register(mux, s.assistantCaller)
 	s.registerUI(mux)
+	s.patterns = mux.patterns
 	csp := appCSP(productOrigins(cfg.Products))
 	s.handler = authn.CORS(cfg.CORSOrigins, CORSPrefixes, withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w, r, csp)
@@ -194,23 +220,39 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 }
 
 // mcpHandler serves stateless tools and prompts to an authenticated bearer
-// principal: the product's tools and the assistant's.
-func (s *Server) mcpHandler() http.Handler {
-	inner := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		id, _ := authn.IdentityFrom(r.Context())
-		v := visitorOf(id)
-		srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
-		mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
-		// The employee's own Claude: their personal space, proposals and
-		// prompts, with their rights.
-		s.assistant.AddMCP(srv, s.callerOf(v))
-		return srv
-	}, &mcp.StreamableHTTPOptions{
+// principal.
+func (s *Server) mcpHandler(mux http.Handler) http.Handler {
+	// A server is built for each request; the tools' schemas are worked out
+	// once.
+	schemas := mcp.NewSchemaCache()
+	s.mcpFor = func(r *http.Request) *mcp.Server { return s.mcpServer(r, mux, schemas) }
+	return s.gate.MCP(mcp.NewStreamableHTTPHandler(s.mcpFor, &mcp.StreamableHTTPOptions{
 		Stateless: true,
 		// Every request is authenticated; the public host may reach a local proxy.
 		DisableLocalhostProtection: true,
-	})
-	return s.gate.MCP(inner)
+	}))
+}
+
+// mcpServer is the MCP server of the caller the gate admitted with r: the
+// product's tools and the assistant's. The tools made of REST operations
+// call mux through the same guard as a request from outside.
+func (s *Server) mcpServer(r *http.Request, mux http.Handler, schemas *mcp.SchemaCache) *mcp.Server {
+	id, _ := authn.IdentityFrom(r.Context())
+	v := visitorOf(id)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, &mcp.ServerOptions{SchemaCache: schemas})
+	who := func(context.Context) (service.Visitor, error) { return v, nil }
+	mcptools.AddTools(srv, s.svc, who)
+	mcptools.AddREST(srv, who, http.HandlerFunc(func(w http.ResponseWriter, call *http.Request) {
+		call = call.WithContext(authn.WithCaller(call.Context(), r.Context()))
+		call.Host = r.Host
+		if s.guardAPI(w, call) {
+			mux.ServeHTTP(w, call)
+		}
+	}))
+	// The employee's own Claude: their personal space, proposals and
+	// prompts, with their rights.
+	s.assistant.AddMCP(srv, s.callerOf(v))
+	return srv
 }
 
 // ErrNotLoopback refuses a dev login on an address others can reach.

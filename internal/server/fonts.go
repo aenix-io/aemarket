@@ -15,7 +15,7 @@ var fontFile = regexp.MustCompile(`^Lato-(Regular|Italic|Semibold|Bold)(-(latin|
 
 // registerFonts serves the fonts without a session: the public form pages
 // and the unsubscribe page use them as well as the interface.
-func (s *Server) registerFonts(mux *http.ServeMux) {
+func (s *Server) registerFonts(mux router) {
 	mux.HandleFunc("GET /fonts/{file}", s.serveFont)
 }
 

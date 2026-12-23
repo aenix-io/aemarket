@@ -23,7 +23,7 @@ func (s *Server) authConfig() authn.Config {
 		GitHubAuthorizeURL: s.cfg.GitHubAuthorizeURL, GitHubTokenURL: s.cfg.GitHubTokenURL, GitHubAPIURL: s.cfg.GitHubAPIURL,
 		OIDCIssuer: s.cfg.OIDCIssuer, OIDCClientID: s.cfg.OIDCClientID, OIDCClientSecret: s.cfg.OIDCClientSecret,
 		OIDCName: s.cfg.OIDCName, OIDCHostedDomain: s.cfg.OIDCHostedDomain,
-		Admins: s.cfg.Admins, DevLogin: s.cfg.DevLogin, PublicURL: s.cfg.PublicURL, Logger: s.cfg.Logger,
+		Admins: s.cfg.Admins, DevLogin: s.cfg.DevLogin, PublicURL: s.cfg.PublicURL, Logger: s.cfg.Logger, Now: s.cfg.Now,
 	}
 	if s.svc == nil {
 		return c // a server without the sales service (some tests)
@@ -43,16 +43,15 @@ func visitorOf(id authn.Identity) service.Visitor {
 	return service.Visitor{Login: id.Login, CanRead: id.View, CanWrite: id.Edit, CanAdmin: id.Admin, Reviewer: id.Review}
 }
 
-// visitor is who calls: the Content section's bearer clients by their
-// token, everyone else by the session cookie.
+// visitor is who calls: on /api/ a script by the bearer token it got from
+// aemarket's OAuth (the one /mcp takes) or a browser by its session cookie,
+// elsewhere a browser alone.
 func (s *Server) visitor(r *http.Request) (service.Visitor, error) {
-	var id authn.Identity
-	var err error
-	if s.cfg.DevLogin == "" && contentBearer(r) {
-		id, err = s.gate.Bearer(r)
-	} else {
-		id, err = s.gate.Visitor(r)
+	who := s.gate.Visitor
+	if strings.HasPrefix(r.URL.Path, api.Prefix+"/") {
+		who = s.gate.Caller
 	}
+	id, err := who(r)
 	if err != nil {
 		return service.Visitor{}, err
 	}
@@ -96,9 +95,21 @@ func reviewerRoute(method, path string) bool {
 	return false
 }
 
+// readOnlyPost reports the POST routes that change nothing: they work out a
+// preview or a check of what the body holds, so view access is enough, as
+// their handlers and the MCP tools for them (crm_mail_draft,
+// content_checks) say.
+func readOnlyPost(method, path string) bool {
+	return method == http.MethodPost && slices.Contains([]string{"/api/crm/forms/preview", "/api/crm/campaigns/audience", "/api/playbooks/check",
+		"/api/crm/mail/draft", "/api/content/checks"}, path)
+}
+
 func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 	v, err := s.visitor(r)
 	if err != nil {
+		if authn.HasBearer(r) {
+			s.gate.Challenge(w)
+		}
 		api.WriteProblem(w, 401, "notAuthenticated", "sign-in required")
 		return false
 	}
@@ -111,7 +122,9 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	write := r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS"
-	if write && s.cfg.DevLogin == "" && !s.gate.SameOrigin(r) && !contentBearer(r) {
+	// The same-origin check is for the cookie, which a browser sends by
+	// itself; a bearer token and a call from /mcp are never sent that way.
+	if write && s.cfg.DevLogin == "" && !s.gate.SameOrigin(r) && !authn.HasBearer(r) && !authn.InProcess(r) {
 		api.WriteProblem(w, 403, "originRefused", "origin refused")
 		return false
 	}
@@ -119,7 +132,7 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 	// settings; whatever it proposes to change in the data checks the
 	// write right again when applied.
 	own := strings.HasPrefix(r.URL.Path, AssistantPrefix)
-	if write && !v.CanWrite && !reviewing && !own {
+	if write && !v.CanWrite && !reviewing && !own && !readOnlyPost(r.Method, r.URL.Path) {
 		api.WriteProblem(w, 403, "readOnly", "edit access required")
 		return false
 	}
@@ -128,14 +141,4 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
-}
-
-// contentBearer reports a request to the Content section's routes that
-// carries a bearer token: the projects dashboard and the sync bridge call
-// them with the token they got through aemarket's OAuth, as MCP clients
-// do. A browser never sends that header on its own, so such a request
-// needs no same-origin check.
-func contentBearer(r *http.Request) bool {
-	scheme, _, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	return ok && strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(r.URL.Path, api.ContentPrefix)
 }

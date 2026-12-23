@@ -11,8 +11,9 @@ import (
 )
 
 // The projects dashboard and the sync bridge call the Content routes with
-// the bearer token of aemarket's OAuth; other routes still want the
-// session cookie, and a bearer without the edit right writes nothing.
+// the bearer token of aemarket's OAuth, as every other route of the API takes
+// it (TestRESTBearer); the pages still want the session cookie, and a bearer
+// without the edit right writes nothing.
 func TestContentRoutesTakeTheBearerToken(t *testing.T) {
 	f := salestest.New(t)
 	p := access.Policy{Users: map[string]access.User{"reader": {GitHub: "reader"}, "writer": {GitHub: "writer"}},
@@ -47,8 +48,11 @@ func TestContentRoutesTakeTheBearerToken(t *testing.T) {
 	if c := do("GET", "/api/content/tasks", "not-a-token", ""); c != 401 {
 		t.Fatalf("a bad token: %d", c)
 	}
-	if c := do("GET", "/api/state", writer, ""); c != 401 {
-		t.Fatalf("other routes want the session cookie: %d", c)
+	if c := do("GET", "/api/state", writer, ""); c != 200 {
+		t.Fatalf("the other API routes take the token too: %d", c)
+	}
+	if c := do("GET", "/content/articles", writer, ""); c != 302 {
+		t.Fatalf("a page wants the session cookie: %d", c)
 	}
 	if c := do("POST", "/api/content/articles", "", `{"title":"x"}`); c != 401 {
 		t.Fatalf("no credentials: %d", c)

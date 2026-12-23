@@ -16,7 +16,7 @@ import (
 const uiBase = "/"
 
 // registerUI serves build assets and the SPA fallback at the origin root.
-func (s *Server) registerUI(mux *http.ServeMux) {
+func (s *Server) registerUI(mux router) {
 	mux.HandleFunc(uiBase, s.serveUI)
 }
 
