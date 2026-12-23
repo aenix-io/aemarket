@@ -76,21 +76,24 @@ func adminPath(path string) bool {
 }
 
 // reviewerRoute reports the routes a visitor with only the reviewer role
-// reaches: their own access, the state (empty for them), the forms they
-// review, those forms' submissions and conferences, and their scores. The handlers narrow
-// each to the forms that name the reviewer.
+// reaches: their own access and rights, the state (empty for them), the forms they
+// review, those forms' submissions and conferences, their scores
+// and their conflicts of interest. The handlers narrow each to the forms
+// that name the reviewer.
 func reviewerRoute(method, path string) bool {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/"), "/"), "/")
 	switch method {
 	case http.MethodGet, http.MethodHead:
 		switch {
-		case len(parts) == 1 && (parts[0] == "access" || parts[0] == "state"):
+		case len(parts) == 1 && (parts[0] == "access" || parts[0] == "me" || parts[0] == "state"):
 			return true
 		case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "crm" && (parts[1] == "forms" || parts[1] == "submissions" || parts[1] == "conferences"):
 			return true
 		}
 	case http.MethodPost:
-		return len(parts) == 4 && parts[0] == "crm" && parts[1] == "submissions" && parts[3] == "review"
+		return len(parts) == 4 && parts[0] == "crm" && parts[1] == "submissions" && (parts[3] == "review" || parts[3] == "conflict")
+	case http.MethodDelete:
+		return len(parts) == 4 && parts[0] == "crm" && parts[1] == "submissions" && parts[3] == "conflict"
 	}
 	return false
 }
