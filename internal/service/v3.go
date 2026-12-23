@@ -494,7 +494,7 @@ func (s *Service) RemoveMailbox(ctx context.Context, actor, id string) error {
 	if err := s.store.Apply(actor, "remove mailbox "+m.Email, store.Change{DeleteMailboxes: []string{id}}); err != nil {
 		return err
 	}
-	s.forgetFirstRead(id)
+	s.forgetSync(id)
 	return nil
 }
 

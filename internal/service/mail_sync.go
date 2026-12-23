@@ -2,16 +2,13 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/connectors"
+	"github.com/aenix-io/aemarket/internal/sequences"
+	"github.com/aenix-io/aemarket/internal/statefile"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -23,6 +20,13 @@ import (
 // holds Gmail message ids and nothing of the messages. After an error or a
 // restart the read goes on from the checkpoint, and when it is finished the
 // history since that cursor brings what arrived meanwhile.
+//
+// Where a sync stands (the cursor, the time, the error) changes every round
+// and is kept in a file next to the checkpoint. The data repository gets it
+// only together with threads, or when a first read is finished: a server
+// restored without the files goes on from that cursor, and when Gmail no
+// longer keeps it, a first read finds the messages on record and adds none
+// of them twice.
 
 const (
 	defaultSyncWait = 10 * time.Second
@@ -168,24 +172,19 @@ func (s *Service) syncMailbox(ctx context.Context, m model.Mailbox, j *syncJob) 
 	if err != nil {
 		return err
 	}
-	state := syncOf(s.store.Data(), m.ID)
+	state := s.syncState(s.store.Data(), m.ID)
 	err = s.readMailbox(ctx, m, r, state, j)
 	if _, ok := s.connected(m.ID); !ok {
 		// Disconnected while it was read: nothing to go on with.
-		s.forgetFirstRead(m.ID)
+		s.forgetSync(m.ID)
 		return nil
 	}
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
-	// The same error again is not worth another commit.
-	state = syncOf(s.store.Data(), m.ID)
-	if text := mailSyncError(err).Error(); text != state.Error {
-		state.Error = text
-		if cerr := s.newSyncRun(m, r).commit(&state); cerr != nil {
-			return errors.Join(err, cerr)
-		}
-	}
+	state = s.syncState(s.store.Data(), m.ID)
+	state.Error = mailSyncError(err).Error()
+	s.saveSync(state)
 	return err
 }
 
@@ -230,7 +229,7 @@ func (s *Service) readMailbox(ctx context.Context, m model.Mailbox, r connectors
 		return err
 	}
 	s.forgetFirstRead(m.ID)
-	state = syncOf(s.store.Data(), m.ID)
+	state = s.syncState(s.store.Data(), m.ID)
 	ids, next, err := r.History(ctx, state.Cursor)
 	if errors.Is(err, connectors.ErrHistoryExpired) {
 		return nil // the next round starts over
@@ -244,7 +243,7 @@ func (s *Service) readMailbox(ctx context.Context, m model.Mailbox, r connectors
 
 // readMessages reads messages by their ids and commits their threads every
 // mailCommitEvery messages, each time from the store as it is then; state
-// goes in with the last commit. progress gets the messages read since the
+// is where the sync stands after the last of them. progress gets the messages read since the
 // last commit; saved, given on a first read, those a commit has just
 // covered.
 func (s *Service) readMessages(ctx context.Context, m model.Mailbox, r connectors.MailReader, ids []string, state model.MailboxSync, progress, saved func(n int)) error {
@@ -258,9 +257,13 @@ func (s *Service) readMessages(ctx context.Context, m model.Mailbox, r connector
 			if saved != nil {
 				state.BackfilledAt = state.SyncedAt
 			}
-			return run.commit(&state)
+			if err := run.commit(&state, saved != nil); err != nil {
+				return err
+			}
+			s.saveSync(state)
+			return nil
 		}
-		if cerr := run.commit(nil); cerr != nil {
+		if cerr := run.commit(nil, false); cerr != nil {
 			return errors.Join(err, cerr)
 		}
 		if saved != nil {
@@ -295,6 +298,74 @@ func (run *syncRun) read(ctx context.Context, ids []string, progress func(n int)
 		progress(i + 1)
 	}
 	return len(ids), nil
+}
+
+// ---- where a sync stands ----
+
+// runningSync is a mailbox's sync state between commits.
+type runningSync struct {
+	model.MailboxSync
+	Cursor string `json:"cursor"` // the embedded one is not in its JSON
+	// Base is the committed cursor this state follows. With another one in
+	// the store (a commit made just before a crash, a restored repository)
+	// the state is out of date and the committed one counts.
+	Base string `json:"base"`
+}
+
+func (s *Service) syncPath(mailboxID string) string {
+	return statefile.Path(s.StateDir, firstReadsDir, mailboxID, ".sync.json")
+}
+
+// syncState is where a mailbox's sync stands now.
+func (s *Service) syncState(d model.Dataset, mailboxID string) model.MailboxSync {
+	committed := syncOf(d, mailboxID)
+	s.mail.mu.Lock()
+	defer s.mail.mu.Unlock()
+	x, ok := s.mail.syncs[mailboxID]
+	if !ok {
+		var err error
+		if ok, err = statefile.Load(s.syncPath(mailboxID), &x); err != nil {
+			s.mailLog().Warn("mail: the state of a sync does not read; the committed one is used", "mailbox_id", mailboxID, "err", err)
+		}
+		if ok {
+			s.keepSync(mailboxID, x)
+		}
+	}
+	if !ok || x.Base != committed.Cursor {
+		return committed
+	}
+	x.MailboxID, x.MailboxSync.Cursor = mailboxID, x.Cursor
+	return x.MailboxSync
+}
+
+// keepSync keeps a state in memory; the caller holds mail.mu.
+func (s *Service) keepSync(mailboxID string, x runningSync) {
+	if s.mail.syncs == nil {
+		s.mail.syncs = map[string]runningSync{}
+	}
+	s.mail.syncs[mailboxID] = x
+}
+
+// saveSync records where a sync stands, in memory and on disk. Without the
+// file a restart reads again from the committed cursor.
+func (s *Service) saveSync(state model.MailboxSync) {
+	x := runningSync{MailboxSync: state, Cursor: state.Cursor, Base: syncOf(s.store.Data(), state.MailboxID).Cursor}
+	s.mail.mu.Lock()
+	s.keepSync(state.MailboxID, x)
+	s.mail.mu.Unlock()
+	if err := statefile.Save(s.syncPath(state.MailboxID), x); err != nil {
+		s.mailLog().Warn("mail: the state of a sync could not be written", "mailbox_id", state.MailboxID, "err", err)
+	}
+}
+
+// forgetSync drops everything kept of a mailbox that is gone.
+func (s *Service) forgetSync(mailboxID string) {
+	s.forgetFirstRead(mailboxID)
+	s.mail.mu.Lock()
+	delete(s.mail.syncs, mailboxID)
+	s.mail.mu.Unlock()
+	statefile.Remove(s.syncPath(mailboxID))
+	statefile.Remove(sequences.RepliesPath(s.StateDir, mailboxID))
 }
 
 // ---- the first read's checkpoint ----
@@ -334,10 +405,7 @@ func (s *Service) firstRead(ctx context.Context, m model.Mailbox, r connectors.M
 }
 
 func (s *Service) firstReadPath(mailboxID string) string {
-	if s.StateDir == "" || strings.ContainsAny(mailboxID, `/\.`) {
-		return ""
-	}
-	return filepath.Join(s.StateDir, firstReadsDir, mailboxID+".json")
+	return statefile.Path(s.StateDir, firstReadsDir, mailboxID, ".json")
 }
 
 // saveFirstRead keeps the checkpoint in memory and on disk. Without the
@@ -351,31 +419,16 @@ func (s *Service) saveFirstRead(mailboxID string, fr *firstRead) {
 	fr.done = fr.Total - len(fr.Pending)
 	st.firstReads[mailboxID] = fr
 	st.mu.Unlock()
-	path := s.firstReadPath(mailboxID)
-	if path == "" {
-		return
-	}
-	raw, err := json.Marshal(fr)
-	if err == nil {
-		err = writeDurably(path, raw)
-	}
-	if err != nil {
+	if err := statefile.Save(s.firstReadPath(mailboxID), fr); err != nil {
 		s.mailLog().Warn("mail: the progress of a first read could not be written", "mailbox_id", mailboxID, "err", err)
 	}
 }
 
 func (s *Service) loadFirstRead(mailboxID string) *firstRead {
-	path := s.firstReadPath(mailboxID)
-	if path == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(path) //nolint:gosec // the id has no path separators
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	fr := &firstRead{}
-	if err == nil {
-		err = json.Unmarshal(raw, fr)
+	ok, err := statefile.Load(s.firstReadPath(mailboxID), fr)
+	if !ok && err == nil {
+		return nil
 	}
 	if err != nil || fr.Cursor == "" {
 		s.mailLog().Warn("mail: the progress of a first read does not read; it starts again", "mailbox_id", mailboxID, "err", err)
@@ -388,9 +441,7 @@ func (s *Service) forgetFirstRead(mailboxID string) {
 	s.mail.mu.Lock()
 	delete(s.mail.firstReads, mailboxID)
 	s.mail.mu.Unlock()
-	if path := s.firstReadPath(mailboxID); path != "" {
-		_ = os.Remove(path)
-	}
+	statefile.Remove(s.firstReadPath(mailboxID))
 }
 
 func (s *Service) backfillProgress(mailboxID string) *BackfillProgress {

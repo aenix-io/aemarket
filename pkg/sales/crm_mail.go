@@ -10,9 +10,10 @@ import (
 // record or with tracked companies are kept and linked. This file holds the
 // pure rules; internal/service/mail*.go applies them.
 
-// MailboxSync is where the CRM's sync of one mailbox stands;
-// crm/mailsync.yaml. Cursor is the Gmail history id read up to;
-// BackfilledAt is when the first 90 days were read.
+// MailboxSync is where the CRM's sync of one mailbox stands. The data
+// repository (crm/mailsync.yaml) has it as of the last commit with threads;
+// between commits the server keeps it in its state directory. Cursor is the Gmail
+// history id read up to; BackfilledAt is when the first 90 days were read.
 type MailboxSync struct {
 	MailboxID    string `yaml:"mailbox_id" json:"mailbox_id"`
 	Cursor       string `yaml:"cursor,omitempty" json:"-"`

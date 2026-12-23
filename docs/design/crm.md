@@ -67,7 +67,7 @@ campaigns/<id>.yaml                 one campaign without its recipients
 campaigns/<id>/recipients/<xx>.yaml a campaign's recipients whose address hashes to shard xx
 crm/senders.yaml                    the campaigns' sender identities
 crm/suppressions.yaml               the addresses no campaign goes to
-crm/mailsync.yaml                   each mailbox's sync cursor and state
+crm/mailsync.yaml                   each mailbox's sync cursor as of the last commit with mail
 ```
 
 File bytes do not go into git. They live in a blob store addressed by SHA-256:
@@ -1086,9 +1086,19 @@ cursor then brings what arrived meanwhile. The file is removed at the end.
 A message that was deleted since the listing or does not decode is left out
 with a line in the log.
 
-The cursor and the state live in
-`crm/mailsync.yaml`, not on the mailbox record, which the sequence executor
-rewrites. A thread is kept when a participant is a person on record or has
+Where a sync stands (the cursor, the time, the last error, the count of
+threads) changes every round and is kept in
+`<data>/state/mailsync/<mailbox id>.sync.json`. A round that brings no mail
+makes no commit. `crm/mailsync.yaml` gets the state together with new threads
+and at the end of a first read. A server restored without the state directory
+goes on from that cursor; when Gmail no longer keeps it, a first read runs
+and skips the messages on record. The reply detection of the sequences keeps
+its cursor the same way in `<mailbox id>.replies.json`, and on the mailbox's
+record as of the last reply found, renewed after five days at the latest,
+because Gmail keeps the history for about a week. The hourly check of the
+mailboxes' sign-in and warm-up commits only what changed.
+
+A thread is kept when a participant is a person on record or has
 the domain of a tracked company; a thread already kept takes every new
 message. Bodies are stored as sanitized HTML (an allowlist of tags and
 attributes, links opened in a new tab, inline images served from the blob

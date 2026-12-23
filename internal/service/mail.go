@@ -58,6 +58,8 @@ type mailState struct {
 	jobs       map[string]*syncJob
 	jobsWG     sync.WaitGroup
 	firstReads map[string]*firstRead
+	// syncs is where each mailbox's sync stands, by id (mail_sync.go).
+	syncs map[string]runningSync
 	// syncCtx is RunMailSync's: a read started by a request outlives the
 	// request.
 	syncCtx context.Context
@@ -135,6 +137,7 @@ type BackfillProgress struct {
 	StartedAt string `json:"started_at"`
 }
 
+// syncOf is the sync state last committed to the data repository.
 func syncOf(d model.Dataset, id string) model.MailboxSync {
 	for _, x := range d.CRM.MailSync {
 		if x.MailboxID == id {
@@ -157,7 +160,7 @@ func (s *Service) CRMMailboxes(login string) []MailboxView {
 		}
 		out = append(out, MailboxView{ID: m.ID, Email: m.Email, Name: m.Name, Owner: owner, Mine: owner == login, Scopes: scopes,
 			CanRead: model.MailboxCanRead(m), CanSend: model.MailboxCanSend(m), NeedsReconsent: model.MailboxNeedsReconsent(m),
-			Sync: MailboxSyncView{MailboxSync: syncOf(d, m.ID), Backfill: s.backfillProgress(m.ID)}, ShareThreads: m.ShareThreads})
+			Sync: MailboxSyncView{MailboxSync: s.syncState(d, m.ID), Backfill: s.backfillProgress(m.ID)}, ShareThreads: m.ShareThreads})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Mine && !out[j].Mine })
 	return out
@@ -214,8 +217,9 @@ func (s *Service) newSyncRun(m model.Mailbox, r connectors.MailReader) *syncRun 
 }
 
 // commit writes what the run changed, with the mailbox's sync state when
-// given.
-func (run *syncRun) commit(state *model.MailboxSync) error {
+// given. A run that changed nothing commits nothing, unless the state is
+// lasting (a first read was finished).
+func (run *syncRun) commit(state *model.MailboxSync, lasting bool) error {
 	files := run.files
 	dirty := make([]model.MailThread, 0, len(run.dirty))
 	for id := range run.dirty {
@@ -223,11 +227,11 @@ func (run *syncRun) commit(state *model.MailboxSync) error {
 	}
 	sort.Slice(dirty, func(i, j int) bool { return dirty[i].ID < dirty[j].ID })
 	run.files, run.dirty = nil, map[string]bool{}
-	if len(dirty) == 0 && len(files) == 0 && state == nil {
-		return nil
-	}
 	if state != nil {
 		state.Threads = len(run.threads)
+	}
+	if len(dirty) == 0 && len(files) == 0 && !lasting {
+		return nil
 	}
 	// One read-modify-write: a thread the user linked to a deal or to
 	// people, shared or wrote in while the mailbox was read keeps that
@@ -263,6 +267,9 @@ func (run *syncRun) commit(state *model.MailboxSync) error {
 			if !erased[f.ThreadID] {
 				ch.Files = append(ch.Files, f)
 			}
+		}
+		if len(ch.Mail)+len(ch.Files) == 0 && !lasting {
+			return store.Change{}, nil // all of it was erased meanwhile
 		}
 		if state != nil {
 			list := []model.MailboxSync{}

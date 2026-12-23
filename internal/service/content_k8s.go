@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -42,12 +43,10 @@ type K8sDeps struct {
 }
 
 // The steps a Kubernetes blog variant keeps in its result: the article's
-// hold after the step, the post's future URL, and the last check of the
-// schedule PR.
+// hold after the step, the post's future URL and the schedule PR.
 const (
 	k8sStepHold      = "hold"
 	k8sStepCanonical = "canonical_url"
-	k8sStepChecked   = "hold_checked"
 	k8sStepPR        = "pr"
 	k8sStepBranch    = "branch"
 	k8sCheckEvery    = time.Hour
@@ -467,7 +466,7 @@ func (s *Service) tickK8sHolds(ctx context.Context) error {
 		if err != nil || now.Before(date) {
 			continue
 		}
-		if t, err := time.Parse(time.RFC3339, v.Result.Steps[k8sStepChecked]); err == nil && now.Sub(t) < k8sCheckEvery {
+		if t, ok := s.publishSt.holdChecked[v.ID]; ok && now.Sub(t) < k8sCheckEvery {
 			continue
 		}
 		a, _ := findAccount(p.Accounts, v.AccountID)
@@ -476,24 +475,30 @@ func (s *Service) tickK8sHolds(ctx context.Context) error {
 			continue
 		}
 		out, err := s.k8sMerged(ctx, cred, v, date)
-		v.Result.Steps[k8sStepChecked] = s.stamp()
-		var notes []model.Notification
+		if s.publishSt.holdChecked == nil {
+			s.publishSt.holdChecked = map[string]time.Time{}
+		}
+		s.publishSt.holdChecked[v.ID] = now
 		if err != nil {
 			errs = append(errs, err)
-		} else if out {
-			h.PublishedURL = canonical
-			if b, err := json.Marshal(h); err == nil {
-				v.Result.Steps[k8sStepHold] = string(b)
-			}
-			if s.Publish.Articles.SetHold != nil {
-				if err := s.Publish.Articles.SetHold(ContentActor, v.ArticleID, h); err != nil {
-					errs = append(errs, err)
-				}
-			}
-			notes = append(notes, s.notifyContent(v.CreatedBy, "The Kubernetes blog published the post",
-				"The article's other posts may go out now, with "+canonical+" as their canonical link.", v.ID, ""))
+			continue
 		}
-		if err := s.store.Apply(ContentActor, "content: check the Kubernetes post of "+v.ArticleID,
+		if !out {
+			continue
+		}
+		h.PublishedURL = canonical
+		if b, err := json.Marshal(h); err == nil {
+			v.Result.Steps = maps.Clone(v.Result.Steps)
+			v.Result.Steps[k8sStepHold] = string(b)
+		}
+		if s.Publish.Articles.SetHold != nil {
+			if err := s.Publish.Articles.SetHold(ContentActor, v.ArticleID, h); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		notes := []model.Notification{s.notifyContent(v.CreatedBy, "The Kubernetes blog published the post",
+			"The article's other posts may go out now, with "+canonical+" as their canonical link.", v.ID, "")}
+		if err := s.store.Apply(ContentActor, "content: the Kubernetes blog published the post of "+v.ArticleID,
 			store.Change{Publish: store.PublishChange{Variants: []pub.Variant{v}}, CRM: store.CRMChange{Notifications: notes}}); err != nil {
 			errs = append(errs, err)
 		}

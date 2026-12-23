@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aenix-io/aemarket/internal/forms"
+	"github.com/aenix-io/aemarket/internal/statefile"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -56,7 +57,7 @@ func (s *Service) queueSubmission(f model.Form, answers map[string]any, meta for
 	if err != nil {
 		return err
 	}
-	if err := writeDurably(filepath.Join(s.queueDir(), id+".json"), raw); err != nil {
+	if err := statefile.Write(filepath.Join(s.queueDir(), id+".json"), raw); err != nil {
 		return err
 	}
 	slog.Warn("forms: the store could not take a submission; it is queued and applied when writing works again",
@@ -126,7 +127,7 @@ func (s *Service) DrainFormQueue() (int, error) {
 			q.Attempts++
 			q.Error = err.Error()
 			if raw, merr := json.Marshal(q); merr == nil {
-				_ = writeDurably(path, raw)
+				_ = statefile.Write(path, raw)
 			}
 			slog.Warn("forms queue: a queued submission was refused; will retry", "submission", q.ID, "attempt", q.Attempts, "err", err)
 			continue

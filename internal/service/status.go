@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/internal/statefile"
 	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -236,7 +237,7 @@ func (s *Service) ReportBackup(in BackupReport) error {
 	if err != nil {
 		return err
 	}
-	if err := writeDurably(s.backupPath(), raw); err != nil {
+	if err := statefile.Write(s.backupPath(), raw); err != nil {
 		return err
 	}
 	if in.Status == "ok" {

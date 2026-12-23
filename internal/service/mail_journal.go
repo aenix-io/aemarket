@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aenix-io/aemarket/internal/statefile"
 )
 
 // The journal of held messages: each message written in the CRM is put on
@@ -64,45 +66,7 @@ func (s *Service) journal(p *pendingMail) error {
 	if err != nil {
 		return err
 	}
-	return writeDurably(path, raw)
-}
-
-// writeDurably replaces a file with data so that a crash leaves either
-// the old or the new content: a synced temporary file renamed over it,
-// then the directory synced.
-func writeDurably(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-	return nil
+	return statefile.Write(path, raw)
 }
 
 // RecoverMail reads the journal on start: pending messages are held until

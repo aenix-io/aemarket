@@ -243,8 +243,19 @@ func TestK8sBlogSubmissionHoldsTheArticle(t *testing.T) {
 	if !hasCheck(pf.variant(t, copyV.ID).Checks, "k8s_hold") {
 		t.Fatal("still held before the date")
 	}
+	// The hourly looks at the blog commit nothing while it is not out.
+	*pf.now = time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
+	pf.tick(t)
+	before := commits(t, pf.Store)
+	for range 3 {
+		*pf.now = pf.now.Add(61 * time.Minute)
+		pf.tick(t)
+	}
+	if n := commits(t, pf.Store); n != before {
+		t.Fatalf("%d commits of checks that found nothing", n-before)
+	}
 	fork.merge(sg.Result.Steps["branch"])
-	*pf.now = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	*pf.now = time.Date(2026, 12, 9, 11, 0, 0, 0, time.UTC)
 	pf.tick(t)
 	free := pf.variant(t, copyV.ID)
 	if hasCheck(free.Checks, "k8s_hold") {

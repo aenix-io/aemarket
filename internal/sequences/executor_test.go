@@ -294,3 +294,73 @@ func TestCrashMidSendNeverSendsTwice(t *testing.T) {
 		t.Fatalf("the sequence holds on the interrupted email: %+v", s)
 	}
 }
+
+// Rounds that find no reply commit nothing though the mailbox moves on; a
+// restart goes on from the last cursor, and a restore without the state
+// directory reads again from the committed one without a second reply.
+func TestQuietReplyRoundsMakeNoCommit(t *testing.T) {
+	w := setup(t, nil, true)
+	now := salestest.Today
+	w.exec.Now = func() time.Time { return now }
+	w.exec.StateDir = t.TempDir()
+	commits := func() int {
+		n := 0
+		if err := w.f.Store.History(func(store.Commit) (bool, error) { n++; return true, nil }); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	replies := func() int {
+		n := 0
+		for _, x := range w.f.Store.Data().Touches {
+			if x.Kind == model.TouchReplied {
+				n++
+			}
+		}
+		return n
+	}
+	hello := connectors.Incoming{ThreadID: "other", From: "ann@acme.com", Subject: "Hello", At: now.Add(-24 * time.Hour).Format(time.RFC3339)}
+	w.tick(t)
+	w.tick(t)
+	sent := w.draft(t, "p1")
+	before := commits()
+	for i := range 100 {
+		now = now.Add(2 * time.Minute)
+		if i%10 == 0 {
+			w.hub.Deliver("tim@aenix.io", connectors.Incoming{ThreadID: "n", From: "news@random.org", Subject: "News"})
+		}
+		w.tick(t)
+	}
+	// It came before our email, so it answers nothing.
+	w.hub.Deliver("tim@aenix.io", hello)
+	w.tick(t)
+	if n := commits(); n != before || replies() != 0 {
+		t.Fatalf("%d commits, %d replies in rounds without a reply", n-before, replies())
+	}
+	committed := w.f.Store.Data().Mailboxes[0].Cursor
+	restart := func(dir string) {
+		old := w.exec
+		w.exec = sequences.New(w.f.Store, old.Reg, old.Box)
+		w.exec.Now, w.exec.Location, w.exec.Log, w.exec.StateDir = old.Now, old.Location, old.Log, dir
+	}
+	restart(w.exec.StateDir)
+	w.hub.Deliver("tim@aenix.io", connectors.Incoming{ThreadID: sent.ThreadID, From: "Ann Berg <ann@acme.com>", Subject: "Re: hi", Snippet: "Happy to talk"})
+	w.tick(t)
+	if replies() != 1 || w.f.Store.Data().Mailboxes[0].Cursor == committed {
+		t.Fatalf("a reply is committed with the cursor: %d", replies())
+	}
+	restart(t.TempDir())
+	w.tick(t)
+	if replies() != 1 {
+		t.Fatalf("a restore reads no reply twice: %d", replies())
+	}
+	// Before Gmail forgets the committed cursor it is renewed, once.
+	w.hub.Deliver("tim@aenix.io", connectors.Incoming{ThreadID: "n", From: "news@random.org", Subject: "News"})
+	w.tick(t)
+	committed = w.f.Store.Data().Mailboxes[0].Cursor
+	now = now.Add(5 * 24 * time.Hour)
+	w.tick(t)
+	if w.f.Store.Data().Mailboxes[0].Cursor == committed {
+		t.Fatal("an old cursor is renewed")
+	}
+}
