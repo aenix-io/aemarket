@@ -39,6 +39,11 @@ type fakeGmail struct {
 	expired string
 	sent    []string // raw messages
 	queries []string
+	// gate answers an API call instead of the fake when it returns true;
+	// it is called without the lock. gone are deleted messages the search
+	// still lists.
+	gate func(w http.ResponseWriter, r *http.Request) bool
+	gone map[string]bool
 }
 
 func b64url(b []byte) string { return base64.URLEncoding.EncodeToString(b) }
@@ -51,6 +56,9 @@ func (g *fakeGmail) add(m gmailMsg) {
 }
 
 func (g *fakeGmail) serve(w http.ResponseWriter, r *http.Request) {
+	if g.gate != nil && r.URL.Path != "/token" && g.gate(w, r) {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if r.URL.Path == "/token" {
@@ -110,7 +118,7 @@ func (g *fakeGmail) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/messages/"):
 		id := strings.TrimPrefix(path, "/messages/")
 		for _, m := range g.msgs {
-			if m.id != id {
+			if m.id != id || g.gone[id] {
 				continue
 			}
 			parts := `{"mimeType":"text/html","body":{"data":"` + b64url([]byte(m.html)) + `"}}`

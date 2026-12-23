@@ -2,7 +2,17 @@
 // document for a sandboxed frame, quoted history folded, which messages
 // open, addresses and the reply's recipients. Pure.
 
-import type { ThreadDetail, ThreadMessage } from "./mailApi";
+import type { MailboxSync, MailboxView, ThreadDetail, ThreadMessage } from "./mailApi";
+
+/** firstReadText: how far a mailbox's first read is. */
+export function firstReadText(b: NonNullable<MailboxSync["backfill"]>): string {
+  return `Reading earlier mail: ${b.done.toLocaleString("en-US")} of ${b.total.toLocaleString("en-US")} messages`;
+}
+
+/** syncedText: what a sync without errors did. */
+export function syncedText(boxes: MailboxView[]): string {
+  return boxes.some((m) => m.mine && m.sync.backfill) ? "Earlier mail is still being read. It goes on in the background." : "Mail is up to date.";
+}
 
 /** escapeHTML: text safe inside HTML. */
 export function escapeHTML(s: string): string {

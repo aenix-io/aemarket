@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Error is a failed call to an outside service. Its text never holds a
@@ -22,7 +23,32 @@ type Error struct {
 	Path    string
 	Status  int // 0 when no response came back
 	Message string
-	cause   error
+	// Reason is the service's machine-readable reason
+	// ("rateLimitExceeded"), when it gives one.
+	Reason string
+	// RetryAfter is how long the service asked to wait; 0 when it did not.
+	RetryAfter time.Duration
+	cause      error
+}
+
+// RateLimited reports a refusal for calling too often, which passes by
+// itself: 429, or Google's 403 with a rate or quota reason (a daily limit
+// is not one: it does not pass within minutes).
+func (e *Error) RateLimited() bool {
+	switch e.Status {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		switch e.Reason {
+		case "rateLimitExceeded", "userRateLimitExceeded", "RESOURCE_EXHAUSTED":
+			return true
+		case "dailyLimitExceeded":
+			return false
+		}
+		m := strings.ToLower(e.Message)
+		return strings.Contains(m, "quota exceeded") || strings.Contains(m, "rate limit exceeded")
+	}
+	return false
 }
 
 func (e *Error) Error() string {
@@ -61,6 +87,8 @@ type Request struct {
 	Form url.Values
 	// Secrets are redacted from every error.
 	Secrets []string
+	// MaxBytes bounds the answer read; 0 is 8 MiB.
+	MaxBytes int64
 }
 
 // Call does a request and decodes a 2xx JSON answer into out (nil skips
@@ -70,7 +98,7 @@ func Call(ctx context.Context, hc *http.Client, r Request, out any) error {
 	if u, err := url.Parse(r.URL); err == nil {
 		path = u.Path
 	}
-	fail := func(status int, msg string, cause error) error {
+	fail := func(status int, msg string, cause error) *Error {
 		var ue *url.Error
 		if errors.As(cause, &ue) {
 			cause = ue.Err
@@ -115,12 +143,16 @@ func Call(ctx context.Context, hc *http.Client, r Request, out any) error {
 		return fail(0, "", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	limit := r.MaxBytes
+	if limit <= 0 {
+		limit = 8 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return fail(resp.StatusCode, "read the answer", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fail(resp.StatusCode, messageOf(raw, resp.Status), nil)
+		return refusal(fail(resp.StatusCode, messageOf(raw, resp.Status), nil), raw, resp.Header)
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -129,6 +161,34 @@ func Call(ctx context.Context, hc *http.Client, r Request, out any) error {
 		return fail(resp.StatusCode, "the answer is not the JSON expected", nil)
 	}
 	return nil
+}
+
+// refusal completes the error of a non-2xx answer with the service's
+// reason (OAuth's error, Google's error.errors[].reason, else its
+// error.status) and the wait it asked for.
+func refusal(e *Error, raw []byte, h http.Header) *Error {
+	var body struct {
+		Error json.RawMessage `json:"error"`
+	}
+	var google struct {
+		Status string `json:"status"`
+		Errors []struct {
+			Reason string `json:"reason"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(raw, &body) == nil && json.Unmarshal(body.Error, &e.Reason) != nil && json.Unmarshal(body.Error, &google) == nil {
+		e.Reason = google.Status
+		if len(google.Errors) > 0 && google.Errors[0].Reason != "" {
+			e.Reason = google.Errors[0].Reason
+		}
+	}
+	after := strings.TrimSpace(h.Get("Retry-After"))
+	if n, err := strconv.Atoi(after); err == nil && n > 0 {
+		e.RetryAfter = time.Duration(min(n, 24*3600)) * time.Second
+	} else if at, err := http.ParseTime(after); err == nil {
+		e.RetryAfter = max(time.Until(at), 0)
+	}
+	return e
 }
 
 // messageOf is a service's error message: the usual JSON fields, else the

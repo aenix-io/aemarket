@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/aenix-io/aemarket/internal/connectors"
 )
 
@@ -49,6 +51,12 @@ type Provider struct {
 	APIBase      string
 	HTTP         *http.Client
 	Now          func() time.Time
+	// Pace keeps each mailbox under Gmail's quota (limits.go); the zero
+	// value is Google's published limit with a margin.
+	Pace Pace
+
+	paceMu   sync.Mutex
+	limiters map[string]*rate.Limiter // by address
 }
 
 // New is the provider for an OAuth client.
@@ -131,7 +139,11 @@ func (m *mailbox) accessToken(ctx context.Context) (string, error) {
 	if m.access != "" && m.p.Now().Before(m.expires.Add(-time.Minute)) {
 		return m.access, nil
 	}
-	tok, err := m.p.token(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {m.refresh}}, m.refresh)
+	var tok tokenAnswer
+	err := m.p.retry(ctx, true, func() (err error) {
+		tok, err = m.p.token(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {m.refresh}}, m.refresh)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -148,8 +160,20 @@ func (m *mailbox) api(ctx context.Context, method, path string, q url.Values, bo
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	return connectors.Call(ctx, m.p.HTTP, connectors.Request{Service: "gmail", Method: method, URL: u,
-		Header: http.Header{"Authorization": {"Bearer " + tok}}, JSON: body, Secrets: []string{tok, m.refresh, m.p.ClientSecret}}, out)
+	req := connectors.Request{Service: "gmail", Method: method, URL: u, MaxBytes: maxAnswer,
+		Header: http.Header{"Authorization": {"Bearer " + tok}}, JSON: body, Secrets: []string{tok, m.refresh, m.p.ClientSecret}}
+	// A write is repeated only when Gmail refused it for its rate: after a
+	// 5xx the message may have gone.
+	err = m.p.retry(ctx, method == http.MethodGet, func() error {
+		if err := m.p.pace(ctx, m.email, method, path, q); err != nil {
+			return err
+		}
+		return connectors.Call(ctx, m.p.HTTP, req, out)
+	})
+	if method == http.MethodGet && strings.HasPrefix(path, "/messages/") && unreadable(err) {
+		return fmt.Errorf("%w: %w", connectors.ErrUnreadable, err)
+	}
+	return err
 }
 
 // Raw is the RFC 5322 message Gmail sends: plain text in UTF-8, the

@@ -491,7 +491,11 @@ func (s *Service) RemoveMailbox(ctx context.Context, actor, id string) error {
 	if w := warmupOf(s.V3.Reg); w != nil && m.WarmupID != "" {
 		_ = w.Pause(ctx, m.WarmupID) // the mailbox goes either way
 	}
-	return s.store.Apply(actor, "remove mailbox "+m.Email, store.Change{DeleteMailboxes: []string{id}})
+	if err := s.store.Apply(actor, "remove mailbox "+m.Email, store.Change{DeleteMailboxes: []string{id}}); err != nil {
+		return err
+	}
+	s.forgetFirstRead(id)
+	return nil
 }
 
 // ---- playbooks and templates ----
