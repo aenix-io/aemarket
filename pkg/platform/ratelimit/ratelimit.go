@@ -4,6 +4,7 @@ package ratelimit
 
 import (
 	"math"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -24,18 +25,76 @@ type bucket struct {
 // buckets are full again are swept away as the limiter is used.
 type Limiter struct {
 	mu      sync.Mutex
+	opts    Options
 	rates   []Rate
 	buckets map[string]*bucket
 	calls   int
 }
 
+// Options are what a limiter does beyond counting; the zero value does
+// nothing more.
+type Options struct {
+	// GroupIPv6 counts the IPv6 addresses of one /64 network as one key: a
+	// visitor owns the whole network and can change the address within it at
+	// will. Keys that are not IPv6 addresses stay as they are.
+	GroupIPv6 bool
+	// MaxKeys caps the keys kept in memory; 0 is no cap. A new key above
+	// the cap takes the place of one of the least used.
+	MaxKeys int
+}
+
 // New makes a limiter with the rates. A limiter without rates would let
 // everything through, so it panics: that is a mistake in the program.
-func New(rates ...Rate) *Limiter {
+func New(rates ...Rate) *Limiter { return NewWith(Options{}, rates...) }
+
+// NewWith is New with options.
+func NewWith(opts Options, rates ...Rate) *Limiter {
 	if len(rates) == 0 {
 		panic("ratelimit: a limiter needs at least one rate")
 	}
-	return &Limiter{rates: rates, buckets: map[string]*bucket{}}
+	return &Limiter{opts: opts, rates: rates, buckets: map[string]*bucket{}}
+}
+
+// group is the key a request is counted under.
+func (l *Limiter) group(key string) string {
+	if !l.opts.GroupIPv6 {
+		return key
+	}
+	a, err := netip.ParseAddr(key)
+	if err != nil {
+		return key
+	}
+	if a = a.Unmap(); a.Is4() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a.WithZone(""), 64).Masked().String()
+}
+
+// evictSample is how many keys are compared to make room for a new one.
+const evictSample = 16
+
+// makeRoom drops the key with the most tokens left among a few taken at
+// random. Forgetting that one gives a visitor the least back, and comparing
+// a few keeps the cost of a request the same however many keys there are.
+func (l *Limiter) makeRoom(now time.Time) {
+	if l.opts.MaxKeys <= 0 || len(l.buckets) < l.opts.MaxKeys {
+		return
+	}
+	victim, best, n := "", -1.0, 0
+	for k, b := range l.buckets {
+		l.refill(b, now)
+		left := 1.0
+		for i, r := range l.rates {
+			left = math.Min(left, b.tokens[i]/float64(r.Limit))
+		}
+		if left > best {
+			victim, best = k, left
+		}
+		if n++; n == evictSample {
+			break
+		}
+	}
+	delete(l.buckets, victim)
 }
 
 // sweepEvery is how many calls pass between sweeps of idle keys.
@@ -51,8 +110,10 @@ func (l *Limiter) Allow(key string, now time.Time) (bool, time.Duration) {
 	if l.calls%sweepEvery == 0 {
 		l.sweep(now)
 	}
+	key = l.group(key)
 	b, ok := l.buckets[key]
 	if !ok {
+		l.makeRoom(now)
 		b = &bucket{tokens: make([]float64, len(l.rates)), last: now}
 		for i, r := range l.rates {
 			b.tokens[i] = float64(r.Limit)
