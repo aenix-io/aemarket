@@ -51,11 +51,29 @@ var restConferenceTools = []restTool{
 	},
 	{
 		Name: "crm_import_proposals", Hints: writes,
-		Doc: "Turn deals that hold talk proposals (a call for papers that arrives through Pipedrive) into submissions of a form, with the answers from the deal, its person and company by the form's maps_to. Run it with dry_run first and show the user what would be created, which required answers are missing and what looks like a test or a duplicate (held for review). A deal that is a submission already is skipped. Nobody is notified, no mail goes, and nothing is changed in Pipedrive or on the deals.",
+		Doc: "Turn deals that hold talk proposals (a call for papers that arrives through Pipedrive) into submissions of a form, with the answers from the deal, its person and company by the form's maps_to. Run it with dry_run first and show the user what would be created, which required answers are missing and what looks like a test or a duplicate (held for review). A deal that is a submission already is skipped. Nobody is notified, no mail goes (crm_receipts_send mails the speakers afterwards), and nothing is changed in Pipedrive or on the deals.",
 		Args: struct {
 			Form string `json:"form" jsonschema:"the form's id or slug"`
 			service.ProposalImportInput
 		}{},
 		Ops: []op{{Route: "POST /crm/forms/{form}/import-deals", Body: "*", Admin: true}},
+	},
+	{
+		Name: "crm_receipts", Hints: reads,
+		Doc: "Preview the form's own mail to the people who sent submissions and have had none (proposals brought in from deals, a mail that failed): the address, the subject and the text of each. While a review is open the speakers are not named. The state of each submission's mail is receipt in crm_submissions.",
+		Args: struct {
+			Form string   `json:"form" jsonschema:"the form's id or slug"`
+			IDs  []string `json:"ids,omitempty" jsonschema:"only these submissions"`
+		}{},
+		Ops: []op{{Route: "GET /crm/forms/{form}/receipts", Query: []string{"ids"}, Admin: true}},
+	},
+	{
+		Name: "crm_receipts_send", Hints: sends,
+		Doc: "Mail the form's confirmation to chosen submissions that have had none; read them with crm_receipts first. The mails go in the background, each once; spam and held submissions get none.",
+		Args: struct {
+			Form string   `json:"form" jsonschema:"the form's id or slug"`
+			IDs  []string `json:"ids" jsonschema:"the submissions"`
+		}{},
+		Ops: []op{{Route: "POST /crm/forms/{form}/receipts/send", Need: []string{"ids"}, Body: "*", Admin: true, Confirm: true}},
 	},
 }

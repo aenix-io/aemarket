@@ -18,7 +18,7 @@ const MapsToNote = "note"
 
 // mailPlaceholders are the placeholders every form mail may use besides
 // the form's field keys.
-var mailPlaceholders = map[string]bool{"name": true, "form": true, "downloads": true, "email": true}
+var mailPlaceholders = map[string]bool{"name": true, "form": true, "downloads": true, "email": true, "edit_link": true}
 
 // downloadMail is the standard mail of a lead-magnet form, by language:
 // %[1]s is the resource's title.
@@ -32,9 +32,10 @@ var downloadMail = map[string]MailText{
 // FormMailOf is the mail a processed submission sends to its sender: the
 // form's confirmation mail, else the standard download mail of a
 // lead-magnet form, with the placeholders filled in from the answers, the
-// hidden fields' values and the person's name. ok is false when the form
+// hidden fields' values and the person's name. {edit_link} becomes editLink;
+// without one, the lines that use it are left out. ok is false when the form
 // sends none.
-func FormMailOf(f Form, answers map[string]any, name string) (MailText, bool) {
+func FormMailOf(f Form, answers map[string]any, name, editLink string) (MailText, bool) {
 	var m MailText
 	switch {
 	case f.ConfirmationMail != nil && strings.TrimSpace(f.ConfirmationMail.Body) != "":
@@ -51,7 +52,10 @@ func FormMailOf(f Form, answers map[string]any, name string) (MailText, bool) {
 	if strings.TrimSpace(m.Subject) == "" {
 		m.Subject = f.Title
 	}
-	vals := map[string]string{"form": f.Title, "name": strings.TrimSpace(name), "downloads": downloadLines(f.Download)}
+	if editLink == "" {
+		m.Body = dropLines(m.Body, "{edit_link}")
+	}
+	vals := map[string]string{"edit_link": editLink, "form": f.Title, "name": strings.TrimSpace(name), "downloads": downloadLines(f.Download)}
 	for _, ff := range f.Fields {
 		if ff.Type == FieldHidden && ff.Default != "" {
 			vals[ff.Key] = ff.Default
@@ -73,6 +77,36 @@ func FormMailOf(f Form, answers map[string]any, name string) (MailText, bool) {
 	m.Subject = strings.Join(strings.Fields(fill(m.Subject)), " ")
 	m.Body = tidyGreeting(fill(m.Body))
 	return m, true
+}
+
+// SendsMail reports a form that mails the person who filled it in. Pure.
+func SendsMail(f Form) bool {
+	_, ok := FormMailOf(f, nil, "", "")
+	return ok
+}
+
+// UsesEditLink reports a form whose mail holds the sender's edit link.
+func UsesEditLink(f Form) bool {
+	return f.ConfirmationMail != nil && strings.Contains(f.ConfirmationMail.Body, "{edit_link}")
+}
+
+// dropLines leaves out the lines of a text that hold a placeholder, and the
+// empty paragraph such a line leaves behind.
+func dropLines(text, placeholder string) string {
+	if !strings.Contains(text, placeholder) {
+		return text
+	}
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.Contains(l, placeholder) {
+			if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" {
+				out = out[:n-1]
+			}
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.TrimLeft(strings.Join(out, "\n"), "\n")
 }
 
 // tidyGreeting drops the space or comma a greeting keeps when the name is
@@ -178,6 +212,11 @@ func validateFormDelivery(f Form, add formProblem) {
 			}
 		}
 	}
+	if f.ReplyTo != "" {
+		if _, ok := NormalizeEmail(f.ReplyTo); !ok {
+			add("The address for replies, \"%s\", is not an email address.", f.ReplyTo)
+		}
+	}
 	if f.PrivacyURL != "" && !httpURL(f.PrivacyURL) {
 		add("The privacy notice, \"%s\", must be a full address starting with http:// or https://.", f.PrivacyURL)
 	}
@@ -201,7 +240,10 @@ func validateFormDelivery(f Form, add formProblem) {
 	}
 	sort.Strings(unknown)
 	for _, p := range unknown {
-		add("The confirmation mail uses %s, which is neither a field of the form nor one of {name}, {email}, {form} and {downloads}.", p)
+		add("The confirmation mail uses %s, which is neither a field of the form nor one of {name}, {email}, {form}, {downloads} and {edit_link}.", p)
+	}
+	if strings.Contains(m.Subject, "{edit_link}") {
+		add("The edit link is private: put {edit_link} in the text of the confirmation mail, not in its subject.")
 	}
 	if strings.Contains(m.Subject+m.Body, "{downloads}") && f.Download == nil {
 		add("The confirmation mail lists {downloads}, but the form hands out no download.")

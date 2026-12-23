@@ -149,7 +149,6 @@ func (s *Service) submit(f model.Form, answers map[string]any, meta forms.Submis
 	}
 	s.kickNotifier()
 	s.confirmPending(f, ch)
-	s.mailSender(f, ch)
 	sub.EditToken = token
 	return sub, nil
 }
@@ -281,6 +280,7 @@ func (s *Service) processSubmission(d model.Dataset, f model.Form, sub *model.Su
 		created.Options = added
 	}
 	sub.AppliedAt = now.UTC().Format(time.RFC3339)
+	sub.MailPending = model.SendsMail(f) // sent by the reminders loop, which the caller wakes
 	sub.Created = created
 	ch.CRM.Submissions = []model.Submission{*sub}
 	ch.CRM.Notifications = s.submissionNotifications(d, f, *sub, plan, now)
@@ -771,6 +771,7 @@ func checkForm(d model.Dataset, f *model.Form) error {
 	f.Title = strings.TrimSpace(f.Title)
 	f.Reviewers = cleanStrings(f.Reviewers)
 	f.Notify = cleanStrings(f.Notify)
+	f.ReplyTo = strings.TrimSpace(f.ReplyTo)
 	if err := model.ValidateForm(*f, d.CRM.Config); err != nil {
 		return errf(http.StatusBadRequest, "invalidForm", "%s", err.Error())
 	}

@@ -219,6 +219,7 @@ func (s *Service) ImportNewProposals() (int, error) {
 		for _, dl := range deals {
 			p := reader.Read(dl)
 			x := importedSubmission(p, now)
+			x.MailPending = model.SendsMail(f) // the receipt; a held one's waits for its release
 			ch.CRM.Submissions = append(ch.CRM.Submissions, x)
 			ch.CRM.Notifications = append(ch.CRM.Notifications, s.proposalNotifications(d, f, x, p, now)...)
 		}

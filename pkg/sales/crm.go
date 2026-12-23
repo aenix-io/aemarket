@@ -733,6 +733,9 @@ type Form struct {
 	// are filled in. Empty with a Download, the standard download mail
 	// in the form's language goes.
 	ConfirmationMail *MailText `yaml:"confirmation_mail,omitempty" json:"confirmation_mail,omitempty"`
+	// ReplyTo is where the answers to the form's mails (the confirmation,
+	// the download, the decisions) go; empty is whoever they are sent from.
+	ReplyTo string `yaml:"reply_to,omitempty" json:"reply_to,omitempty"`
 	// PrivacyURL is the privacy notice the form links under its button.
 	PrivacyURL  string         `yaml:"privacy_url,omitempty" json:"privacy_url,omitempty"`
 	PipedriveID string         `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
@@ -916,9 +919,21 @@ type Submission struct {
 	ConfirmationBy string       `yaml:"confirmation_by,omitempty" json:"confirmation_by,omitempty"`
 	// MailedAt is when the form's mail to the sender (the download or the
 	// confirmation, FormMail) went; MailError why it did not.
-	MailedAt  string         `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
-	MailError string         `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
-	Extra     map[string]any `yaml:",inline" json:"-"`
+	MailedAt  string `yaml:"mailed_at,omitempty" json:"mailed_at,omitempty"`
+	MailError string `yaml:"mail_error,omitempty" json:"mail_error,omitempty"`
+	// MailPending marks a mail that is still to go: at once, or at
+	// MailNextAt after MailAttempts temporary failures. It waits while the
+	// submission is held. MailSendingAt is when it was handed over, recorded
+	// before it was: one left without MailedAt was interrupted by a restart
+	// and is not sent again, as it may have gone.
+	MailPending   bool   `yaml:"mail_pending,omitempty" json:"mail_pending,omitempty"`
+	MailAttempts  int    `yaml:"mail_attempts,omitempty" json:"mail_attempts,omitempty"`
+	MailNextAt    string `yaml:"mail_next_at,omitempty" json:"mail_next_at,omitempty"`
+	MailSendingAt string `yaml:"mail_sending_at,omitempty" json:"-"`
+	// MailEditKey is the hash of the edit link in that mail, a link of its
+	// own besides the one shown after sending (EditKey).
+	MailEditKey string         `yaml:"mail_edit_key,omitempty" json:"-"`
+	Extra       map[string]any `yaml:",inline" json:"-"`
 }
 
 // UnmarshalYAML reads a submission without the visitor's IP address and

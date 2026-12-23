@@ -45,8 +45,10 @@ type crmState struct {
 	submitMu sync.Mutex
 	// remindMu single-flights a tick.
 	remindMu sync.Mutex
-	kickOnce sync.Once
-	kick     chan struct{}
+	// formMailMu keeps two rounds from sending one form mail twice.
+	formMailMu sync.Mutex
+	kickOnce   sync.Once
+	kick       chan struct{}
 }
 
 func (s *Service) kicker() chan struct{} {
@@ -84,6 +86,7 @@ func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
 	for {
 		s.drainFormQueueQuietly()
 		s.importNewProposalsQuietly()
+		s.formMailTickQuietly(ctx)
 		s.pruneUndo()
 		s.keepStartQueueQuietly()
 		if _, err := s.RemindTick(ctx); err != nil {

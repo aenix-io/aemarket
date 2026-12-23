@@ -48,7 +48,7 @@ type listIn struct {
 var restCRMTools = []restTool{
 	{
 		Name: "crm_form_save", Hints: writes,
-		Doc: "Create or change a web form: slug, title, language, fields (key, label, type, required, options, maps_to), target (kind lead, deal or none, with pipeline_id and stage_id for a deal), notify (logins, who get a bell entry and a mail, and email addresses, which get the mail alone), allowed_origins for embedding, active, review and reviewers for a call for papers, source_pipeline_id (a pipeline whose new deals become submissions by themselves), marketing and double_opt_in for consent, deadline, confirmation_mail, download. Returns the form with its id and embed address /f/{slug}. An active form takes submissions from the public at once. Look at it with crm_form_preview before saving.",
+		Doc: "Create or change a web form: slug, title, language, fields (key, label, type, required, options, maps_to), target (kind lead, deal or none, with pipeline_id and stage_id for a deal), notify (logins, who get a bell entry and a mail, and email addresses, which get the mail alone), allowed_origins for embedding, active, review and reviewers for a call for papers, source_pipeline_id (a pipeline whose new deals become submissions by themselves), marketing and double_opt_in for consent, deadline, confirmation_mail (subject and body mailed to the sender, with {name}, {form}, {edit_link} and the field keys), reply_to, download. Returns the form with its id and embed address /f/{slug}. An active form takes submissions from the public at once. Look at it with crm_form_preview before saving.",
 		Args: struct {
 			Ref string `json:"form,omitempty" jsonschema:"update: the form's id or slug"`
 			model.Form

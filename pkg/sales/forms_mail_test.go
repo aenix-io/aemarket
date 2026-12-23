@@ -40,7 +40,7 @@ func TestFormMailOf(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, ok := FormMailOf(tt.form, tt.answers, tt.person)
+			m, ok := FormMailOf(tt.form, tt.answers, tt.person, "")
 			if ok != tt.ok {
 				t.Fatalf("ok = %v", ok)
 			}
@@ -116,5 +116,26 @@ func TestValidateFormDelivery(t *testing.T) {
 				t.Fatalf("want %q, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+// {edit_link} is filled in, or its line and the empty paragraph it leaves go.
+func TestFormMailEditLink(t *testing.T) {
+	f := Form{Title: "CFP", ReplyTo: "cfp@", Fields: []FormField{{Key: "email", Label: "Email", Type: FieldEmail, MapsTo: "person.email"}}, Target: FormTarget{Kind: TargetNone},
+		Slug: "cfp", ConfirmationMail: &MailText{Subject: "Got it {edit_link}", Body: "Hello {name},\n\nwe have it.\n\nEdit it here: {edit_link}\n\nThe committee"}}
+	m, _ := FormMailOf(f, nil, "Ann", "https://x.test/e/1")
+	if !strings.Contains(m.Body, "Edit it here: https://x.test/e/1\n\nThe committee") {
+		t.Fatalf("filled in: %q", m.Body)
+	}
+	if m, _ = FormMailOf(f, nil, "Ann", ""); m.Body != "Hello Ann,\n\nwe have it.\n\nThe committee" {
+		t.Fatalf("dropped: %q", m.Body)
+	}
+	err := ValidateForm(f, CRMConfig{})
+	if err == nil || !strings.Contains(err.Error(), "edit link is private") || !strings.Contains(err.Error(), "address for replies") {
+		t.Fatalf("a private link in the subject and a bad reply address are refused: %v", err)
+	}
+	f.ReplyTo, f.ConfirmationMail.Subject = "cfp@aenix.io", "Got it"
+	if err := ValidateForm(f, CRMConfig{}); err != nil {
+		t.Fatal(err)
 	}
 }

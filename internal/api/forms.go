@@ -159,6 +159,19 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 			reply(w, http.StatusOK, res, err)
 		}
 	}))
+	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/receipts", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		list, err := h.svc.Receipts(v, r.PathValue("id"), service.SplitList(r.URL.Query()["ids"]))
+		reply(w, http.StatusOK, list, err)
+	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/receipts/send", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		if decode(w, r, &in) {
+			res, err := h.svc.SendReceipts(v.Login, r.PathValue("id"), in.IDs)
+			reply(w, http.StatusOK, res, err)
+		}
+	}))
 	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/decisions", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		list, err := h.svc.DecisionMails(r.PathValue("id"))
 		reply(w, http.StatusOK, list, err)
