@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
-	"net/http"
 	"net/netip"
 	"strings"
 
@@ -63,7 +62,7 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 
 // registerForms mounts the public form endpoints at /f/: no sign-in, CORS
 // limited to each form's origins, the spam guard in front.
-func (s *Server) registerForms(mux *http.ServeMux) {
+func (s *Server) registerForms(mux router) {
 	c := forms.Config{
 		Backend:        s.svc,
 		Guard:          forms.NewGuard(FormsKey(s.cfg.FormsKey, s.cfg.SessionKey)),

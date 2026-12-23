@@ -33,7 +33,7 @@ func screenshotPath(p string) bool {
 	return strings.HasPrefix(p, "/hooks/content-browser/") && strings.HasSuffix(p, "/screenshot")
 }
 
-func (s *Server) registerContentBrowser(mux *http.ServeMux) {
+func (s *Server) registerContentBrowser(mux router) {
 	mux.HandleFunc("POST /hooks/content-browser/claim", s.browserWorker(s.browserClaim))
 	mux.HandleFunc("POST /hooks/content-browser/{id}/screenshot", s.browserWorker(s.browserScreenshot))
 	mux.HandleFunc("POST /hooks/content-browser/{id}/finish", s.browserWorker(s.browserFinish))

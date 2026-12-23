@@ -111,13 +111,18 @@ func (gate *Gate) sessionCookie() string { return gate.cfg.Product + "_session" 
 func (gate *Gate) stateCookie() string   { return gate.cfg.Product + "_oauth_state" }
 func (gate *Gate) consentCookie() string { return gate.cfg.Product + "_mcp_consent" }
 
+// Router takes routes: an *http.ServeMux, or one that also lists them.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // Register mounts the sign-in (GET /auth/login, GET /auth/login/{provider},
 // GET /auth/callback/{provider}, POST /auth/logout), the OAuth 2.1
 // authorization server (/.well-known/oauth-authorization-server,
 // /.well-known/oauth-protected-resource[/mcp], /oauth/register,
 // /oauth/authorize, /oauth/token, /oauth/consent) and the admin routes
 // GET and PUT /api/access/policy and GET /api/access/review.
-func (gate *Gate) Register(mux *http.ServeMux) {
+func (gate *Gate) Register(mux Router) {
 	gate.registerAuth(mux)
 	gate.registerOAuth(mux)
 	gate.registerAccess(mux)
@@ -175,12 +180,80 @@ func (gate *Gate) Visitor(r *http.Request) (Identity, error) {
 	return identity(g, false), nil
 }
 
-type identityKey struct{}
+// Caller is the identity of an API request, a browser's or a client's: the
+// one already established for it in this process (WithCaller), else the
+// bearer token when the request carries one, else the session cookie. A
+// request with a bearer token is judged by the token alone: a bad one is
+// refused even next to a good cookie.
+func (gate *Gate) Caller(r *http.Request) (Identity, error) {
+	if c, ok := r.Context().Value(callerKey{}).(caller); ok {
+		return c.identity, nil
+	}
+	if HasBearer(r) {
+		return gate.Bearer(r)
+	}
+	return gate.Visitor(r)
+}
+
+// callerSession is the session behind Caller.
+func (gate *Gate) callerSession(r *http.Request) (persistedSession, bool) {
+	if c, ok := r.Context().Value(callerKey{}).(caller); ok {
+		return c.session, c.session.Principal != ""
+	}
+	if token, ok := bearerToken(r); ok {
+		session, ok := gate.refreshSession(r.Context(), token)
+		return session, ok && session.Bearer
+	}
+	cookie, err := r.Cookie(gate.sessionCookie())
+	if err != nil {
+		return persistedSession{}, false
+	}
+	session, ok := gate.refreshSession(r.Context(), cookie.Value)
+	return session, ok && !session.Bearer
+}
+
+// HasBearer reports a request that carries a bearer token. A browser never
+// sends that header on its own, so such a request needs no same-origin
+// check.
+func HasBearer(r *http.Request) bool {
+	_, ok := bearerToken(r)
+	return ok
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	return token, ok && strings.EqualFold(scheme, "Bearer")
+}
+
+// caller is who calls, kept in the context of a request MCP admitted.
+type caller struct {
+	identity Identity
+	session  persistedSession
+}
+
+type callerKey struct{}
 
 // IdentityFrom is the identity MCP put into a request's context.
 func IdentityFrom(ctx context.Context) (Identity, bool) {
-	i, ok := ctx.Value(identityKey{}).(Identity)
-	return i, ok
+	c, ok := ctx.Value(callerKey{}).(caller)
+	return c.identity, ok
+}
+
+// WithCaller carries the caller MCP admitted in the context from over to
+// ctx, for a request the server makes to itself on their behalf. Without
+// one in from it returns ctx as it is.
+func WithCaller(ctx, from context.Context) context.Context {
+	c, ok := from.Value(callerKey{}).(caller)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// InProcess reports a request made with WithCaller: no browser sent it.
+func InProcess(r *http.Request) bool {
+	_, ok := r.Context().Value(callerKey{}).(caller)
+	return ok
 }
 
 // MCP wraps an MCP handler: a request without a valid bearer token gets
@@ -190,12 +263,20 @@ func (gate *Gate) MCP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := gate.Bearer(r)
 		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+strings.TrimRight(gate.cfg.PublicURL, "/")+`/.well-known/oauth-protected-resource/mcp"`)
+			gate.Challenge(w)
 			fail(w, http.StatusUnauthorized, "notAuthenticated", "bearer authentication required")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
+		c := caller{identity: id}
+		c.session, _ = gate.callerSession(r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	})
+}
+
+// Challenge names the metadata a client signs in by, on a 401 to a request
+// whose bearer token is missing or not valid.
+func (gate *Gate) Challenge(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+strings.TrimRight(gate.cfg.PublicURL, "/")+`/.well-known/oauth-protected-resource/mcp"`)
 }
 
 // fail answers a problem whose detail is made a sentence, as the products'

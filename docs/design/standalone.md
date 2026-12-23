@@ -130,7 +130,8 @@ client registration (capped registry, persisted), authorization code with PKCE
 S256, the consent screen for non-loopback redirects. The authorize step signs
 the visitor in through the same providers (provider choice page) and admits
 them by the same policy; the bearer token is an aemarket token bound to the
-user, and each tool checks the same verbs. Claude connects with
+user, and each tool checks the same verbs. REST takes the same token (see
+[MCP and REST](mcp.md)). Claude connects with
 `claude mcp add --transport http aemarket https://<host>/mcp`.
 
 ## What stays

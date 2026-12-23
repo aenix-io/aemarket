@@ -9,7 +9,7 @@ import (
 // registerV4 adds the routes of signals v4: linking a signal to a person,
 // adding a tender's buyer as a company, listing the events and recording
 // the integrators companies bought through.
-func (h *Handler) registerV4(mux *http.ServeMux) {
+func (h *Handler) registerV4(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("POST "+Prefix+"/signals/{id}/person", write(func(w http.ResponseWriter, r *http.Request, v Visitor) {

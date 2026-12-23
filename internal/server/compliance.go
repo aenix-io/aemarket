@@ -13,7 +13,7 @@ import (
 // The public routes of the mail compliance: the click redirect of tracked
 // campaign links and the double opt-in confirmation page.
 
-func (s *Server) registerCompliance(mux *http.ServeMux) {
+func (s *Server) registerCompliance(mux router) {
 	mux.HandleFunc("GET /c", s.click)
 	mux.HandleFunc("GET /confirm", s.confirmPage)
 	mux.HandleFunc("POST /confirm", s.confirm)

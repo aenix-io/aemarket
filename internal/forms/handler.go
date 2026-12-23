@@ -127,8 +127,13 @@ func NewHandler(c Config) *Handler {
 	return h
 }
 
+// Router takes routes: an *http.ServeMux, or one that also lists them.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // Register adds the routes to a mux.
-func (h *Handler) Register(mux *http.ServeMux) {
+func (h *Handler) Register(mux Router) {
 	mux.HandleFunc("GET /f/{name}", h.get)
 	mux.HandleFunc("POST /f/{slug}", h.post)
 	mux.HandleFunc("OPTIONS /f/{slug}", h.preflight)

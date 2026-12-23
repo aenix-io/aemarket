@@ -160,8 +160,10 @@ and signs you in through the same providers and admission policy as the UI.
 Remote redirects require explicit browser consent. PKCE S256 is required;
 authorization codes are short-lived and single-use. Bearer tokens are aemarket
 tokens, not provider credentials, and tools enforce current view/edit/admin
-rights. Tool names remain `sales_*`. Registration is capped at 512 clients
-and 30 registrations per minute; persisted clients survive restarts.
+rights. The tools cover what REST does ([MCP and REST](design/mcp.md)), and REST
+takes the same bearer token, so a script needs no browser cookie. Tool names
+start with `sales_`, `crm_`, `content_` and `assistant_`. Registration is
+capped at 512 clients and 30 registrations per minute; persisted clients survive restarts.
 
 To show a link to aeman, set `AEMARKET_AEMAN_URL=https://board.example.com`.
 Using the same upstream provider in both products lets an existing provider

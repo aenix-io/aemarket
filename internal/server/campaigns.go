@@ -15,7 +15,7 @@ import (
 // The newsletter's public routes: the unsubscribe page behind every
 // campaign link, and the relay's bounce and complaint notifications.
 
-func (s *Server) registerCampaigns(mux *http.ServeMux) {
+func (s *Server) registerCampaigns(mux router) {
 	mux.HandleFunc("GET /u", s.unsubscribePage)
 	mux.HandleFunc("GET /u/{token}", s.unsubscribePage)
 	mux.HandleFunc("POST /u", s.unsubscribe)

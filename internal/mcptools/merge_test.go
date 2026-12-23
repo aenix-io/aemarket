@@ -11,7 +11,7 @@ import (
 )
 
 // The tools list the possible duplicates and propose a merge without
-// making it; no tool merges.
+// making it.
 func TestMCPMergeProposes(t *testing.T) {
 	f := salestest.New(t)
 	f.Svc.PublicURL = "https://aemarket.example"

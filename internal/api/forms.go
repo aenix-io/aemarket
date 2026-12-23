@@ -11,14 +11,14 @@ import (
 
 // The routes of the forms, their submissions and reviews, the dashboards,
 // the bell and the CRM's mail settings; docs/design/crm.md, "REST".
-func (h *Handler) registerForms(mux *http.ServeMux) {
+func (h *Handler) registerForms(mux Router) {
 	h.registerFormRoutes(mux)
 	h.registerSubmissionRoutes(mux)
 	h.registerCRMHomeRoutes(mux)
 }
 
 // registerFormRoutes serves the forms and their live preview.
-func (h *Handler) registerFormRoutes(mux *http.ServeMux) {
+func (h *Handler) registerFormRoutes(mux Router) {
 	read, admin := h.read, h.admin
 	// The routes of the CFP review serve a reviewer too, narrowed by the
 	// service to the forms naming them.
@@ -66,7 +66,7 @@ func (h *Handler) registerFormRoutes(mux *http.ServeMux) {
 
 // registerSubmissionRoutes serves the submissions, the CFP review and the
 // decisions.
-func (h *Handler) registerSubmissionRoutes(mux *http.ServeMux) {
+func (h *Handler) registerSubmissionRoutes(mux Router) {
 	read, write, admin := h.read, h.write, h.admin
 	// The routes of the CFP review serve a reviewer too, narrowed by the
 	// service to the forms naming them.
@@ -164,7 +164,7 @@ func (h *Handler) registerSubmissionRoutes(mux *http.ServeMux) {
 
 // registerCRMHomeRoutes serves the dashboard, the notifications and the
 // settings.
-func (h *Handler) registerCRMHomeRoutes(mux *http.ServeMux) {
+func (h *Handler) registerCRMHomeRoutes(mux Router) {
 	read, write, admin := h.read, h.write, h.admin
 
 	mux.HandleFunc("GET "+Prefix+"/crm/dashboard", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

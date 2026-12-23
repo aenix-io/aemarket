@@ -91,7 +91,7 @@ func listQuery(q url.Values) (service.ListQuery, string) {
 	return lq, ""
 }
 
-func (h *Handler) registerAccounts(mux *http.ServeMux) {
+func (h *Handler) registerAccounts(mux Router) {
 	read, write := h.read, h.write
 
 	mux.HandleFunc("GET "+Prefix+"/crm/config", read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {

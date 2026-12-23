@@ -9,7 +9,7 @@ import (
 // registerMailTemplates serves the one-to-one email templates: anyone who
 // can edit the CRM writes them; bringing them from Pipedrive is an
 // administrator's step.
-func (h *Handler) registerMailTemplates(mux *http.ServeMux) {
+func (h *Handler) registerMailTemplates(mux Router) {
 	base := Prefix + "/crm/mail-templates"
 	mux.HandleFunc("GET "+base, h.read(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.MailTemplates())

@@ -18,12 +18,12 @@ import (
 // our design system's blocks, and the server renders, checks and sends it
 // (docs/design/crm.md, "Campaigns").
 func addCampaigns(s *mcp.Server, t *tools) {
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_campaigns", Description: "List the newsletter campaigns, newest first, with status (draft, test, scheduled, sending, sent, cancelled), sender, subject, audience and the counts (sent, delivered, bounced, complained, unsubscribed, clicked). With campaign_id: that campaign, its blocks and the first 50 recipients with their status."}, t.crmCampaigns)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_campaign_draft", Description: "Start composing a campaign: returns our design system (the theme, the block types with their fields, the writing rules and an example), the audience preview (who gets it and who is left out and why) and the campaign to fill in. Without campaign_id a draft is created from the brief and the audience (segments, tags, person_ids, form_ids, include_no_consent never for marketing). Then write the blocks and send them with crm_campaign_set_blocks; never write HTML."}, t.crmCampaignDraft)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_campaign_set_blocks", Description: "Store a campaign's content: blocks in the design system of crm_campaign_draft, and optionally the subject and preheader. The blocks are validated and rendered by the server (logo, footer with the postal address and the unsubscribe link, dark mode, plain text); the answer is the rendered preview. A campaign that started sending no longer changes."}, t.crmCampaignSetBlocks)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_campaign_preview", Description: "A campaign as the inbox shows it: from, subject, preheader, the HTML (the phone shows the same document narrower) and the plain-text part."}, t.crmCampaignPreview)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_campaign_lint", Description: "The checklist before sending a campaign: spam words, capitals and exclamation marks in the subject, the text-to-image ratio, alt texts, links, the sender on the sending subdomain, an audience that selects someone, the relay and the sending domain's DNS. blocking is true while any error remains; scheduling is refused until then. Fix the content with crm_campaign_set_blocks."}, t.crmCampaignLint)
-	mcp.AddTool(s, &mcp.Tool{Name: "crm_deliverability", Description: "The sending setup: the DNS checks of the sending domain (SPF, DKIM, DMARC, return path, MX) with the records to publish when one fails, whether sending is blocked, today's allowance of the warm-up ramp and what was sent today, the last 30 days' sends with bounces and complaints, the size of the suppression list, and whether the relay and the bounce webhook are configured. refresh runs the DNS checks again instead of the 10-minute cache."}, t.crmDeliverability)
+	add(s, &mcp.Tool{Name: "crm_campaigns", Description: "List the newsletter campaigns, newest first, with status (draft, test, scheduled, sending, sent, cancelled), sender, subject, audience and the counts (sent, delivered, bounced, complained, unsubscribed, clicked). With campaign_id: that campaign, its blocks and the first 50 recipients with their status."}, t.crmCampaigns)
+	add(s, &mcp.Tool{Name: "crm_campaign_draft", Description: "Start composing a campaign: returns our design system (the theme, the block types with their fields, the writing rules and an example), the audience preview (who gets it and who is left out and why) and the campaign to fill in. Without campaign_id a draft is created from the brief and the audience (segments, tags, person_ids, form_ids, include_no_consent never for marketing). Then write the blocks and send them with crm_campaign_set_blocks; never write HTML."}, t.crmCampaignDraft)
+	add(s, &mcp.Tool{Name: "crm_campaign_set_blocks", Description: "Store a campaign's content: blocks in the design system of crm_campaign_draft, and optionally the subject and preheader. The blocks are validated and rendered by the server (logo, footer with the postal address and the unsubscribe link, dark mode, plain text); the answer is the rendered preview. A campaign that started sending no longer changes."}, t.crmCampaignSetBlocks)
+	add(s, &mcp.Tool{Name: "crm_campaign_preview", Description: "A campaign as the inbox shows it: from, subject, preheader, the HTML (the phone shows the same document narrower) and the plain-text part."}, t.crmCampaignPreview)
+	add(s, &mcp.Tool{Name: "crm_campaign_lint", Description: "The checklist before sending a campaign: spam words, capitals and exclamation marks in the subject, the text-to-image ratio, alt texts, links, the sender on the sending subdomain, an audience that selects someone, the relay and the sending domain's DNS. blocking is true while any error remains; scheduling is refused until then. Fix the content with crm_campaign_set_blocks."}, t.crmCampaignLint)
+	add(s, &mcp.Tool{Name: "crm_deliverability", Description: "The sending setup: the DNS checks of the sending domain (SPF, DKIM, DMARC, return path, MX) with the records to publish when one fails, whether sending is blocked, today's allowance of the warm-up ramp and what was sent today, the last 30 days' sends with bounces and complaints, the size of the suppression list, and whether the relay and the bounce webhook are configured. refresh runs the DNS checks again instead of the 10-minute cache."}, t.crmDeliverability)
 }
 
 type campaignID struct {
@@ -66,6 +66,9 @@ type campaignDraftIn struct {
 func (t *tools) crmCampaignDraft(ctx context.Context, _ *mcp.CallToolRequest, in campaignDraftIn) (*mcp.CallToolResult, any, error) {
 	v, err := t.visitor(ctx, in.CampaignID == "")
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := t.mayAudience(v, in.CampaignID, in.Audience); err != nil {
 		return nil, nil, err
 	}
 	id := in.CampaignID
@@ -111,6 +114,26 @@ func (t *tools) crmCampaignDraft(ctx context.Context, _ *mcp.CallToolRequest, in
 		Next     string                  `json:"next"`
 	}{c, in.Brief, t.svc.CampaignDesign(), aud, t.svc.Senders(),
 		"Write the subject, the preheader and the blocks, then call crm_campaign_set_blocks with campaign_id " + id + "; show the user the preview and run crm_campaign_lint before they schedule it."}, nil
+}
+
+// mayAudience refuses an editor who switches a campaign to people with a
+// legitimate interest, or back: that is an admin's decision over REST too.
+func (t *tools) mayAudience(v service.Visitor, id string, a *model.Audience) error {
+	if a == nil || v.CanAdmin {
+		return nil
+	}
+	was := false
+	if id != "" {
+		c, err := t.svc.Campaign(id)
+		if err != nil {
+			return err
+		}
+		was = c.Audience.LegitimateInterest
+	}
+	if a.LegitimateInterest != was {
+		return errors.New("only an admin sends a campaign to people with a legitimate interest")
+	}
+	return nil
 }
 
 // campaignBlocksIn takes the blocks as plain objects: a block's columns

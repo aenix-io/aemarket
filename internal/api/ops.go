@@ -8,7 +8,7 @@ import (
 
 // registerOps: the operations status, the Trash and the activity log, for
 // admins (service/status.go, service/undo.go).
-func (h *Handler) registerOps(mux *http.ServeMux) {
+func (h *Handler) registerOps(mux Router) {
 	admin := h.admin
 	mux.HandleFunc("GET "+Prefix+"/status", admin(func(w http.ResponseWriter, _ *http.Request, _ Visitor) {
 		writeJSON(w, http.StatusOK, h.svc.OpsStatus())

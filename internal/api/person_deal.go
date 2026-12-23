@@ -8,7 +8,7 @@ import (
 
 // registerPersonDeal adds "Create deal" for a person without a company of
 // ours: POST /people/{id}/deal.
-func (h *Handler) registerPersonDeal(mux *http.ServeMux) {
+func (h *Handler) registerPersonDeal(mux Router) {
 	mux.HandleFunc("POST "+Prefix+"/people/{id}/deal", h.write(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		var in service.HandoverInput
 		if decode(w, r, &in) {

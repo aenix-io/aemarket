@@ -13,7 +13,7 @@ import (
 // The access policy's admin routes: read and replace the policy, and
 // review what it grants every known principal.
 
-func (gate *Gate) registerAccess(mux *http.ServeMux) {
+func (gate *Gate) registerAccess(mux Router) {
 	mux.HandleFunc("GET /api/access/policy", gate.accessPolicy)
 	if gate.cfg.SetPolicy != nil {
 		mux.HandleFunc("PUT /api/access/policy", gate.accessPolicy)
@@ -21,7 +21,7 @@ func (gate *Gate) registerAccess(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/access/review", gate.accessReview)
 }
 func (gate *Gate) admin(w http.ResponseWriter, r *http.Request) (Identity, bool) {
-	v, err := gate.Visitor(r)
+	v, err := gate.Caller(r)
 	if err != nil {
 		fail(w, 401, "notAuthenticated", "sign-in required")
 		return v, false
@@ -52,11 +52,7 @@ func (gate *Gate) accessPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if gate.cfg.DevLogin == "" {
-			var session persistedSession
-			valid := false
-			if cookie, err := r.Cookie(gate.sessionCookie()); err == nil {
-				session, valid = gate.refreshSession(r.Context(), cookie.Value)
-			}
+			session, valid := gate.callerSession(r)
 			grant := p.Resolve(session.Principal, session.Emails, session.Groups, gate.cfg.Admins)
 			if valid && (!grant.Admin || !grant.Edit || !grant.View) && r.Header.Get("X-Confirm-Access-Loss") != "true" {
 				fail(w, 409, "confirmAccessLoss", "This change removes your admin access. Save anyway?")

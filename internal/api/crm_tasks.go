@@ -10,7 +10,7 @@ import (
 // registerTasks serves the Tasks screen's inbox: GET /api/crm/tasks with
 // owner (a login; "me" is the caller; empty is everyone), status (open or
 // done), kind (repeated or comma-separated), q and limit.
-func (h *Handler) registerTasks(mux *http.ServeMux) {
+func (h *Handler) registerTasks(mux Router) {
 	mux.HandleFunc("GET "+Prefix+"/crm/tasks", h.read(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		q := r.URL.Query()
 		owner := q.Get("owner")
