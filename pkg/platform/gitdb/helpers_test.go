@@ -83,7 +83,7 @@ func (x *testDB) load(repo *gitstore.Repo) error {
 		if err != nil {
 			return err
 		}
-		if err := tree.Files().ForEach(func(f *object.File) error {
+		if err := gitdb.WalkFiles(tree, func(f *object.File) error {
 			if id, ok := strings.CutPrefix(f.Name, "items/"); ok {
 				items[id] = true
 			}

@@ -165,7 +165,7 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	err := d.load(repo)
 	d.writeMu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: load the clone %s at %s: %w", name, dir, repo.Head(), err)
 	}
 	d.pushOnStart(ctx)
 	return d, nil
@@ -256,13 +256,11 @@ func (d *DB) Kick() {
 
 // Reindexed runs a git operation and, when it fails on an object that
 // reads as missing, rebuilds the storer's pack index and runs it once
-// more. The deployment repacks the clone from outside (git repack -a -d)
-// and deletes the packs it replaced, while go-git caches its pack index
-// for the life of the process: every object of a deleted pack then reads
-// as missing until the index is built again. aeman's gitstore.Repo.Maintain
-// does the same after its own repack; the server image has no git to run
-// that in-process. A caller reading the clone directly wraps its reads in
-// it.
+// more. The storer itself already looks again for an object whose pack an
+// outside git repack replaced (storer.go), so this is a second line: it
+// covers an operation that must start over as a whole. aeman's
+// gitstore.Repo.Maintain rebuilds the index after its own repack; the
+// server image has no git to run that in-process.
 func (d *DB) Reindexed(op string, f func() error) error {
 	err := f()
 	if !objectMissing(err) {

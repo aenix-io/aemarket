@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/aenix-io/aemarket/pkg/platform/access"
+	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"gopkg.in/yaml.v3"
 
@@ -53,7 +54,8 @@ func (s *Store) readPolicyLocked() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot read access policy: %w", err)
 	}
-	file, err := commit.File("access/policy.yaml")
+	// gitdb.File: a policy that cannot be read must not pass for no policy.
+	file, err := gitdb.File(commit, "access/policy.yaml")
 	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, nil
 	}

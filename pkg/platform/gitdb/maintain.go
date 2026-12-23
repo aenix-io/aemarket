@@ -101,6 +101,9 @@ func looseObjects(dir string) ([]plumbing.Hash, error) {
 			continue
 		}
 		files, err := os.ReadDir(filepath.Join(root, sub.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // an outside repack packed its objects and removed it
+		}
 		if err != nil {
 			return nil, err
 		}

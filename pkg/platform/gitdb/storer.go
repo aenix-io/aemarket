@@ -1,14 +1,19 @@
 package gitdb
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/plumbing/storer"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
 
 // lockedStorer is the clone's on-disk storer with its object store made
@@ -19,25 +24,117 @@ import (
 // written atomically by refStorer (refs.go), one owner each (the branch by
 // commits and replays under writeMu, the tracking and push refs by the
 // sync under syncMu).
+//
+// Its reads also survive an outside git repack or gc (see read).
 type lockedStorer struct {
 	*refStorer
 	mu sync.Mutex
+	// packs are the packs that were on disk just before the pack index was
+	// last dropped to be built again; nil before that. Guarded by mu.
+	packs []plumbing.Hash
 }
 
 func newStorer(dir string) *lockedStorer {
 	return &lockedStorer{refStorer: newRefStorer(dir)}
 }
 
-func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+// readAttempts bounds the tries of one read while an outside git replaces
+// the packs; the pause before a try doubles from readPause, so a read gives
+// up after about 150 ms.
+const (
+	readAttempts = 6
+	readPause    = 5 * time.Millisecond
+)
+
+// read runs one read of the object store under mu, again when an outside
+// git repack or gc got in its way. go-git lists the packs once, keeps their
+// indexes for the life of the storer and opens a pack at each read. git
+// writes a new pack and deletes the old ones, so in between
+//   - a pack that was listed is gone, or its index is (git deletes the index
+//     first and adds it last): "packfile not found" or a file that does not
+//     exist;
+//   - an object that was loose is in a pack that was not listed: "object not
+//     found".
+//
+// In both cases the object is in a pack that is on disk now, so the pack
+// index is dropped, to be built from a new listing, and the read runs
+// again. git's own readers do the same. An object that is not found while
+// the packs on disk are the listed ones is really missing and is reported
+// at once, as go-git's callers expect it: plumbing.ErrObjectNotFound itself.
+func read[T any](s *lockedStorer, f func() (T, error)) (T, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.Storage.EncodedObject(t, h)
+	pause := readPause
+	for attempt := 1; ; attempt++ {
+		v, err := f()
+		if err == nil {
+			return v, nil
+		}
+		notFound := errors.Is(err, plumbing.ErrObjectNotFound)
+		if notFound && (attempt == readAttempts || !s.packsChanged()) {
+			return v, err
+		}
+		// go-git keeps an index whose build failed half-way, and would then
+		// answer "object not found" for what is in the part it did not read.
+		s.reindex()
+		if notFound {
+			continue
+		}
+		if !errors.Is(err, dotgit.ErrPackfileNotFound) && !errors.Is(err, fs.ErrNotExist) {
+			return v, err
+		}
+		if attempt == readAttempts {
+			return v, fmt.Errorf("gitdb: a pack in %s or its index is still missing after %d attempts; check it with git -C %s fsck: %w", s.dir, attempt, s.dir, err)
+		}
+		time.Sleep(pause)
+		pause *= 2
+	}
+}
+
+// packsChanged reports whether the packs on disk are other than those the
+// pack index was last built from. A pack this storer wrote itself counts as
+// a change once; that costs one build of the index. The caller holds mu.
+func (s *lockedStorer) packsChanged() bool {
+	now, err := s.Storage.ObjectPacks()
+	return err != nil || !slices.Equal(now, s.packs)
+}
+
+// reindex drops the pack index, to be built again by the next lookup. The
+// packs are listed before that build, so a repack between the two shows as
+// a change. The caller holds mu.
+func (s *lockedStorer) reindex() {
+	s.packs, _ = s.Storage.ObjectPacks()
+	s.Storage.Reindex()
+}
+
+func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	return read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.EncodedObject(t, h)) })
 }
 
 func (s *lockedStorer) DeltaObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Storage.DeltaObject(t, h)
+	return read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.DeltaObject(t, h)) })
+}
+
+// inMemory reads the content of an object go-git only located: for one over
+// 16 KiB in a pack it returns the pack's path and the offset, and opens the
+// pack when the content is asked for, which may be after a repack deleted
+// it. Read here, the content is under the same retries as the lookup.
+func inMemory(o plumbing.EncodedObject, err error) (plumbing.EncodedObject, error) {
+	located, ok := o.(*packfile.FSObject)
+	if err != nil || !ok {
+		return o, err
+	}
+	r, err := located.Reader()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	m := &plumbing.MemoryObject{}
+	m.SetType(located.Type())
+	if _, err := io.Copy(m, r); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // SetEncodedObject writes a loose object. go-git creates the object's
@@ -64,27 +161,74 @@ func (s *lockedStorer) SetEncodedObject(o plumbing.EncodedObject) (h plumbing.Ha
 const looseWriteAttempts = 5
 
 func (s *lockedStorer) HasEncodedObject(h plumbing.Hash) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Storage.HasEncodedObject(h)
+	_, err := read(s, func() (struct{}, error) { return struct{}{}, s.Storage.HasEncodedObject(h) })
+	return err
 }
 
 func (s *lockedStorer) EncodedObjectSize(h plumbing.Hash) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Storage.EncodedObjectSize(h)
+	return read(s, func() (int64, error) { return s.Storage.EncodedObjectSize(h) })
 }
 
+// IterEncodedObjects visits the objects of type t. go-git's own iterator
+// opens the packs one by one as it goes, without mu and from the listing it
+// began with; this one lists the hashes first and looks each object up as
+// any other read does.
 func (s *lockedStorer) IterEncodedObjects(t plumbing.ObjectType) (storer.EncodedObjectIter, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Storage.IterEncodedObjects(t)
+	hashes, err := s.HashesWithPrefix(nil)
+	if err != nil {
+		return nil, err
+	}
+	return &objectIter{s: s, t: t, hashes: hashes}, nil
 }
 
+type objectIter struct {
+	s      *lockedStorer
+	t      plumbing.ObjectType
+	hashes []plumbing.Hash
+}
+
+// Next is the next object of the type; an object that was listed and cannot
+// be read is an error.
+func (it *objectIter) Next() (plumbing.EncodedObject, error) {
+	for len(it.hashes) > 0 {
+		h := it.hashes[0]
+		it.hashes = it.hashes[1:]
+		o, err := it.s.EncodedObject(plumbing.AnyObject, h)
+		if err != nil {
+			return nil, fmt.Errorf("object %s: %w", h, err)
+		}
+		if it.t == plumbing.AnyObject || o.Type() == it.t {
+			return o, nil
+		}
+	}
+	return nil, io.EOF
+}
+
+func (it *objectIter) ForEach(fn func(plumbing.EncodedObject) error) error {
+	return storer.ForEachIterator(it, fn)
+}
+
+func (it *objectIter) Close() { it.hashes = nil }
+
+// HashesWithPrefix lists the objects whose hash begins with prefix, each
+// once. The packs are listed anew and after the loose objects: an object a
+// repack moves meanwhile is in one of the two lists.
 func (s *lockedStorer) HashesWithPrefix(prefix []byte) ([]plumbing.Hash, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Storage.HashesWithPrefix(prefix)
+	hashes, err := read(s, func() ([]plumbing.Hash, error) {
+		s.reindex()
+		hashes, err := s.Storage.HashesWithPrefix(prefix)
+		if err == nil && s.packsChanged() {
+			// The recovery of a clone takes an empty list for a clone that
+			// may be deleted, so only a list of packs that held still counts.
+			err = fmt.Errorf("the packs changed while they were listed: %w", dotgit.ErrPackfileNotFound)
+		}
+		return hashes, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(hashes, func(a, b plumbing.Hash) int { return bytes.Compare(a[:], b[:]) })
+	return slices.Compact(hashes), nil
 }
 
 func (s *lockedStorer) ForEachObjectHash(fun func(plumbing.Hash) error) error {
@@ -121,16 +265,14 @@ func (s *lockedStorer) DeleteOldObjectPackAndIndex(h plumbing.Hash, t time.Time)
 func (s *lockedStorer) Reindex() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Storage.Reindex()
+	s.reindex()
 }
 
 // PackfileWriter is go-git's pack writer whose Close, which adds the new
 // pack to the index, takes the lock. The pack's bytes are written without
 // it: they go to a temporary file nothing else reads.
 func (s *lockedStorer) PackfileWriter() (io.WriteCloser, error) {
-	s.mu.Lock()
-	w, err := s.Storage.PackfileWriter()
-	s.mu.Unlock()
+	w, err := read(s, s.Storage.PackfileWriter)
 	if err != nil {
 		return nil, err
 	}
@@ -149,8 +291,14 @@ type lockedPackWriter struct {
 func (w *lockedPackWriter) Close() error {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
-	_ = w.s.Storage.HasEncodedObject(plumbing.ZeroHash)
-	return w.WriteCloser.Close()
+	built := w.s.Storage.HasEncodedObject(plumbing.ZeroHash)
+	err := w.WriteCloser.Close()
+	if !errors.Is(built, plumbing.ErrObjectNotFound) {
+		// The build failed half-way (a repack took a pack from under it):
+		// the pack is on disk, so let the next lookup build the index again.
+		w.s.reindex()
+	}
+	return err
 }
 
 // LazyWriter (promoted) writes a new loose object file and touches no
