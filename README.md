@@ -55,7 +55,8 @@ claude mcp add --transport http aemarket https://market.example.com/mcp
   bytes, and `problem` the JSON error answers.
 - `internal/server`: aemarket's routes and their access checks.
 - `internal/service`, `internal/api`, `internal/mcptools`: shared actions,
-  REST resources and the unchanged `sales_*` MCP tools.
+  REST resources and the MCP tools, which cover the same operations
+  ([MCP and REST](docs/design/mcp.md)).
 - `web`: React UI embedded in the Go binary.
 
 See [sales design](docs/design/sales.md) and [standalone design](docs/design/standalone.md).

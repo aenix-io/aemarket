@@ -38,7 +38,7 @@ claude mcp add --transport http aemarket https://market.example.com/mcp
 - `internal/store` — структура репозитория продаж и её копия в памяти.
 - `pkg/platform` — общие части, которые подключают и соседние продукты, например aefin: `gitdb` хранит данные в git и синхронизирует их с репозиторием в фоне, `authn` отвечает за вход, зашифрованные сессии, защиту от подделки запросов и OAuth для MCP, `access` описывает пользователей, роли и их назначения, `blobstore` хранит файлы, а `problem` формирует ответы об ошибках.
 - `internal/server` — маршруты aemarket и проверка прав на них.
-- `internal/service`, `internal/api`, `internal/mcptools` — действия, REST API и MCP-инструменты `sales_*`.
+- `internal/service`, `internal/api`, `internal/mcptools` — действия, REST API и MCP-инструменты. Через MCP доступны те же операции, что и через REST, и оба принимают один и тот же токен ([MCP and REST](docs/design/mcp.md)).
 - `web` — интерфейс на React, встроенный в бинарный файл.
 
 Проектные документы: [модель продаж](docs/design/sales.md) и [aemarket как отдельный продукт](docs/design/standalone.md).

@@ -368,8 +368,10 @@ The tools:
 - `content_variants`, `content_variant_put`, `content_checks`;
 - `content_video_put`.
 
-There are no publish or approve tools. Approval is the owner's action in the
-interface, so Claude can write and fix variants but cannot publish one.
+The section's other operations have tools too, listed in
+[MCP and REST](mcp.md). Publishing is `content_variant_publish`: approving needs
+an admin and the hash of the exact text they read, and every outward step runs
+only with `confirmed: true`, after the user agreed.
 
 ## REST
 

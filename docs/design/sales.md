@@ -701,7 +701,9 @@ are at `/api/access/policy` and `/api/access/review`. See [standalone design](st
 for the complete schema and sign-in rules. Recorded `by` values are user IDs.
 
 Sessions are opaque cookies, encrypted at rest; state-changing API requests
-check Origin. MCP has its own OAuth server, registration, PKCE and consent.
+with a cookie check Origin. A script calls the API with the bearer token of the
+MCP sign-in instead ([MCP and REST](mcp.md)). MCP has its own OAuth server,
+registration, PKCE and consent.
 The service token alone accesses the data repository. No forwarded identity,
 forwarded forge token or extension discovery document is used.
 
@@ -825,7 +827,10 @@ its own OAuth server. Each tool checks the caller's current application verbs:
 - `sales_sequences`, `sales_sequence_plan`, `sales_sequence_switch`,
   `sales_sequence_pause`, `sales_sequence_resume` — the sequences;
 - `sales_drafts`, `sales_draft_propose` — the drafts waiting for approval, and
-  the personal paragraph Claude writes into one. No tool approves or sends.
+  the personal paragraph Claude writes into one. `sales_draft_approve` approves
+  and sends one, for an admin who read the exact text and confirmed it.
+
+The other operations of REST have tools too: [MCP and REST](mcp.md) lists them.
 
 `sales_dossier` also returns the scores, the content pieces and the 26-week
 score history.

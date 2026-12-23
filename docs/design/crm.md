@@ -371,7 +371,8 @@ and every block and drill-down list exports to CSV.
   `set_status` and `undo`), `crm_review` (with `abstain`) and `crm_cfp`
   (conflicts for reviewers; closing the review, decisions, their mails and
   the waiting list for admins), `crm_duplicates` and `crm_propose_merge`
-  (below, "Duplicates and merging"; no tool merges).
+  (below, "Duplicates and merging"). Forms, settings, mailboxes, notifications
+  and every other route have tools too: [MCP and REST](mcp.md) lists them.
 
 ## Migration from Pipedrive
 
@@ -492,7 +493,8 @@ the timeline and a later Pipedrive sync find the survivor by them.
 
 The MCP tools list the candidates (`crm_duplicates`) and work a merge out
 (`crm_propose_merge`: the fields, the defaults, what moves and the merge
-screen's address). The merge itself is made only by a person on the screen.
+screen's address). A person merges on that screen, or confirms the merge and
+`crm_merge` makes it.
 
 ## Tasks and reminders
 
@@ -539,7 +541,9 @@ is set. A submission kicks the loop, so its mail leaves within seconds.
 
 The CRM's routes live under `/api` next to the outreach's, with the same
 sign-in, the same rights and the same RFC 9457 problems. A reader may call
-every `GET`; a writer may call the rest, except the routes marked admin,
+every `GET` and the `POST` routes that only work out a preview or a check
+(`crm/forms/preview`, `crm/campaigns/audience`, `crm/mail/draft`,
+`playbooks/check`, `content/checks`); a writer may call the rest, except the routes marked admin,
 which change the pipelines, the managed lists and the hand-over targets for
 everyone. Bodies are JSON and an unknown key is refused; in an edit a missing
 key leaves a field as it is and an empty string clears it.
