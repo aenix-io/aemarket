@@ -49,7 +49,7 @@ var restMailTools = []restTool{
 		By:   "what",
 		Args: struct{}{},
 		Ops: []op{
-			{Name: "mail", Route: "POST /crm/mail/sync", Doc: "new messages of the caller's mailboxes"},
+			{Name: "mail", Route: "POST /crm/mail/sync", Doc: "new messages of the caller's mailboxes; a first read goes on in the background, its progress in sync.backfill"},
 			{Name: "health", Route: "POST /mailboxes/refresh", Admin: true, Doc: "the warm-up scores and the health of every mailbox"},
 		},
 	},

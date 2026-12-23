@@ -39,25 +39,37 @@ type MailDeps struct {
 	// restart sends them after their undo window instead of losing them;
 	// empty keeps them in memory only (tests).
 	JournalDir string
+	// SyncWait is how long a sync round, or a user who asked for one,
+	// waits for the mailboxes; what takes longer goes on in the
+	// background. 0 is 10 seconds.
+	SyncWait time.Duration
 }
 
 // mailState is the sync's and the undo queue's memory.
 type mailState struct {
-	syncMu  sync.Mutex
 	mu      sync.Mutex
 	pending map[string]*pendingMail
 	// inflight counts the messages being handed to Gmail; stopped is set
 	// on shutdown, after which no held message starts going.
 	inflight sync.WaitGroup
 	stopped  bool
+	// jobs are the mailboxes being read now, by id, and firstReads the
+	// first reads not finished yet (mail_sync.go).
+	jobs       map[string]*syncJob
+	jobsWG     sync.WaitGroup
+	firstReads map[string]*firstRead
+	// syncCtx is RunMailSync's: a read started by a request outlives the
+	// request.
+	syncCtx context.Context
 }
 
 // The sync's limits.
 const (
 	// MailSyncInterval is how often each mailbox is read.
 	MailSyncInterval = 2 * time.Minute
-	// mailCommitEvery commits the threads read so far after this many
-	// messages, so a long first read keeps its progress.
+	// mailCommitEvery is after how many messages read the threads found
+	// are committed (nothing is when none was), so a long read keeps its
+	// progress.
 	mailCommitEvery = 200
 	// mailBackfillMax bounds the messages the first read takes.
 	mailBackfillMax = 5000
@@ -95,18 +107,32 @@ func (s *Service) reader(m model.Mailbox) (connectors.MailReader, error) {
 
 // MailboxView is a mailbox as the CRM shows it to a user.
 type MailboxView struct {
-	ID             string            `json:"id"`
-	Email          string            `json:"email"`
-	Name           string            `json:"name,omitempty"`
-	Owner          string            `json:"owner"`
-	Mine           bool              `json:"mine"`
-	Scopes         []string          `json:"scopes"`
-	CanRead        bool              `json:"can_read"`
-	CanSend        bool              `json:"can_send"`
-	NeedsReconsent bool              `json:"needs_reconsent"`
-	Sync           model.MailboxSync `json:"sync"`
+	ID             string          `json:"id"`
+	Email          string          `json:"email"`
+	Name           string          `json:"name,omitempty"`
+	Owner          string          `json:"owner"`
+	Mine           bool            `json:"mine"`
+	Scopes         []string        `json:"scopes"`
+	CanRead        bool            `json:"can_read"`
+	CanSend        bool            `json:"can_send"`
+	NeedsReconsent bool            `json:"needs_reconsent"`
+	Sync           MailboxSyncView `json:"sync"`
 	// ShareThreads is the mailbox's default for new threads.
 	ShareThreads bool `json:"share_threads"`
+}
+
+// MailboxSyncView is where a mailbox's sync stands, with the first read's
+// progress until it is finished.
+type MailboxSyncView struct {
+	model.MailboxSync
+	Backfill *BackfillProgress `json:"backfill,omitempty"`
+}
+
+// BackfillProgress counts the messages of a mailbox's first read.
+type BackfillProgress struct {
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	StartedAt string `json:"started_at"`
 }
 
 func syncOf(d model.Dataset, id string) model.MailboxSync {
@@ -130,7 +156,8 @@ func (s *Service) CRMMailboxes(login string) []MailboxView {
 			scopes = []string{}
 		}
 		out = append(out, MailboxView{ID: m.ID, Email: m.Email, Name: m.Name, Owner: owner, Mine: owner == login, Scopes: scopes,
-			CanRead: model.MailboxCanRead(m), CanSend: model.MailboxCanSend(m), NeedsReconsent: model.MailboxNeedsReconsent(m), Sync: syncOf(d, m.ID), ShareThreads: m.ShareThreads})
+			CanRead: model.MailboxCanRead(m), CanSend: model.MailboxCanSend(m), NeedsReconsent: model.MailboxNeedsReconsent(m),
+			Sync: MailboxSyncView{MailboxSync: syncOf(d, m.ID), Backfill: s.backfillProgress(m.ID)}, ShareThreads: m.ShareThreads})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Mine && !out[j].Mine })
 	return out
@@ -149,49 +176,6 @@ func (s *Service) ReconsentMailbox(actor, id, redirectURI string) (string, error
 	return s.ConnectMailbox(actor, m.Email, redirectURI)
 }
 
-// RunMailSync reads every connected mailbox every interval (two minutes by
-// default) until ctx ends.
-func (s *Service) RunMailSync(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = MailSyncInterval
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		if err := s.SyncMail(ctx, ""); err != nil && ctx.Err() == nil && !errors.Is(err, errNoMail) {
-			s.mailLog().Warn("mail: a sync round failed", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
-}
-
-// SyncMail reads the mailboxes now: all of them, or the login's own. A
-// mailbox that fails records its error and the others go on.
-func (s *Service) SyncMail(ctx context.Context, login string) error {
-	if s.V3.Reg == nil || s.V3.Reg.Mail == nil || s.V3.Box == nil {
-		return errNoMail
-	}
-	s.mail.syncMu.Lock()
-	defer s.mail.syncMu.Unlock()
-	var firstErr error
-	for _, m := range s.store.Data().Mailboxes {
-		if m.Token == "" || !model.MailboxCanRead(m) || (login != "" && model.MailboxOwner(m) != login) {
-			continue
-		}
-		if err := s.syncMailbox(ctx, m); err != nil {
-			s.mailLog().Warn("mail: a mailbox did not sync", "mailbox", m.Email, "err", err)
-			if firstErr == nil {
-				firstErr = err
-			}
-		}
-	}
-	return firstErr
-}
-
 // syncRun is one mailbox's sync in progress: the threads and files it
 // changed since the last commit.
 type syncRun struct {
@@ -203,11 +187,12 @@ type syncRun struct {
 	have    map[string]bool              // Gmail message ids on record
 	files   []model.File
 	dirty   map[string]bool
-	n       int
+	// stored are the threads the store held when the run started.
+	stored map[string]bool
 }
 
 func (s *Service) newSyncRun(m model.Mailbox, r connectors.MailReader) *syncRun {
-	run := &syncRun{s: s, m: m, r: r, threads: map[string]*model.MailThread{}, byGmail: map[string]string{}, have: map[string]bool{}, dirty: map[string]bool{}}
+	run := &syncRun{s: s, m: m, r: r, threads: map[string]*model.MailThread{}, byGmail: map[string]string{}, have: map[string]bool{}, dirty: map[string]bool{}, stored: map[string]bool{}}
 	for _, t := range s.store.Data().CRM.Mail {
 		if t.MailboxID != m.ID {
 			continue
@@ -215,6 +200,7 @@ func (s *Service) newSyncRun(m model.Mailbox, r connectors.MailReader) *syncRun 
 		t := t
 		t.Messages = append([]model.MailMessage(nil), t.Messages...)
 		run.threads[t.ID] = &t
+		run.stored[t.ID] = true
 		if t.GmailThreadID != "" {
 			run.byGmail[t.GmailThreadID] = t.ID
 		}
@@ -236,28 +222,47 @@ func (run *syncRun) commit(state *model.MailboxSync) error {
 		dirty = append(dirty, *run.threads[id])
 	}
 	sort.Slice(dirty, func(i, j int) bool { return dirty[i].ID < dirty[j].ID })
-	run.files, run.dirty, run.n = nil, map[string]bool{}, 0
+	run.files, run.dirty = nil, map[string]bool{}
 	if len(dirty) == 0 && len(files) == 0 && state == nil {
 		return nil
 	}
+	if state != nil {
+		state.Threads = len(run.threads)
+	}
 	// One read-modify-write: a thread the user linked to a deal or to
-	// people while the mailbox was read keeps those links (R10-2).
+	// people, shared or wrote in while the mailbox was read keeps that
+	// (R10-2), and one erased meanwhile stays erased.
 	return run.s.store.UpdateTx(model.MailboxOwner(run.m), fmt.Sprintf("mail of %s: %d threads", run.m.Email, len(dirty)), func(tx *store.Tx) (store.Change, error) {
 		cur := map[string]model.MailThread{}
 		for _, t := range tx.Data.CRM.Mail {
 			cur[t.ID] = t
 		}
-		ch := store.CRMChange{Files: files}
+		ch := store.CRMChange{}
+		erased := map[string]bool{}
 		for _, t := range dirty {
-			if c, ok := cur[t.ID]; ok {
+			c, ok := cur[t.ID]
+			if !ok && run.stored[t.ID] {
+				erased[t.ID] = true
+				continue
+			}
+			if ok {
 				if c.DealID != "" {
 					t.DealID = c.DealID
 				}
 				t.PersonIDs = slices.Clone(t.PersonIDs)
 				model.MergeLinks(&t, model.MailLinks{PersonIDs: c.PersonIDs, CompanyID: c.CompanyID})
-				run.threads[t.ID].DealID, run.threads[t.ID].PersonIDs, run.threads[t.ID].CompanyID = t.DealID, t.PersonIDs, t.CompanyID
+				t.Shared = c.Shared
+				if c.Owner != "" {
+					t.Owner = c.Owner
+				}
+				keepMessages(&t, c.Messages)
 			}
 			ch.Mail = append(ch.Mail, t)
+		}
+		for _, f := range files {
+			if !erased[f.ThreadID] {
+				ch.Files = append(ch.Files, f)
+			}
 		}
 		if state != nil {
 			list := []model.MailboxSync{}
@@ -273,85 +278,22 @@ func (run *syncRun) commit(state *model.MailboxSync) error {
 	})
 }
 
-// syncMailbox reads what is new in a mailbox: the last 90 days on the first
-// read (or when Gmail no longer keeps the cursor), the history since the
-// cursor after.
-func (s *Service) syncMailbox(ctx context.Context, m model.Mailbox) error {
-	r, err := s.reader(m)
-	if err != nil {
-		return err
-	}
-	state := syncOf(s.store.Data(), m.ID)
-	run := s.newSyncRun(m, r)
-	fail := func(err error) error {
-		state.Error = err.Error()
-		state.SyncedAt = s.stamp()
-		_ = run.commit(&state)
-		return err
-	}
-	var ids []string
-	cursor := state.Cursor
-	if cursor != "" {
-		var next string
-		ids, next, err = r.History(ctx, cursor)
-		switch {
-		case errors.Is(err, connectors.ErrHistoryExpired):
-			cursor = ""
-		case err != nil:
-			return fail(err)
-		default:
-			cursor = next
+// keepMessages adds to a thread the messages the store has and it lacks:
+// those written in the CRM while the mailbox was read.
+func keepMessages(t *model.MailThread, stored []model.MailMessage) {
+	n := len(t.Messages)
+	for _, m := range stored {
+		if !slices.ContainsFunc(t.Messages[:n], func(x model.MailMessage) bool {
+			return (m.GmailID != "" && m.GmailID == x.GmailID) || (m.MessageID != "" && strings.EqualFold(m.MessageID, x.MessageID)) ||
+				(m.GmailID == "" && m.MessageID == "" && m.At == x.At && m.From == x.From)
+		}) {
+			t.Messages = append(t.Messages, m)
 		}
 	}
-	backfill := cursor == ""
-	if backfill {
-		if cursor, err = r.HistoryID(ctx); err != nil {
-			return fail(err)
-		}
-		q := s.CRMMail.BackfillQuery
-		if q == "" {
-			q = defaultBackfill
-		}
-		ids = nil
-		page := ""
-		for {
-			got, next, err := r.ListMessages(ctx, q, page)
-			if err != nil {
-				return fail(err)
-			}
-			ids = append(ids, got...)
-			if next == "" || len(ids) >= mailBackfillMax {
-				break
-			}
-			page = next
-		}
-		if len(ids) > mailBackfillMax {
-			ids = ids[:mailBackfillMax]
-		}
+	if len(t.Messages) > n {
+		sort.SliceStable(t.Messages, func(i, j int) bool { return t.Messages[i].At < t.Messages[j].At })
+		t.At = max(t.At, t.Messages[len(t.Messages)-1].At)
 	}
-	for _, id := range ids {
-		if run.have[id] {
-			continue
-		}
-		if err := run.take(ctx, id); err != nil {
-			return fail(err)
-		}
-		if run.n >= mailCommitEvery {
-			if err := run.commit(nil); err != nil {
-				return err
-			}
-		}
-	}
-	state.Cursor, state.Error, state.SyncedAt = cursor, "", s.stamp()
-	if backfill {
-		state.BackfilledAt = s.stamp()
-	}
-	n := 0
-	for range run.threads {
-		n++
-	}
-	state.Threads = n
-	return run.commit(&state)
 }
 
 // take reads one message and files it: into its thread when the thread is
@@ -424,7 +366,6 @@ func (run *syncRun) take(ctx context.Context, gmailID string) error {
 		t.Subject = msg.Subject
 	}
 	run.dirty[t.ID] = true
-	run.n++
 	return nil
 }
 
@@ -453,6 +394,10 @@ func (run *syncRun) file(ctx context.Context, msg connectors.FullMessage, a conn
 	data := a.Data
 	if data == nil && a.ID != "" {
 		b, err := run.r.Attachment(ctx, msg.ID, a.ID)
+		if errors.Is(err, connectors.ErrUnreadable) {
+			s.mailLog().Warn("mail: an attachment was left out", "mailbox", run.m.Email, "message", msg.ID, "err", err)
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}

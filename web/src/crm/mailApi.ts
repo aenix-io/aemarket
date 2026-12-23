@@ -20,9 +20,10 @@ function qs(params: Record<string, string | number | boolean | undefined>): stri
 
 export interface MailboxSync {
   mailbox_id: string;
-  history_id?: string;
-  last_sync?: string;
+  synced_at?: string;
   error?: string;
+  /** backfill: the messages of the first read, until it is finished. */
+  backfill?: { done: number; total: number; started_at: string };
 }
 
 export interface MailboxView {

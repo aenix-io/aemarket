@@ -682,9 +682,9 @@ billing, else the deal's), `days_in_stage`, `rotting`, `age_days`,
 | `POST /api/crm/suppressions` | admin | suppress `email` by hand (`reason` `manual` by default) |
 | `DELETE /api/crm/suppressions/{email}` | admin | take an address off the list |
 | `GET /api/crm/deliverability` | read | the DNS checks (cached 10 minutes, `?refresh=1` runs them again), `blocking`, today's `allowance` and `sent_today`, 30 days of `history`, whether the relay and the bounce hook are configured |
-| `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state |
+| `GET /api/crm/mail/mailboxes` | read | the mailboxes: `owner`, `mine`, `scopes`, `can_read`, `can_send`, `needs_reconsent`, the `sync` state (`synced_at`, `backfilled_at`, `threads`, `error`, and during the first read `backfill`: `done` of `total` messages) |
 | `POST /api/crm/mail/mailboxes/{id}/reconsent` | write | the Google consent address to widen the caller's own mailbox's scopes |
-| `POST /api/crm/mail/sync` | write | read the caller's mailboxes now |
+| `POST /api/crm/mail/sync` | write | read the caller's mailboxes now; answers within ten seconds, a longer read goes on in the background |
 | `GET /api/crm/mail/threads` | read | the threads the caller may read (see "Private threads") |
 | `GET /api/crm/mail/threads/{id}` | read | a thread with its messages; someone else's private thread is `403 privateThread` |
 | `PATCH /api/crm/mail/threads/{id}` | write | `deal_id` (the deal the user picked), `person_ids` to add; `shared` (true or false) only by the thread's owner or an admin |
@@ -1060,15 +1060,31 @@ shows `needs_reconsent` until its owner signs it in again. Every two minutes
 each mailbox that may read is synced: the first time by
 `messages.list q=newer_than:90d` (at most 5,000 messages), then by
 `history.list` from the stored cursor. When Gmail no longer keeps the
-cursor, the backfill runs again. The cursor and the state live in
+cursor, the backfill runs again.
+
+Each mailbox is read by a job of its own, so a long first read holds up
+neither the other mailboxes nor "Sync now". Gmail allows a user 6,000 quota
+units a minute and a whole message costs 60, so 5,000 messages take about an
+hour. The client keeps each mailbox under that limit and repeats a call
+refused for its rate (429, or 403 with a rate or quota reason) or answered
+with a 5xx, waiting 1 to 32 seconds or what `Retry-After` says; a send is
+repeated only after a rate refusal. The first read keeps the message ids
+still to read and the history cursor from before the listing in
+`<data>/state/mailsync/<mailbox id>.json`, outside the data repository. After
+an error or a restart it goes on from there, and the history since that
+cursor then brings what arrived meanwhile. The file is removed at the end.
+A message that was deleted since the listing or does not decode is left out
+with a line in the log.
+
+The cursor and the state live in
 `crm/mailsync.yaml`, not on the mailbox record, which the sequence executor
 rewrites. A thread is kept when a participant is a person on record or has
 the domain of a tracked company; a thread already kept takes every new
 message. Bodies are stored as sanitized HTML (an allowlist of tags and
 attributes, links opened in a new tab, inline images served from the blob
 store) and as text. Attachments go to the blob store as file records linked
-to the thread, its people, company and deal. Commits are made every 200
-messages, so a long first sync keeps its progress.
+to the thread, its people, company and deal. The threads found are committed
+after every 200 messages read.
 
 A message written in the CRM is held for ten seconds and can be taken back.
 It is then sent through `users.messages.send` from the writer's own mailbox,

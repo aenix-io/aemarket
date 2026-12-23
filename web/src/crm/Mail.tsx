@@ -11,7 +11,7 @@ import { companyHref, crmHref, personHref, routeHref, type Route } from "../rout
 import { Chip, EmptyState, ErrorState, Icon, IconButton, Kbd, Modal, Popover, SandboxFrame, Segmented, Select, Skeleton, StatusDot, useShortcut, useToast } from "../ui";
 import { formsApi, type DealOption } from "./formsApi";
 import { mailApi, type MailboxView, type ThreadBrief, type ThreadDetail, type ThreadMessage, type ThreadQuery } from "./mailApi";
-import { addressOf, bodyDoc, fileSize, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
+import { addressOf, bodyDoc, fileSize, firstReadText, hasQuote, hasRemoteImages, nameOf, openByDefault, replyRecipients, replySubject, splitAddresses, syncedText, textToHTML, UNDO_SEND_MS, validAddress } from "./maillogic";
 import { clearDraft, loadDraft, NEW_DRAFT_KEY, saveDraft, settleOutcome, threadDraftKey } from "./mailDrafts";
 import { errorText, useLoad } from "./useLoad";
 import { filled, unfilled, useTemplates, varsFor, type TemplateVars } from "./templates";
@@ -62,6 +62,16 @@ export default function Mail({ route }: { route: Route }) {
     return () => window.removeEventListener("message", onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A first read goes on in the background: show how far it is.
+  const firstRead = (boxes.data ?? []).some((m) => m.mine && m.sync.backfill);
+  useEffect(() => {
+    if (!firstRead) {
+      return;
+    }
+    const t = window.setInterval(() => void boxes.reload(), 15_000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstRead]);
   const q = route.query;
   const filter: ThreadQuery = {
     q: q.q || undefined,
@@ -126,7 +136,7 @@ export default function Mail({ route }: { route: Route }) {
       boxes.set(() => b);
       await load(0);
       const failed = b.filter((m) => m.sync.error);
-      toast.toast(failed.length ? { tone: "error", text: `${failed.map((m) => m.email).join(", ")} did not sync: ${failed[0].sync.error}` } : { tone: "success", text: "Mail is up to date." });
+      toast.toast(failed.length ? { tone: "error", text: `${failed.map((m) => m.email).join(", ")} did not sync: ${failed[0].sync.error}` } : { tone: "success", text: syncedText(b) });
     } catch (e) {
       toast.toast({ tone: "error", text: `Mail did not sync: ${errorText(e)}` });
       void boxes.reload();
@@ -196,8 +206,9 @@ export default function Mail({ route }: { route: Route }) {
               ) : m.sync.error ? (
                 <span className="ml-box-note ui-danger-text">{m.sync.error}</span>
               ) : (
-                m.sync.last_sync && <span className="ml-box-note fm-muted">synced {shortDate(m.sync.last_sync)}</span>
+                m.sync.synced_at && !m.sync.backfill && <span className="ml-box-note fm-muted">synced {shortDate(m.sync.synced_at)}</span>
               )}
+              {m.sync.backfill && <span className="ml-box-note fm-muted">{firstReadText(m.sync.backfill)}</span>}
             </li>
           ))}
         </ul>

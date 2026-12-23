@@ -157,7 +157,10 @@ func (m *mailbox) walk(ctx context.Context, messageID string, p part, msg *conne
 			return string(b), err
 		}
 		b, err := decodeData(p.Body.Data)
-		return string(b), err
+		if err != nil {
+			return "", fmt.Errorf("%w: gmail: a body is not base64url: %w", connectors.ErrUnreadable, err)
+		}
+		return string(b), nil
 	}
 	isBody := p.Filename == "" && !strings.HasPrefix(disp, "attachment")
 	switch {
@@ -245,7 +248,7 @@ func (m *mailbox) Attachment(ctx context.Context, messageID, attachmentID string
 	}
 	b, err := decodeData(out.Data)
 	if err != nil {
-		return nil, fmt.Errorf("gmail: the attachment is not base64url: %w", err)
+		return nil, fmt.Errorf("%w: gmail: the attachment is not base64url: %w", connectors.ErrUnreadable, err)
 	}
 	return b, nil
 }

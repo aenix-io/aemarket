@@ -182,6 +182,10 @@ type FullMessage struct {
 // mailbox is read again from a list.
 var ErrHistoryExpired = errors.New("the mailbox history from this cursor is no longer kept")
 
+// ErrUnreadable is a message or an attachment that cannot be read however
+// often it is asked for: it was deleted, or its content does not decode.
+var ErrUnreadable = errors.New("the message cannot be read")
+
 // MailReader reads and writes a mailbox whole, for the CRM's mail: a
 // mailbox opened by a provider that offers it implements it next to
 // Mailbox.
