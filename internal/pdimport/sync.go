@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -94,23 +95,23 @@ func RecordHash(p string, raw []byte) (string, error) {
 	switch kind {
 	case syncDeal:
 		var x sales.Deal
-		err = yaml.Unmarshal(raw, &x)
+		err = yamlsafe.Unmarshal(raw, &x)
 		h = dealHash(x)
 	case syncActivity:
 		var x sales.Activity
-		err = yaml.Unmarshal(raw, &x)
+		err = yamlsafe.Unmarshal(raw, &x)
 		h = activityHash(x)
 	case syncNote:
 		var x sales.Note
-		err = yaml.Unmarshal(raw, &x)
+		err = yamlsafe.Unmarshal(raw, &x)
 		h = noteHash(x)
 	case syncMail:
 		var x sales.MailThread
-		err = yaml.Unmarshal(raw, &x)
+		err = yamlsafe.Unmarshal(raw, &x)
 		h = threadHash(x)
 	case syncFile:
 		var x sales.File
-		err = yaml.Unmarshal(raw, &x)
+		err = yamlsafe.Unmarshal(raw, &x)
 		h = fileHash(x)
 	}
 	return h, err

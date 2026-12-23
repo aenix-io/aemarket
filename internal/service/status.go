@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aemarket/internal/statefile"
 	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
@@ -53,6 +51,8 @@ type StatusItem struct {
 	State  string `json:"state"`
 	Detail string `json:"detail"`
 	At     string `json:"at,omitempty"`
+	// Files are the data files the item is about.
+	Files []string `json:"files,omitempty"`
 }
 
 // Status is GET /api/status.
@@ -98,53 +98,6 @@ type opsState struct {
 	campaignErrAt time.Time
 	// prunedAt is when the expired undo entries were last removed.
 	prunedAt time.Time
-}
-
-// unreadable records the files of the data repository the store skipped
-// because they do not decode (its loader logs them); the status checks
-// each again before it reports it.
-var unreadable = struct {
-	mu    sync.Mutex
-	paths map[string]string
-}{paths: map[string]string{}}
-
-// skipMessage is the store loader's log message for such a file.
-const skipMessage = "sales: skipping a file that does not decode"
-
-// WatchLog wraps a log handler so that the store loader's reports of
-// files that do not decode reach the status. Install it as the default
-// logger before the store opens.
-func WatchLog(h slog.Handler) slog.Handler { return watchHandler{h} }
-
-type watchHandler struct{ slog.Handler }
-
-func (w watchHandler) Handle(ctx context.Context, r slog.Record) error {
-	if strings.HasPrefix(r.Message, skipMessage) {
-		var path, why string
-		r.Attrs(func(a slog.Attr) bool {
-			switch a.Key {
-			case "path":
-				path = a.Value.String()
-			case "err":
-				why = a.Value.String()
-			}
-			return true
-		})
-		if path != "" {
-			unreadable.mu.Lock()
-			unreadable.paths[path] = why
-			unreadable.mu.Unlock()
-		}
-	}
-	return w.Handler.Handle(ctx, r)
-}
-
-func (w watchHandler) WithAttrs(as []slog.Attr) slog.Handler {
-	return watchHandler{w.Handler.WithAttrs(as)}
-}
-
-func (w watchHandler) WithGroup(name string) slog.Handler {
-	return watchHandler{w.Handler.WithGroup(name)}
 }
 
 // noteSync samples the store's sync state.
@@ -348,13 +301,8 @@ func (s *Service) OpsStatus() Status {
 		add(StatusItem{Key: "sending", Title: "Campaign sending", State: StatusOK, Detail: "Nothing holds campaign sending."})
 	}
 
-	// Files that do not decode.
-	if bad := s.unreadableFiles(); len(bad) > 0 {
-		lines := append([]string(nil), bad...)
-		add(StatusItem{Key: "unreadable", Title: "Data files that do not read", State: StatusRed,
-			Detail: fmt.Sprintf("%d files of the data repository do not decode and are left out of the CRM until they are fixed in git: %s", len(bad), strings.Join(lines, ", "))})
-	} else {
-		add(StatusItem{Key: "unreadable", Title: "Data files", State: StatusOK, Detail: "Every file of the data repository reads."})
+	for _, it := range s.fileStatus() {
+		add(it)
 	}
 
 	// The forms queue.
@@ -410,41 +358,40 @@ func (s *Service) OpsStatus() Status {
 	return out
 }
 
-// unreadableFiles are the recorded files that still do not decode at the
-// head; the ones fixed since are forgotten.
-func (s *Service) unreadableFiles() []string {
-	unreadable.mu.Lock()
-	// The store keeps the files that did not decode at its last load too
-	// (the ones it refuses to write); they count whether or not the log
-	// reached the hook.
-	for _, b := range s.store.BrokenFiles() {
-		unreadable.paths[b.Path] = b.Err
-	}
-	paths := make([]string, 0, len(unreadable.paths))
-	for p := range unreadable.paths {
-		paths = append(paths, p)
-	}
-	unreadable.mu.Unlock()
-	sort.Strings(paths)
-	var bad []string
-	for _, p := range paths {
-		raw, err := s.store.File(p)
-		var v any
-		if err == nil && yaml.Unmarshal([]byte(raw), &v) == nil {
-			unreadable.mu.Lock()
-			delete(unreadable.paths, p)
-			unreadable.mu.Unlock()
-			continue
+// fileStatus are the lines of the data files that do not decode and of
+// those read repaired.
+func (s *Service) fileStatus() []StatusItem {
+	var out []StatusItem
+	broken, damaged := s.store.BrokenFiles(), s.store.DamagedFiles()
+	if len(broken) > 0 {
+		paths := make([]string, 0, len(broken))
+		for _, b := range broken {
+			paths = append(paths, b.Path)
 		}
-		if err != nil && strings.Contains(err.Error(), "not found") {
-			unreadable.mu.Lock()
-			delete(unreadable.paths, p)
-			unreadable.mu.Unlock()
-			continue
-		}
-		bad = append(bad, p)
+		sort.Strings(paths)
+		out = append(out, StatusItem{Key: "unreadable", State: StatusRed, Files: paths,
+			Title: fmt.Sprintf("%s not read: %s", countOf(len(paths), "data file does", "data files do"), fileNames(paths)),
+			Detail: fmt.Sprintf("%s missing from the CRM, and cannot be changed, until the files are fixed in the data repository: %s.",
+				countOf(len(paths), "record is", "records are"), strings.Join(paths, ", "))})
+	} else {
+		out = append(out, StatusItem{Key: "unreadable", Title: "Data files", State: StatusOK, Detail: "Every file of the data repository reads."})
 	}
-	return bad
+	if len(damaged) > 0 {
+		sort.Strings(damaged)
+		out = append(out, StatusItem{Key: "damaged", Title: "Data files to repair", State: StatusWarn, Files: damaged,
+			Detail: fmt.Sprintf("%s written wrong by an earlier version. The CRM shows them complete, and each is put right when it is next changed. To repair all of them in the data repository, run aemarket data repair on a clone of it.",
+				countOf(len(damaged), "file was", "files were"))})
+	}
+	return out
+}
+
+// fileNames names a few files of a list.
+func fileNames(paths []string) string {
+	const shown = 3
+	if len(paths) <= shown {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:shown], ", "), len(paths)-shown)
 }
 
 func storeNotifications(ns []model.Notification) store.Change {

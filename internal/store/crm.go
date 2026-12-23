@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -336,7 +337,7 @@ func (c CRMChange) empty() bool {
 func (s *Store) writesCRM(c CRMChange, newPaths map[string]string) ([]gitstore.FileWrite, error) {
 	var writes []gitstore.FileWrite
 	put := func(p string, v any) error {
-		data, err := yaml.Marshal(v)
+		data, err := yamlsafe.Marshal(v)
 		if err != nil {
 			return err
 		}

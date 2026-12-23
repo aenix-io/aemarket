@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // Merging duplicate companies and people (docs/design/crm.md, "Duplicates
@@ -54,12 +54,8 @@ var textKeys = map[string]bool{"notes": true, "research_note": true}
 // flatYAML is a record's YAML keys and values, the custom field values
 // under "fields" spread into keys of their own ("fields.<key>").
 func flatYAML(x any) map[string]any {
-	raw, err := yaml.Marshal(x)
-	if err != nil {
-		return map[string]any{}
-	}
 	m := map[string]any{}
-	if yaml.Unmarshal(raw, &m) != nil {
+	if yamlsafe.Copy(x, &m) != nil {
 		return map[string]any{}
 	}
 	if f, ok := m["fields"].(map[string]any); ok {
@@ -85,11 +81,7 @@ func fromFlat(m map[string]any, out any) error {
 	if len(fields) > 0 {
 		nested["fields"] = fields
 	}
-	raw, err := yaml.Marshal(nested)
-	if err != nil {
-		return err
-	}
-	return yaml.Unmarshal(raw, out)
+	return yamlsafe.Copy(nested, out)
 }
 
 // blank reports a value that holds nothing: absent, an empty text, zero, or

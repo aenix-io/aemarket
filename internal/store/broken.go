@@ -40,6 +40,15 @@ func (s *Store) BrokenFiles() []BrokenFile {
 	return append([]BrokenFile(nil), s.broken...)
 }
 
+// DamagedFiles lists the files that hold strings an earlier version wrote
+// wrong (pkg/platform/yamlsafe). They are read repaired, and a write of the
+// record, or `aemarket data repair`, puts them right in the repository.
+func (s *Store) DamagedFiles() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.damaged...)
+}
+
 // refuseBroken refuses writes that would touch a broken file: the same
 // path, or a record with the same id in the same directory (a dated record
 // the store has no path for would otherwise be written a second time

@@ -7,6 +7,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	pub "github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 )
@@ -124,7 +125,7 @@ func (s *Store) Publishing() PublishData {
 func (s *Store) writesPublish(c PublishChange, newPaths map[string]string) ([]gitstore.FileWrite, error) {
 	var writes []gitstore.FileWrite
 	put := func(p string, v any) error {
-		data, err := yaml.Marshal(v)
+		data, err := yamlsafe.Marshal(v)
 		if err != nil {
 			return err
 		}

@@ -23,8 +23,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -184,7 +183,7 @@ func Collect(ctx context.Context, repo string) (Erased, error) {
 		return e, err
 	}
 	var f suppressionsFile
-	if err := yaml.Unmarshal(raw, &f); err != nil {
+	if err := yamlsafe.Unmarshal(raw, &f); err != nil {
 		return e, fmt.Errorf("crm/suppressions.yaml: %w", err)
 	}
 	for _, s := range f.Suppressions {
@@ -210,7 +209,7 @@ func Collect(ctx context.Context, repo string) (Erased, error) {
 			Name  string `yaml:"name"`
 			Email string `yaml:"email"`
 		}
-		if yaml.Unmarshal(old, &p) == nil {
+		if yamlsafe.Unmarshal(old, &p) == nil {
 			if n := strings.TrimSpace(p.Name); n != "" {
 				e.Names = append(e.Names, n)
 			}

@@ -13,13 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aemarket/internal/connectors"
 	"github.com/aenix-io/aemarket/internal/connectors/fake"
 	"github.com/aenix-io/aemarket/internal/secretbox"
 	"github.com/aenix-io/aemarket/internal/sequences"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -535,7 +534,7 @@ func templateMap(ts []model.Template) map[string]model.Template {
 func (s *Service) PlaybookYAML(id string) (PlaybookCheck, error) {
 	for _, p := range s.store.Data().Playbooks {
 		if p.ID == id {
-			raw, err := yaml.Marshal(p)
+			raw, err := yamlsafe.Encode(p)
 			if err != nil {
 				return PlaybookCheck{}, err
 			}

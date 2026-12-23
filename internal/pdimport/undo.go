@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // An import run writes one commit per object kind, each summary naming the
@@ -195,7 +195,7 @@ func PlanUndo(h History, run string) (Undo, error) {
 				var f struct {
 					SHA256 string `yaml:"sha256"`
 				}
-				if yaml.Unmarshal(cur, &f) == nil && f.SHA256 != "" {
+				if yamlsafe.Unmarshal(cur, &f) == nil && f.SHA256 != "" {
 					u.Blobs = append(u.Blobs, f.SHA256)
 				}
 			}
