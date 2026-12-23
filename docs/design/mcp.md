@@ -27,8 +27,9 @@ Three things differ from the route behind a tool:
 - `crm_form_save` (update) and `crm_settings_save` (settings, lists) read the
   record first and lay the given fields over it, because their routes replace
   the whole record.
-- An operation that sends or publishes something outside, or cannot be undone,
-  runs only with `confirmed: true`, which Claude sets after the user read what
+- An operation that sends or publishes something outside, deletes something the
+  Trash does not keep, merges records or replaces the access policy runs only
+  with `confirmed: true`, which Claude sets after the user read what
   will happen and agreed.
 - `sales_sequence_enrol` refuses a call without `company_ids` unless
   `filter: true` says that the filters choose the companies.
@@ -39,7 +40,9 @@ reaches outside aemarket (mail, publishing, Pipedrive, the enrichers).
 
 No tool returns a token, a password or a session key. An account or a mailbox
 is connected in the browser: `crm_mailbox_connect` and
-`content_account_connect` return the address of the sign-in page.
+`content_account_connect` return the address of the sign-in page. The second also
+takes a token or an app password for the destinations that have no sign-in; the
+value passes through the conversation and is never returned.
 
 ## The tools made of REST operations
 

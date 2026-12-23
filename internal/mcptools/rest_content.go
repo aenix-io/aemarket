@@ -240,7 +240,7 @@ var restContentTools = []restTool{
 	},
 	{
 		Name: "content_delete", Hints: destroys,
-		Doc: "Delete one thing of the Content section. Confirm with the user first.",
+		Doc: "Delete one thing of the Content section, for good.",
 		By:  "kind",
 		Args: struct {
 			ID        string `json:"id" jsonschema:"what to delete; for a text its language"`
@@ -248,12 +248,12 @@ var restContentTools = []restTool{
 			Base      string `json:"base,omitempty" jsonschema:"kind text: the hash of the version read (content_get)"`
 		}{},
 		Ops: []op{
-			{Name: "article", Route: "DELETE /content/articles/{id}", Doc: "an article with its texts"},
-			{Name: "text", Route: "DELETE /content/articles/{article_id}/texts/{id}", Query: []string{"base"}, Doc: "one language version"},
-			{Name: "comment", Route: "DELETE /content/articles/{article_id}/comments/{id}", Doc: "a comment"},
-			{Name: "variant", Route: "DELETE /content/variants/{id}", Doc: "a post that is not published"},
-			{Name: "video", Route: "DELETE /content/videos/{id}", Doc: "a video"},
-			{Name: "account", Route: "DELETE /content/accounts/{id}", Admin: true, Doc: "a connected account and its credentials"},
+			{Name: "article", Route: "DELETE /content/articles/{id}", Confirm: true, Doc: "an article with its texts"},
+			{Name: "text", Route: "DELETE /content/articles/{article_id}/texts/{id}", Confirm: true, Query: []string{"base"}, Doc: "one language version"},
+			{Name: "comment", Route: "DELETE /content/articles/{article_id}/comments/{id}", Confirm: true, Doc: "a comment"},
+			{Name: "variant", Route: "DELETE /content/variants/{id}", Confirm: true, Doc: "a post that is not published"},
+			{Name: "video", Route: "DELETE /content/videos/{id}", Confirm: true, Doc: "a video"},
+			{Name: "account", Route: "DELETE /content/accounts/{id}", Confirm: true, Admin: true, Doc: "a connected account and its credentials"},
 		},
 	},
 }

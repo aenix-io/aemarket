@@ -47,8 +47,9 @@ func TestMCPFormsAndSettings(t *testing.T) {
 	}
 	w.refused("root", "crm_form_save", map[string]any{"action": "update", "title": "No form"}, "give form")
 	w.refused("root", "crm_form_save", map[string]any{"action": "create", "nonsense": 1}, "nonsense")
-	w.refused("editor", "crm_form_delete", map[string]any{"form": "ebook"}, "adminRequired")
-	if out := w.ok("root", "crm_form_delete", map[string]any{"form": "ebook"}); out["ok"] != true {
+	w.refused("editor", "crm_form_delete", map[string]any{"form": "ebook", "confirmed": true}, "adminRequired")
+	w.refused("root", "crm_form_delete", map[string]any{"form": "ebook"}, "confirmed: true")
+	if out := w.ok("root", "crm_form_delete", map[string]any{"form": "ebook", "confirmed": true}); out["ok"] != true {
 		t.Fatalf("deleted: %v", out)
 	}
 	w.refused("root", "crm_forms", map[string]any{"form": "ebook"}, "not on record")
@@ -390,6 +391,6 @@ func TestMCPPublishing(t *testing.T) {
 	if x := w.ok("editor", "content_variant_move", map[string]any{"action": "submit", "variant_id": v["id"]}); x["status"] != "needs_approval" {
 		t.Fatalf("submitted: %v", x)
 	}
-	w.ok("editor", "content_delete", map[string]any{"kind": "variant", "id": v["id"]})
+	w.ok("editor", "content_delete", map[string]any{"kind": "variant", "id": v["id"], "confirmed": true})
 	w.refused("editor", "content_variants", map[string]any{"variant_id": v["id"]}, "")
 }

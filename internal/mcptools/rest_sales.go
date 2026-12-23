@@ -24,7 +24,7 @@ var restSalesTools = []restTool{
 	},
 	{
 		Name: "sales_delete", Hints: destroys,
-		Doc: "Delete one record of the outreach. Confirm with the user first; crm_trash lists what crm_undo can still bring back. To take a person out of the work without deleting them use sales_exclude_person.",
+		Doc: "Delete one record of the outreach. Confirm with the user first. Companies, people and signals can be brought back for a while with crm_trash and crm_undo; the rest is gone for good. To take a person out of the work without deleting them use sales_exclude_person.",
 		By:  "kind",
 		Args: struct {
 			ID string `json:"id"`
@@ -32,12 +32,12 @@ var restSalesTools = []restTool{
 		Ops: []op{
 			{Name: "company", Route: "DELETE /companies/{id}", Doc: "a company"},
 			{Name: "person", Route: "DELETE /people/{id}", Doc: "a person"},
-			{Name: "touch", Route: "DELETE /touches/{id}", Doc: "a logged touch"},
+			{Name: "touch", Route: "DELETE /touches/{id}", Confirm: true, Doc: "a logged touch"},
 			{Name: "signal", Route: "DELETE /signals/{id}", Doc: "a signal"},
-			{Name: "event", Route: "DELETE /events/{id}", Doc: "an event"},
-			{Name: "content", Route: "DELETE /content/{id}", Doc: "a content piece made for people (sales_content)"},
-			{Name: "playbook", Route: "DELETE /playbooks/{id}", Doc: "a sequence playbook"},
-			{Name: "template", Route: "DELETE /templates/{id}", Doc: "a sequence email template"},
+			{Name: "event", Route: "DELETE /events/{id}", Confirm: true, Doc: "an event"},
+			{Name: "content", Route: "DELETE /content/{id}", Confirm: true, Doc: "a content piece made for people (sales_content)"},
+			{Name: "playbook", Route: "DELETE /playbooks/{id}", Confirm: true, Doc: "a sequence playbook"},
+			{Name: "template", Route: "DELETE /templates/{id}", Confirm: true, Doc: "a sequence email template"},
 		},
 	},
 	{

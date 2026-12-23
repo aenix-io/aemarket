@@ -70,7 +70,7 @@ var restCRMTools = []restTool{
 		Args: struct {
 			Form string `json:"form" jsonschema:"the form's id or slug"`
 		}{},
-		Ops: []op{{Route: "DELETE /crm/forms/{form}", Admin: true}},
+		Ops: []op{{Route: "DELETE /crm/forms/{form}", Confirm: true, Admin: true}},
 	},
 	{
 		Name: "crm_submission_undo_preview", Hints: reads,
@@ -109,8 +109,8 @@ var restCRMTools = []restTool{
 			StageID    string `json:"stage_id,omitempty"`
 		}{},
 		Ops: []op{
-			{Name: "pipeline", Route: "DELETE /crm/pipelines/{pipeline_id}", Admin: true, Doc: "the pipeline"},
-			{Name: "stage", Route: "DELETE /crm/pipelines/{pipeline_id}/stages/{stage_id}", Admin: true, Doc: "one stage"},
+			{Name: "pipeline", Route: "DELETE /crm/pipelines/{pipeline_id}", Confirm: true, Admin: true, Doc: "the pipeline"},
+			{Name: "stage", Route: "DELETE /crm/pipelines/{pipeline_id}/stages/{stage_id}", Confirm: true, Admin: true, Doc: "one stage"},
 		},
 	},
 	{
@@ -251,7 +251,7 @@ var restCRMTools = []restTool{
 	},
 	{
 		Name: "crm_delete", Hints: destroys,
-		Doc: "Delete one record of the CRM. Confirm with the user first. Deals, activities, notes and files can be brought back for a while with crm_trash and crm_undo.",
+		Doc: "Delete one record of the CRM. Confirm with the user first. Deals, activities, notes and files can be brought back for a while with crm_trash and crm_undo; the rest is gone for good.",
 		By:  "kind",
 		Args: struct {
 			ID     string `json:"id"`
@@ -262,12 +262,12 @@ var restCRMTools = []restTool{
 			{Name: "activity", Route: "DELETE /crm/activities/{id}", Doc: "a task, call or meeting"},
 			{Name: "note", Route: "DELETE /crm/notes/{id}", Doc: "a note"},
 			{Name: "file", Route: "DELETE /files/{id}", Doc: "a file"},
-			{Name: "submission", Route: "DELETE /crm/submissions/{id}", Doc: "a spam submission, for good; any other is refused"},
-			{Name: "campaign", Route: "DELETE /crm/campaigns/{id}", Doc: "an email campaign"},
-			{Name: "mail_template", Route: "DELETE /crm/mail-templates/{id}", Doc: "an email template"},
-			{Name: "sender", Route: "DELETE /crm/senders/{id}", Admin: true, Doc: "a campaign sender"},
-			{Name: "field", Route: "DELETE /crm/fields/{entity}/{id}", Doc: "a custom field (id is its key) no record has a value of"},
-			{Name: "view", Route: "DELETE /crm/views/{entity}/{id}", Doc: "a saved view"},
+			{Name: "submission", Route: "DELETE /crm/submissions/{id}", Confirm: true, Doc: "a spam submission, for good; any other is refused"},
+			{Name: "campaign", Route: "DELETE /crm/campaigns/{id}", Confirm: true, Doc: "an email campaign"},
+			{Name: "mail_template", Route: "DELETE /crm/mail-templates/{id}", Confirm: true, Doc: "an email template"},
+			{Name: "sender", Route: "DELETE /crm/senders/{id}", Confirm: true, Admin: true, Doc: "a campaign sender"},
+			{Name: "field", Route: "DELETE /crm/fields/{entity}/{id}", Confirm: true, Doc: "a custom field (id is its key) no record has a value of"},
+			{Name: "view", Route: "DELETE /crm/views/{entity}/{id}", Confirm: true, Doc: "a saved view"},
 		},
 	},
 	{

@@ -37,11 +37,11 @@ var restMailTools = []restTool{
 	},
 	{
 		Name: "crm_mailbox_remove", Hints: sends,
-		Doc: "Disconnect a mailbox the caller manages and forget its access to Google. Sequences and system mail no longer go from it. Confirm with the user first.",
+		Doc: "Disconnect a mailbox the caller manages and forget its access to Google. Sequences and system mail no longer go from it.",
 		Args: struct {
 			MailboxID string `json:"mailbox_id"`
 		}{},
-		Ops: []op{{Route: "DELETE /mailboxes/{mailbox_id}"}},
+		Ops: []op{{Route: "DELETE /mailboxes/{mailbox_id}", Confirm: true}},
 	},
 	{
 		Name: "crm_mail_sync", Hints: writesOut,

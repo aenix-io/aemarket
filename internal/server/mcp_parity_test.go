@@ -245,6 +245,13 @@ func TestMCPHints(t *testing.T) {
 			t.Errorf("%s calls %s and does not say it destroys", o.Tool, o.Route)
 		}
 	}
+	// A delete asks for confirmation unless the Trash keeps the record.
+	kept := []string{"/api/crm/deals/{id}", "/api/crm/activities/{id}", "/api/crm/notes/{id}", "/api/files/{id}", "/api/companies/{id}", "/api/people/{id}", "/api/signals/{id}"}
+	for _, o := range mcptools.RESTOps() {
+		if path, ok := strings.CutPrefix(o.Route, "DELETE "); ok && o.Confirm == slices.Contains(kept, path) {
+			t.Errorf("%s %s: confirmation is %v", o.Tool, o.Route, o.Confirm)
+		}
+	}
 	for name, tool := range w.tools("root") {
 		h := tool.Annotations
 		if strings.HasPrefix(name, "assistant_") && h == nil {
