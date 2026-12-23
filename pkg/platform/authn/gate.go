@@ -220,6 +220,13 @@ func HasBearer(r *http.Request) bool {
 	return ok
 }
 
+// FromBrowser reports a request a person sent from a page: it carries no
+// bearer token and did not come through /mcp. The decisions left to people
+// ask for it, because an assistant holds a token with its user's own rights.
+func FromBrowser(r *http.Request) bool {
+	return !HasBearer(r) && !InProcess(r)
+}
+
 func bearerToken(r *http.Request) (string, bool) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	return token, ok && strings.EqualFold(scheme, "Bearer")

@@ -81,7 +81,7 @@ A product emits events (aemarket: a deal created, moved or won; aefin: a stateme
 All routes are under `/api/assistant/` and need a signed-in user with read access; personal routes act only on the caller's own space and proposals.
 
 - `GET status`: the product, the catalogue, the caller's rights, the MCP address, the number of pending proposals and the prompts the caller's Claude will list;
-- `GET proposals` (optionally `?status=`), `POST proposals/{id}/apply`, `POST proposals/{id}/discard` (`{"reason": "…"}`);
+- `GET proposals` (optionally `?status=`), `POST proposals/{id}/apply`, `POST proposals/{id}/discard` (`{"reason": "…"}`); applying takes the browser's session and answers a bearer token with 403, because the assistant's token carries its user's rights;
 - `GET space`; `PUT` and `DELETE dashboards/{id}`; `POST dashboards/order`; `GET dashboards/{id}/data`;
 - `PUT prefs`; `DELETE rules/{id}`; `POST changes/{id}/undo`;
 - `GET alerts`, `POST alerts/read`.

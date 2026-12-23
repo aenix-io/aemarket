@@ -197,6 +197,25 @@ func TestAssistantEndToEnd(t *testing.T) {
 	if len(w.json(t, "editor", "GET", "/api/assistant/proposals", nil, 200)["proposals"].([]any)) != 0 {
 		t.Fatal("one user's proposal shows in another's inbox")
 	}
+	// The assistant holds a token with the viewer's rights and can send any
+	// header, a forged Origin and the viewer's cookie included; the decision
+	// stays the viewer's.
+	for _, cookie := range []bool{false, true} {
+		r, _ := http.NewRequest("POST", w.srv.URL+"/api/assistant/proposals/"+pid+"/apply", strings.NewReader("{}"))
+		r.Header.Set("Origin", "https://market.test")
+		r.Header.Set("Content-Type", "application/json")
+		if cookie {
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: w.ids["viewer"]})
+		}
+		resp, err := bearer{w.tokens["viewer"]}.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("a bearer token applied its own proposal (cookie %v): %d", cookie, resp.StatusCode)
+		}
+	}
 	w.json(t, "editor", "POST", "/api/assistant/proposals/"+pid+"/apply", map[string]any{}, 404)
 	applied := w.json(t, "viewer", "POST", "/api/assistant/proposals/"+pid+"/apply", map[string]any{}, 200)
 	change := applied["change"].(map[string]any)["id"].(string)
