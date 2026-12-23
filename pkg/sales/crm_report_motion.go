@@ -908,9 +908,9 @@ func (b *dashBuilder) funnelOutreach(f *DashFunnel, sd Dataset, inWork map[strin
 	}
 }
 
-// allDeals is every deal by id, the filters aside.
+// allDeals is every sales deal by id, the filters aside.
 func (b *dashBuilder) allDeals() []Deal {
-	ds := append([]Deal(nil), b.ds.CRM.Deals...)
+	ds := DealsWithoutProposals(b.ds)
 	sort.SliceStable(ds, func(i, j int) bool { return ds[i].ID < ds[j].ID })
 	return ds
 }

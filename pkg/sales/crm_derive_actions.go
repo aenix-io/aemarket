@@ -77,7 +77,7 @@ func (b *actionBuilder) dealsDue() {
 		rows = append(rows, row{day: a.Due, key: "a:" + a.ID, it: it})
 	}
 	for _, d := range b.v.CRM.Deals {
-		if !d.NextStepDue {
+		if !d.NextStepDue || d.Proposal {
 			continue
 		}
 		step := d.NextStep
@@ -106,7 +106,7 @@ func (b *actionBuilder) dealsDue() {
 func (b *actionBuilder) dealsStale() {
 	var stale []DealView
 	for _, d := range b.v.CRM.Deals {
-		if d.Status == DealOpen && (d.Rotting || d.PastExpectedClose) {
+		if d.Status == DealOpen && !d.Proposal && (d.Rotting || d.PastExpectedClose) {
 			stale = append(stale, d)
 		}
 	}

@@ -51,7 +51,24 @@ type PipelineInput struct {
 	Name     *string       `json:"name,omitempty"`
 	Order    *int          `json:"order,omitempty"`
 	Archived *bool         `json:"archived,omitempty"`
+	Kind     *string       `json:"kind,omitempty" jsonschema:"sales, or cfp for a pipeline of talk proposals, which the board, the forecast, the reports, the reminders and the counts then leave out"`
 	Stages   *[]StageInput `json:"stages,omitempty"`
+}
+
+// applyKind sets the kind of a pipeline; sales is stored as none.
+func (in PipelineInput) applyKind(p *model.Pipeline) error {
+	if in.Kind == nil {
+		return nil
+	}
+	k := model.PipelineKind(strings.TrimSpace(*in.Kind))
+	if k == "sales" {
+		k = ""
+	}
+	if !k.Valid() {
+		return invalid("A pipeline is for sales or for talk proposals (cfp), not \"%s\".", *in.Kind)
+	}
+	p.Kind = k
+	return nil
 }
 
 func (in StageInput) apply(st *model.Stage) error {
@@ -177,6 +194,9 @@ func (s *Service) CreatePipeline(actor string, in PipelineInput) (model.Pipeline
 	if in.Archived != nil {
 		p.Archived = *in.Archived
 	}
+	if err := in.applyKind(&p); err != nil {
+		return p, err
+	}
 	if p.Name == "" {
 		return p, invalid("a pipeline needs a name")
 	}
@@ -209,6 +229,9 @@ func (s *Service) UpdatePipeline(actor, id string, in PipelineInput) (model.Pipe
 	}
 	if in.Archived != nil {
 		p.Archived = *in.Archived
+	}
+	if err := in.applyKind(&p); err != nil {
+		return p, err
 	}
 	if in.Stages != nil {
 		if err := s.applyStages(d, &p, *in.Stages); err != nil {

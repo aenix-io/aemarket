@@ -679,6 +679,10 @@ func (s *Service) DecisionMails(ref string) ([]DecisionMailView, error) {
 		}
 		out = append(out, decisionMail(d, f, x))
 	}
+	// The mails name the speakers, whom an open review hides.
+	if len(out) > 0 && f.Review && !reviewClosed(f) {
+		return nil, errf(http.StatusConflict, "reviewOpen", "Close the review of “%s” before reading the decision mails.", f.Title)
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Decision != out[j].Decision {
 			return decisionOrder[out[i].Decision] < decisionOrder[out[j].Decision]

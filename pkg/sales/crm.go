@@ -45,14 +45,23 @@ func (s Stage) IsKind(k StageKind) bool {
 	return s.Kind == k
 }
 
+// PipelineKind is what the deals of a pipeline are.
+type PipelineKind string
+
+// PipelineCFP marks a pipeline of talk proposals; empty is sales.
+const PipelineCFP PipelineKind = "cfp"
+
 // Pipeline is one sales process: its stages in order.
 type Pipeline struct {
-	ID          string  `yaml:"id" json:"id"`
-	Name        string  `yaml:"name" json:"name"`
-	Order       int     `yaml:"order,omitempty" json:"order,omitempty"`
-	Archived    bool    `yaml:"archived,omitempty" json:"archived,omitempty"`
-	Stages      []Stage `yaml:"stages" json:"stages"`
-	PipedriveID int     `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
+	ID   string `yaml:"id" json:"id"`
+	Name string `yaml:"name" json:"name"`
+	// Kind says what the pipeline holds: sales (empty) or talk proposals
+	// (PipelineCFP), which the sales screens leave out (proposals.go).
+	Kind        PipelineKind `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Order       int          `yaml:"order,omitempty" json:"order,omitempty"`
+	Archived    bool         `yaml:"archived,omitempty" json:"archived,omitempty"`
+	Stages      []Stage      `yaml:"stages" json:"stages"`
+	PipedriveID int          `yaml:"pipedrive_id,omitempty" json:"pipedrive_id,omitempty"`
 	// PipedriveSync is what the Pipedrive import last wrote here.
 	PipedriveSync *PipedriveSync `yaml:"pipedrive_sync,omitempty" json:"-"`
 }
@@ -685,6 +694,13 @@ type Form struct {
 	Active         bool        `yaml:"active" json:"active"`
 	// Review switches on the program committee's scores (a CFP).
 	Review bool `yaml:"review,omitempty" json:"review,omitempty"`
+	// SourcePipelineID is a pipeline whose new deals become submissions of
+	// this form by themselves: talk proposals that still arrive through
+	// Pipedrive (proposals.go). SourceKnown are the deals of the pipeline
+	// that are not new: those it held when it was named here, and those
+	// already brought in; they come in only when someone asks for them.
+	SourcePipelineID string   `yaml:"source_pipeline_id,omitempty" json:"source_pipeline_id,omitempty"`
+	SourceKnown      []string `yaml:"source_known,omitempty" json:"-"`
 	// Reviewers are the users (their ids in the access policy) of the
 	// reviewer role who score this form's submissions; a reviewer sees
 	// nothing else of the CRM.
@@ -849,7 +865,10 @@ type Submission struct {
 	PersonID  string           `yaml:"person_id,omitempty" json:"person_id,omitempty"`
 	CompanyID string           `yaml:"company_id,omitempty" json:"company_id,omitempty"`
 	DealID    string           `yaml:"deal_id,omitempty" json:"deal_id,omitempty"`
-	Reviews   []Review         `yaml:"reviews,omitempty" json:"reviews,omitempty"`
+	// FromDeal marks a submission made of the deal DealID (proposals.go):
+	// it created nothing, and its answers are the deal's.
+	FromDeal bool     `yaml:"from_deal,omitempty" json:"from_deal,omitempty"`
+	Reviews  []Review `yaml:"reviews,omitempty" json:"reviews,omitempty"`
 	// Origin is the site that embedded the form; SpamReason why the guard
 	// caught a spam submission; Note a remark for whoever reviews it (a
 	// captcha that could not be checked).

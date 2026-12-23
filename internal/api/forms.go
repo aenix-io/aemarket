@@ -143,6 +143,13 @@ func (h *Handler) registerSubmissionRoutes(mux Router) {
 			reply(w, http.StatusOK, f, err)
 		}
 	}))
+	mux.HandleFunc("POST "+Prefix+"/crm/forms/{id}/import-deals", admin(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		var in service.ProposalImportInput
+		if decode(w, r, &in) {
+			res, err := h.svc.ImportProposals(v.Login, r.PathValue("id"), in)
+			reply(w, http.StatusOK, res, err)
+		}
+	}))
 	mux.HandleFunc("GET "+Prefix+"/crm/forms/{id}/decisions", admin(func(w http.ResponseWriter, r *http.Request, _ Visitor) {
 		list, err := h.svc.DecisionMails(r.PathValue("id"))
 		reply(w, http.StatusOK, list, err)

@@ -48,7 +48,7 @@ type listIn struct {
 var restCRMTools = []restTool{
 	{
 		Name: "crm_form_save", Hints: writes,
-		Doc: "Create or change a web form: slug, title, language, fields (key, label, type, required, options, maps_to), target (kind lead, deal or none, with pipeline_id and stage_id for a deal), notify logins, allowed_origins for embedding, active, review and reviewers for a call for papers, marketing and double_opt_in for consent, deadline, confirmation_mail, download. Returns the form with its id and embed address /f/{slug}. An active form takes submissions from the public at once. Look at it with crm_form_preview before saving.",
+		Doc: "Create or change a web form: slug, title, language, fields (key, label, type, required, options, maps_to), target (kind lead, deal or none, with pipeline_id and stage_id for a deal), notify (logins, who get a bell entry and a mail, and email addresses, which get the mail alone), allowed_origins for embedding, active, review and reviewers for a call for papers, source_pipeline_id (a pipeline whose new deals become submissions by themselves), marketing and double_opt_in for consent, deadline, confirmation_mail, download. Returns the form with its id and embed address /f/{slug}. An active form takes submissions from the public at once. Look at it with crm_form_preview before saving.",
 		Args: struct {
 			Ref string `json:"form,omitempty" jsonschema:"update: the form's id or slug"`
 			model.Form
@@ -95,7 +95,7 @@ var restCRMTools = []restTool{
 		}{},
 		Ops: []op{
 			{Name: "create", Route: "POST /crm/pipelines", Body: "*", Admin: true, Doc: "a pipeline with name and stages"},
-			{Name: "update", Route: "PATCH /crm/pipelines/{pipeline_id}", Body: "*", Admin: true, Doc: "name, order, archived, or stages (the whole list, with ids for those that stay)"},
+			{Name: "update", Route: "PATCH /crm/pipelines/{pipeline_id}", Body: "*", Admin: true, Doc: "name, order, archived, kind, or stages (the whole list, with ids for those that stay)"},
 			{Name: "add_stage", Route: "POST /crm/pipelines/{pipeline_id}/stages", Body: "new_stage", Admin: true, Doc: "one stage, from new_stage"},
 			{Name: "update_stage", Route: "PATCH /crm/pipelines/{pipeline_id}/stages/{stage_id}", Body: "stage", Admin: true, Doc: "one stage's fields, from stage"},
 		},

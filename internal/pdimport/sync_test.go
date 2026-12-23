@@ -340,3 +340,25 @@ func TestEmailMatchIsOrderFreeAndHandlesStay(t *testing.T) {
 		t.Fatalf("a re-run writes: %+v", again.People)
 	}
 }
+
+// A pipeline marked as a call for papers in aemarket keeps the mark over a
+// re-run and still gets what changed in Pipedrive.
+func TestReRunKeepsThePipelineKind(t *testing.T) {
+	d := loadFixture(t)
+	first, err := Plan(d, existing(), opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := apply(existing(), first)
+	id := d.Pipelines[0].ID
+	at := slices.IndexFunc(ds.CRM.Config.Pipelines, func(p sales.Pipeline) bool { return p.PipedriveID == int(id) })
+	ds.CRM.Config.Pipelines[at].Kind = sales.PipelineCFP
+	d.Pipelines[0].Name = "Conference 2027"
+	again, err := Plan(d, ds, opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Pipelines) != 1 || again.Pipelines[0].Kind != sales.PipelineCFP || again.Pipelines[0].Name != "Conference 2027" {
+		t.Fatalf("renamed and still a call for papers: %+v", again.Pipelines)
+	}
+}
