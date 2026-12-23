@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/aenix-io/aemarket/pkg/platform/authn"
 	"github.com/aenix-io/aemarket/pkg/platform/problem"
 )
 
@@ -77,6 +78,12 @@ func (a *Assistant) Register(mux Router, who Who) {
 		reply(w, map[string]any{"proposals": list}, err)
 	})
 	route("POST "+Prefix+"/proposals/{id}/apply", func(w http.ResponseWriter, r *http.Request, c Caller) {
+		// Rights alone do not tell the user from their assistant: its
+		// token carries the same ones.
+		if !authn.FromBrowser(r) {
+			problem.Write(w, http.StatusForbidden, "browserRequired", "Only the user can apply a proposal, in the browser.")
+			return
+		}
 		p, ch, err := a.ApplyProposal(r.Context(), c, r.PathValue("id"))
 		reply(w, map[string]any{"proposal": p, "change": ch}, err)
 	})
