@@ -52,7 +52,11 @@ claude mcp add --transport http aemarket https://market.example.com/mcp
   `gitdb` is the Git-backed store engine with its background synchronization,
   `authn` the sign-in, encrypted sessions, CSRF checks and MCP OAuth,
   `access` the users, additive roles and bindings, `blobstore` the file
-  bytes, and `problem` the JSON error answers.
+  bytes, `brand` an installation's names, logos and colours, `ratelimit`
+  the request limits, and `problem` the JSON error answers.
+- `pkg/crmapi`: the only way a module such as the portals reaches companies,
+  people and deals; `internal/crmbridge` implements it over the service, and
+  the linter refuses the other imports.
 - `internal/server`: aemarket's routes and their access checks.
 - `internal/service`, `internal/api`, `internal/mcptools`: shared actions,
   REST resources and the MCP tools, which cover the same operations
