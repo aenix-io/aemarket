@@ -1150,6 +1150,20 @@ relay accepted (admins only).
 
 ### Mail sync and sending (`internal/service/mail*.go`)
 
+Pipedrive reads the same mailboxes, so a conversation may be on record both
+imported and synced. It becomes one thread (`pkg/sales/mail_merge.go`): at the
+sync, at an import, and for what is stored already by
+`aemarket crm merge-mail` (`--dry-run` counts, `--undo` puts a run back).
+Imported messages carry no Message-ID, so two messages are the same when they
+are in the mail of one owner, have the same sender, recipients and subject
+(reply marks aside) and are at most two minutes apart; when only the sender
+differs, the texts must be the same too. The Gmail thread stays. It takes the
+messages and files only the imported one has, the people of both, and the
+imported deal and company unless a user picked the deal here (`deal_picked`).
+It is shared only when both were. `merged_ids` keeps the old addresses
+working, and `pipedrive_id` with `pipedrive_ids` lets a later import find the
+thread: it then adds only messages the thread lacks.
+
 A mailbox records its `owner` (who connected it) and the `scopes` Google
 granted. One connected before the scopes were widened keeps sending and
 shows `needs_reconsent` until its owner signs it in again. Every two minutes

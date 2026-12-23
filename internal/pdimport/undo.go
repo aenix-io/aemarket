@@ -27,9 +27,30 @@ func UndoSummary(run string, n int) string {
 	return fmt.Sprintf("undo import from Pipedrive (run %s): %d files", run, n)
 }
 
+// MailMergeSummary is the summary of the commit that merges the threads on
+// record twice, MailMergeUndoSummary of the one that undoes it.
+func MailMergeSummary(run string, n int) string {
+	return fmt.Sprintf("merge repeated mail (run %s): %d threads", run, n)
+}
+
+// MailMergeUndoSummary is the summary of the commit that undoes a merge.
+func MailMergeUndoSummary(run string, n int) string {
+	return fmt.Sprintf("undo merge of repeated mail (run %s): %d files", run, n)
+}
+
+// runKind is a command whose runs can be undone: how its commits and its
+// undos are named.
+type runKind struct {
+	what         string
+	commit, undo *regexp.Regexp
+	none         error
+}
+
 var (
-	importRe = regexp.MustCompile(`^(?:sales: )?import from Pipedrive(?: \(run ([^)]+)\))?: `)
-	undoRe   = regexp.MustCompile(`^(?:sales: )?undo import from Pipedrive \(run ([^)]+)\): `)
+	importRuns = runKind{"Pipedrive import", regexp.MustCompile(`^(?:sales: )?import from Pipedrive(?: \(run ([^)]+)\))?: `),
+		regexp.MustCompile(`^(?:sales: )?undo import from Pipedrive \(run ([^)]+)\): `), ErrNoRun}
+	mergeRuns = runKind{"mail merge", regexp.MustCompile(`^(?:sales: )?merge repeated mail \(run ([^)]+)\): `),
+		regexp.MustCompile(`^(?:sales: )?undo merge of repeated mail \(run ([^)]+)\): `), errors.New("no merge of repeated mail to undo")}
 )
 
 // Commit is one commit of the data repository, as an undo reads it.
@@ -67,6 +88,7 @@ type Blocked struct {
 
 // Undo is what undoing a run does.
 type Undo struct {
+	what    string
 	Run     string
 	Commits []string // the run's commit summaries, newest first
 	Restore []Restore
@@ -88,13 +110,18 @@ type runCommit struct {
 // latest run not undone yet. Runs made before commits named their run are
 // told apart as each block of consecutive import commits, named
 // "legacy-<commit>".
-func PlanUndo(h History, run string) (Undo, error) {
+func PlanUndo(h History, run string) (Undo, error) { return planUndo(h, importRuns, run) }
+
+// PlanMailMergeUndo plans the undo of a run of crm merge-mail.
+func PlanMailMergeUndo(h History, run string) (Undo, error) { return planUndo(h, mergeRuns, run) }
+
+func planUndo(h History, kind runKind, run string) (Undo, error) {
 	var all []runCommit
 	undone := map[string]bool{}
 	block := ""
 	err := h.Commits(func(c Commit) (bool, error) {
 		rc := runCommit{Commit: c}
-		switch m := importRe.FindStringSubmatch(c.Summary); {
+		switch m := kind.commit.FindStringSubmatch(c.Summary); {
 		case m != nil && m[1] != "":
 			rc.run, block = m[1], ""
 		case m != nil:
@@ -104,7 +131,7 @@ func PlanUndo(h History, run string) (Undo, error) {
 			rc.run = block
 		default:
 			block = ""
-			if u := undoRe.FindStringSubmatch(c.Summary); u != nil {
+			if u := kind.undo.FindStringSubmatch(c.Summary); u != nil {
 				undone[u[1]] = true
 			}
 		}
@@ -122,12 +149,12 @@ func PlanUndo(h History, run string) (Undo, error) {
 			}
 		}
 		if run == "" {
-			return Undo{}, ErrNoRun
+			return Undo{}, kind.none
 		}
 	} else if undone[run] {
-		return Undo{}, fmt.Errorf("the import run %s is undone already", run)
+		return Undo{}, fmt.Errorf("the %s run %s is undone already", kind.what, run)
 	}
-	u := Undo{Run: run}
+	u := Undo{what: kind.what, Run: run}
 	oldest := -1
 	for i, c := range all {
 		if c.run == run {
@@ -136,7 +163,7 @@ func PlanUndo(h History, run string) (Undo, error) {
 		}
 	}
 	if oldest < 0 {
-		return u, fmt.Errorf("no import run %s in the history", run)
+		return u, fmt.Errorf("no %s run %s in the history", kind.what, run)
 	}
 	// What the commits after the run's first one changed, other than the
 	// run's own: the newest such commit per file.
@@ -162,7 +189,7 @@ func PlanUndo(h History, run string) (Undo, error) {
 			continue
 		}
 		if c.Parent == "" {
-			return u, fmt.Errorf("the history of this clone does not reach before the import run %s", run)
+			return u, fmt.Errorf("the history of this clone does not reach before the %s run %s", kind.what, run)
 		}
 		ps, err := c.Paths()
 		if err != nil {
@@ -215,7 +242,7 @@ func short(h string) string {
 func (u Undo) Text() string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("Undo of the Pipedrive import run %s (%d commits):", u.Run, len(u.Commits))
+	p("Undo of the %s run %s (%d commits):", u.what, u.Run, len(u.Commits))
 	for _, c := range u.Commits {
 		p("  %s", c)
 	}
@@ -227,10 +254,10 @@ func (u Undo) Text() string {
 			restored++
 		}
 	}
-	p("Files to remove (created by the import): %d", removed)
-	p("Files to put back as they were before the import: %d", restored)
+	p("Files to remove (created by the run): %d", removed)
+	p("Files to put back as they were before the run: %d", restored)
 	if len(u.Blocked) > 0 {
-		p("Not undone, changed after the import (%d):", len(u.Blocked))
+		p("Not undone, changed after the run (%d):", len(u.Blocked))
 		for _, x := range u.Blocked {
 			p("  %s  (last changed by %q)", x.Path, x.By)
 		}

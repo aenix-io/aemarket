@@ -64,7 +64,7 @@ func TestPlanUndo(t *testing.T) {
 	if !reflect.DeepEqual(u.Blobs, []string{"abc"}) {
 		t.Errorf("blobs: %v", u.Blobs)
 	}
-	if txt := u.Text(); !strings.Contains(txt, "Not undone, changed after the import (1)") || !strings.Contains(txt, "Files to remove (created by the import): 1") {
+	if txt := u.Text(); !strings.Contains(txt, "Not undone, changed after the run (1)") || !strings.Contains(txt, "Files to remove (created by the run): 1") {
 		t.Error(txt)
 	}
 

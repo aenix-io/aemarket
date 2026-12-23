@@ -268,6 +268,7 @@ func (run *syncRun) commit(state *model.MailboxSync, lasting bool) error {
 				ch.Files = append(ch.Files, f)
 			}
 		}
+		mergeImported(*tx.Data, &ch)
 		if len(ch.Mail)+len(ch.Files) == 0 && !lasting {
 			return store.Change{}, nil // all of it was erased meanwhile
 		}
@@ -283,6 +284,45 @@ func (run *syncRun) commit(state *model.MailboxSync, lasting bool) error {
 		}
 		return store.Change{CRM: ch}, nil
 	})
+}
+
+// mergeImported makes one thread of each Gmail thread the change writes and
+// the imported record of the same conversation (model.PlanMailMerge).
+func mergeImported(d model.Dataset, ch *store.CRMChange) {
+	if len(ch.Mail) == 0 {
+		return
+	}
+	only := map[string]bool{}
+	for _, t := range ch.Mail {
+		only[t.ID] = true
+	}
+	d.CRM.Mail = overlay(d.CRM.Mail, ch.Mail, func(x model.MailThread) string { return x.ID })
+	d.CRM.Files = overlay(d.CRM.Files, ch.Files, func(x model.File) string { return x.ID })
+	m := model.PlanMailMerge(d, only)
+	if m.Empty() {
+		return
+	}
+	ch.Mail = overlay(ch.Mail, m.Threads, func(x model.MailThread) string { return x.ID })
+	ch.Files = overlay(ch.Files, m.Files, func(x model.File) string { return x.ID })
+	ch.DeleteMail, ch.DeleteFiles = append(ch.DeleteMail, m.DeleteThreads...), append(ch.DeleteFiles, m.DeleteFiles...)
+}
+
+// overlay is a list with the changed records in place of the old ones and
+// the new ones at its end.
+func overlay[T any](list, changed []T, id func(T) string) []T {
+	at := map[string]int{}
+	for i, x := range list {
+		at[id(x)] = i
+	}
+	out := slices.Clone(list)
+	for _, x := range changed {
+		if i, ok := at[id(x)]; ok {
+			out[i] = x
+		} else {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // keepMessages adds to a thread the messages the store has and it lacks:
@@ -333,15 +373,17 @@ func (run *syncRun) take(ctx context.Context, gmailID string) error {
 	model.AddParticipants(t, addrs...)
 	// A message we sent from the CRM is on record by its Message-ID: it
 	// only learns its Gmail id.
+	// So does one an imported thread brought (model.PlanMailMerge).
+	mm := model.MailMessage{From: msg.From, To: to, Cc: cc, At: msg.At, Subject: msg.Subject, GmailID: msg.ID, MessageID: msg.MessageID,
+		Sent: strings.EqualFold(from, run.m.Email), BodyHTML: msg.HTML, BodyText: msg.Text}
 	for i, x := range t.Messages {
-		if x.GmailID == "" && x.MessageID != "" && strings.EqualFold(x.MessageID, msg.MessageID) {
-			t.Messages[i].GmailID = msg.ID
+		if x.GmailID == "" && (x.MessageID != "" && strings.EqualFold(x.MessageID, msg.MessageID) || x.PipedriveID != 0 && model.SameMail(x, t.Subject, mm, msg.Subject)) {
+			t.Messages[i].GmailID, t.Messages[i].MessageID = msg.ID, msg.MessageID
 			run.dirty[t.ID] = true
 			return nil
 		}
 	}
-	mm := model.MailMessage{From: msg.From, To: to, Cc: cc, At: msg.At, Subject: msg.Subject, GmailID: msg.ID, MessageID: msg.MessageID,
-		Sent: strings.EqualFold(from, run.m.Email)}
+	mm.BodyHTML = ""
 	inline := map[string]string{}
 	for _, a := range msg.Attachments {
 		f, err := run.file(ctx, msg, a, t)
@@ -440,12 +482,27 @@ func (run *syncRun) file(ctx context.Context, msg connectors.FullMessage, a conn
 
 // MailThread is one thread with its messages.
 func (s *Service) MailThread(id string) (model.MailThread, error) {
-	for _, t := range s.store.Data().CRM.Mail {
-		if t.ID == id {
-			return t, nil
-		}
+	if t, ok := findThread(s.store.Data(), id); ok {
+		return t, nil
 	}
 	return model.MailThread{}, NotFound("thread", id)
+}
+
+// findThread finds a thread by its id or by that of a thread merged into it.
+func findThread(d model.Dataset, id string) (model.MailThread, bool) {
+	merged := -1
+	for i, t := range d.CRM.Mail {
+		if t.ID == id {
+			return t, true
+		}
+		if slices.Contains(t.MergedIDs, id) {
+			merged = i
+		}
+	}
+	if merged < 0 {
+		return model.MailThread{}, false
+	}
+	return d.CRM.Mail[merged], true
 }
 
 // ThreadLinkInput moves a thread to another deal (the user picks it when
@@ -491,13 +548,7 @@ func (s *Service) LinkThread(v Visitor, id string, in ThreadLinkInput) (model.Ma
 	var out model.MailThread
 	err := s.store.UpdateTx(v.Login, "link thread", func(tx *store.Tx) (store.Change, error) {
 		d := *tx.Data
-		var t model.MailThread
-		found := false
-		for _, x := range d.CRM.Mail {
-			if x.ID == id {
-				t, found = x, true
-			}
-		}
+		t, found := findThread(d, id)
 		if !found {
 			return store.Change{}, NotFound("thread", id)
 		}
@@ -512,7 +563,7 @@ func (s *Service) LinkThread(v Visitor, id string, in ThreadLinkInput) (model.Ma
 			}
 		}
 		if in.DealID != nil {
-			t.DealID = strings.TrimSpace(*in.DealID)
+			t.DealID, t.DealPicked = strings.TrimSpace(*in.DealID), true
 			if t.DealID != "" {
 				x, err := s.deal(d, t.DealID)
 				if err != nil {

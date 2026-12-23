@@ -34,7 +34,7 @@ func (h storeHistory) Commits(fn func(pdimport.Commit) (bool, error)) error {
 func (h storeHistory) FileAt(hash, p string) ([]byte, bool, error) { return h.st.FileAt(hash, p) }
 
 // errUndoBlocked refuses an undo some of whose files changed later.
-var errUndoBlocked = errors.New("files of the run were changed after the import: nothing undone (--partial undoes the rest)")
+var errUndoBlocked = errors.New("files of the run were changed after it: nothing undone (--partial undoes the rest)")
 
 // undoImport undoes an import run: every file its commits changed goes
 // back to how it was before the run, in one commit; the bytes of files no
@@ -44,6 +44,11 @@ func undoImport(ctx context.Context, st *store.Store, c importConfig, filesDir s
 	if err != nil {
 		return err
 	}
+	return applyUndo(ctx, st, c, u, pdimport.UndoSummary, filesDir)
+}
+
+// applyUndo writes a planned undo.
+func applyUndo(ctx context.Context, st *store.Store, c importConfig, u pdimport.Undo, summary func(run string, n int) string, filesDir string) error {
 	_, _ = fmt.Fprint(stdout, u.Text())
 	if len(u.Blocked) > 0 && !c.Partial {
 		return errUndoBlocked
@@ -57,13 +62,14 @@ func undoImport(ctx context.Context, st *store.Store, c importConfig, filesDir s
 		w := gitstore.FileWrite{Path: r.Path}
 		if !r.Delete {
 			// An old version may hold what is no longer stored.
+			var err error
 			if w.Data, err = gdpr.WithoutVisitor(r.Path, r.Data); err != nil {
 				return fmt.Errorf("%s: %w", r.Path, err)
 			}
 		}
 		writes = append(writes, w)
 	}
-	if err := st.WriteFiles(c.Options.Actor, pdimport.UndoSummary(u.Run, len(writes)), writes); err != nil {
+	if err := st.WriteFiles(c.Options.Actor, summary(u.Run, len(writes)), writes); err != nil {
 		return err
 	}
 	removed := 0
@@ -92,7 +98,7 @@ func undoImport(ctx context.Context, st *store.Store, c importConfig, filesDir s
 	}
 	_, _ = fmt.Fprintf(stdout, "\nUndone: %d files put back, %d stored files removed.\n", len(writes), removed)
 	if len(u.Blocked) > 0 {
-		_, _ = fmt.Fprintf(stdout, "Kept, changed after the import: %d files (listed above).\n", len(u.Blocked))
+		_, _ = fmt.Fprintf(stdout, "Kept, changed after the run: %d files (listed above).\n", len(u.Blocked))
 	}
 	return nil
 }
