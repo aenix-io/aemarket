@@ -12,11 +12,10 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // Spaces keeps every user's space. Update runs fn on the user's space
@@ -65,7 +64,7 @@ func (g *GitSpaces) Get(login string) (Space, error) {
 		return Space{}, err
 	}
 	var s Space
-	if err := yaml.Unmarshal(raw, &s); err != nil {
+	if err := yamlsafe.Unmarshal(raw, &s); err != nil {
 		return Space{}, fmt.Errorf("%s: %w", SpacePath(login), err)
 	}
 	return s, nil
@@ -82,7 +81,7 @@ func (g *GitSpaces) Update(login, actor, summary string, fn func(*Space) error) 
 	if err := fn(&s); err != nil {
 		return Space{}, err
 	}
-	raw, err := yaml.Marshal(s)
+	raw, err := yamlsafe.Marshal(s)
 	if err != nil {
 		return Space{}, err
 	}
@@ -111,7 +110,7 @@ func (m *MemSpaces) Get(login string) (Space, error) {
 func (m *MemSpaces) get(login string) (Space, error) {
 	var s Space
 	if raw, ok := m.files[login]; ok {
-		if err := yaml.Unmarshal(raw, &s); err != nil {
+		if err := yamlsafe.Unmarshal(raw, &s); err != nil {
 			return s, err
 		}
 	}
@@ -129,7 +128,7 @@ func (m *MemSpaces) Update(login, _, _ string, fn func(*Space) error) (Space, er
 	if err := fn(&s); err != nil {
 		return Space{}, err
 	}
-	raw, err := yaml.Marshal(s)
+	raw, err := yamlsafe.Marshal(s)
 	if err != nil {
 		return Space{}, err
 	}

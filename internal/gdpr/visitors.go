@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // Form submissions and consents used to be stored with the visitor's IP
@@ -89,14 +91,18 @@ func WithoutVisitor(path string, data []byte) ([]byte, error) {
 	if dir, _, _ := strings.Cut(path, "/"); !slices.Contains(visitorDirs, dir) {
 		return data, nil
 	}
+	// Lines are cut by where the parser sees them, so strings written wrong
+	// are put right first.
+	fixed, _ := yamlsafe.Repair(data)
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := yaml.Unmarshal(fixed, &doc); err != nil {
 		return data, err
 	}
 	fields := visitorFields(path, &doc)
 	if len(fields) == 0 {
 		return data, nil
 	}
+	data = fixed
 	if out := cutLines(data, fields); out != nil {
 		var check yaml.Node
 		if yaml.Unmarshal(out, &check) == nil && len(visitorFields(path, &check)) == 0 {

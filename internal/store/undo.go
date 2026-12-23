@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -37,7 +38,7 @@ func (s *Store) writesUndo(c CRMChange, newPaths map[string]string, writes *[]gi
 			p = datedPath(undoDir, x.ID, x.At)
 		}
 		newPaths[k] = p
-		data, err := yaml.Marshal(x)
+		data, err := yamlsafe.Marshal(x)
 		if err != nil {
 			return err
 		}

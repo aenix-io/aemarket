@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -50,7 +51,7 @@ func mailboxPath(id string) string  { return mailboxesDir + "/" + id + ".yaml" }
 
 // encodeTemplate writes a template as Markdown with YAML front matter.
 func encodeTemplate(t model.Template) ([]byte, error) {
-	front, err := yaml.Marshal(t)
+	front, err := yamlsafe.Marshal(t)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +67,7 @@ func decodeTemplate(raw []byte) (model.Template, error) {
 	var t model.Template
 	front, body := model.ParseTemplate(string(raw))
 	if front != "" {
-		if err := yaml.Unmarshal([]byte(front), &t); err != nil {
+		if err := yamlsafe.Unmarshal([]byte(front), &t); err != nil {
 			return t, err
 		}
 	}
@@ -116,9 +117,10 @@ type Store struct {
 	// write lock (access.go).
 	policyHead plumbing.Hash
 	policyRaw  []byte
-	// broken are the files that did not decode at the last load
-	// (broken.go); guarded by mu.
-	broken []BrokenFile
+	// broken are the files that did not decode at the last load, damaged
+	// the ones that were repaired in memory (broken.go); guarded by mu.
+	broken  []BrokenFile
+	damaged []string
 }
 
 // ErrUnrecoverable is returned by Open when the clone holds commits but its
@@ -135,7 +137,7 @@ func Open(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore
 	if log == nil {
 		log = slog.Default()
 	}
-	settings, err := yaml.Marshal(model.DefaultSettings())
+	settings, err := yamlsafe.Marshal(model.DefaultSettings())
 	if err != nil {
 		return nil, err
 	}
@@ -172,12 +174,13 @@ func (s *Store) reindexed(op string, f func() error) error { return s.db.Reindex
 // engine calls it with the write lock held.
 func (s *Store) reloadFrom(repo *gitstore.Repo) error {
 	var broken []BrokenFile
-	d, paths, extra, cd, pd, err := load(repo, &broken)
+	var damaged []string
+	d, paths, extra, cd, pd, err := load(repo, &broken, &damaged)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.data, s.paths, s.crmExtra, s.content, s.publish, s.broken = d, paths, extra, cd, pd, broken
+	s.data, s.paths, s.crmExtra, s.content, s.publish, s.broken, s.damaged = d, paths, extra, cd, pd, broken, damaged
 	s.version++
 	s.mu.Unlock()
 	return nil
@@ -186,8 +189,10 @@ func (s *Store) reloadFrom(repo *gitstore.Repo) error {
 // load decodes every file of the layout at the repository's head. A file
 // that does not decode is logged, skipped rather than taking the module
 // down (the repository may be edited by hand), and added to broken: the
-// health check names it and writes to it are refused (broken.go).
-func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]string, crmExtra, ContentData, PublishData, error) {
+// health check names it and writes to it are refused (broken.go). A file
+// with strings an earlier version wrote wrong is read as it was meant and
+// added to damaged.
+func load(repo *gitstore.Repo, broken *[]BrokenFile, damaged *[]string) (model.Dataset, map[string]string, crmExtra, ContentData, PublishData, error) {
 	d := model.Dataset{Settings: model.DefaultSettings()}
 	d.CRM.Config.Lists = model.DefaultLists()
 	paths := map[string]string{}
@@ -223,12 +228,20 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 		}
 		id := strings.TrimSuffix(strings.TrimSuffix(path.Base(f.Name), ".yaml"), ".md")
 		top := strings.SplitN(f.Name, "/", 2)[0]
+		if strings.HasSuffix(f.Name, ".yaml") {
+			fixed, rep := yamlsafe.Repair(raw)
+			if raw = fixed; rep.Strings > 0 {
+				*damaged = append(*damaged, f.Name)
+			}
+		}
 		var derr error
 		switch {
-		case top == "assistant":
-			// The users' personal spaces (pkg/platform/assistant), read by
-			// the assistant itself.
-			return nil
+		case top == "assistant", top == "access":
+			// The users' personal spaces (pkg/platform/assistant) and the
+			// access policy are read elsewhere; here it only counts whether
+			// they read.
+			var n yaml.Node
+			derr = yaml.Unmarshal(raw, &n)
 		case isPublishPath(f.Name):
 			_, derr = loadPublish(&pd, paths, f.Name, id, raw)
 		case f.Name == settingsPath:
@@ -266,25 +279,13 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 				paths[id] = f.Name
 			}
 		case top == eventsDir:
-			var x model.Event
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Events = append(d.Events, x)
-			}
+			derr = loadRecord(raw, func(x *model.Event) { x.ID = id }, &d.Events)
 		case isContentPath(f.Name):
 			_, derr = cl.load(f.Name, raw)
 		case top == contentDir:
-			var x model.Content
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Content = append(d.Content, x)
-			}
+			derr = loadRecord(raw, func(x *model.Content) { x.ID = id }, &d.Content)
 		case top == feedbackDir:
-			var x model.Feedback
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Feedback = append(d.Feedback, x)
-			}
+			derr = loadRecord(raw, func(x *model.Feedback) { x.ID = id }, &d.Feedback)
 		default:
 			var crm bool
 			if crm, derr = loadCRM(&d, paths, &extra, f.Name, top, id, raw); !crm {
@@ -299,6 +300,9 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile) (model.Dataset, map[string]
 	})
 	if err != nil {
 		return d, paths, extra, ContentData{}, pd, err
+	}
+	if len(*damaged) > 0 {
+		slog.Warn("sales: files with strings that were written wrong are read repaired; `aemarket data repair` rewrites them", "files", len(*damaged))
 	}
 	sortSales(&d)
 	sortV3(&d)
@@ -545,7 +549,7 @@ func (s *Store) resolveEdits(c *Change) {
 func (s *Store) writesSales(c Change, newPaths map[string]string) ([]gitstore.FileWrite, error) {
 	var writes []gitstore.FileWrite
 	put := func(p string, v any) error {
-		data, err := yaml.Marshal(v)
+		data, err := yamlsafe.Marshal(v)
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -341,7 +342,7 @@ func (c CRMChange) emptyCampaigns() bool {
 // writesCampaignsTo adds the newsletter writes to a list.
 func (s *Store) writesCampaignsTo(c CRMChange, writes *[]gitstore.FileWrite) error {
 	put := func(p string, v any) error {
-		data, err := yaml.Marshal(v)
+		data, err := yamlsafe.Marshal(v)
 		if err != nil {
 			return err
 		}

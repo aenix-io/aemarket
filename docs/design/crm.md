@@ -76,6 +76,20 @@ a directory on a volume (`AEMARKET_FILES_DIR`), served only to signed-in users
 at `GET /api/files/{id}`. Pipedrive mail images inlined in messages are
 stored the same way and referenced from the message body.
 
+Every file is written by `pkg/platform/yamlsafe`: the YAML is read back and
+compared with the record before the commit, and a file that does not hold the
+record is an error for the caller. The library (yaml.v3) writes some
+multi-line texts wrong: those that start with a space, a tab or an empty
+line. Such texts are written in double quotes; all others keep the library's
+layout. A file an earlier version wrote wrong is read repaired, listed on the
+Status page and put right when its record is next written, or by
+`aemarket data repair --repo <clone>` for all of them at once. The library
+writes a text that starts with an empty line and then a space as if the empty
+line were not there, so such a text may come back without it; the command
+says how many there are. A file that does not read at all is left out of the
+CRM, cannot be changed, and turns the Status page and the admins' banner red
+with its name.
+
 The scale (a few thousand deals, tens of thousands of activities and notes)
 fits the in-memory model the rest of aemarket already uses; the dashboards are
 derived in memory like the pipeline report.

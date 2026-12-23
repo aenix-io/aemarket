@@ -23,9 +23,10 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
-	"gopkg.in/yaml.v3"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
+
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // Options configure Open.
@@ -197,7 +198,8 @@ func (d *DB) Repacks() int64 { return d.repacks.Load() }
 // under the same lock once the commit succeeded, to mirror the change in
 // the caller's cache; then the background sync is kicked. Writes that
 // change nothing (no files, the same bytes, a delete of a missing file)
-// make no commit, as gitstore does, and after still runs.
+// make no commit, as gitstore does, and after still runs. A YAML file that
+// does not read is an error, and nothing is committed.
 func (d *DB) Commit(actor, summary string, files []gitstore.FileWrite, after func()) error {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
@@ -229,6 +231,15 @@ func (d *DB) CommitHeld(actor, summary string, files []gitstore.FileWrite, after
 }
 
 func (d *DB) commit(actor, summary string, files []gitstore.FileWrite) error {
+	// The writers compare what they encode with what it reads back as; this
+	// is the last look at every YAML file, whoever wrote it.
+	for _, f := range files {
+		if f.Data != nil && strings.HasSuffix(f.Path, ".yaml") {
+			if err := yamlsafe.Valid(f.Data); err != nil {
+				return fmt.Errorf("%s: %s is not written: %w", d.name, f.Path, err)
+			}
+		}
+	}
 	if err := d.Reindexed("commit", func() error {
 		_, err := d.repo.Commit(gitstore.Action{Name: d.name, Actor: actor, Summary: d.name + ": " + summary}, files)
 		return err
@@ -290,7 +301,7 @@ func objectMissing(err error) bool {
 // with the same fields have the same version, and every version a product
 // wrote is a blob in the clone.
 func Version(v any) string {
-	raw, err := yaml.Marshal(v)
+	raw, err := yamlsafe.Encode(v)
 	if err != nil {
 		return ""
 	}

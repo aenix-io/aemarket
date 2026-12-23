@@ -2,8 +2,6 @@ package service_test
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
+	"github.com/aenix-io/aemarket/internal/store"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -76,10 +75,6 @@ func TestOpsStatusSeesUnreadableFiles(t *testing.T) {
 	if err := f.Store.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(service.WatchLog(slog.NewTextHandler(io.Discard, nil))))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
 	// Someone pushes a deal file with a tab in its indentation.
 	work := filepath.Join(t.TempDir(), "work")
 	git := func(args ...string) {
@@ -100,6 +95,14 @@ func TestOpsStatusSeesUnreadableFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "deals", "01BROKEN.yaml"), []byte("title: x\n\tstatus: open\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// This one is YAML, but no deal; the next was written wrong by an earlier
+	// version and still reads.
+	if err := os.WriteFile(filepath.Join(work, "deals", "01OTHER.yaml"), []byte("title: [a, b]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "deals", "01DAMAGED.yaml"), []byte("title: |4-\n    Fine\nstatus: open\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	git("add", "-A")
 	git("commit", "-q", "-m", "break a deal")
 	git("push", "-q", "origin", "HEAD:main")
@@ -107,14 +110,30 @@ func TestOpsStatusSeesUnreadableFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := svc.OpsStatus()
-	if it := item(st, "unreadable"); !st.Red || it.State != service.StatusRed || !strings.Contains(it.Detail, "deals/01BROKEN.yaml") {
-		t.Fatalf("the broken file is named: %+v", st)
+	if it := item(st, "unreadable"); !st.Red || it.State != service.StatusRed || !strings.Contains(it.Detail, "deals/01BROKEN.yaml") ||
+		it.Title != "2 data files do not read: deals/01BROKEN.yaml, deals/01OTHER.yaml" || len(it.Files) != 2 {
+		t.Fatalf("the broken files are counted and named: %+v", st)
 	}
+	if it := item(st, "damaged"); it.State != service.StatusWarn || len(it.Files) != 1 || it.Files[0] != "deals/01DAMAGED.yaml" {
+		t.Fatalf("the file read repaired is reported: %+v", st)
+	}
+	if ds := f.Store.Data().CRM.Deals; len(ds) != 1 || ds[0].Title != "\nFine" {
+		t.Fatalf("read repaired: %+v", ds)
+	}
+	// Its next write puts it right.
+	if err := f.Store.Apply("tim", "edit", store.Change{CRM: store.CRMChange{Deals: f.Store.Data().CRM.Deals}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	git("pull", "-q", "--rebase", "origin", "main")
 
 	// Fixed in git: no longer reported.
 	if err := os.WriteFile(filepath.Join(work, "deals", "01BROKEN.yaml"), []byte("title: x\nstatus: open\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	git("rm", "-q", "deals/01OTHER.yaml")
 	git("commit", "-q", "-am", "fix the deal")
 	git("push", "-q", "origin", "HEAD:main")
 	if err := f.Store.Sync(ctx); err != nil {

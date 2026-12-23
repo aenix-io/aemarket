@@ -8,9 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -121,7 +120,7 @@ func checkMerge[T any](tx *store.Tx, d model.Dataset, e recordEdit[T], cur T) er
 		return conflict(nil)
 	}
 	var base T
-	if err := yaml.Unmarshal(raw, &base); err != nil {
+	if err := yamlsafe.Unmarshal(raw, &base); err != nil {
 		return conflict(nil)
 	}
 	setID(&base, e.ID)
@@ -166,7 +165,7 @@ func changedBy(tx *store.Tx, kind, id string, fields []string) string {
 			return nil
 		}
 		var m map[string]any
-		if yaml.Unmarshal(raw, &m) != nil {
+		if yamlsafe.Unmarshal(raw, &m) != nil {
 			return nil
 		}
 		return flatFields(m)
@@ -201,12 +200,12 @@ func setID(x any, id string) {
 // fieldMap is a record's YAML keys and values; the custom field values
 // under "fields" count one by one, as "fields.<key>".
 func fieldMap(x any) map[string]any {
-	raw, err := yaml.Marshal(x)
+	raw, err := yamlsafe.Encode(x)
 	if err != nil {
 		return nil
 	}
 	var m map[string]any
-	if yaml.Unmarshal(raw, &m) != nil {
+	if yamlsafe.Unmarshal(raw, &m) != nil {
 		return nil
 	}
 	return flatFields(m)

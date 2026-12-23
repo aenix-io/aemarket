@@ -46,6 +46,7 @@ Usage:
   aemarket serve [flags]    serve the UI, the API and MCP
   aemarket crm <command>    import Pipedrive, load forms: the CRM tools
   aemarket gdpr <command>   rewrite the data history without erased people or visitors' IPs
+  aemarket data repair      rewrite the data files an earlier version wrote wrong
   aemarket content <command>  import the articles, sync them with the project folders
   aemarket version          print the version
 
@@ -72,6 +73,8 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 		return runCRM(args[1:], env, stderr)
 	case "gdpr":
 		return runGDPR(args[1:], stderr)
+	case "data":
+		return runData(args[1:], stderr)
 	case "content":
 		return runContentCmd(args[1:], env, stderr)
 	case "version", "--version", "-v":
@@ -385,7 +388,7 @@ func useTmpDir(dir string) error {
 
 func serve(c serveConfig) error {
 	// The store's reports of files that do not decode reach the status.
-	log := slog.New(service.WatchLog(slog.NewTextHandler(os.Stderr, nil)))
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(log)
 	if err := useTmpDir(c.TmpDir); err != nil {
 		return err

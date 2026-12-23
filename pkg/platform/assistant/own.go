@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"gopkg.in/yaml.v3"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
 // PrefsPatch changes some preferences: a field left out stays; a screen
@@ -136,9 +136,5 @@ func (a *Assistant) ReadToolNames(ctx context.Context, c Caller) ([]string, erro
 // reshape round-trips a stored Before value (decoded from YAML as maps)
 // into its type.
 func reshape(v any, into any) error {
-	raw, err := yaml.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return yaml.Unmarshal(raw, into)
+	return yamlsafe.Copy(v, into)
 }

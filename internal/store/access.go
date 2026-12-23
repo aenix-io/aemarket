@@ -6,8 +6,8 @@ import (
 
 	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
+	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"gopkg.in/yaml.v3"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 )
@@ -29,7 +29,7 @@ func (s *Store) Policy() (access.Policy, error) {
 			}
 			s.policyRaw, s.policyHead = raw, head
 		}
-		if err := yaml.Unmarshal(s.policyRaw, &p); err != nil {
+		if err := yamlsafe.Unmarshal(s.policyRaw, &p); err != nil {
 			return errors.New("invalid stored access policy")
 		}
 		return nil
@@ -39,7 +39,7 @@ func (s *Store) Policy() (access.Policy, error) {
 
 // SetPolicy commits a policy under the acting user's stable id.
 func (s *Store) SetPolicy(actor string, p access.Policy) error {
-	raw, err := yaml.Marshal(p)
+	raw, err := yamlsafe.Marshal(p)
 	if err != nil {
 		return err
 	}

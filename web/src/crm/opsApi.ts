@@ -13,6 +13,8 @@ export interface StatusItem {
   state: StatusState;
   detail: string;
   at?: string;
+  /** files: the data files the item is about. */
+  files?: string[];
 }
 
 export interface OpsStatus {
