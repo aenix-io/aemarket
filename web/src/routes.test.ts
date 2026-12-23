@@ -187,6 +187,13 @@ describe("sections and the CRM", () => {
     expect(CRM_TABS.some((t) => (t.tab as string) === "forms" || (t.tab as string) === "campaigns")).toBe(false);
   });
 
+  it("gives Conferences a section of its own", () => {
+    expect(parseRoute("/conferences", "")).toEqual({ view: "conferences", sub: "conferences", query: {} });
+    expect(parseRoute("/conferences/c%201", "?tab=talks")).toMatchObject({ view: "conferences", id: "c 1", query: { tab: "talks" } });
+    expect(sectionHref("conferences", undefined, "c 1", { tab: "schedule" })).toBe("/conferences/c%201?tab=schedule");
+    expect(sectionOf(parseRoute("/conferences/c1", ""))).toBe("conferences");
+  });
+
   it("reads the old CRM addresses of forms and campaigns as the new sections", () => {
     expect(isLegacyPath("/crm/forms")).toBe(true);
     expect(isLegacyPath("/crm/campaigns/c1")).toBe(true);

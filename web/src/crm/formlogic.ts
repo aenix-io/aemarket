@@ -351,6 +351,7 @@ function normalize(f: Form): unknown {
   delete r.held;
   delete r.warnings;
   delete r.closed;
+  delete r.proposals;
   delete r.review_closed_at;
   delete r.review_closed_by;
   return clean(r);
@@ -444,6 +445,44 @@ export function titleOf(form: Form, s: Pick<Submission, "answers">): string {
   }
   return form.title;
 }
+
+export type TalkFacet = "track" | "format" | "topics";
+
+const FACET: Record<TalkFacet, { target: RegExp; key: RegExp }> = {
+  track: { target: /^deal\.track$/, key: /track/ },
+  format: { target: /^deal\.session_format$/, key: /format/ },
+  topics: { target: /^deal\.topic/, key: /topic/ },
+};
+
+/** talkFacet: a talk's track, format or topics: the question that fills the
+ *  deal field of that name, else one keyed like it. */
+export function talkFacet(form: Form, s: Pick<Submission, "answers">, facet: TalkFacet): string {
+  const by = FACET[facet];
+  const f = form.fields.find((x) => by.target.test(x.maps_to ?? "")) ?? form.fields.find((x) => by.key.test(x.key));
+  return f ? answerText(s.answers[f.key]) : "";
+}
+
+/** talkMinutes: the length a format names ("Lightning talk (~10 min)"), 30 without one. */
+export function talkMinutes(format: string): number {
+  const m = /(\d+)\s*(?:min|мин)/i.exec(format);
+  return m ? Number(m[1]) : 30;
+}
+
+/** notifyProblem: what is wrong with an entry of the notify list: a login,
+ *  or an email address (checkNotify, pkg/sales/forms.go). "" when it is fine. */
+export function notifyProblem(entry: string): string {
+  const e = entry.trim().replace(/^oidc:/, "");
+  if (e.includes("@")) {
+    return /^[^\s@<>,;"]+@[^\s@<>,;".]+(\.[^\s@<>,;".]+)+$/.test(e) ? "" : `${entry} is not an email address.`;
+  }
+  return !e || /[\s<>,;]/.test(e) ? `"${entry}" is neither a login nor an email address.` : "";
+}
+
+/** RECEIPT_TEXT: a receipt for a call for papers, to start from. */
+export const RECEIPT_TEXT = {
+  subject: "{form}: we received your proposal",
+  body: "Hello {name},\n\nthank you for your proposal. It has arrived, and the program committee will read it.\n\nYou can change it until the deadline here: {edit_link}\n\nThe program committee",
+};
 
 /** SCORE_LABEL: what each score means to a reviewer. */
 export const SCORE_LABEL: Record<number, string> = { 1: "Reject", 2: "Weak", 3: "Maybe", 4: "Good", 5: "Must have" };

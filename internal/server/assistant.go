@@ -28,7 +28,7 @@ var assistantReadTools = []string{
 	"sales_today", "sales_actions", "sales_find", "sales_dossier", "sales_progress", "sales_pipeline",
 	"sales_content", "sales_sequences", "sales_sequence_plan", "sales_drafts", "sales_list_events",
 	"sales_feedback_list", "sales_connectors",
-	"crm_deals", "crm_deal", "crm_timeline", "crm_dashboard", "crm_forms", "crm_campaigns",
+	"crm_deals", "crm_deal", "crm_timeline", "crm_dashboard", "crm_forms", "crm_conferences", "crm_campaigns",
 	"crm_deliverability", "crm_duplicates",
 	"content_articles", "content_variants",
 }
@@ -40,7 +40,7 @@ Links inside aemarket (use them for every record and number):
 - a CRM company: /crm/accounts/<company id>; a CRM person: /crm/contacts/<person id>
 - a Dream 100 company: /companies/<company id>; a person of the outreach: /people/<person id>
 - the outreach screens: / (actions for today), /map, /progress, /companies, /people, /signals, /events, /alumni, /pipeline (the pipeline report), /sequences, /attribution
-- the CRM screens: /crm/tasks, /crm/mail, /crm/dashboards; campaigns: /campaigns; forms: /forms; content: /content/articles
+- the CRM screens: /crm/tasks, /crm/mail, /crm/dashboards; campaigns: /campaigns; forms: /forms; conferences: /conferences/<conference id>; content: /content/articles
 
 Facts to know: amount_report is a deal's amount in the report currency; weighted is amount_report times the effective probability; "went cold" or "gone quiet" in the outreach is what sales_today lists as quiet; a company's stage and the people's stages come from sales_find and sales_dossier. A forecast by owner groups the open deals by owner and expected close (crm_deals, crm_dashboard).
 
@@ -73,6 +73,7 @@ var assistantCatalog = assistant.Catalog{
 		{ID: "attribution", Label: "Attribution"},
 		{ID: "campaigns", Label: "Email campaigns"},
 		{ID: "forms", Label: "Forms"},
+		{ID: "conferences", Label: "Conferences"},
 		{ID: "content", Label: "Content"},
 	},
 	Landings: []assistant.Option{
@@ -85,6 +86,7 @@ var assistantCatalog = assistant.Catalog{
 		{ID: "/crm/tasks", Label: "CRM › Tasks"},
 		{ID: "/crm/dashboards", Label: "CRM › Dashboards"},
 		{ID: "/campaigns", Label: "Email campaigns"},
+		{ID: "/conferences", Label: "Conferences"},
 		{ID: "/content/articles", Label: "Content › Articles"},
 	},
 	Screens: []assistant.Screen{

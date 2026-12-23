@@ -8,6 +8,7 @@ import { AppProviders } from "../ui/AppShell";
 import type { Deliverability } from "./campaignsApi";
 import type { FormView, Submission } from "./formsApi";
 import Campaigns, { RampChart } from "./Campaigns";
+import Conferences from "./Conferences";
 import Forms from "./Forms";
 import { SettingsForm } from "./SendingSettings";
 import Mail from "./Mail";
@@ -32,6 +33,17 @@ describe("CRM screens render", () => {
       expect(() => draw(r, <Forms route={r} />)).not.toThrow();
     }
     expect(draw(parseRoute("/forms/review", ""), <Forms route={parseRoute("/forms/review", "")} />)).toContain("CFP review");
+  });
+
+  it("draws the conferences and one of them while loading, with New only for admins", () => {
+    for (const path of ["/conferences", "/conferences/c1"]) {
+      const r = parseRoute(path, "?tab=schedule");
+      expect(r.view).toBe("conferences");
+      expect(() => draw(r, <Conferences route={r} />)).not.toThrow();
+    }
+    const r = parseRoute("/conferences", "");
+    expect(draw(r, <Conferences route={r} />)).toContain("New conference");
+    expect(draw(r, <Conferences route={r} />, false)).not.toContain("New conference");
   });
 
   it("keeps the suppression list to admins", () => {

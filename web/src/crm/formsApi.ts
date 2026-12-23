@@ -96,6 +96,13 @@ export interface Form {
   review_closed_at?: string;
   review_closed_by?: string;
   decision_mail?: DecisionMail;
+  /** confirmation_mail: the mail to whoever sent the form; {name}, {form},
+   *  {edit_link} and the field keys are filled in. */
+  confirmation_mail?: MailText;
+  /** reply_to: where the answers to the form's mails go. */
+  reply_to?: string;
+  /** source_pipeline_id: a pipeline whose new deals become submissions by themselves. */
+  source_pipeline_id?: string;
 }
 
 export interface MailText {
@@ -122,12 +129,14 @@ export interface FormView extends Form {
   /** warnings: problems that do not stop the form, such as options a CRM field lacks. */
   warnings?: string[] | null;
   closed?: boolean;
+  /** proposals: the deals of the source pipeline that are no submission yet. */
+  proposals?: number;
 }
 
 /** formBody: the definition alone, as POST and PUT take it (they refuse unknown keys). */
 export function formBody(f: Form | FormView): Form {
   const { id: _id, created_at: _c, created_by: _b, review_closed_at: _rc, review_closed_by: _rb, ...rest } = f as FormView;
-  const out: Form & Partial<Pick<FormView, "path" | "submissions" | "new" | "spam" | "held" | "warnings" | "closed">> = { ...rest };
+  const out: Form & Partial<Pick<FormView, "path" | "submissions" | "new" | "spam" | "held" | "warnings" | "closed" | "proposals">> = { ...rest };
   delete out.path;
   delete out.submissions;
   delete out.new;
@@ -135,6 +144,7 @@ export function formBody(f: Form | FormView): Form {
   delete out.held;
   delete out.warnings;
   delete out.closed;
+  delete out.proposals;
   return out;
 }
 
@@ -167,6 +177,42 @@ export interface ReviewStats {
 export type SubmissionStatus = "new" | "processed" | "spam" | "held";
 
 export type Decision = "accepted" | "rejected" | "waitlisted";
+
+export type Confirmation = "confirmed" | "declined";
+
+export type Receipt = "sent" | "waiting" | "failed" | "none";
+
+/** ReceiptView: the form's mail as it would go to a submission that has had none. */
+export interface ReceiptView {
+  submission_id: string;
+  talk: string;
+  to?: string;
+  speakers_hidden?: boolean;
+  subject: string;
+  body: string;
+  problem?: string;
+  last_error?: string;
+}
+
+/** ProposalItem: what bringing one deal into a form does. */
+export interface ProposalItem {
+  deal_id: string;
+  title: string;
+  at?: string;
+  action: "create" | "hold" | "skip";
+  submission_id?: string;
+  missing?: string[];
+  suspect?: string[];
+  warnings?: string[];
+}
+
+export interface ProposalImport {
+  dry_run: boolean;
+  created: number;
+  held: number;
+  skipped: number;
+  items: ProposalItem[];
+}
 
 export interface CoSpeaker {
   name: string;
@@ -228,6 +274,14 @@ export interface Submission {
   decision_sent?: Decision;
   decision_sent_at?: string;
   decision_mail_error?: string;
+  /** confirmation: whether the speakers of an accepted talk come. */
+  confirmation?: Confirmation;
+  /** from_deal: made of a deal; it created nothing. */
+  from_deal?: boolean;
+  /** receipt: where the form's mail to the sender stands; absent when the form sends none. */
+  receipt?: Receipt;
+  mailed_at?: string;
+  mail_error?: string;
   /** speakers_hidden: the answers that tell who sent the talk are left out (a blind review). */
   speakers_hidden?: boolean;
   review_closed?: boolean;
@@ -263,6 +317,7 @@ export interface DecisionSendResult {
 
 export interface SubmissionQuery {
   form?: string;
+  conference?: string;
   status?: SubmissionStatus | "";
   q?: string;
   since?: string;
@@ -314,9 +369,13 @@ export const formsApi = {
   closeReview: (form: string, closed: boolean) => request<FormView>("POST", `/api/crm/forms/${enc(form)}/review`, { closed }),
   decisionMails: (form: string) => request<DecisionMailView[]>("GET", `/api/crm/forms/${enc(form)}/decisions`),
   sendDecisions: (form: string, ids?: string[]) => request<DecisionSendResult>("POST", `/api/crm/forms/${enc(form)}/decisions/send`, ids && ids.length ? { ids } : {}),
+  setConfirmation: (id: string, confirmation: Confirmation | "") => request<Submission>("POST", `/api/crm/submissions/${enc(id)}/confirmation`, { confirmation }),
+  receipts: (form: string) => request<ReceiptView[]>("GET", `/api/crm/forms/${enc(form)}/receipts`),
+  sendReceipts: (form: string, ids: string[]) => request<{ queued: number; skipped: number }>("POST", `/api/crm/forms/${enc(form)}/receipts/send`, { ids }),
+  importProposals: (form: string, b: { pipeline_id?: string; deal_ids?: string[]; dry_run?: boolean }) => request<ProposalImport>("POST", `/api/crm/forms/${enc(form)}/import-deals`, b),
   promoteWaitlist: (form: string) => request<Submission>("POST", `/api/crm/forms/${enc(form)}/waitlist/promote`, {}),
 
   deal: (id: string) => request<ShortlistDeal>("GET", `/api/crm/deals/${enc(id)}`),
-  deals: (q: { q?: string; company_id?: string; status?: string; limit?: number }) => request<DealOption[]>("GET", `/api/crm/deals${qs(q)}`),
+  deals: (q: { q?: string; company_id?: string; pipeline_id?: string; status?: string; limit?: number }) => request<DealOption[]>("GET", `/api/crm/deals${qs(q)}`),
   moveDeal: (id: string, stage_id: string, pipeline_id?: string) => request<ShortlistDeal>("POST", `/api/crm/deals/${enc(id)}/move`, { stage_id, pipeline_id }),
 };

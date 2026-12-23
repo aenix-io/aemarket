@@ -25,7 +25,7 @@ import { crmApi, type CrmData } from "./dealsApi";
 import { useViews } from "./hooks";
 import { useScreenPrefs } from "../ui/assistant/context";
 import type { CrmScreenProps } from "./screens";
-import { boardDeals, boardOrder, boardStages, cellChange, DEAL_VIEW_PREFIX, dealCard, dealColumns, dealRows, LEADS_VIEW, livePipelines, pipelineTotals, shippedViews } from "./deals";
+import { boardDeals, boardOrder, boardStages, cellChange, DEAL_VIEW_PREFIX, dealCard, dealColumns, dealRows, LEADS_VIEW, listedDeals, livePipelines, pipelineTotals, shippedViews } from "./deals";
 import { useDialogs } from "./dialogs";
 import { DealPage, DealPeek } from "./DealRecord";
 import { NextStepPopover } from "./NextStep";
@@ -93,8 +93,9 @@ export function DealsList({ route }: { route: Route }) {
   const activeView = all.find((v) => v.id === route.query.view) ?? all.find((v) => v.isDefault) ?? all[0];
   const pipelines = useMemo(() => livePipelines(crm.data.config.pipelines), [crm.data.config.pipelines]);
   const pipelineId = (() => {
-    const want = route.query.pipeline ?? stored(PIPELINE_KEY);
-    return pipelines.find((p) => p.id === want)?.id ?? pipelines[0]?.id ?? "";
+    const asked = pipelines.find((p) => p.id === route.query.pipeline);
+    const kept = pipelines.find((p) => p.id === stored(PIPELINE_KEY) && p.kind !== "cfp");
+    return (asked ?? kept ?? pipelines[0])?.id ?? "";
   })();
   const pipeline = pipelines.find((p) => p.id === pipelineId);
   // Weighted is the large number unless the pipeline's stages carry no
@@ -121,7 +122,10 @@ export function DealsList({ route }: { route: Route }) {
   );
   const customDefs = useMemo(() => crm.data.config.fields.filter((f) => f.entity === "deal"), [crm.data.config.fields]);
   const customKeys = useMemo(() => new Set(customDefs.map((f) => f.key)), [customDefs]);
-  const rows = useMemo(() => dealRows(crm.data.deals, crm.names, crm.tasks, customDefs), [crm.data.deals, crm.names, crm.tasks, customDefs]);
+  // Talk proposals are no sales: they show only on the board of their own pipeline.
+  const onBoard = activeView?.layout === "board";
+  const listed = useMemo(() => listedDeals(crm.data.deals, onBoard ? pipeline : undefined), [crm.data.deals, onBoard, pipeline]);
+  const rows = useMemo(() => dealRows(listed, crm.names, crm.tasks, customDefs), [listed, crm.names, crm.tasks, customDefs]);
   const byId = useMemo(() => new Map(crm.data.deals.map((d) => [d.id, d])), [crm.data.deals]);
   // The board's Undo calls the onMove it captured before the move: it
   // reads the deals as they are now.
@@ -368,13 +372,15 @@ export function DealsList({ route }: { route: Route }) {
         label="Pipeline"
         options={pipelines.map((p) => ({
           value: p.id,
-          label: `${p.name} · ${crm.data.deals.filter((d) => d.status === "open" && d.pipeline_id === p.id).length}`,
+          label: `${p.name}${p.kind === "cfp" ? " (call for papers)" : ""} · ${crm.data.deals.filter((d) => d.status === "open" && d.pipeline_id === p.id).length}`,
           color: "blue",
         }))}
         value={pipelineId}
         onChange={(v) => {
           if (v) {
-            store(PIPELINE_KEY, v);
+            if (pipelines.find((p) => p.id === v)?.kind !== "cfp") {
+              store(PIPELINE_KEY, v);
+            }
             setQuery({ pipeline: v });
           }
         }}

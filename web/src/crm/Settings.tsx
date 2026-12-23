@@ -15,6 +15,7 @@ import { usePendingDeletes, useToast } from "../ui/Toast";
 import { useUnsavedChanges } from "../ui/Unsaved";
 import { TYPE_LABEL } from "../ui/fields";
 import { FIELD_TYPES, HUES, type FieldDef, type FieldType, type Option } from "../ui/types";
+import { HelpTip } from "../HelpTip";
 import { crmApi, type StageInput } from "./accountsApi";
 import { errorText, reloadConfig, useCrmConfig } from "./hooks";
 import { DuplicatesList } from "./Merge";
@@ -220,6 +221,16 @@ function PipelineEditor({ p, cfg, defaultOpen }: { p: Pipeline; cfg: CRMConfigVi
         </span>
         {p.archived && <Chip hue="gray">Archived</Chip>}
         <span className="ui-toolbar-gap" />
+        <label className="ui-form-check">
+          <input
+            type="checkbox"
+            checked={p.kind === "cfp"}
+            disabled={saver.busy}
+            onChange={(e) => void saver.run(`Pipeline ${p.name}`, () => crmApi.updatePipeline(p.id, { kind: e.target.checked ? "cfp" : "sales" }))}
+          />
+          Call for papers
+          <HelpTip id="settings.pipeline.cfp" />
+        </label>
         <button
           type="button"
           className="ui-btn ui-btn-small ui-btn-ghost"

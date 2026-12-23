@@ -25,10 +25,16 @@ export type View =
   | "crm"
   | "campaigns"
   | "forms"
+  | "conferences"
   | "content"
   | "ui";
 
-export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | "campaigns" | "forms" | "content" | "ui">;
+/** SectionView: the sections with their own address, /<view>[/<tab>][/<id>]. */
+export type SectionView = "campaigns" | "forms" | "conferences";
+
+const isSectionView = (v: string): v is SectionView => v === "campaigns" || v === "forms" || v === "conferences";
+
+export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | SectionView | "content" | "ui">;
 
 export interface Route {
   view: View;
@@ -103,14 +109,17 @@ export const FORMS_TABS: readonly { tab: FormsTab; label: string; admin?: boolea
   { tab: "review", label: "CFP review" },
 ];
 
-/** SECTION_TABS: the tabs of the sections with their own address. */
-export const SECTION_TABS: Record<"campaigns" | "forms", readonly { tab: string; label: string; admin?: boolean }[]> = {
+/** SECTION_TABS: the tabs of the sections with their own address. The
+ *  Conferences section has one screen; a conference opens at
+ *  /conferences/<id> with tabs of its own. */
+export const SECTION_TABS: Record<SectionView, readonly { tab: string; label: string; admin?: boolean }[]> = {
   campaigns: CAMPAIGNS_TABS,
   forms: FORMS_TABS,
+  conferences: [{ tab: "conferences", label: "Conferences" }],
 };
 
-/** sectionHref: a tab of Email campaigns or Forms, or a record in it. */
-export function sectionHref(view: "campaigns" | "forms", sub?: string, id?: string, query: Record<string, string> = {}): string {
+/** sectionHref: a tab of a section with its own address, or a record in it. */
+export function sectionHref(view: SectionView, sub?: string, id?: string, query: Record<string, string> = {}): string {
   return routeHref({ view, sub, id, query });
 }
 
@@ -140,7 +149,7 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "outreach" | "attribution" | "campaigns" | "forms" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "outreach" | "attribution" | "campaigns" | "forms" | "conferences" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** The Outreach section: the sequences and the mailboxes they send from
  *  (whoever may edit: each connects their own, admins manage all); their
@@ -160,7 +169,7 @@ export const BOTTOM_ITEMS: readonly Tab[] = ["import", "settings", "access", "he
 /** sectionOf: the sidebar section a route belongs to; the UI kit page /ui
  *  belongs to none. */
 export function sectionOf(route: Route): SectionId | null {
-  if (route.view === "crm" || route.view === "campaigns" || route.view === "forms") {
+  if (route.view === "crm" || isSectionView(route.view)) {
     return route.view;
   }
   if (route.view === "content") {
@@ -214,7 +223,7 @@ export function parseRoute(pathname: string, search: string): Route {
   if (parts[0] === "ui" && parts.length === 1) {
     return { view: "ui", query };
   }
-  if ((parts[0] === "campaigns" || parts[0] === "forms") && parts.length <= 3) {
+  if (parts.length > 0 && isSectionView(parts[0]) && parts.length <= 3) {
     return sectionRoute(parts[0], parts.slice(1), query);
   }
   // Forms and campaigns were CRM tabs; their old addresses still work.
@@ -267,7 +276,7 @@ export function isLegacyPath(pathname: string): boolean {
   return /^\/crm\/(forms|campaigns)(\/|$)/.test(pathname.slice(SALES_BASE.length));
 }
 
-function sectionRoute(view: "campaigns" | "forms", rest: string[], query: Record<string, string>): Route {
+function sectionRoute(view: SectionView, rest: string[], query: Record<string, string>): Route {
   const tabs = SECTION_TABS[view];
   const dec = (x: string) => {
     try {
@@ -304,7 +313,8 @@ export function routeHref(route: Route): string {
       path += `/crm/${route.crm ?? "deals"}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
       break;
     case "campaigns":
-    case "forms": {
+    case "forms":
+    case "conferences": {
       const first = SECTION_TABS[route.view][0].tab;
       const sub = route.sub && route.sub !== first ? `/${route.sub}` : "";
       path += `/${route.view}${sub}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
@@ -339,9 +349,9 @@ export function withQuery(route: Route, patch: Record<string, string | undefined
   return { ...route, query };
 }
 
-export function tabOf(view: Exclude<View, "crm" | "campaigns" | "forms" | "content" | "ui">): Tab;
-export function tabOf(view: View): Tab | "crm" | "campaigns" | "forms" | "content" | "ui";
-export function tabOf(view: View): Tab | "crm" | "campaigns" | "forms" | "content" | "ui" {
+export function tabOf(view: Exclude<View, "crm" | SectionView | "content" | "ui">): Tab;
+export function tabOf(view: View): Tab | "crm" | SectionView | "content" | "ui";
+export function tabOf(view: View): Tab | "crm" | SectionView | "content" | "ui" {
   if (view === "company") {
     return "companies";
   }

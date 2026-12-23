@@ -219,6 +219,17 @@ export const HELP: Record<string, string> = {
   "import.preview": "Preview shows what would change without writing anything, and Import becomes available only after a preview.\n\nAn import never overwrites anything: it fills only the empty fields of records that already exist, so manual edits stay.",
   "import.result": "The result of the preview: how many records would be created, completed, and skipped, and for each record what would change or why it is skipped.",
 
+  // ---- Conferences, and the forms and pipelines of talk proposals ----
+  "nav.conferences": "The company's own conferences. Each one brings its calls for papers, the program committee's scores and decisions, the speakers and the schedule together.",
+  "conferences.talks": "Every submission of the conference's calls for papers. Click a header to sort, and tick rows to accept, reject or put several talks on the waiting list once the review is closed.\n\nWhile a review is open nobody sees who the speakers are, the admins included, and the average of a talk appears only after you have scored it yourself. Held talks look like a test or a duplicate and wait for an admin.",
+  "conferences.progress": "How many talks each reviewer has scored or abstained from. Talks a reviewer has a conflict of interest with are not counted for them.",
+  "conferences.confirmed": "Whether the speakers of an accepted talk said that they come. An admin records the answer of each talk; a speaker counts as confirmed when all of their accepted talks are.",
+  "conferences.schedule": "Only accepted talks get a place. A slot without a track is for everybody, such as lunch. Two slots at the same time in one track, or one speaker in two talks at once, are listed as clashes and can still be saved.\n\niCalendar opens in any calendar, and JSON feeds the conference's site.",
+  "forms.notify": "A login is a person who signs in to aemarket: they get a notification in the bell, and a mail when the service mailbox is set. An address, such as cfp@example.com, gets the mail alone, and nothing while there is no service mailbox.\n\nA reviewer of the form is told of a new talk without the speaker's name.",
+  "forms.source": "The deals that stand in the pipeline when you choose it do not come in by themselves: bring them in once, without notifications. Every deal that arrives later becomes a submission within a minute after the Pipedrive import has brought it, and the people to notify hear of it. Nothing is changed in Pipedrive.",
+  "forms.receipt": "The mail goes from the relay of the campaigns when the server has one, else from the service mailbox of the CRM settings. A submission held for review gets it when someone releases it, and spam never does. If the mail cannot go for a while, it is tried again.",
+  "settings.pipeline.cfp": "The deals of this pipeline are talk proposals, not sales. The board, the forecast, the reports, the reminders of next steps and the counts leave them out. You still find them by search, on the person and the company, and when you choose the pipeline on the board or in a dashboard.",
+
   // ---- Settings ----
   "settings.rhythm": "The thresholds and the rhythm of the work.",
   "settings.stale_days": "After how many days without a touch a person or a company has gone quiet, 14 by default. From that day the relationship score starts to decline.",

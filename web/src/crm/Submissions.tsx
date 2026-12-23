@@ -127,7 +127,8 @@ export default function Submissions({ form, route, forms }: { form: FormView | n
     }
     subs.set((xs) => xs.map((s) => updated.get(s.id) ?? s));
     if (releases) {
-      toast.toast({ text: `${count(ids.length, "submission")} released. The person, company and deal were created as the form's settings say.` });
+      const made = [...updated.values()].some((x) => !x.from_deal);
+      toast.toast({ text: `${count(ids.length, "submission")} released.${made ? " The person, company and deal were created as the form's settings say." : ""}` });
     } else if (undo) {
       toast.toast({ text: `${count(ids.length, "submission")} marked as spam. The records nobody had changed since were removed.` });
     } else {
@@ -404,14 +405,14 @@ export function SubmissionDetail({ s, form, navigate }: { s: Submission; form?: 
     <div className="fs-detail">
       {s.status === "held" && (
         <p>
-          <Badge tone="warning">For review</Badge> {s.spam_reason ? `Held for review: ${s.spam_reason}.` : "Held for review."} Release it to create its person, company and deal.
+          <Badge tone="warning">For review</Badge> {s.spam_reason ? `Held for review: ${s.spam_reason}.` : "Held for review."} {s.from_deal ? "It came from a deal; release it when it is a real proposal." : "Release it to create its person, company and deal."}
         </p>
       )}
       {s.speakers_hidden ? (
         <p className="ui-faint">The speakers and where the talk came from are hidden until the committee's review is closed.</p>
       ) : (
       <section>
-        <h3 className="ui-micro">Created</h3>
+        <h3 className="ui-micro">{s.from_deal ? "Came from" : "Created"}</h3>
         <dl className="fs-dl">
           <dt>Person</dt>
           <dd>{s.person_id ? link(personHref(s.person_id), s.person || "Open") : <span className="ui-faint">None</span>}</dd>
