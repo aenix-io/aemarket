@@ -7,6 +7,7 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - depguard
     - errorlint
     - funlen
     - gocritic
@@ -19,6 +20,36 @@ linters:
     - unparam
     - whitespace
   settings:
+    depguard:
+      rules:
+        # hack/check-portal-imports.sh proves that this rule fires.
+        portal:
+          list-mode: lax
+          files:
+            - "**/pkg/portal/**"
+            - "**/internal/portal/**"
+          deny:
+            - pkg: github.com/aenix-io/aemarket/pkg/sales
+              desc: the portal module reaches the CRM only through pkg/crmapi
+            - pkg: github.com/aenix-io/aemarket/internal/service
+              desc: the portal module reaches the CRM only through pkg/crmapi
+            - pkg: github.com/aenix-io/aemarket/internal/store
+              desc: the portal module reaches the CRM only through pkg/crmapi
+            - pkg: github.com/aenix-io/aemarket/internal/crmbridge
+              desc: the portal module reaches the CRM only through pkg/crmapi
+        crmapi:
+          list-mode: lax
+          files:
+            - "**/pkg/crmapi/**"
+          deny:
+            - pkg: github.com/aenix-io/aemarket/pkg/sales
+              desc: pkg/crmapi must not depend on what it hides
+            - pkg: github.com/aenix-io/aemarket/internal/service
+              desc: pkg/crmapi must not depend on what it hides
+            - pkg: github.com/aenix-io/aemarket/internal/store
+              desc: pkg/crmapi must not depend on what it hides
+            - pkg: github.com/aenix-io/aemarket/internal/crmbridge
+              desc: pkg/crmapi must not depend on what it hides
     funlen:
       lines: 120
       statements: 70
