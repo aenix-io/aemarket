@@ -14,17 +14,20 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/pipedrive"
+	"github.com/aenix-io/aemarket/internal/portal"
 	"github.com/aenix-io/aemarket/internal/secretbox"
 	"github.com/aenix-io/aemarket/internal/server"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"
 	"github.com/aenix-io/aemarket/pkg/platform/assistant"
 	"github.com/aenix-io/aemarket/pkg/platform/blobstore"
+	portalmodel "github.com/aenix-io/aemarket/pkg/portal"
 	"github.com/aenix-io/aemarket/web"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
@@ -128,6 +131,8 @@ type serveConfig struct {
 	DevFakeConnectors bool
 	// Campaigns: the newsletter's relay, unsubscribe secret and SNS topics.
 	Campaigns campaignConfig
+	// Portals are the connections to the client and partner portals.
+	Portals map[portalmodel.Face]portal.LinkConfig
 	// Content: the publisher's OAuth clients and the browser worker.
 	Content contentConfig
 	// OpsToken authenticates the backup job's reports to POST /hooks/backup.
@@ -182,7 +187,7 @@ Environment (secrets are read from the environment only):
   AEMARKET_TMP                 where uploads are spooled while read; default <files-dir>/tmp
   AEMARKET_SES_TOPIC_ARNS      the SNS topics of the relay's bounces and complaints, comma-separated;
                             switches POST /hooks/ses on
-` + contentUsage + `
+` + portalUsage + contentUsage + `
 Flags:
 `
 
@@ -221,6 +226,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 		return c, err
 	}
 	if c.Campaigns, err = parseCampaigns(env, c.SecretKey); err != nil {
+		return c, err
+	}
+	if c.Portals, err = parsePortals(env); err != nil {
 		return c, err
 	}
 	c.Content = parseContent(env, c.DataDir)
@@ -397,6 +405,11 @@ func serve(c serveConfig) error {
 	if err != nil {
 		return err
 	}
+	portals, err := openPortal(c, st, svc, log)
+	if err != nil {
+		return err
+	}
+	c.Auth.Portal = portals
 	srv, err := newServer(c, st, svc, log)
 	if err != nil {
 		return err
@@ -404,7 +417,7 @@ func serve(c serveConfig) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	waitLoops := runLoops(ctx, c, st, svc)
+	waitLoops := runLoops(ctx, c, st, svc, portals)
 
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
@@ -464,6 +477,10 @@ func openService(c serveConfig, log *slog.Logger) (*store.Store, *service.Servic
 	svc.PublicURL = c.PublicURL
 	svc.StateDir = filepath.Join(c.DataDir, "state")
 	svc.Ops = service.OpsDeps{Token: c.OpsToken, Admins: c.Auth.Admins}
+	if c.DevLogin != "" {
+		// The local demo's one user may do everything, whatever the policy.
+		svc.Ops.Admins = append(slices.Clone(svc.Ops.Admins), "github:"+c.DevLogin)
+	}
 	if err := wireV3(c, svc, st, pd, log); err != nil {
 		return nil, nil, err
 	}
@@ -496,9 +513,9 @@ func newServer(c serveConfig, st *store.Store, svc *service.Service, log *slog.L
 }
 
 // runLoops starts the background loops (sync, sequences, campaigns,
-// content, status, reminders) and returns a wait for all of them to end
+// content, status, reminders, portals) and returns a wait for all of them to end
 // once ctx is done.
-func runLoops(ctx context.Context, c serveConfig, st *store.Store, svc *service.Service) func() {
+func runLoops(ctx context.Context, c serveConfig, st *store.Store, svc *service.Service, portals *portal.Module) func() {
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
@@ -523,7 +540,14 @@ func runLoops(ctx context.Context, c serveConfig, st *store.Store, svc *service.
 		svc.RunReminders(ctx, time.Minute)
 	}()
 
+	portalsDone := make(chan struct{})
+	go func() {
+		defer close(portalsDone)
+		portals.Run(ctx)
+	}()
+
 	return func() {
+		<-portalsDone
 		<-statusDone
 		<-syncDone
 		<-seqDone

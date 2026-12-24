@@ -1,0 +1,17 @@
+# What may leave the CRM for a portal, field by field. A test compares this
+# list with the structures the program sends, and the portal refuses a field
+# it does not know, so a new field of the CRM stays inside until it is added
+# here, to the structure and to the portal.
+organization:
+  - name            # the organization's name
+  - phase           # sale, project or partner
+  - language        # the language of the letters
+  - contact_name    # the employee who answers for this organization
+  - contact_title
+  - contact_email
+member:
+  - name            # shown to the person themselves
+  - email           # the address of the invitation, needed for the sign-in
+  - role
+  - expires_at
+  - state           # invited or active

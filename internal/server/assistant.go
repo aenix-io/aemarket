@@ -44,7 +44,7 @@ Links inside aemarket (use them for every record and number):
 
 Facts to know: amount_report is a deal's amount in the report currency; weighted is amount_report times the effective probability; "went cold" or "gone quiet" in the outreach is what sales_today lists as quiet; a company's stage and the people's stages come from sales_find and sales_dossier. A forecast by owner groups the open deals by owner and expected close (crm_deals, crm_dashboard).
 
-Through the assistant the only thing to propose in the data is a task (assistant_propose_create_task); the product's own MCP tools write with the user's rights as usual.`
+Through the assistant you propose a task (assistant_propose_create_task) and, where the installation has portals, an invitation or an extension of a guest's access (assistant_propose_portal_invite, assistant_propose_portal_extend); the product's own MCP tools write with the user's rights as usual.`
 
 // assistantPrompts are aemarket's own prompt templates for the user's
 // Claude, next to the platform's.
@@ -157,6 +157,14 @@ func decodeTask(raw json.RawMessage) (taskInput, error) {
 }
 
 func (s *Server) assistantProduct() assistant.Product {
+	p := s.salesProduct()
+	if s.cfg.Portal != nil {
+		p.Actions = append(p.Actions, s.cfg.Portal.Actions()...)
+	}
+	return p
+}
+
+func (s *Server) salesProduct() assistant.Product {
 	return assistant.Product{
 		Name:    "aemarket",
 		Title:   "aemarket",

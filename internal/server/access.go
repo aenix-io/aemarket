@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aenix-io/aemarket/internal/api"
+	"github.com/aenix-io/aemarket/internal/portal"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/platform/authn"
 	model "github.com/aenix-io/aemarket/pkg/sales"
@@ -135,6 +136,8 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 	// settings; whatever it proposes to change in the data checks the
 	// write right again when applied.
 	own := strings.HasPrefix(r.URL.Path, AssistantPrefix)
+	// The portals have a right of their own, which their routes check.
+	own = own || v.CanPortal && strings.HasPrefix(r.URL.Path, portal.Prefix)
 	if write && !v.CanWrite && !reviewing && !own && !readOnlyPost(r.Method, r.URL.Path) {
 		api.WriteProblem(w, 403, "readOnly", "edit access required")
 		return false
