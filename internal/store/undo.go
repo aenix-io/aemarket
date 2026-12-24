@@ -3,8 +3,6 @@ package store
 import (
 	"sort"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
@@ -14,17 +12,6 @@ import (
 // The reversible changes (pkg/sales/undo.go): undo/<yyyy>/<mm>/<id>.yaml,
 // the Trash's deletes and the activity log's bulk edits.
 const undoDir = "undo"
-
-func loadUndo(d *model.Dataset, paths map[string]string, name, id string, raw []byte) error {
-	var x model.UndoEntry
-	if err := yaml.Unmarshal(raw, &x); err != nil {
-		return err
-	}
-	x.ID = id
-	d.CRM.Undo = append(d.CRM.Undo, x)
-	paths[pathKey(undoDir, id)] = name
-	return nil
-}
 
 // writesUndo are the file writes of a change's reversible entries.
 func (s *Store) writesUndo(c CRMChange, newPaths map[string]string, writes *[]gitstore.FileWrite) error {

@@ -244,6 +244,9 @@ func (s *Store) writesContent(c ContentChange) ([]gitstore.FileWrite, error) {
 
 // applyContent mirrors a committed Content change in the cache.
 func (s *Store) applyContent(c ContentChange) {
+	if c.empty() {
+		return
+	}
 	d := &s.content
 	byID := map[string]int{}
 	for i, a := range d.Articles {

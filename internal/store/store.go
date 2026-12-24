@@ -6,17 +6,13 @@ package store
 
 import (
 	"context"
-	"io"
 	"log/slog"
-	"path"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/object"
-	"gopkg.in/yaml.v3"
 
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
@@ -121,6 +117,12 @@ type Store struct {
 	// the ones that were repaired in memory (broken.go); guarded by mu.
 	broken  []BrokenFile
 	damaged []string
+
+	// fxRun is what the last walk for the day of the settings found, nil
+	// when the rates have their days; fxWrites counts the writes since
+	// (fxdates.go). Guarded by the engine's write lock.
+	fxRun    *settingsRun
+	fxWrites int
 }
 
 // ErrUnrecoverable is returned by Open when the clone holds commits but its
@@ -173,146 +175,20 @@ func (s *Store) reindexed(op string, f func() error) error { return s.db.Reindex
 // reloadFrom reads the whole repository at its head into the cache; the
 // engine calls it with the write lock held.
 func (s *Store) reloadFrom(repo *gitstore.Repo) error {
-	var broken []BrokenFile
-	var damaged []string
-	d, paths, extra, cd, pd, err := load(repo, &broken, &damaged)
+	run := s.fxRun
+	if run == nil {
+		run = readSettingsRun(repo.Dir())
+	}
+	l, err := load(repo, run)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.data, s.paths, s.crmExtra, s.content, s.publish, s.broken, s.damaged = d, paths, extra, cd, pd, broken, damaged
+	s.data, s.paths, s.crmExtra, s.content, s.publish, s.broken, s.damaged = l.data, l.paths, l.extra, l.content, l.publish, l.broken, l.damaged
 	s.version++
 	s.mu.Unlock()
+	s.keepSettingsRun(l.settingsRun, repo.Dir())
 	return nil
-}
-
-// load decodes every file of the layout at the repository's head. A file
-// that does not decode is logged, skipped rather than taking the module
-// down (the repository may be edited by hand), and added to broken: the
-// health check names it and writes to it are refused (broken.go). A file
-// with strings an earlier version wrote wrong is read as it was meant and
-// added to damaged.
-func load(repo *gitstore.Repo, broken *[]BrokenFile, damaged *[]string) (model.Dataset, map[string]string, crmExtra, ContentData, PublishData, error) {
-	d := model.Dataset{Settings: model.DefaultSettings()}
-	d.CRM.Config.Lists = model.DefaultLists()
-	paths := map[string]string{}
-	var extra crmExtra
-	var cl contentLoader
-	var pd PublishData
-	var settingsBlob plumbing.Hash
-	head := repo.Head()
-	if head.IsZero() {
-		return d, paths, extra, cl.finish(), pd, nil
-	}
-	c, err := repo.CommitObject(head)
-	if err != nil {
-		return d, paths, extra, ContentData{}, pd, err
-	}
-	tree, err := c.Tree()
-	if err != nil {
-		return d, paths, extra, ContentData{}, pd, err
-	}
-	err = gitdb.WalkFiles(tree, func(f *object.File) error {
-		isTemplate := strings.HasPrefix(f.Name, templatesDir+"/") && strings.HasSuffix(f.Name, ".md")
-		if !strings.HasSuffix(f.Name, ".yaml") && !isTemplate && !isContentPath(f.Name) {
-			return nil
-		}
-		rd, err := f.Reader()
-		if err != nil {
-			return err
-		}
-		raw, err := io.ReadAll(rd)
-		_ = rd.Close()
-		if err != nil {
-			return err
-		}
-		id := strings.TrimSuffix(strings.TrimSuffix(path.Base(f.Name), ".yaml"), ".md")
-		top := strings.SplitN(f.Name, "/", 2)[0]
-		if strings.HasSuffix(f.Name, ".yaml") {
-			fixed, rep := yamlsafe.Repair(raw)
-			if raw = fixed; rep.Strings > 0 {
-				*damaged = append(*damaged, f.Name)
-			}
-		}
-		var derr error
-		switch {
-		case top == "assistant", top == "access":
-			// The users' personal spaces (pkg/platform/assistant) and the
-			// access policy are read elsewhere; here it only counts whether
-			// they read.
-			var n yaml.Node
-			derr = yaml.Unmarshal(raw, &n)
-		case isPublishPath(f.Name):
-			_, derr = loadPublish(&pd, paths, f.Name, id, raw)
-		case f.Name == settingsPath:
-			st := model.DefaultSettings()
-			// The file's fx table is the table: yaml would lay it over the
-			// defaults' and bring back a currency it no longer has.
-			st.FX = nil
-			derr = yaml.Unmarshal(raw, &st)
-			d.Settings = st
-			settingsBlob = f.Hash
-		case top == companiesDir:
-			var x model.Company
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Companies = append(d.Companies, x)
-			}
-		case top == peopleDir:
-			var x model.Person
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.People = append(d.People, x)
-			}
-		case top == touchesDir:
-			var x model.Touch
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Touches = append(d.Touches, x)
-				paths[id] = f.Name
-			}
-		case top == signalsDir:
-			var x model.Signal
-			if derr = yaml.Unmarshal(raw, &x); derr == nil {
-				x.ID = id
-				d.Signals = append(d.Signals, x)
-				paths[id] = f.Name
-			}
-		case top == eventsDir:
-			derr = loadRecord(raw, func(x *model.Event) { x.ID = id }, &d.Events)
-		case isContentPath(f.Name):
-			_, derr = cl.load(f.Name, raw)
-		case top == contentDir:
-			derr = loadRecord(raw, func(x *model.Content) { x.ID = id }, &d.Content)
-		case top == feedbackDir:
-			derr = loadRecord(raw, func(x *model.Feedback) { x.ID = id }, &d.Feedback)
-		default:
-			var crm bool
-			if crm, derr = loadCRM(&d, paths, &extra, f.Name, top, id, raw); !crm {
-				derr = loadV3(&d, paths, f.Name, top, id, raw, isTemplate)
-			}
-		}
-		if derr != nil {
-			slog.Warn("sales: skipping a file that does not decode; writes to it are refused until it is fixed", "path", f.Name, "err", derr)
-			*broken = append(*broken, BrokenFile{Path: f.Name, Err: derr.Error()})
-		}
-		return nil
-	})
-	if err != nil {
-		return d, paths, extra, ContentData{}, pd, err
-	}
-	if len(*damaged) > 0 {
-		slog.Warn("sales: files with strings that were written wrong are read repaired; `aemarket data repair` rewrites them", "files", len(*damaged))
-	}
-	sortSales(&d)
-	sortV3(&d)
-	sortCRM(&d)
-	finishCampaigns(&d, &extra)
-	sortPublish(&pd)
-	if missingFXDates(d.Settings) && !settingsBlob.IsZero() {
-		datesFX(&d.Settings, settingsDay(c, settingsBlob))
-	}
-	return d, paths, extra, cl.finish(), pd, nil
 }
 
 // sortSales puts the first version's records in their order: companies
@@ -327,64 +203,6 @@ func sortSales(d *model.Dataset) {
 	sort.Slice(d.Events, func(i, j int) bool { return d.Events[i].Date < d.Events[j].Date })
 	sort.Slice(d.Content, func(i, j int) bool { return d.Content[i].ID < d.Content[j].ID })
 	sort.Slice(d.Feedback, func(i, j int) bool { return d.Feedback[i].ID < d.Feedback[j].ID })
-}
-
-// missingFXDates reports a rate of the fx table without the day it was set:
-// a table saved before the days were kept.
-func missingFXDates(st model.Settings) bool {
-	for code := range st.FX {
-		if st.FXDates[code] == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// datesFX gives every rate without a day the given one. The next save of
-// the settings writes them.
-func datesFX(st *model.Settings, day string) {
-	if day == "" {
-		return
-	}
-	dates := make(map[string]string, len(st.FX))
-	for code := range st.FX {
-		dates[code] = st.FXDates[code]
-		if dates[code] == "" {
-			dates[code] = day
-		}
-	}
-	st.FXDates = dates
-}
-
-// settingsDays caches settingsDay by the blob of sales.yaml: the walk reads
-// the history and a reload must not repeat it.
-var settingsDays sync.Map
-
-// settingsDayWalk bounds the walk through the history.
-const settingsDayWalk = 50000
-
-// settingsDay is the day (UTC) the settings file took its current content:
-// the oldest commit of the head's first-parent line that still holds the
-// blob without a break.
-func settingsDay(head *object.Commit, blob plumbing.Hash) string {
-	if v, ok := settingsDays.Load(blob); ok {
-		return v.(string)
-	}
-	c := head
-	for i := 0; i < settingsDayWalk && c.NumParents() > 0; i++ {
-		p, err := c.Parent(0)
-		if err != nil {
-			break
-		}
-		f, err := p.File(settingsPath)
-		if err != nil || f.Hash != blob {
-			break
-		}
-		c = p
-	}
-	day := c.Committer.When.UTC().Format("2006-01-02")
-	settingsDays.Store(blob, day)
-	return day
 }
 
 // Data is a copy of the dataset: the caller may keep and change it.
@@ -513,6 +331,7 @@ func (s *Store) applyHeld(actor, summary string, c Change) error {
 	return s.db.CommitHeld(actor, summary, writes, func() {
 		s.applyLocked(c, newPaths)
 		s.version++
+		s.advanceSettingsRun(c.Settings != nil)
 	})
 }
 
@@ -652,27 +471,40 @@ func (s *Store) applyLocked(c Change, newPaths map[string]string) {
 	}
 }
 
-// upsert replaces records by id, appends new ones and drops the deleted.
+// upsert replaces records by id, appends new ones and drops the deleted. A
+// kind the change does not touch keeps its list; otherwise the result is a
+// new list, so a slice someone still reads never changes.
 func upsert[T any](xs, put []T, id func(T) string, drop []string) []T {
-	gone := map[string]bool{}
+	if len(put)+len(drop) == 0 {
+		return xs
+	}
+	gone := make(map[string]bool, len(drop))
 	for _, d := range drop {
 		gone[d] = true
 	}
-	idx := map[string]int{}
+	// at is where each record put stands in out, -1 while it does not.
+	at := make(map[string]int, len(put))
+	for _, x := range put {
+		at[id(x)] = -1
+	}
 	out := make([]T, 0, len(xs)+len(put))
 	for _, x := range xs {
-		if gone[id(x)] {
+		k := id(x)
+		if gone[k] {
 			continue
 		}
-		idx[id(x)] = len(out)
+		if _, ok := at[k]; ok {
+			at[k] = len(out)
+		}
 		out = append(out, x)
 	}
 	for _, x := range put {
-		if i, ok := idx[id(x)]; ok {
+		k := id(x)
+		if i := at[k]; i >= 0 {
 			out[i] = x
 			continue
 		}
-		idx[id(x)] = len(out)
+		at[k] = len(out)
 		out = append(out, x)
 	}
 	return out

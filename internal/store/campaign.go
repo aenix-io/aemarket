@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 
@@ -310,13 +311,18 @@ func (s *Store) applyCampaigns(c CRMChange) {
 	if c.MailTemplates != nil {
 		d.MailTemplates = append([]model.MailTemplate(nil), *c.MailTemplates...)
 	}
+	if len(c.Campaigns)+len(c.CampaignResults)+len(c.DeleteCampaigns) == 0 {
+		return
+	}
 	puts := make([]model.Campaign, 0, len(c.Campaigns))
 	for _, x := range c.Campaigns {
 		cached := s.cachedCampaign(x.ID)
 		x.Recipients = cached.Recipients
 		puts = append(puts, x)
 	}
-	d.Campaigns = upsert(d.Campaigns, puts, func(x model.Campaign) string { return x.ID }, c.DeleteCampaigns)
+	// upsert keeps the list as it is when only results came; what follows
+	// changes its records in place, so it needs a list of its own.
+	d.Campaigns = slices.Clone(upsert(d.Campaigns, puts, func(x model.Campaign) string { return x.ID }, c.DeleteCampaigns))
 	for i := range d.Campaigns {
 		x := &d.Campaigns[i]
 		if rs, ok := merged[x.ID]; ok {
