@@ -159,3 +159,40 @@ func TestSeatsAreTheUsersWhoCanWork(t *testing.T) {
 		t.Fatalf("seats: %v", got)
 	}
 }
+
+// TestPortalRight: only the role, a custom role with the verb and the
+// administrator's right decide what guests see.
+func TestPortalRight(t *testing.T) {
+	p := Policy{
+		Users:    map[string]User{"adm": {GitHub: "adm"}, "vera": {GitHub: "Vera"}, "ed": {GitHub: "ed"}, "guard": {Emails: []string{"Guard@x.example"}}, "out": {GitHub: "out"}, "mailonly": {Emails: []string{"m@x.example"}}},
+		Admins:   []string{"adm"},
+		Bindings: []Binding{{Role: "portal", Users: []string{"vera"}}, {Role: "editor", Users: []string{"ed", "mailonly"}}, {Role: "gate", Users: []string{"guard"}}},
+		Roles:    map[string]Role{"gate": {Verbs: []string{"portal"}}},
+	}
+	if err := p.Validate(nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]Grant{
+		"adm": {View: true, Edit: true, Admin: true, Portal: true}, "vera": {View: true, Edit: true, Portal: true},
+		"ed": {View: true, Edit: true}, "guard": {View: true, Portal: true}, "out": {},
+	} {
+		want.User, want.Admitted = id, true
+		// An empty bootstrap principal, as an unset variable gives, is nobody.
+		if g := p.GrantOf(id, []string{""}); g != want {
+			t.Errorf("%s: %+v, want %+v", id, g, want)
+		}
+	}
+	if g := p.GrantOf("mailonly", []string{""}); g.Admin || g.Portal {
+		t.Errorf("a user without a GitHub login became %+v", g)
+	}
+	if g := p.GrantOf("stranger", nil); g != (Grant{}) {
+		t.Errorf("a stranger: %+v", g)
+	}
+	if g := p.GrantOf("boot", []string{"github:boot"}); !g.Portal {
+		t.Errorf("a bootstrap administrator: %+v", g)
+	}
+	p.Roles["portal"] = Role{Verbs: []string{"view"}}
+	if err := p.Validate(nil); err == nil {
+		t.Error("the built-in role was redefined")
+	}
+}

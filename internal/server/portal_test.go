@@ -125,6 +125,15 @@ func TestPortalDecisionsNeedBrowser(t *testing.T) {
 			if rec := w.rest(w.tokens[login], method, path, body); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "browserRequired") {
 				t.Errorf("%s with %s's token: %d %s", route, login, rec.Code, rec.Body)
 			}
+			// A program can write any Origin beside its token.
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer "+w.tokens[login])
+			r.Header.Set("Origin", market)
+			rec := httptest.NewRecorder()
+			w.s.Handler().ServeHTTP(rec, r)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "browserRequired") {
+				t.Errorf("%s with %s's token and our Origin: %d %s", route, login, rec.Code, rec.Body)
+			}
 		}
 		for _, origin := range []string{"", "null", "https://evil.test", market + ".evil.test"} {
 			if code, out := w.browser("vera", origin, method, path, body); code != http.StatusForbidden {

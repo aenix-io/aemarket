@@ -10,6 +10,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/crmapi"
+	"github.com/aenix-io/aemarket/pkg/platform/access"
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
@@ -245,4 +246,48 @@ func TestLinkPartner(t *testing.T) {
 	}
 	_, err = w.crm.LinkPartner("tim", "nobody", w.bridgewell.ID)
 	is(t, err, crmapi.ErrNotFound)
+}
+
+func TestEmployees(t *testing.T) {
+	w := setup(t)
+	p := access.Policy{Admins: []string{"tim"}, Users: map[string]access.User{
+		"tim": {Name: "Tim Admin", GitHub: "tim"}, "vera": {GitHub: "vera", Emails: []string{"vera@seller.example"}}, "gone": {GitHub: "gone"},
+	}, Bindings: []access.Binding{{Role: "portal", Users: []string{"vera"}}}}
+	if err := w.Store.SetPolicy("tim", p); err != nil {
+		t.Fatal(err)
+	}
+	want := []crmapi.Employee{{Login: "tim", Name: "Tim Admin", Portal: true, Admin: true}, {Login: "vera", Name: "vera", Email: "vera@seller.example", Portal: true}}
+	if got := salestest.Must[[]crmapi.Employee](t)(w.crm.Employees()); !slices.Equal(got, want) {
+		t.Errorf("employees %+v, want %+v", got, want)
+	}
+	for _, login := range []string{"", "gone", "stranger"} {
+		_, err := w.crm.Employee(login)
+		is(t, err, crmapi.ErrNotFound)
+	}
+}
+
+func TestOtherDomain(t *testing.T) {
+	w := setup(t)
+	bare := salestest.Must[crmapi.Company](t)(w.crm.CreateCompany("tim", crmapi.NewCompany{Name: "No domain"}))
+	for _, c := range []struct {
+		email, company string
+		other, free    bool
+	}{
+		{"a@acme.co.uk", w.acme.ID, false, false},
+		{"a@mail.acme.co.uk", w.acme.ID, false, false},
+		{"a@acme.uk", w.acme.ID, true, false},
+		{"a@other.co.uk", w.acme.ID, true, false},
+		{"a@gmail.com", w.acme.ID, false, true},
+		{"a@acme.co.uk", bare.ID, true, false},
+		{"", w.acme.ID, false, false},
+	} {
+		p := salestest.Must[sales.Person](t)(w.Svc.CreatePerson("tim", service.PersonInput{Name: str("X " + c.email + c.company), Email: &c.email, CompanyID: &c.company}))
+		got := salestest.Must[crmapi.Person](t)(w.crm.Person(p.ID))
+		if got.OtherDomain != c.other || got.FreeMail != c.free {
+			t.Errorf("%s at %s: %+v", c.email, c.company, got)
+		}
+		if err := w.Svc.DeletePerson("tim", p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
