@@ -49,15 +49,18 @@ export function warningText(w: AddressWarning, p: PortalCandidate, company: stri
  *  tab only when a portal is connected. */
 export function PortalTab({ company, portal }: { company: { id: string; name: string; domain?: string }; portal: Load<CompanyPortal> }) {
   const { data, error, reload } = portal;
-  // While something waits for the portal, the page follows it.
-  const waiting = !!data && (data.links.some((l) => l.state !== "ok") || data.spaces.some((s) => s.members.some((m) => m.unconfirmed)));
+  // While something waits for the portal, the page follows it closely; it
+  // looks now and then whether an invited person has signed in.
+  const members = data?.spaces.flatMap((s) => s.members) ?? [];
+  const waiting = !!data && (data.links.some((l) => l.state !== "ok") || members.some((m) => m.unconfirmed));
+  const every = waiting ? 3000 : members.some((m) => m.state === "invited") ? 15_000 : 0;
   useEffect(() => {
-    if (!waiting) {
+    if (every === 0) {
       return;
     }
-    const t = window.setInterval(() => void reload(), 3000);
+    const t = window.setInterval(() => void reload(), every);
     return () => window.clearInterval(t);
-  }, [waiting, reload]);
+  }, [every, reload]);
   if (!data) {
     return error ? <ErrorState text={`The portals could not be loaded: ${errorText(error)}`} onRetry={() => void reload()} /> : <Skeleton shape="row" count={4} columns={3} />;
   }
