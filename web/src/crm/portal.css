@@ -1,0 +1,31 @@
+/* The Portal tab of a company. */
+.pt { display: flex; flex-direction: column; gap: var(--s-6); padding-top: var(--s-3); }
+.pt-face { display: flex; flex-direction: column; gap: var(--s-3); }
+.pt-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.pt-head h3 { margin: 0; font: var(--t-h2); }
+.pt-head .ui-btn { margin-left: auto; }
+.pt-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); font: var(--t-ui); color: var(--fg-muted); }
+.pt-line strong { color: var(--fg); font-weight: 600; }
+.pt-note { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-2); background: var(--warning-soft); font: var(--t-ui); color: var(--fg); }
+.pt-note ul { margin: var(--s-2) 0; padding-left: var(--s-5); }
+.pt-note p { margin: 0 0 var(--s-2); }
+.pt-note p:last-child { margin-bottom: 0; }
+.pt-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.pt-member { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: center; padding: var(--s-2) 0; border-bottom: 1px solid var(--line-soft); }
+.pt-who { min-width: 0; font: var(--t-ui); }
+.pt-who > div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-2); overflow-wrap: anywhere; }
+.pt-name { font-weight: 600; color: var(--fg); }
+.pt-actions { display: flex; flex-wrap: wrap; gap: var(--s-1); justify-content: flex-end; }
+.pt-extra { grid-column: 2 / -1; margin: 0; font: var(--t-small); color: var(--fg-muted); }
+.pt-closed summary { font: var(--t-ui); color: var(--fg-muted); cursor: pointer; }
+.pt-form { display: flex; flex-direction: column; gap: var(--s-3); }
+.pt-form .ui-form-row { grid-template-columns: 112px 1fr; }
+.pt-form p { margin: 0; font: var(--t-ui); }
+
+@media (max-width: 640px) {
+  .pt-member { grid-template-columns: 28px minmax(0, 1fr); }
+  .pt-actions { grid-column: 2; justify-content: flex-start; }
+  .pt-actions .ui-btn, .pt-head .ui-btn { min-height: 44px; }
+  .pt-head .ui-btn { margin-left: 0; }
+  .pt-form .ui-form-row { grid-template-columns: 1fr; }
+}

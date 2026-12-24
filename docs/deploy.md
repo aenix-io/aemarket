@@ -234,6 +234,30 @@ Register `https://market.example.com/hooks/pipedrive` for deal changes and set
 HTTP Basic auth matching `AEMARKET_PIPEDRIVE_WEBHOOK_USER` and
 `AEMARKET_PIPEDRIVE_WEBHOOK_PASSWORD`. Without a password this route is disabled.
 
+## Client and partner portals
+
+The portals are a program of their own
+([tym83/portal](https://github.com/tym83/portal)). The CRM keeps who may enter
+them and calls them; they never call the CRM. How it works is in
+[design/portal.md](design/portal.md).
+
+Make a key for each face with `portal key --face=client --app=crm`, give it to
+the portal and to the CRM, and set for each face:
+
+| Variable | Meaning |
+|---|---|
+| `AEMARKET_PORTAL_CLIENT_URL` | The portal's internal address, `https://<release>-client-internal.<namespace>.svc`. |
+| `AEMARKET_PORTAL_CLIENT_KEY_FILE` | The file with the CRM's key for this face. It is read at every call, so a replaced key needs no restart. |
+| `AEMARKET_PORTAL_CLIENT_CA_FILE` | `ca.crt` of the portal's Secret `<release>-internal-ca`. The certificate is always verified. |
+| `AEMARKET_PORTAL_CLIENT_ADDRESS` | The address clients open, shown to employees. |
+
+The partner face has the same four with `PARTNER`. In the chart the files come
+through `extraVolumes` and `extraVolumeMounts`, the variables through
+`extraEnv`. The portal's network policy must admit the CRM's pods.
+
+An administrator may always invite guests. Give other employees the role
+**Editor and portals** in Access.
+
 ## Local demo
 
 ```sh
