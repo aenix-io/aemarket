@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +16,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/mcptools"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/platform/assistant"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 // AssistantPrefix is where the personal assistant's routes live; a reader
@@ -156,6 +158,33 @@ func decodeTask(raw json.RawMessage) (taskInput, error) {
 	return in, nil
 }
 
+// sayTask tells the user everything a proposed task will hold.
+func (s *Server) sayTask(in taskInput) (string, error) {
+	out := fmt.Sprintf("Create the task “%s”", in.Subject)
+	if in.Due != "" {
+		out += " due " + in.Due
+	}
+	if in.DealID != "" {
+		d, err := s.svc.Deal(in.DealID)
+		if err != nil {
+			return "", fmt.Errorf("the deal: %w", err)
+		}
+		out += fmt.Sprintf(" for the deal “%s”", d.Title)
+	}
+	if in.CompanyID != "" {
+		cs := s.svc.View().Companies
+		i := slices.IndexFunc(cs, func(c model.CompanyView) bool { return c.ID == in.CompanyID })
+		if i < 0 {
+			return "", fmt.Errorf("there is no company %q", in.CompanyID)
+		}
+		out += " about " + cs[i].Name
+	}
+	if in.Note != "" {
+		out += ", with the note: " + in.Note
+	}
+	return out, nil
+}
+
 func (s *Server) assistantProduct() assistant.Product {
 	p := s.salesProduct()
 	if s.cfg.Portal != nil {
@@ -187,11 +216,7 @@ func (s *Server) salesProduct() assistant.Product {
 				if err != nil {
 					return "", err
 				}
-				out := fmt.Sprintf("Create the task “%s”", in.Subject)
-				if in.Due != "" {
-					out += " due " + in.Due
-				}
-				return out, nil
+				return s.sayTask(in)
 			},
 			Apply: func(_ context.Context, c assistant.Caller, raw json.RawMessage) (json.RawMessage, error) {
 				in, err := decodeTask(raw)

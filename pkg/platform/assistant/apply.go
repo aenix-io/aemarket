@@ -180,6 +180,9 @@ func (a *Assistant) applyKind(ctx context.Context, c Caller, p Proposal) (Change
 		if !act.allowed(c) {
 			return ch, forbidden("this account does not have the right to make this change")
 		}
+		if err := act.checkInput(p.Payload); err != nil {
+			return ch, badRequest("%s", err.Error())
+		}
 		if _, err := act.Summarize(c, p.Payload); err != nil {
 			return ch, badRequest("%s", err.Error())
 		}
