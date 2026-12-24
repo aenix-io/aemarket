@@ -5,7 +5,7 @@ name: Mutation testing
 
 on:
   pull_request:
-    paths: ["**.go"]
+    paths: ["**.go", hack/mutate-changed.sh, .github/workflows/mutation.yml]
 
 permissions:
   contents: read
