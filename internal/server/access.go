@@ -40,7 +40,7 @@ func (s *Server) authConfig() authn.Config {
 
 // visitorOf is the service's view of a signed-in identity.
 func visitorOf(id authn.Identity) service.Visitor {
-	return service.Visitor{Login: id.Login, CanRead: id.View, CanWrite: id.Edit, CanAdmin: id.Admin, Reviewer: id.Review}
+	return service.Visitor{Login: id.Login, CanRead: id.View, CanWrite: id.Edit, CanAdmin: id.Admin, Reviewer: id.Review, CanPortal: id.Portal}
 }
 
 // visitor is who calls: on /api/ a script by the bearer token it got from

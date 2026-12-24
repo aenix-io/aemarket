@@ -1,6 +1,10 @@
-/** review: score the calls for papers that list the visitor among their
+/** portal: decide what guests of the client and partner portals see.
+ *  review: score the calls for papers that list the visitor among their
  *  reviewers, and nothing else (the built-in role "reviewer"). */
-export type Verb = "view" | "edit" | "admin" | "review";
+export type Verb = "view" | "edit" | "admin" | "review" | "portal";
+
+/** builtInRoles: the roles every policy has; the rest are its own. */
+export const builtInRoles = ["viewer", "editor", "portal", "reviewer"];
 export interface AccessUser {
   /** name: how the interface shows the person; empty shows the sign-in name. */
   name?: string;
@@ -25,6 +29,7 @@ export interface Principal {
   edit: boolean;
   admin: boolean;
   review?: boolean;
+  portal?: boolean;
   bootstrap: boolean;
 }
 export interface Review {

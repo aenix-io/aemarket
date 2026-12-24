@@ -26,6 +26,8 @@ type Caller struct {
 	Read  bool
 	Write bool
 	Admin bool
+	// Portal is the right to decide what guests of the portals see.
+	Portal bool
 }
 
 // Product is what a product registers: who it is, what its data means and
@@ -54,8 +56,9 @@ type Action struct {
 	Name        string
 	Description string
 	InputSchema json.RawMessage
-	// NeedsWrite: only a caller with edit rights may propose or apply it.
-	NeedsWrite bool
+	// NeedsWrite: only a caller with edit rights may propose or apply it;
+	// NeedsPortal: only one with the right to decide what guests see.
+	NeedsWrite, NeedsPortal bool
 	// Summarize validates the input and says what applying it will do.
 	Summarize func(c Caller, input json.RawMessage) (string, error)
 	// Apply makes the change as the caller and returns what undoes it.
@@ -113,6 +116,11 @@ func New(cfg Config) *Assistant {
 
 // Product is the registered product.
 func (a *Assistant) Product() Product { return a.cfg.Product }
+
+// allowed reports whether the caller may propose and apply the action.
+func (act Action) allowed(c Caller) bool {
+	return (!act.NeedsWrite || c.Write) && (!act.NeedsPortal || c.Portal)
+}
 
 func newID() string {
 	b := make([]byte, 10)

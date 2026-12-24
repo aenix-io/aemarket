@@ -29,6 +29,14 @@ export function bellCount(d: BellData): number {
   return d.reminders.filter((r) => !r.seen).length + d.unseen;
 }
 
+/** hrefOf: where a notification leads, "" for none. */
+function hrefOf(n: Notification): string {
+  if (n.kind === "portal" && n.company_id) {
+    return `${crmHref("accounts", n.company_id)}?tab=portal`;
+  }
+  return n.deal_id ? crmHref("deals", n.deal_id) : "";
+}
+
 export function CrmBell({ navigate, today, initial }: { navigate: (href: string) => void; today: string; initial?: BellData }) {
   const toast = useToast();
   const [data, setData] = useState<BellData>(initial ?? { reminders: [], notifications: [], unseen: 0 });
@@ -172,7 +180,7 @@ export function CrmBell({ navigate, today, initial }: { navigate: (href: string)
                     <li key={n.id} className={`dl-bell-item${n.seen_at ? "" : " dl-bell-new"}`}>
                       <Icon name={n.mail_error ? "alert" : n.form_id ? "inbox" : "bell"} size={14} />
                       <div className="dl-bell-main">
-                        <button type="button" className="dl-link" disabled={!n.deal_id} onClick={() => n.deal_id && navigate(crmHref("deals", n.deal_id))}>
+                        <button type="button" className="dl-link" disabled={!hrefOf(n)} onClick={() => navigate(hrefOf(n))}>
                           {n.subject}
                         </button>
                         {(n.body || n.mail_error) && <span className={n.mail_error ? "ui-danger-text" : "ui-faint"}>{n.mail_error ?? n.body}</span>}

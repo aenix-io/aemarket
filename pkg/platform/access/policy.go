@@ -41,7 +41,9 @@ type Policy struct {
 
 // Grant is the current effective access for a principal. Review is the
 // reviewer role's verb: the CFP review of the forms that name the user as
-// a reviewer, and nothing else of the CRM.
+// a reviewer, and nothing else of the CRM. Portal is the right to decide
+// what guests of the client and partner portals see: to invite them, to
+// publish and to close access. An administrator always has it.
 type Grant struct {
 	User     string `json:"user"`
 	Admitted bool   `json:"admitted"`
@@ -49,6 +51,7 @@ type Grant struct {
 	Edit     bool   `json:"edit"`
 	Admin    bool   `json:"admin"`
 	Review   bool   `json:"review"`
+	Portal   bool   `json:"portal"`
 }
 
 // Role is the name of the strongest access a grant gives: admin, editor,
@@ -68,7 +71,14 @@ func (g Grant) Role() string {
 }
 
 // The verbs a role may hold.
-var verbs = []string{"view", "edit", "admin", "review"}
+var verbs = []string{"view", "edit", "admin", "review", verbPortal}
+
+// verbPortal is the verb of Grant.Portal; whoever decides what a guest sees
+// must see it first, so it includes viewing. The built-in role of the same
+// name is an editor who also has this right.
+const verbPortal = "portal"
+
+var portalVerbs = []string{"view", "edit", verbPortal}
 
 func (p Policy) role(name string) (Role, bool) {
 	switch name {
@@ -78,6 +88,8 @@ func (p Policy) role(name string) (Role, bool) {
 		return Role{[]string{"view", "edit"}}, true
 	case "reviewer":
 		return Role{[]string{"review"}}, true
+	case verbPortal:
+		return Role{portalVerbs}, true
 	}
 	r, ok := p.Roles[name]
 	return r, ok
@@ -106,7 +118,7 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 			}
 		}
 	}
-	if slices.Contains(bootstrap, principal) {
+	if principal != "" && slices.Contains(bootstrap, principal) {
 		g.Admitted = true
 		g.Admin = true
 	}
@@ -147,6 +159,9 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 				g.Admin = true
 			case "review":
 				g.Review = true
+			case verbPortal:
+				g.View = true
+				g.Portal = true
 			}
 		}
 	}
@@ -160,7 +175,31 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 		g.View = true
 		g.Edit = true
 	}
+	g.Portal = g.Portal || g.Admin
 	return g
+}
+
+// GrantOf is the access of a user known by id: the policy's user with their
+// GitHub account and addresses, else the GitHub account of that name. The
+// rights someone has only through a GitHub organization cannot be told
+// without their sign-in, so they are missing here.
+func (p Policy) GrantOf(id string, bootstrap []string) Grant {
+	u, ok := p.Users[id]
+	if !ok {
+		return p.Resolve("github:"+strings.ToLower(id), nil, nil, bootstrap)
+	}
+	emails := make([]string, len(u.Emails))
+	for i, e := range u.Emails {
+		emails[i] = strings.ToLower(e)
+	}
+	principal := ""
+	switch {
+	case u.GitHub != "":
+		principal = "github:" + strings.ToLower(u.GitHub)
+	case len(emails) > 0:
+		principal = "oidc:" + emails[0]
+	}
+	return p.Resolve(principal, emails, nil, bootstrap)
 }
 
 // MaxNameLen is the longest display name a user may have, in characters.
@@ -263,7 +302,7 @@ func (p Policy) Validate(bootstrap []string) error {
 	for name, r := range p.Roles {
 		for _, v := range r.Verbs {
 			if !slices.Contains(verbs, v) {
-				return problem("roles/"+name, "A role can only allow viewing, editing, administering and reviewing.")
+				return problem("roles/"+name, "A role can only allow viewing, editing, administering, reviewing and managing the portals.")
 			}
 		}
 		if name == "viewer" && !slices.Equal(r.Verbs, []string{"view"}) {
@@ -274,6 +313,9 @@ func (p Policy) Validate(bootstrap []string) error {
 		}
 		if name == "reviewer" && !slices.Equal(r.Verbs, []string{"review"}) {
 			return problem("roles/"+name, "cannot redefine reviewer")
+		}
+		if name == verbPortal && !slices.Equal(r.Verbs, portalVerbs) {
+			return problem("roles/"+name, "The portal role is built in and cannot be changed.")
 		}
 	}
 	for i, b := range p.Bindings {

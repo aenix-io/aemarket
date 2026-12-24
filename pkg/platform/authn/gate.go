@@ -65,6 +65,8 @@ type Identity struct {
 	// Login is the policy's user id.
 	Login                     string
 	View, Edit, Admin, Review bool
+	// Portal is the right to decide what guests of the portals see.
+	Portal bool
 	// Bearer is set when the identity came from an MCP bearer token.
 	Bearer bool
 }
@@ -76,7 +78,7 @@ func (i Identity) Role() string {
 }
 
 func identity(g access.Grant, bearer bool) Identity {
-	return Identity{Login: g.User, View: g.View, Edit: g.Edit, Admin: g.Admin, Review: g.Review, Bearer: bearer}
+	return Identity{Login: g.User, View: g.View, Edit: g.Edit, Admin: g.Admin, Review: g.Review, Portal: g.Portal, Bearer: bearer}
 }
 
 // Gate signs people and MCP clients in and tells who calls.
@@ -163,7 +165,7 @@ func (gate *Gate) admitted(session persistedSession) bool {
 // dev user with DevLogin. An error means not signed in.
 func (gate *Gate) Visitor(r *http.Request) (Identity, error) {
 	if gate.cfg.DevLogin != "" {
-		return Identity{Login: gate.cfg.DevLogin, View: true, Edit: true, Admin: true}, nil
+		return Identity{Login: gate.cfg.DevLogin, View: true, Edit: true, Admin: true, Portal: true}, nil
 	}
 	cookie, err := r.Cookie(gate.sessionCookie())
 	if err != nil {

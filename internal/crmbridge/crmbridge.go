@@ -67,7 +67,7 @@ func (b *Bridge) Person(id string) (crmapi.Person, error) {
 	if i < 0 {
 		return crmapi.Person{}, fmt.Errorf("person %q: %w", id, crmapi.ErrNotFound)
 	}
-	return person(ps[i]), nil
+	return person(b.st.Data(), ps[i]), nil
 }
 
 // People implements crmapi.CRM.
@@ -80,7 +80,7 @@ func (b *Bridge) People(companyID string) ([]crmapi.Person, error) {
 	var out []crmapi.Person
 	for _, p := range d.People {
 		if p.CompanyID == c.ID {
-			out = append(out, person(p))
+			out = append(out, person(d, p))
 		}
 	}
 	slices.SortFunc(out, func(a, b crmapi.Person) int {
@@ -88,6 +88,61 @@ func (b *Bridge) People(companyID string) ([]crmapi.Person, error) {
 	})
 	return out, nil
 }
+
+// Deals implements crmapi.CRM.
+func (b *Bridge) Deals(companyID string) ([]crmapi.Deal, error) {
+	d := b.st.Data()
+	c, err := findCompany(d, companyID)
+	if err != nil {
+		return nil, err
+	}
+	var out []crmapi.Deal
+	for _, x := range sales.DealsWithoutProposals(d) {
+		if x.CompanyID == c.ID {
+			out = append(out, deal(x))
+		}
+	}
+	return out, nil
+}
+
+// Employee implements crmapi.CRM.
+func (b *Bridge) Employee(login string) (crmapi.Employee, error) {
+	x, ok := b.svc.StaffMember(login)
+	if !ok {
+		return crmapi.Employee{}, fmt.Errorf("employee %q: %w", login, crmapi.ErrNotFound)
+	}
+	return crmapi.Employee(x), nil
+}
+
+// Employees implements crmapi.CRM.
+func (b *Bridge) Employees() ([]crmapi.Employee, error) {
+	xs, err := b.svc.StaffMembers()
+	if err != nil {
+		return nil, fmt.Errorf("employees: %w", err)
+	}
+	out := make([]crmapi.Employee, len(xs))
+	for i, x := range xs {
+		out[i] = crmapi.Employee(x)
+	}
+	return out, nil
+}
+
+// Notify implements crmapi.CRM.
+func (b *Bridge) Notify(n crmapi.Notice) error {
+	return b.svc.NotifyPortal(n.Login, n.Subject, n.Body, n.CompanyID)
+}
+
+// PlanTask implements crmapi.CRM.
+func (b *Bridge) PlanTask(t crmapi.Task) error {
+	in := service.ActivityInput{Subject: &t.Subject, Note: &t.Note, Due: &t.Due, Owner: &t.Owner, CompanyID: &t.CompanyID, PersonIDs: &t.PersonIDs}
+	if _, err := b.svc.CreateActivity(t.Actor, in); err != nil {
+		return refusal(err)
+	}
+	return nil
+}
+
+// Version implements crmapi.CRM.
+func (b *Bridge) Version() uint64 { return b.st.Version() }
 
 // Deal implements crmapi.CRM.
 func (b *Bridge) Deal(id string) (crmapi.Deal, error) {
@@ -243,10 +298,17 @@ func company(c sales.Company) crmapi.Company {
 	return crmapi.Company{ID: c.ID, Name: c.Name, Domain: c.Domain}
 }
 
-func person(p sales.Person) crmapi.Person {
+func person(d sales.Dataset, p sales.Person) crmapi.Person {
+	at := sales.EmailDomain(p.Email)
+	free := sales.IsFreeMailDomain(at)
+	own := ""
+	if c, err := findCompany(d, p.CompanyID); err == nil {
+		own = registrable(c.Domain)
+	}
 	return crmapi.Person{
-		ID: p.ID, Name: p.Name, Title: p.Title, Email: p.Email, FreeMail: sales.IsFreeMailDomain(sales.EmailDomain(p.Email)),
-		CompanyID: p.CompanyID, Excluded: p.Excluded != nil,
+		ID: p.ID, Name: p.Name, Title: p.Title, Email: p.Email, FreeMail: free,
+		OtherDomain: at != "" && !free && (own == "" || registrable(at) != own),
+		CompanyID:   p.CompanyID, Excluded: p.Excluded != nil,
 	}
 }
 

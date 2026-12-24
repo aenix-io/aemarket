@@ -307,6 +307,9 @@ func (s *Service) Merge(actor string, in MergeInput) (MergeResult, error) {
 					Version: store.Version(c.rec), Current: withVersion(c.rec)}
 			}
 		}
+		if err := s.guardMerge(in); err != nil {
+			return store.Change{}, err
+		}
 		p, err := planMerge(d, in)
 		if err != nil {
 			return store.Change{}, err

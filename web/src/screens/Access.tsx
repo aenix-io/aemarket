@@ -4,6 +4,7 @@ import { HelpTip } from "../HelpTip";
 import { Select, type Option } from "../ui";
 import {
   addIdentity,
+  builtInRoles,
   emptyPolicy,
   normalizePolicy,
   removeUser,
@@ -23,6 +24,7 @@ export function roleWords(role: string): string {
   if (role === "editor") return "Editor";
   if (role === "admin") return "Administrator";
   if (role === "reviewer") return "Reviewer";
+  if (role === "portal") return "Editor and portals";
   return role;
 }
 
@@ -31,6 +33,7 @@ const verbWords: Record<Verb, string> = {
   edit: "edit",
   admin: "administer",
   review: "review CFP submissions",
+  portal: "manage the portals",
 };
 
 /** canWords: what a person may do, as a phrase: "View and edit". */
@@ -50,6 +53,8 @@ export function roleHint(role: string, policy?: Policy): string {
     return "Looks at all sales, CRM and content data and changes nothing.";
   if (role === "editor")
     return "Looks at everything and makes changes, but not to settings or access.";
+  if (role === "portal")
+    return "Does what an editor does, and invites clients and partners to their portals.";
   if (role === "reviewer")
     return "Scores only the calls for papers that name them, with the speakers hidden, and sees nothing else.";
   if (role === "admin")
@@ -63,10 +68,10 @@ export function roleHint(role: string, policy?: Policy): string {
  *  administrator; a role of the policy is "role:<name>". */
 export function roleChoices(policy: Policy): Option[] {
   const custom = Object.keys(policy.roles).filter(
-    (r) => !["viewer", "editor", "reviewer"].includes(r),
+    (r) => !builtInRoles.includes(r),
   );
   return [
-    ...["viewer", "editor", "reviewer"].map((r) => ({
+    ...builtInRoles.map((r) => ({
       value: `role:${r}`,
       label: roleWords(r),
       hint: roleHint(r, policy),
@@ -228,12 +233,8 @@ export function AccessScreen() {
     setMessage("");
   };
   const roles = [
-    "viewer",
-    "editor",
-    "reviewer",
-    ...Object.keys(policy.roles).filter(
-      (r) => !["viewer", "editor", "reviewer"].includes(r),
-    ),
+    ...builtInRoles,
+    ...Object.keys(policy.roles).filter((r) => !builtInRoles.includes(r)),
   ];
   const options = roles.map((role) => (
     <option key={role} value={role}>
@@ -676,11 +677,11 @@ export function AccessScreen() {
             <HelpTip id="access.custom_roles" />
           </p>
           {Object.entries(policy.roles)
-            .filter(([name]) => !["viewer", "editor", "reviewer"].includes(name))
+            .filter(([name]) => !builtInRoles.includes(name))
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>
-                {(["view", "edit", "admin"] as Verb[]).map((verb) => (
+                {(["view", "edit", "admin", "portal"] as Verb[]).map((verb) => (
                   <label key={verb}>
                     <input
                       type="checkbox"
@@ -803,7 +804,7 @@ export function AccessScreen() {
                 </td>
                 <td>
                   {canWords(
-                    (["view", "edit", "admin", "review"] as const).filter((v) => row[v]),
+                    (["view", "edit", "admin", "review", "portal"] as const).filter((v) => row[v]),
                   )}
                 </td>
               </tr>

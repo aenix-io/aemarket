@@ -164,7 +164,7 @@ func (s *Server) assistantProduct() assistant.Product {
 		Catalog: assistantCatalog,
 		Prompts: assistantPrompts,
 		Tools: func(ctx context.Context, c assistant.Caller) (assistant.Toolset, error) {
-			v := service.Visitor{Login: c.Login, CanRead: c.Read, CanWrite: c.Write, CanAdmin: c.Admin}
+			v := service.Visitor{Login: c.Login, CanRead: c.Read, CanWrite: c.Write, CanAdmin: c.Admin, CanPortal: c.Portal}
 			srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
 			mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
 			return assistant.MCPTools(ctx, srv, assistantReadTools)
@@ -247,18 +247,7 @@ func (s *Server) canRead(login string) bool {
 	if err != nil {
 		return false
 	}
-	if u, ok := p.Users[login]; ok {
-		var emails []string
-		for _, e := range u.Emails {
-			emails = append(emails, strings.ToLower(e))
-		}
-		principal := ""
-		if u.GitHub != "" {
-			principal = "github:" + strings.ToLower(u.GitHub)
-		}
-		return p.Resolve(principal, emails, nil, s.cfg.Admins).View
-	}
-	return p.Resolve("github:"+strings.ToLower(login), nil, nil, s.cfg.Admins).View
+	return p.GrantOf(login, s.cfg.Admins).View
 }
 
 // newAssistant builds the assistant side of aemarket: the users' spaces,
@@ -302,7 +291,7 @@ func (s *Server) callerOf(v service.Visitor) assistant.Caller {
 			name = n
 		}
 	}
-	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin}
+	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin, Portal: v.CanPortal}
 }
 
 // AssistantConfig is the assistant's setup: the users' spaces in the data

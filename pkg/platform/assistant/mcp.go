@@ -317,7 +317,7 @@ func (a *Assistant) settingsTools(c Caller) []Tool {
 func (a *Assistant) actionTools(c Caller) []Tool {
 	var tools []Tool
 	for _, act := range a.cfg.Product.Actions {
-		if act.NeedsWrite && !c.Write {
+		if !act.allowed(c) {
 			continue
 		}
 		act := act

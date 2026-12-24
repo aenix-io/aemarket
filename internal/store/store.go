@@ -236,9 +236,9 @@ func load(repo *gitstore.Repo, broken *[]BrokenFile, damaged *[]string) (model.D
 		}
 		var derr error
 		switch {
-		case top == "assistant", top == "access":
-			// The users' personal spaces (pkg/platform/assistant) and the
-			// access policy are read elsewhere; here it only counts whether
+		case top == "assistant", top == "access", top == "portal":
+			// The users' personal spaces (pkg/platform/assistant), the access
+			// policy and the portals (internal/portal) are read elsewhere; here it only counts whether
 			// they read.
 			var n yaml.Node
 			derr = yaml.Unmarshal(raw, &n)
