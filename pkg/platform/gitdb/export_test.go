@@ -1,6 +1,8 @@
 package gitdb
 
 import (
+	"context"
+
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/storage"
@@ -31,3 +33,6 @@ func NewStorer(dir string) storage.Storer { return newStorer(dir) }
 
 // NewDirFS is the file system the storers read a repository through.
 func NewDirFS(dir string) billy.Filesystem { return newDirFS(dir) }
+
+// Maintain packs the clone as the background loop does after a push.
+func Maintain(d *DB) error { return d.maintain(context.Background()) }

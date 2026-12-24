@@ -133,12 +133,30 @@ func (s *lockedStorer) reindex() {
 }
 
 func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	if o, err, ok := s.pending(t, h); ok {
+		return o, err
+	}
 	return read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.EncodedObject(t, h)) })
+}
+
+// pending is an object that waits for its ref in memory (objects.go).
+func (s *lockedStorer) pending(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error, bool) { //nolint:revive // ok goes last, as in a map read
+	o, ok := s.objs.get(h)
+	if !ok {
+		return nil, nil, false
+	}
+	if t != plumbing.AnyObject && t != o.Type() {
+		return nil, plumbing.ErrObjectNotFound, true
+	}
+	return o, nil, true
 }
 
 // DeltaObject is the object as its pack stores it, a delta when it is one;
 // the whole object when the delta would close a cycle (deltas.go).
 func (s *lockedStorer) DeltaObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	if o, err, ok := s.pending(t, h); ok {
+		return o, err
+	}
 	o, err := read(s, func() (plumbing.EncodedObject, error) { return inMemory(s.Storage.DeltaObject(t, h)) })
 	if d, ok := o.(plumbing.DeltaObject); err == nil && ok && !s.deltas.add(h, d.BaseHash()) {
 		return s.EncodedObject(t, h)
@@ -168,35 +186,24 @@ func inMemory(o plumbing.EncodedObject, err error) (plumbing.EncodedObject, erro
 	return m, nil
 }
 
-// SetEncodedObject writes a loose object. go-git creates the object's
-// fan-out directory (objects/xx) and then renames the finished temporary
-// file into it; an outside git repack -d removes the fan-out directories it
-// emptied, and when it does so between the two steps the rename fails with
-// "no such file or directory". git itself creates the directory again and
-// renames once more in that case; this does the same by writing the object
-// again, a bounded number of times.
-func (s *lockedStorer) SetEncodedObject(o plumbing.EncodedObject) (h plumbing.Hash, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for range looseWriteAttempts {
-		h, err = s.Storage.SetEncodedObject(o)
-		if !errors.Is(err, fs.ErrNotExist) {
-			return h, err
-		}
-	}
-	return h, err
+// SetEncodedObject takes an object to write. It is on disk once a ref is
+// written after it (objects.go); reads of this storer see it at once.
+func (s *lockedStorer) SetEncodedObject(o plumbing.EncodedObject) (plumbing.Hash, error) {
+	return s.objs.add(o)
 }
 
-// looseWriteAttempts bounds the writes of one loose object whose fan-out
-// directory an outside repack removed meanwhile.
-const looseWriteAttempts = 5
-
 func (s *lockedStorer) HasEncodedObject(h plumbing.Hash) error {
+	if _, ok := s.objs.get(h); ok {
+		return nil
+	}
 	_, err := read(s, func() (struct{}, error) { return struct{}{}, s.Storage.HasEncodedObject(h) })
 	return err
 }
 
 func (s *lockedStorer) EncodedObjectSize(h plumbing.Hash) (int64, error) {
+	if o, ok := s.objs.get(h); ok {
+		return o.Size(), nil
+	}
 	return read(s, func() (int64, error) { return s.Storage.EncodedObjectSize(h) })
 }
 
@@ -245,6 +252,8 @@ func (it *objectIter) Close() { it.hashes = nil }
 // once. The packs are listed anew and after the loose objects: an object a
 // repack moves meanwhile is in one of the two lists.
 func (s *lockedStorer) HashesWithPrefix(prefix []byte) ([]plumbing.Hash, error) {
+	// Listed first: an object that goes to disk meanwhile is found there.
+	waiting := s.objs.withPrefix(prefix)
 	hashes, err := read(s, func() ([]plumbing.Hash, error) {
 		s.reindex()
 		hashes, err := s.Storage.HashesWithPrefix(prefix)
@@ -258,6 +267,7 @@ func (s *lockedStorer) HashesWithPrefix(prefix []byte) ([]plumbing.Hash, error) 
 	if err != nil {
 		return nil, err
 	}
+	hashes = append(hashes, waiting...)
 	slices.SortFunc(hashes, func(a, b plumbing.Hash) int { return bytes.Compare(a[:], b[:]) })
 	return slices.Compact(hashes), nil
 }
@@ -315,7 +325,9 @@ type lockedPackWriter struct {
 	s *lockedStorer
 }
 
-// Close finishes the pack and adds it to the index. go-git's writer adds
+// Close finishes the pack and adds it to the index. The index file and the
+// pack are synced before they get their names and the directory after, the
+// index first (dirfs.go), so the pack is durable when Close returns. go-git's writer adds
 // it to the index map it saw when it was made: a Reindex since then left
 // that map nil, and the write would panic. Looking up an object that is
 // not there builds the index again first.
@@ -324,13 +336,14 @@ func (w *lockedPackWriter) Close() error {
 	defer w.s.mu.Unlock()
 	built := w.s.Storage.HasEncodedObject(plumbing.ZeroHash)
 	err := w.WriteCloser.Close()
-	if !errors.Is(built, plumbing.ErrObjectNotFound) {
-		// The build failed half-way (a repack took a pack from under it):
-		// the pack is on disk, so let the next lookup build the index again.
+	if err != nil || !errors.Is(built, plumbing.ErrObjectNotFound) {
+		// Either the pack did not get to disk, though go-git put it into the
+		// index map all the same, or the build failed half-way (a repack took
+		// a pack from under it): let the next lookup build the index again.
 		w.s.reindex()
 	}
 	return err
 }
 
-// LazyWriter (promoted) writes a new loose object file and touches no
-// shared state, so it needs no lock.
+// LazyWriter (promoted) writes a new loose object file, which dirFS syncs
+// before it gets its name, and touches no shared state, so it needs no lock.

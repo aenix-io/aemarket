@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 )
 
 // ErrNotFound is a blob that is not in the store.
@@ -36,7 +38,7 @@ func New(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("blobstore: no directory")
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "tmp"), 0o750); err != nil {
+	if err := durable.MkdirAll(filepath.Join(dir, "tmp"), 0o750); err != nil {
 		return nil, fmt.Errorf("blobstore: %w", err)
 	}
 	return &Store{dir: dir}, nil
@@ -48,22 +50,20 @@ func (s *Store) Dir() string { return s.dir }
 func (s *Store) path(sha string) string { return filepath.Join(s.dir, sha[:2], sha) }
 
 // Put stores what r yields, at most max bytes (0: no limit), and returns
-// its SHA-256 and size. The same content stored twice is one blob.
+// its SHA-256 and size. The same content stored twice is one blob. The blob
+// is on the disk when Put returns, since the record that names it is.
 func (s *Store) Put(r io.Reader, max int64) (string, int64, error) {
-	tmp, err := os.CreateTemp(filepath.Join(s.dir, "tmp"), "put-*")
+	tmp, err := durable.CreateTemp(filepath.Join(s.dir, "tmp"), "put-*")
 	if err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer tmp.Discard()
 	h := sha256.New()
 	src := r
 	if max > 0 {
 		src = io.LimitReader(r, max+1)
 	}
 	n, err := io.Copy(io.MultiWriter(tmp, h), src)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
 	if err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}
@@ -72,13 +72,12 @@ func (s *Store) Put(r io.Reader, max int64) (string, int64, error) {
 	}
 	sha := hex.EncodeToString(h.Sum(nil))
 	dst := s.path(sha)
-	if _, err := os.Stat(dst); err == nil {
-		return sha, n, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+	// A blob that is there already is replaced by itself: an earlier version
+	// may have left it torn by a power loss.
+	if err := durable.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := tmp.CommitTo(dst); err != nil {
 		return "", 0, fmt.Errorf("blobstore: %w", err)
 	}
 	return sha, n, nil

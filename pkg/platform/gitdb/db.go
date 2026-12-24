@@ -4,9 +4,12 @@
 // replays. The caller keeps its own cache of the data and rebuilds it in
 // Options.Load; the engine knows nothing about what the files hold.
 //
-// A write is acknowledged once it is committed to the clone. The clone is
-// never deleted while it holds a commit: an empty branch ref left by a
-// crash is recovered from the clone's own objects (recover.go).
+// A write is acknowledged once it is committed to the clone and on disk: the
+// objects of the commit are synced before the branch moves to it
+// (objects.go, refs.go). The clone is never deleted while it holds a commit:
+// an empty branch ref left by a crash is recovered from the clone's own
+// objects (recover.go), and a clone whose head does not read is set aside
+// for a repaired copy (recovery.go).
 package gitdb
 
 import (
@@ -26,6 +29,7 @@ import (
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
 
@@ -74,6 +78,12 @@ type DB struct {
 	errMu   sync.Mutex
 	lastErr error
 
+	// health is what is known of the repositories' objects (health.go);
+	// checkMu single-flights the check of the history.
+	healthMu sync.Mutex
+	health   Health
+	checkMu  sync.Mutex
+
 	// Sync and packing (sync.go, maintain.go); zero values are the
 	// defaults.
 	backoffBase, backoffMax       time.Duration
@@ -87,7 +97,8 @@ type DB struct {
 // brings the clone up to the remote; loads it; and pushes what an earlier
 // run acknowledged but did not push. A clone that holds commits is never
 // deleted: an empty branch ref is recovered from its commits (recover.go),
-// and when that fails Open refuses with ErrUnrecoverable.
+// one whose head does not read is replaced by a repaired copy and kept
+// (recovery.go), and when either fails Open refuses with ErrUnrecoverable.
 func Open(ctx context.Context, o Options) (*DB, error) {
 	log := o.Log
 	if log == nil {
@@ -103,67 +114,35 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	}
 	dir, remote, opts := o.Dir, o.Remote, o.Git
 	opts.Dir = dir
-	if err := removeRefTemps(dir); err != nil {
-		return nil, fmt.Errorf("%s: remove the temporary ref files of %s: %w", name, dir, err)
+	if err := prepareDir(dir, name, log); err != nil {
+		return nil, err
 	}
-	storer := newCloneStorer(dir)
-	repo := gitstore.Open(storer, opts)
+	repo, err := openClone(ctx, dir, remote, opts, name, log)
+	if err != nil {
+		return nil, err
+	}
 	if repo.Head().IsZero() {
-		if _, err := repairHead(storer, dir, repo.Branch(), name, log); err != nil {
+		if repo, err = cloneOrInit(ctx, o, opts, name, log); err != nil {
 			return nil, err
-		}
-	}
-	if !repo.Head().IsZero() {
-		if err := dropTornRefs(dir, repo.Branch(), name, log); err != nil {
-			return nil, fmt.Errorf("%s: check the refs of %s: %w", name, dir, err)
-		}
-	}
-	if repo.Head().IsZero() {
-		// No commit here: whatever is on disk is a clone that failed before
-		// it received one, and cloning over it is refused. Start from an
-		// empty dir; nothing written is lost.
-		if err := resetDir(dir); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		storer = newCloneStorer(dir)
-		cloned, err := clone(ctx, storer, remote, opts, name, log)
-		switch {
-		case err == nil:
-			repo = cloned
-		case errors.Is(err, gitstore.ErrEmptyRepository) || errors.Is(err, transport.ErrEmptyRemoteRepository):
-			// A fresh repository: the first commit is o.Init. The failed
-			// clone left an unborn store behind; start from nothing.
-			if err := resetDir(dir); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			storer = newCloneStorer(dir)
-			repo, err = gitstore.Init(storer, opts)
-			if err != nil {
-				return nil, fmt.Errorf("%s: init %s: %w", name, remote.URL, err)
-			}
-			if len(o.Init) > 0 {
-				if _, err := repo.Commit(gitstore.Action{Name: name + "-init", Summary: name + ": start the " + name + " repository"}, o.Init); err != nil {
-					return nil, fmt.Errorf("%s: first commit: %w", name, err)
-				}
-				if err := repo.Push(ctx, remote); err != nil {
-					return nil, fmt.Errorf("%s: push the first commit to %s: %w", name, remote.URL, err)
-				}
-			}
-		default:
-			if strings.HasPrefix(err.Error(), name+":") {
-				return nil, err
-			}
-			return nil, fmt.Errorf("%s: clone %s: %w", name, remote.URL, err)
 		}
 	} else if tip, _, err := repo.Fetch(ctx, remote); err != nil {
 		log.Warn(name+": fetch on start failed; serving the local clone", "err", err)
-	} else if _, err := repo.Rebase(tip); err != nil {
+	} else if err := replay(repo, tip); err != nil {
 		return nil, fmt.Errorf("%s: bring the clone up to %s: %w", name, tip, err)
+	}
+	for _, r := range []string{dir, localRepo(remote.URL)} {
+		if r == "" {
+			continue
+		}
+		if err := configureGit(r); err != nil {
+			log.Warn(name+": the git settings of a repository could not be written; an outside git repack or push may not sync what it writes", "dir", r, "err", err)
+		}
 	}
 	d := &DB{repo: repo, remote: remote, log: log, name: name, load: load, kick: make(chan struct{}, 1),
 		backoffBase: o.BackoffBase, backoffMax: o.BackoffMax, looseThreshold: o.LooseThreshold, packThreshold: o.PackThreshold}
+	d.health.Recovery = readRecovery(dir)
 	d.writeMu.Lock()
-	err := d.loadHeld()
+	err = d.loadHeld()
 	d.writeMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("%s: load the clone %s at %s: %w", name, dir, repo.Head(), err)
@@ -172,12 +151,116 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	return d, nil
 }
 
+// prepareDir clears the clone's directory of what a crash left and puts
+// what is in it on disk.
+func prepareDir(dir, name string, log *slog.Logger) error {
+	if err := finishSwap(dir); err != nil {
+		return fmt.Errorf("%s: finish the recovery of %s: %w", name, dir, err)
+	}
+	if err := removeRefTemps(dir); err != nil {
+		return fmt.Errorf("%s: remove the temporary ref files of %s: %w", name, dir, err)
+	}
+	// An earlier version did not sync its objects, and this run may name
+	// them again without writing them.
+	if _, err := os.Stat(dir); err == nil {
+		if err := durable.SyncAll(dir); err != nil {
+			log.Warn(name+": what is in the clone could not be synced to the disk", "dir", dir, "err", err)
+		}
+	}
+	return nil
+}
+
+// openClone opens what is in dir. The head of the repository it returns is
+// whole, or zero when the directory holds no commit.
+func openClone(ctx context.Context, dir string, remote gitstore.Remote, opts gitstore.Options, name string, log *slog.Logger) (*gitstore.Repo, error) {
+	storer := newCloneStorer(dir)
+	repo := gitstore.Open(storer, opts)
+	if repo.Head().IsZero() {
+		if _, err := repairHead(storer, dir, repo.Branch(), name, log); err != nil {
+			return nil, err
+		}
+	}
+	head := repo.Head()
+	if head.IsZero() {
+		return repo, nil
+	}
+	if err := dropTornRefs(dir, repo.Branch(), name, log); err != nil {
+		return nil, fmt.Errorf("%s: check the refs of %s: %w", name, dir, err)
+	}
+	err := checkHead(ctx, storer, repo.Branch(), head)
+	if err == nil {
+		return repo, nil
+	}
+	storer.closePacks()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s: read the head of %s: %w", name, dir, err)
+	}
+	if err := recoverDamaged(ctx, dir, remote, opts, repo.Branch(), head, name, log, err); err != nil {
+		return nil, err
+	}
+	return gitstore.Open(newCloneStorer(dir), opts), nil
+}
+
+// cloneOrInit makes the clone in a directory that holds no commit. Whatever
+// is there is a clone that failed before it received one, and cloning over
+// it is refused: it starts from an empty directory, and nothing written is
+// lost.
+func cloneOrInit(ctx context.Context, o Options, opts gitstore.Options, name string, log *slog.Logger) (*gitstore.Repo, error) {
+	dir, remote := opts.Dir, o.Remote
+	if err := resetDir(dir); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	repo, err := clone(ctx, newCloneStorer(dir), remote, opts, name, log)
+	if err == nil {
+		return repo, nil
+	}
+	if !errors.Is(err, gitstore.ErrEmptyRepository) && !errors.Is(err, transport.ErrEmptyRemoteRepository) {
+		if strings.HasPrefix(err.Error(), name+":") {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s: clone %s: %w", name, remote.URL, err)
+	}
+	// A fresh repository: the first commit is o.Init. The failed clone left
+	// an unborn store behind; start from nothing.
+	if err := resetDir(dir); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if repo, err = gitstore.Init(newCloneStorer(dir), opts); err != nil {
+		return nil, fmt.Errorf("%s: init %s: %w", name, remote.URL, err)
+	}
+	if len(o.Init) > 0 {
+		if _, err := repo.Commit(gitstore.Action{Name: name + "-init", Summary: name + ": start the " + name + " repository"}, o.Init); err != nil {
+			return nil, fmt.Errorf("%s: first commit: %w", name, err)
+		}
+		if err := repo.Push(ctx, remote); err != nil {
+			return nil, fmt.Errorf("%s: push the first commit to %s: %w", name, remote.URL, err)
+		}
+	}
+	return repo, nil
+}
+
+// replay moves the branch onto the remote's tip with the local commits on
+// top, in one step on disk: a crash meanwhile leaves the branch as it was,
+// with every commit that was acknowledged.
+func replay(repo *gitstore.Repo, tip plumbing.Hash) error {
+	st, ok := repo.Storer().(*lockedStorer)
+	if !ok {
+		return errors.New("the clone's storer cannot stage a replay")
+	}
+	st.stage(repo.Branch())
+	if _, err := repo.Rebase(tip); err != nil {
+		st.dropStaged()
+		return err
+	}
+	return st.commitStaged()
+}
+
 // resetDir empties a clone directory that holds no commit.
 func resetDir(dir string) error {
-	if err := os.RemoveAll(dir); err != nil {
+	if err := durable.RemoveAll(dir); err != nil {
 		return fmt.Errorf("reset %s: %w", dir, err)
 	}
-	return os.MkdirAll(dir, 0o750)
+	return durable.MkdirAll(dir, 0o750)
 }
 
 // Repo is the clone. Reads through it see the head as it is; a write goes

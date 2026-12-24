@@ -54,18 +54,12 @@ func hasObjects(dir string) bool {
 // newer than the ones it left behind. Without either ref, the newest head.
 // A head recorded by git itself (the branch's reflog or ORIG_HEAD, after
 // an outside git command) is taken when it is one of those heads.
-func recoverHead(st storage.Storer, dir string, branch plumbing.ReferenceName) (plumbing.Hash, string, error) {
+//
+// each passes every commit of the clone to its argument.
+func recoverHead(st storage.Storer, dir string, branch plumbing.ReferenceName, each func(func(*object.Commit) error) error) (plumbing.Hash, string, error) {
 	parents := map[plumbing.Hash][]plumbing.Hash{}
 	when := map[plumbing.Hash]int64{}
-	iter, err := st.IterEncodedObjects(plumbing.CommitObject)
-	if err != nil {
-		return plumbing.ZeroHash, "", err
-	}
-	err = iter.ForEach(func(o plumbing.EncodedObject) error {
-		c, err := object.DecodeCommit(st, o)
-		if err != nil {
-			return fmt.Errorf("commit %s: %w", o.Hash(), err)
-		}
+	err := each(func(c *object.Commit) error {
 		parents[c.Hash] = c.ParentHashes
 		when[c.Hash] = c.Committer.When.UnixNano()
 		return nil
@@ -179,14 +173,26 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, na
 	if !hasObjects(dir) {
 		return false, nil
 	}
-	h, how, err := recoverHead(st, dir, branch)
+	h, how, err := recoverHead(st, dir, branch, func(fn func(*object.Commit) error) error {
+		iter, err := st.IterEncodedObjects(plumbing.CommitObject)
+		if err != nil {
+			return err
+		}
+		return iter.ForEach(func(o plumbing.EncodedObject) error {
+			c, err := object.DecodeCommit(st, o)
+			if err != nil {
+				return fmt.Errorf("commit %s: %w", o.Hash(), err)
+			}
+			return fn(c)
+		})
+	})
 	if err != nil {
 		return false, fmt.Errorf("%w: %s holds commits but its branch %s is empty or unreadable, and %v. Nothing was deleted. "+
 			"Repair the branch with git (git -C %s update-ref %s <commit>) or move the directory aside to clone the data repository again; "+
 			"moving it aside loses the writes that were not pushed",
 			ErrUnrecoverable, dir, branch, err, dir, branch)
 	}
-	if h.IsZero() {
+	if h.IsZero() || neverStarted(st, dir, branch, h) {
 		return false, nil
 	}
 	if err := st.SetReference(plumbing.NewHashReference(branch, h)); err != nil {
@@ -195,6 +201,22 @@ func repairHead(st storage.Storer, dir string, branch plumbing.ReferenceName, na
 	log.Warn(name+": the clone's branch ref was empty or unreadable (a crash or a full volume while it was written); recovered it from the clone's own commits",
 		"dir", dir, "branch", branch.String(), "head", h.String(), "from", how)
 	return true, nil
+}
+
+// neverStarted reports a clone whose very first commit was being written
+// when the power went: that commit has no parent, no ref was ever written,
+// so nothing was acknowledged, and not all its files are there.
+func neverStarted(st storage.Storer, dir string, branch plumbing.ReferenceName, h plumbing.Hash) bool {
+	if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(branch.String()))); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	for _, ref := range []plumbing.ReferenceName{plumbing.NewRemoteReferenceName("origin", branch.Short()), pushRef} {
+		if _, err := st.Reference(ref); !errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return false
+		}
+	}
+	c, err := object.GetCommit(st, h)
+	return err == nil && len(c.ParentHashes) == 0 && wholeDownTo(context.Background(), st, h, h) != nil
 }
 
 // dropTornRefs removes the clone's ref files that a crash left empty or

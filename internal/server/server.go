@@ -54,7 +54,11 @@ type Config struct {
 	// BrokenFiles lists the data repository's files that did not decode;
 	// /healthz names them.
 	BrokenFiles func() []string
-	Logger      *slog.Logger
+	// Damaged reports that objects of the repositories cannot be read or
+	// that the clone was repaired after damage; the probes say so in their
+	// body, /api/status says what it is.
+	Damaged func() bool
+	Logger  *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// PublicURL is the standalone HTTPS origin used for callbacks and CSRF.
@@ -191,7 +195,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) { problem.JSON(w, statu
 // keeps it in the service; what is wrong is said in the body. A file of the
 // data repository that did not decode makes the status "degraded" and is
 // named in broken_files: its record or configuration is missing from the
-// screens and writes to it are refused until it is fixed.
+// screens and writes to it are refused until it is fixed. So does a damaged
+// repository, named in repository.
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	out := map[string]any{"status": "ok"}
 	if s.cfg.Health != nil {
@@ -206,6 +211,10 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 			out["broken_files"] = files
 		}
 	}
+	if s.cfg.Damaged != nil && s.cfg.Damaged() {
+		out["status"] = "degraded"
+		out["repository"] = "damaged"
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -215,13 +224,18 @@ func (s *Server) SetDraining() { s.draining.Store(true) }
 // readyz is the readiness probe: the store is open and the journals were
 // read before the server listens, so it is ready until it drains. The
 // operations status (what an admin must act on) is /api/status; nothing
-// in it takes the only instance out of service.
+// in it takes the only instance out of service. A damaged repository is
+// said in the body for whoever watches the probe.
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 	if s.draining.Load() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	out := map[string]string{"status": "ready"}
+	if s.cfg.Damaged != nil && s.cfg.Damaged() {
+		out["repository"] = "damaged"
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // mcpHandler serves stateless tools and prompts to an authenticated bearer

@@ -79,3 +79,31 @@ func TestRemove(t *testing.T) {
 		t.Fatalf("a bad name: %v", err)
 	}
 }
+
+// A blob a power loss left empty under its name is whole again after the
+// same file is uploaded once more.
+func TestATornBlobIsReplaced(t *testing.T) {
+	dir := t.TempDir()
+	s, err := blobstore.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, _, err := s.Put(strings.NewReader("bytes"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(dir, sha[:2], sha), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Put(strings.NewReader("bytes"), 100); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Open(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if raw, err := io.ReadAll(f); err != nil || string(raw) != "bytes" {
+		t.Fatalf("%q, %v", raw, err)
+	}
+}

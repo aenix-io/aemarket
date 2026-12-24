@@ -14,6 +14,7 @@ import (
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 )
@@ -163,23 +164,10 @@ func (f *Files) write(login, name string, raw []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	dir := f.userDir(login)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := durable.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, name))
+	return durable.WriteFile(filepath.Join(dir, name), raw, 0o600)
 }
 
 // Proposals reads a user's proposals, the oldest first.
@@ -286,12 +274,8 @@ func (f *Files) Subscribe(login string, on bool) error {
 		return err
 	}
 	dir := filepath.Join(f.Dir, "assistant")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := durable.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".subscribers.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "subscribers.json"))
+	return durable.WriteFile(filepath.Join(dir, "subscribers.json"), raw, 0o600)
 }

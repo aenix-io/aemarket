@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+
+	"github.com/aenix-io/aeman/pkg/gitstore"
 )
 
 // The sync: a write commits to the local clone under writeMu and returns;
@@ -36,6 +40,9 @@ const (
 	// pushAttempts is how many times a round fetches, replays and pushes
 	// again when the push is refused because the remote moved meanwhile.
 	pushAttempts = 3
+	// recheckAfter is the least time between two checks of the history that
+	// failed packing asks for.
+	recheckAfter = time.Hour
 )
 
 // Run pushes what was committed and fetches what others wrote, until ctx
@@ -51,6 +58,10 @@ func (s *DB) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	base, ceiling := s.backoff()
+	checks := s.startChecks(ctx)
+	defer checks.Wait()
+	checks.kick()
+	var checkedAt time.Time
 	wait := time.Duration(0)
 	var retry <-chan time.Time
 	for {
@@ -84,8 +95,44 @@ func (s *DB) Run(ctx context.Context, interval time.Duration) {
 		wait, retry = 0, nil
 		if err := s.maintain(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn(s.name+": packing the clone's loose objects failed; will try after the next push", "err", err)
+			// A damaged object is a likely reason. The packing is tried after
+			// every push, the check reads the whole history.
+			if time.Since(checkedAt) > recheckAfter {
+				checkedAt = time.Now()
+				checks.kick()
+			}
 		}
 	}
+}
+
+// historyChecks runs CheckHistory in the background, one at a time.
+type historyChecks struct {
+	sync.WaitGroup
+	c chan struct{}
+}
+
+func (h *historyChecks) kick() {
+	select {
+	case h.c <- struct{}{}:
+	default:
+	}
+}
+
+func (s *DB) startChecks(ctx context.Context) *historyChecks {
+	h := &historyChecks{c: make(chan struct{}, 1)}
+	h.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.c:
+			}
+			if err := s.CheckHistory(ctx); err != nil && ctx.Err() == nil {
+				s.log.Warn(s.name+": the history could not be checked for damage", "err", err)
+			}
+		}
+	})
+	return h
 }
 
 // flush is the last push before the server stops.
@@ -138,6 +185,11 @@ func (s *DB) Sync(ctx context.Context) error {
 		var changed bool
 		if err := s.Reindexed("fetch", func() (err error) {
 			tip, changed, err = s.repo.Fetch(ctx, s.remote)
+			if noBranchYet(err) && s.repo.RemoteTip().IsZero() {
+				// A crash came between the first commit and its push: the
+				// push below makes the branch.
+				tip, changed, err = plumbing.ZeroHash, false, nil
+			}
 			return err
 		}); err != nil {
 			return err
@@ -163,6 +215,11 @@ func (s *DB) Sync(ctx context.Context) error {
 	return pushErr
 }
 
+// noBranchYet reports the fetch of a remote that has no commit.
+func noBranchYet(err error) bool {
+	return errors.Is(err, gitstore.ErrNoRemoteTip) || errors.Is(err, transport.ErrEmptyRemoteRepository)
+}
+
 // adopt replays the local commits onto a moved remote tip and reloads the
 // cache, then marks the head to push. It is the one part of a round that
 // holds writeMu.
@@ -170,7 +227,7 @@ func (s *DB) adopt(tip plumbing.Hash, changed bool) (plumbing.Hash, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if changed {
-		if err := s.Reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
+		if err := s.Reindexed("replay", func() error { return replay(s.repo, tip) }); err != nil {
 			return plumbing.ZeroHash, fmt.Errorf("replay onto %s: %w", tip, err)
 		}
 		if err := s.Reindexed("reload", s.loadHeld); err != nil {

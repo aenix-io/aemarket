@@ -504,6 +504,7 @@ func newServer(c serveConfig, st *store.Store, svc *service.Service, log *slog.L
 		}
 		return out
 	}
+	c.Auth.Damaged = func() bool { return st.DB().Health().Degraded() }
 	c.Auth.PublicURL, c.Auth.HookUser, c.Auth.HookPassword = c.PublicURL, c.HookUser, c.HookPassword
 	c.Auth.Assistant = server.AssistantConfig{
 		Spaces: &assistant.GitSpaces{DB: st.DB()},

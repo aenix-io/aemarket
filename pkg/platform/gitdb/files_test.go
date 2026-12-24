@@ -10,6 +10,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"github.com/aenix-io/aeman/pkg/gitstore"
+
 	"github.com/aenix-io/aemarket/pkg/platform/gitdb"
 )
 
@@ -20,8 +22,10 @@ func removeLoose(t testing.TB, dir string, h plumbing.Hash) {
 	}
 }
 
-// A directory whose object is missing fails the load and a read of a file
-// in it; go-git's own iterator ends there as if there were no more files.
+// A directory whose object is missing fails a read of the whole tree and of
+// a file in it; go-git's own iterator ends there as if there were no more
+// files. Open does not load such a tree as a smaller one either: it goes
+// back to the commit before, says so, and keeps the damaged clone.
 func TestAMissingDirectoryIsAnErrorNotFewerFiles(t *testing.T) {
 	remote := bareRemote(t)
 	dir := filepath.Join(t.TempDir(), "clone")
@@ -55,7 +59,23 @@ func TestAMissingDirectoryIsAnErrorNotFewerFiles(t *testing.T) {
 	if _, ok, err := db.FileAt(db.Head().String(), "items/b"); ok || !errors.Is(err, plumbing.ErrObjectNotFound) {
 		t.Fatalf("a file of the missing directory: %v, %v; want ErrObjectNotFound", ok, err)
 	}
-	if _, err := tryOpen(dir, remote); !errors.Is(err, plumbing.ErrObjectNotFound) || !strings.Contains(err.Error(), "directory items") {
-		t.Fatalf("open: %v; want ErrObjectNotFound naming the directory", err)
+	damaged := gitstore.Open(gitdb.NewStorer(dir), gitstore.Options{Dir: dir})
+	if err := (&testDB{}).load(damaged); !errors.Is(err, plumbing.ErrObjectNotFound) || !strings.Contains(err.Error(), "directory items") {
+		t.Fatalf("load: %v; want ErrObjectNotFound naming the directory", err)
+	}
+	again, err := tryOpen(dir, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := again.Health().Recovery
+	if r == nil || again.Head() != c.ParentHashes[0] || r.Damaged != c.Hash.String() || !strings.Contains(r.Reason, "items") {
+		t.Fatalf("opened at %s with %+v; want the parent of %s and the damage reported", again.Head(), r, c.Hash)
+	}
+	if !again.has("a") || again.has("b") {
+		t.Fatalf("a=%v b=%v; want the state of the parent commit", again.has("a"), again.has("b"))
+	}
+	kept := gitstore.Open(gitdb.NewStorer(r.Aside), gitstore.Options{Dir: r.Aside})
+	if kept.Head() != c.Hash {
+		t.Fatalf("the clone set aside is at %s, want %s", kept.Head(), c.Hash)
 	}
 }

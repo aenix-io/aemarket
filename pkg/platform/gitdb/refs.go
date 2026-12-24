@@ -17,6 +17,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/server"
 	"github.com/go-git/go-git/v5/storage"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
+	"github.com/aenix-io/aemarket/pkg/platform/internal/fstrace"
 )
 
 // Reference writes that survive a crash. go-git's filesystem storer
@@ -44,16 +47,78 @@ const refTempPrefix = "gitdb-ref-"
 var beforeRefRename func(dir string, name plumbing.ReferenceName)
 
 // refStorer is go-git's filesystem storer whose ref writes are atomic.
+//
+// A ref is replaced only after every object written before it is on disk
+// (objects.go): the ref is what makes them part of the repository.
 type refStorer struct {
 	*filesystem.Storage
 	dir string
+	// objs are the objects written and not on disk yet.
+	objs objectBatch
+	// staged is a ref whose writes are kept in memory for now (stage).
+	stagedMu sync.Mutex
+	staged   *stagedRef
 	// refMu serialises the check and the write of CheckAndSetReference
 	// within the process; lockDir does it between processes.
 	refMu sync.Mutex
 }
 
 func newRefStorer(dir string, o filesystem.Options) *refStorer {
-	return &refStorer{Storage: filesystem.NewStorageWithOptions(newDirFS(dir), cache.NewObjectLRUDefault(), o), dir: dir}
+	return newRefStorerCache(dir, o, cache.DefaultMaxSize)
+}
+
+func newRefStorerCache(dir string, o filesystem.Options, size cache.FileSize) *refStorer {
+	return &refStorer{Storage: filesystem.NewStorageWithOptions(newDirFS(dir), cache.NewObjectLRU(size), o), dir: dir, objs: objectBatch{dir: dir}}
+}
+
+// stagedRef is a ref as a replay sees it; ref is nil until it is written.
+type stagedRef struct {
+	name plumbing.ReferenceName
+	ref  *plumbing.Reference
+}
+
+// stage keeps the writes of the ref name in memory until commitStaged puts
+// the last of them on disk, or dropStaged forgets them. A replay moves the
+// branch to the remote's tip and then writes the local commits on top one
+// by one: on disk, a crash in the middle would leave a branch without the
+// commits not replayed yet, though they were acknowledged.
+func (s *refStorer) stage(name plumbing.ReferenceName) {
+	s.stagedMu.Lock()
+	defer s.stagedMu.Unlock()
+	s.staged = &stagedRef{name: name}
+}
+
+func (s *refStorer) dropStaged() {
+	s.stagedMu.Lock()
+	defer s.stagedMu.Unlock()
+	s.staged = nil
+}
+
+// commitStaged writes the staged ref to disk and ends the staging. A reader
+// sees the new value until then, and the one on disk after a failure.
+func (s *refStorer) commitStaged() error {
+	s.stagedMu.Lock()
+	var r *plumbing.Reference
+	if s.staged != nil {
+		r = s.staged.ref
+	}
+	s.stagedMu.Unlock()
+	defer s.dropStaged()
+	if r == nil {
+		return nil
+	}
+	return s.putRef(r, nil)
+}
+
+// Reference is the ref, as staged if it is.
+func (s *refStorer) Reference(name plumbing.ReferenceName) (*plumbing.Reference, error) {
+	s.stagedMu.Lock()
+	if s.staged != nil && s.staged.name == name && s.staged.ref != nil {
+		defer s.stagedMu.Unlock()
+		return s.staged.ref, nil
+	}
+	s.stagedMu.Unlock()
+	return s.Storage.Reference(name)
 }
 
 // SetReference writes r atomically.
@@ -69,6 +134,17 @@ func (s *refStorer) CheckAndSetReference(r, old *plumbing.Reference) error {
 }
 
 func (s *refStorer) writeRef(r, old *plumbing.Reference) error {
+	s.stagedMu.Lock()
+	if s.staged != nil && s.staged.name == r.Name() && old == nil {
+		s.staged.ref = r
+		s.stagedMu.Unlock()
+		return nil
+	}
+	s.stagedMu.Unlock()
+	return s.putRef(r, old)
+}
+
+func (s *refStorer) putRef(r, old *plumbing.Reference) error {
 	name := r.Name()
 	if !name.IsSafe() || name.Validate() != nil {
 		return fmt.Errorf("gitdb: invalid reference name %q", name)
@@ -103,16 +179,17 @@ func (s *refStorer) writeRef(r, old *plumbing.Reference) error {
 			return storage.ErrReferenceHasChanged
 		}
 	}
-	return replaceFile(root, s.dir, name, []byte(content))
+	return s.replaceRef(root, name, []byte(content))
 }
 
-// replaceFile puts data in the ref file of name inside root through a
-// synced temporary file and a rename, then syncs the ref's directory so
-// that the rename itself survives a power loss.
-func replaceFile(root *os.Root, dir string, name plumbing.ReferenceName, data []byte) (err error) {
+// replaceRef puts data in the ref file of name inside root through a synced
+// temporary file and a rename, then syncs the ref's directory so that the
+// rename itself survives a power loss. The objects written so far are put
+// on disk while the temporary file is synced, and the rename waits for both.
+func (s *refStorer) replaceRef(root *os.Root, name plumbing.ReferenceName, data []byte) (err error) {
 	rel := filepath.FromSlash(name.String())
 	parent := filepath.Dir(rel)
-	if err := root.MkdirAll(parent, 0o750); err != nil {
+	if err := mkdirIn(root, s.dir, parent); err != nil {
 		return err
 	}
 	suffix := make([]byte, 8)
@@ -120,33 +197,73 @@ func replaceFile(root *os.Root, dir string, name plumbing.ReferenceName, data []
 		return err
 	}
 	tmp := refTempPrefix + hex.EncodeToString(suffix)
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	full := filepath.Join(s.dir, tmp)
+	objects := make(chan error, 1)
+	go func() { objects <- s.objs.flush() }()
+	err = writeSynced(root, tmp, full, data)
+	defer func() {
+		if err != nil && root.Remove(tmp) == nil {
+			fstrace.Did(fstrace.Op{Kind: fstrace.Remove, Path: full})
+		}
+	}()
+	if oerr := <-objects; oerr != nil {
+		return fmt.Errorf("gitdb: %s is not moved, its objects are not on disk: %w", name, oerr)
+	}
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
 	if beforeRefRename != nil {
-		beforeRefRename(dir, name)
+		beforeRefRename(s.dir, name)
 	}
 	if err := root.Rename(tmp, rel); err != nil {
 		return err
 	}
-	d, err := root.Open(parent)
+	fstrace.Did(fstrace.Op{Kind: fstrace.Rename, Path: full, To: filepath.Join(s.dir, rel)})
+	return syncDirIn(root, s.dir, parent)
+}
+
+// writeSynced makes the file tmp in root, whose path is full, with data.
+func writeSynced(root *os.Root, tmp, full string, data []byte) error {
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	fstrace.Did(fstrace.Op{Kind: fstrace.Create, Path: full})
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	fstrace.DidWrite(full, data)
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	fstrace.Did(fstrace.Op{Kind: fstrace.SyncFile, Path: full})
+	return f.Close()
+}
+
+// mkdirIn makes the directory rel in root and those above it, each durable
+// in its parent.
+func mkdirIn(root *os.Root, dir, rel string) error {
+	if rel == "." {
+		return nil
+	}
+	if _, err := root.Stat(rel); err == nil {
+		return nil
+	}
+	parent := filepath.Dir(rel)
+	if err := mkdirIn(root, dir, parent); err != nil {
+		return err
+	}
+	if err := root.Mkdir(rel, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	fstrace.Did(fstrace.Op{Kind: fstrace.Mkdir, Path: filepath.Join(dir, rel)})
+	return syncDirIn(root, dir, parent)
+}
+
+func syncDirIn(root *os.Root, dir, rel string) error {
+	d, err := root.Open(rel)
 	if err != nil {
 		return err
 	}
@@ -154,6 +271,7 @@ func replaceFile(root *os.Root, dir string, name plumbing.ReferenceName, data []
 		_ = d.Close()
 		return err
 	}
+	fstrace.Did(fstrace.Op{Kind: fstrace.SyncDir, Path: filepath.Join(dir, rel)})
 	return d.Close()
 }
 
@@ -170,7 +288,7 @@ func removeRefTemps(dir string) error {
 	}
 	for _, e := range entries {
 		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), refTempPrefix) {
-			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := durable.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
