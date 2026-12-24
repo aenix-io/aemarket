@@ -228,7 +228,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 	if !cfg.ImplicitTLS {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay %s does not offer STARTTLS; mail is never sent in the clear", cfg.Host)
+			return nil, nil, &UnsuitableError{"the relay " + cfg.Host + " does not offer STARTTLS; mail is never sent in the clear"}
 		}
 		if err := c.StartTLS(cfg.tlsConfig()); err != nil {
 			_ = conn.Close()
@@ -239,7 +239,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 		ok, mechs := c.Extension("AUTH")
 		if !ok {
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay does not offer AUTH")
+			return nil, nil, &UnsuitableError{"the relay does not offer AUTH"}
 		}
 		var auth smtp.Auth
 		switch fields := " " + strings.ToUpper(mechs) + " "; {
@@ -249,7 +249,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 			auth = &loginAuth{user: cfg.User, password: cfg.Password}
 		default:
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay offers neither AUTH PLAIN nor LOGIN (%s)", mechs)
+			return nil, nil, &UnsuitableError{"the relay offers neither AUTH PLAIN nor LOGIN"}
 		}
 		if err := c.Auth(auth); err != nil {
 			_ = conn.Close()
