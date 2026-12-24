@@ -54,8 +54,18 @@ export interface PortalLink {
   completed_at?: string;
   /** unavailable: it is so long ago that the portal lets nobody in. */
   unavailable: boolean;
+  /** error: the last failure, in the server's words. */
   error?: string;
   difference?: PortalDifference;
+  /** refused: the records the portal did not take; the others are there. */
+  refused?: PortalRefusal[];
+}
+
+export interface PortalRefusal {
+  kind: "organization" | "member";
+  name: string;
+  organization: string;
+  reason: string;
 }
 
 export interface PortalCandidate {

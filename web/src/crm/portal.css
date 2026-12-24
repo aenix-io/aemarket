@@ -8,7 +8,8 @@
 .pt-line strong { color: var(--fg); font-weight: 600; }
 .pt-note { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-2); background: var(--warning-soft); font: var(--t-ui); color: var(--fg); }
 .pt-note ul { margin: var(--s-2) 0; padding-left: var(--s-5); }
-.pt-note p { margin: 0 0 var(--s-2); }
+.pt-note li { overflow-wrap: anywhere; }
+.pt-note p { overflow-wrap: anywhere; margin: 0 0 var(--s-2); }
 .pt-note p:last-child { margin-bottom: 0; }
 .pt-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
 .pt-member { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: center; padding: var(--s-2) 0; border-bottom: 1px solid var(--line-soft); }

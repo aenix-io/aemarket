@@ -156,6 +156,9 @@ function LinkStatus({ link }: { link: PortalLink }) {
   const { today } = useSales();
   switch (link.state) {
     case "ok":
+      if (link.refused?.length) {
+        return <StatusDot status="failed" label={`Up to date, except ${count(link.refused.length, "record", "records")}`} />;
+      }
       return <StatusDot status="ok" label={link.completed_at ? `Up to date, checked ${formatDateTime(link.completed_at, today)}` : "Up to date"} />;
     case "starting":
       return <StatusDot status="pending" label="Connecting" />;
@@ -171,9 +174,32 @@ function LinkTrouble({ link, canConfirm, reload }: { link: PortalLink; canConfir
   const [busy, setBusy] = useState(false);
   if (link.state === "failing") {
     return (
-      <p className="pt-note" role="status">
-        Changes wait here and are delivered as soon as the portal answers. {link.unavailable ? "Guests cannot enter: the portal lets nobody in without a fresh list of who may." : "After 15 minutes without an answer the portal lets nobody in."}
-      </p>
+      <div className="pt-note" role="status">
+        <p>
+          Changes wait here and are delivered as soon as the portal answers. {link.unavailable ? "Guests cannot enter: the portal lets nobody in without a fresh list of who may." : "After 15 minutes without an answer the portal lets nobody in."}
+        </p>
+        {link.error && (
+          <details>
+            <summary>What went wrong, for an administrator</summary>
+            <p>{link.error}</p>
+          </details>
+        )}
+      </div>
+    );
+  }
+  if (link.state === "ok" && link.refused?.length) {
+    return (
+      <div className="pt-note" role="status">
+        <p>The portal did not take these records. Everything else is delivered, and closing an access works as before. Correct the record in the CRM; it is sent again every minute.</p>
+        <ul>
+          {link.refused.map((r, i) => (
+            <li key={i}>
+              <strong>{r.name || r.organization || "A record"}</strong>
+              {r.name && r.organization ? `, ${r.organization}` : ""}: {r.reason}
+            </li>
+          ))}
+        </ul>
+      </div>
     );
   }
   const d = link.difference;

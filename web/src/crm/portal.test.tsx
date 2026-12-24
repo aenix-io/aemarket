@@ -185,6 +185,20 @@ describe("the Portal tab", () => {
     expect(sent[0]).toMatchObject({ path: "/api/portal/links/client/confirm", body: { difference: "d1" } });
   });
 
+  it("names the records the portal did not take, and says that the others are there", async () => {
+    const link = { ...data().links[0], refused: [{ kind: "member" as const, name: "Anna", organization: "Acme", reason: "email is not a mail address in lower case" }] };
+    await show(data({ links: [link], spaces: [space([member()])] }));
+    expect(page()).toContain("Up to date, except 1 record");
+    expect(page()).toContain("Anna, Acme: email is not a mail address in lower case");
+    expect(page()).toContain("Everything else is delivered");
+    expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it("gives an administrator the reason of a failed delivery", async () => {
+    await show(data({ links: [{ ...data().links[0], state: "failing", error: "the portal reports version 9 of the access m1, which the CRM never gave it" }] }));
+    expect(document.querySelector("details")?.textContent).toContain("which the CRM never gave it");
+  });
+
   it("sends anybody else to an administrator", async () => {
     await show({ ...stopped, can_confirm: false });
     expect(page()).toContain("Ask an administrator");
