@@ -45,7 +45,12 @@ func (gate *Gate) accessPolicy(w http.ResponseWriter, r *http.Request) {
 			fail(w, 422, "invalidPolicy", "invalid access policy")
 			return
 		}
-		if err := p.Validate(gate.cfg.Admins); err != nil {
+		old, err := gate.policy()
+		if err != nil {
+			fail(w, 500, "policyFailed", "could not read access policy")
+			return
+		}
+		if err := p.ValidateChange(old, gate.cfg.Admins); err != nil {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(422)
 			_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": http.StatusText(http.StatusUnprocessableEntity), "status": 422, "code": "invalidPolicy", "detail": err.Error(), "problems": []error{err}})

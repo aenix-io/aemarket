@@ -4,7 +4,8 @@ import { HelpTip } from "../HelpTip";
 import { Select, type Option } from "../ui";
 import {
   addIdentity,
-  builtInRoles,
+  allRoles,
+  builtIn,
   emptyPolicy,
   normalizePolicy,
   removeUser,
@@ -19,12 +20,12 @@ import {
 } from "../access";
 
 /** roleWords: how a role reads in the interface; a custom role keeps its name. */
-export function roleWords(role: string): string {
+export function roleWords(role: string, policy?: Policy): string {
   if (role === "viewer") return "Viewer";
   if (role === "editor") return "Editor";
   if (role === "admin") return "Administrator";
   if (role === "reviewer") return "Reviewer";
-  if (role === "portal") return "Editor and portals";
+  if (role === "portal" && builtIn(policy, role)) return "Editor and portals";
   return role;
 }
 
@@ -53,7 +54,7 @@ export function roleHint(role: string, policy?: Policy): string {
     return "Looks at all sales, CRM and content data and changes nothing.";
   if (role === "editor")
     return "Looks at everything and makes changes, but not to settings or access.";
-  if (role === "portal")
+  if (role === "portal" && builtIn(policy, role))
     return "Does what an editor does, and invites clients and partners to their portals.";
   if (role === "reviewer")
     return "Scores only the calls for papers that name them, with the speakers hidden, and sees nothing else.";
@@ -67,19 +68,18 @@ export function roleHint(role: string, policy?: Policy): string {
  *  the built-in roles first, then the custom ones. "admin" is the full
  *  administrator; a role of the policy is "role:<name>". */
 export function roleChoices(policy: Policy): Option[] {
-  const custom = Object.keys(policy.roles).filter(
-    (r) => !builtInRoles.includes(r),
-  );
+  const roles = allRoles(policy);
+  const custom = roles.filter((r) => !builtIn(policy, r));
   return [
-    ...builtInRoles.map((r) => ({
+    ...roles.filter((r) => builtIn(policy, r)).map((r) => ({
       value: `role:${r}`,
-      label: roleWords(r),
+      label: roleWords(r, policy),
       hint: roleHint(r, policy),
     })),
     { value: "admin", label: "Administrator", hint: roleHint("admin") },
     ...custom.map((r) => ({
       value: `role:${r}`,
-      label: r === "admin" ? "Administrator (custom role)" : roleWords(r),
+      label: r === "admin" ? "Administrator (custom role)" : roleWords(r, policy),
       hint: roleHint(r, policy),
     })),
   ];
@@ -232,18 +232,15 @@ export function AccessScreen() {
     setProblems([]);
     setMessage("");
   };
-  const roles = [
-    ...builtInRoles,
-    ...Object.keys(policy.roles).filter((r) => !builtInRoles.includes(r)),
-  ];
+  const roles = allRoles(policy);
   const options = roles.map((role) => (
     <option key={role} value={role}>
-      {roleWords(role)}
+      {roleWords(role, policy)}
     </option>
   ));
   const userOptions = roles.map((role) => (
     <option key={role} value={`role:${role}`}>
-      {role === "admin" ? "Administrator (custom role)" : roleWords(role)}
+      {role === "admin" ? "Administrator (custom role)" : roleWords(role, policy)}
     </option>
   ));
   const errors = (path: string) =>
@@ -677,7 +674,7 @@ export function AccessScreen() {
             <HelpTip id="access.custom_roles" />
           </p>
           {Object.entries(policy.roles)
-            .filter(([name]) => !builtInRoles.includes(name))
+            .filter(([name]) => !builtIn(policy, name))
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>

@@ -88,11 +88,47 @@ func (p Policy) role(name string) (Role, bool) {
 		return Role{[]string{"view", "edit"}}, true
 	case "reviewer":
 		return Role{[]string{"review"}}, true
-	case verbPortal:
-		return Role{portalVerbs}, true
 	}
 	r, ok := p.Roles[name]
+	if !ok && name == verbPortal {
+		return Role{portalVerbs}, true
+	}
 	return r, ok
+}
+
+// ownPortal reports a policy with a custom role called portal. The built-in
+// role of that name came later than the policies, so a stored one keeps its
+// meaning: otherwise an update of the program would give everybody who has
+// it the right to edit and to invite guests.
+func (p Policy) ownPortal() bool {
+	r, ok := p.Roles[verbPortal]
+	return ok && !slices.Equal(r.Verbs, portalVerbs)
+}
+
+// ValidateChange checks a policy that replaces old. A policy may go on with
+// a custom role called portal, but may not start one: there the name means
+// the built-in role. And the custom role may not go while somebody has it,
+// because the name would then give them the built-in one.
+func (p Policy) ValidateChange(old Policy, bootstrap []string) error {
+	if !old.ownPortal() {
+		return p.Validate(bootstrap)
+	}
+	if _, stays := p.Roles[verbPortal]; !stays {
+		for i, b := range p.Bindings {
+			had := slices.ContainsFunc(old.Bindings, func(o Binding) bool {
+				return o.Role == verbPortal && (overlap(o.Users, b.Users) || overlap(o.Groups, b.Groups))
+			})
+			if b.Role == verbPortal && had {
+				return problem(fmt.Sprintf("bindings/%d", i), "Give this person or group another role before you remove your own role “portal”: without it the name means an editor who manages the portals.")
+			}
+		}
+		return p.Validate(bootstrap)
+	}
+	return p.validate(bootstrap, true)
+}
+
+func overlap(a, b []string) bool {
+	return slices.ContainsFunc(a, func(x string) bool { return slices.Contains(b, x) })
 }
 func fallback(principal string) string {
 	if strings.HasPrefix(principal, "github:") {
@@ -262,7 +298,9 @@ func validName(s string) bool {
 }
 
 // Validate rejects unknown references, ambiguous identities and admin lockout.
-func (p Policy) Validate(bootstrap []string) error {
+func (p Policy) Validate(bootstrap []string) error { return p.validate(bootstrap, false) }
+
+func (p Policy) validate(bootstrap []string, ownPortal bool) error {
 	identities := map[string]bool{}
 	for id, u := range p.Users {
 		if id == "" || strings.ContainsAny(id, " /\\\n\r") {
@@ -314,7 +352,7 @@ func (p Policy) Validate(bootstrap []string) error {
 		if name == "reviewer" && !slices.Equal(r.Verbs, []string{"review"}) {
 			return problem("roles/"+name, "cannot redefine reviewer")
 		}
-		if name == verbPortal && !slices.Equal(r.Verbs, portalVerbs) {
+		if name == verbPortal && !ownPortal && !slices.Equal(r.Verbs, portalVerbs) {
 			return problem("roles/"+name, "The portal role is built in and cannot be changed.")
 		}
 	}

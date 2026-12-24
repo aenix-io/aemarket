@@ -196,3 +196,55 @@ func TestPortalRight(t *testing.T) {
 		t.Error("the built-in role was redefined")
 	}
 }
+
+// TestOwnRoleNamedPortal: a policy that had its own role of this name before
+// there was a built-in one keeps what it means, in every way it is read.
+func TestOwnRoleNamedPortal(t *testing.T) {
+	old := Policy{
+		Users:    map[string]User{"adm": {GitHub: "adm"}, "u": {GitHub: "u"}, "v": {GitHub: "v"}},
+		Admins:   []string{"adm"},
+		Roles:    map[string]Role{"portal": {Verbs: []string{"view"}}},
+		Bindings: []Binding{{Role: "portal", Users: []string{"u"}}, {Role: "portal", Groups: []string{"domain:x.example"}}},
+	}
+	want := Grant{User: "u", Admitted: true, View: true}
+	if g := old.GrantOf("u", nil); g != want {
+		t.Errorf("the role grew into %+v", g)
+	}
+	if g := old.Resolve("oidc:a@x.example", []string{"a@x.example"}, nil, nil); !g.View || g.Edit || g.Portal {
+		t.Errorf("the group's role grew into %+v", g)
+	}
+	if s := old.Seats(); !slices.Equal(s, []string{"adm"}) {
+		t.Errorf("seats %v", s)
+	}
+	with := func(change func(*Policy)) Policy {
+		p := old
+		p.Roles = map[string]Role{"portal": old.Roles["portal"]}
+		p.Bindings = slices.Clone(old.Bindings)
+		change(&p)
+		return p
+	}
+	builtIn := Policy{Users: old.Users, Admins: old.Admins}
+	for _, c := range []struct {
+		name string
+		from Policy
+		to   Policy
+		path string // of the refusal, "" for none
+	}{
+		{"nothing changes", old, old, ""},
+		{"the role is changed", old, with(func(p *Policy) { p.Roles["portal"] = Role{Verbs: []string{"view", "admin"}} }), ""},
+		{"an unknown verb", old, with(func(p *Policy) { p.Roles["portal"] = Role{Verbs: []string{"fly"}} }), "roles/portal"},
+		{"the role goes while people have it", old, with(func(p *Policy) { delete(p.Roles, "portal") }), "bindings/0"},
+		{"the role goes while a group has it", old, with(func(p *Policy) { delete(p.Roles, "portal"); p.Bindings = p.Bindings[1:] }), "bindings/0"},
+		{"the role goes with its people", old, with(func(p *Policy) {
+			delete(p.Roles, "portal")
+			p.Bindings = []Binding{{Role: "viewer", Users: []string{"u"}}, {Role: "portal", Users: []string{"v"}}}
+		}), ""},
+		{"a new role of this name", builtIn, old, "roles/portal"},
+	} {
+		err := c.to.ValidateChange(c.from, nil)
+		var p Problem
+		if errors.As(err, &p) != (c.path != "") || p.Path != c.path {
+			t.Errorf("%s: %v at %q, want %q", c.name, err, p.Path, c.path)
+		}
+	}
+}
