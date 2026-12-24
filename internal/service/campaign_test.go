@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/aenix-io/aemarket/internal/mailsend"
-	"github.com/aenix-io/aemarket/internal/mailsend/smtptest"
 	"github.com/aenix-io/aemarket/internal/mailsend/snstest"
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/internal/store"
+	"github.com/aenix-io/aemarket/pkg/platform/mail/smtptest"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 

@@ -1,7 +1,7 @@
 // Package smtptest is an in-process SMTP relay for tests: STARTTLS with a
 // self-signed certificate, AUTH PLAIN and LOGIN, refusals per recipient,
 // and the mail it accepted. The campaign sender's tests point a real
-// mailsend.SMTPSender at it.
+// mail.SMTPSender at it.
 package smtptest
 
 import (
@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aenix-io/aemarket/internal/mailsend"
+	"github.com/aenix-io/aemarket/pkg/platform/mail"
 )
 
 // Mail is one message the relay accepted.
@@ -78,14 +78,14 @@ func New(t testing.TB) *Server {
 	return s
 }
 
-// Config is the relay's settings for a mailsend.SMTPSender that trusts it.
-func (s *Server) Config() mailsend.Config {
-	return mailsend.Config{Host: "127.0.0.1", Port: s.ln.Addr().(*net.TCPAddr).Port, User: s.User, Password: s.Password,
+// Config is the relay's settings for a mail.SMTPSender that trusts it.
+func (s *Server) Config() mail.Config {
+	return mail.Config{Host: "127.0.0.1", Port: s.ln.Addr().(*net.TCPAddr).Port, User: s.User, Password: s.Password,
 		TLSConfig: &tls.Config{RootCAs: s.pool, MinVersion: tls.VersionTLS12}, Timeout: 5 * time.Second}
 }
 
-// Sender is a mailsend.SMTPSender pointed at the relay.
-func (s *Server) Sender() *mailsend.SMTPSender { return mailsend.NewSMTPSender(s.Config()) }
+// Sender is a mail.SMTPSender pointed at the relay.
+func (s *Server) Sender() *mail.SMTPSender { return mail.NewSMTPSender(s.Config()) }
 
 // Mails is what the relay accepted so far.
 func (s *Server) Mails() []Mail {

@@ -1,4 +1,4 @@
-package mailsend
+package mail
 
 import (
 	"bytes"
@@ -9,13 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
 func testMessage() Message {
-	h, txt := Personalize(`<p>Привет</p><a href="`+sales.UnsubscribePlaceholder+`">Unsubscribe</a>`,
-		"Привет\n\nUnsubscribe: "+sales.UnsubscribePlaceholder, "https://news.aenix.io/u?t=abc&x=1")
+	h, txt := `<p>Привет</p><a href="https://news.aenix.io/u?t=abc&amp;x=1">Unsubscribe</a>`, "Привет\n\nUnsubscribe: https://news.aenix.io/u?t=abc&x=1"
 	return Message{
 		From:                  mail.Address{Name: "Ænix News", Address: "news@news.aenix.io"},
 		To:                    mail.Address{Name: "Anna", Address: "anna@example.com"},
@@ -113,7 +110,7 @@ func TestBuildRejects(t *testing.T) {
 		"line break":        func(m *Message) { m.Subject = "Hi\r\nBcc: victim@x.io" },
 		"subject is empty":  func(m *Message) { m.Subject = " " },
 		"both the HTML":     func(m *Message) { m.Text = "" },
-		"not filled in":     func(m *Message) { m.HTML = sales.UnsubscribePlaceholder },
+		"not filled in":     func(m *Message) { m.HTML = UnsubscribePlaceholder },
 		"not an https":      func(m *Message) { m.ListUnsubscribeURL = "http://news.aenix.io/u" },
 		"mailto:":           func(m *Message) { m.ListUnsubscribeMailto = "unsubscribe@news.aenix.io" },
 		"Message-ID domain": func(m *Message) { m.MessageIDDomain = "" },

@@ -1,17 +1,15 @@
-// Package mailsend sends campaign mail through an SMTP relay (Amazon SES or
-// any other) from the sending subdomain, with the headers bulk senders must
-// carry (one-click List-Unsubscribe, Feedback-ID, Precedence), signs and
-// verifies unsubscribe links, and reads the relay's bounce and complaint
-// notifications (SES through SNS). docs/design/crm.md, "Campaigns".
-package mailsend
+// Package mail builds messages and sends them through an SMTP relay, always
+// over TLS. It carries the headers bulk senders must have (one-click
+// List-Unsubscribe, Feedback-ID, Precedence) for mail that is not
+// transactional. What a message says and who may get it is the
+// application's business.
+package mail
 
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"html"
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
@@ -19,11 +17,14 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/aenix-io/aemarket/pkg/sales"
 )
 
-// Message is one campaign message to one recipient.
+// UnsubscribePlaceholder is where a renderer puts the unsubscribe link. The
+// sender replaces it with the recipient's own; a message that still has it
+// is refused.
+const UnsubscribePlaceholder = "{{unsubscribe_url}}"
+
+// Message is one message to one recipient.
 type Message struct {
 	From mail.Address
 	To   mail.Address
@@ -38,7 +39,7 @@ type Message struct {
 	// MessageIDDomain is the domain of the Message-ID: the sending domain.
 	MessageIDDomain string
 	// MessageID is the message's Message-ID with angle brackets, recorded
-	// before the message is handed to the relay (StableMessageID); empty
+	// before the message is handed to the relay; empty
 	// makes a random one on MessageIDDomain.
 	MessageID string
 	// ListUnsubscribeURL is the recipient's signed https one-click link;
@@ -53,16 +54,9 @@ type Message struct {
 	// Headers are extra headers (X-Campaign-ID); their names must start
 	// with "X-".
 	Headers map[string]string
-	// Transactional marks a message the person asked for (the double
-	// opt-in confirmation): no unsubscribe link, no bulk headers.
+	// Transactional marks a message the person asked for (a sign-in code, a
+	// confirmation): no unsubscribe link, no bulk headers.
 	Transactional bool
-}
-
-// Personalize puts the recipient's unsubscribe URL where the renderer left
-// sales.UnsubscribePlaceholder: escaped in the HTML, as is in the text.
-func Personalize(htmlBody, text, unsubscribeURL string) (string, string) {
-	return strings.ReplaceAll(htmlBody, sales.UnsubscribePlaceholder, html.EscapeString(unsubscribeURL)),
-		strings.ReplaceAll(text, sales.UnsubscribePlaceholder, unsubscribeURL)
 }
 
 func noBreak(name, v string) error {
@@ -81,32 +75,23 @@ func NewMessageID(domain string) (string, error) {
 	return fmt.Sprintf("<%s.%d@%s>", hex.EncodeToString(b[:]), time.Now().UnixNano(), domain), nil
 }
 
-// StableMessageID is the Message-ID of a campaign's message to an
-// address: the same every time, so the id is recorded before the relay
-// gets the message and a relay event names the message even when the
-// server stopped before it recorded the send.
-func StableMessageID(campaignID, email, domain string) string {
-	sum := sha256.Sum256([]byte(campaignID + "\x00" + strings.ToLower(strings.TrimSpace(email))))
-	return "<" + campaignID + "." + hex.EncodeToString(sum[:12]) + "@" + domain + ">"
-}
-
 // Validate checks a message before it is built: addresses, no header
 // injection, both bodies, an https one-click unsubscribe link, the
 // unsubscribe placeholder replaced.
 func (m Message) Validate() error {
-	if _, ok := sales.NormalizeEmail(m.From.Address); !ok {
+	if _, ok := Normalize(m.From.Address); !ok {
 		return fmt.Errorf("from address %q is not valid", m.From.Address)
 	}
-	if _, ok := sales.NormalizeEmail(m.To.Address); !ok {
+	if _, ok := Normalize(m.To.Address); !ok {
 		return fmt.Errorf("recipient address %q is not valid", m.To.Address)
 	}
 	if m.ReplyTo != "" {
-		if _, ok := sales.NormalizeEmail(m.ReplyTo); !ok {
+		if _, ok := Normalize(m.ReplyTo); !ok {
 			return fmt.Errorf("reply-to address %q is not valid", m.ReplyTo)
 		}
 	}
 	if m.EnvelopeFrom != "" {
-		if _, ok := sales.NormalizeEmail(m.EnvelopeFrom); !ok {
+		if _, ok := Normalize(m.EnvelopeFrom); !ok {
 			return fmt.Errorf("return-path address %q is not valid", m.EnvelopeFrom)
 		}
 	}
@@ -120,9 +105,9 @@ func (m Message) Validate() error {
 		return fmt.Errorf("the subject is empty")
 	}
 	if strings.TrimSpace(m.HTML) == "" || strings.TrimSpace(m.Text) == "" {
-		return fmt.Errorf("a campaign message needs both the HTML and the plain-text part")
+		return fmt.Errorf("a message needs both the HTML and the plain-text part")
 	}
-	if strings.Contains(m.HTML, sales.UnsubscribePlaceholder) || strings.Contains(m.Text, sales.UnsubscribePlaceholder) {
+	if strings.Contains(m.HTML, UnsubscribePlaceholder) || strings.Contains(m.Text, UnsubscribePlaceholder) {
 		return fmt.Errorf("the unsubscribe link is not filled in")
 	}
 	if !m.Transactional {

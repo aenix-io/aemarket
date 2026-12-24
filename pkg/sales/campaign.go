@@ -2,9 +2,10 @@ package sales
 
 import (
 	"fmt"
-	"net/mail"
 	"net/url"
 	"strings"
+
+	"github.com/aenix-io/aemarket/pkg/platform/mail"
 )
 
 // Campaigns: our own newsletter service (docs/design/crm.md, "Campaigns").
@@ -609,31 +610,7 @@ func (p Person) MarketingConsent() bool { return p.Consent != nil && p.Consent.M
 
 // NormalizeEmail returns the address in lower case; ok is false for
 // anything that is not a single plain address with a dotted domain.
-func NormalizeEmail(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" || len(s) > 254 || strings.ContainsAny(s, " \t\r\n<>,;\"") {
-		return "", false
-	}
-	a, err := mail.ParseAddress(s)
-	if err != nil || a.Address != s || a.Name != "" {
-		return "", false
-	}
-	at := strings.LastIndex(s, "@")
-	if at < 1 {
-		return "", false
-	}
-	d := s[at+1:]
-	if !strings.Contains(d, ".") || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") ||
-		strings.Contains(d, "..") || strings.HasPrefix(d, "[") {
-		return "", false
-	}
-	for _, label := range strings.Split(d, ".") {
-		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return "", false
-		}
-	}
-	return strings.ToLower(s), true
-}
+func NormalizeEmail(s string) (string, bool) { return mail.Normalize(s) }
 
 // EmailDomain is the lower-case domain of an address, or "".
 func EmailDomain(email string) string {
