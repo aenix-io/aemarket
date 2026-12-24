@@ -7,8 +7,8 @@
 package portal
 
 import (
-	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -161,7 +161,17 @@ func (m *Membership) Revoke(by string, why Reason, now time.Time) {
 		return
 	}
 	m.State, m.Reason, m.RevokedBy, m.RevokedAt = MemberRevoked, why, by, now.UTC().Format(time.RFC3339)
-	m.Version++
+	m.Bump()
+}
+
+// Bump raises the version for a change. It stays at the end of the range
+// instead of going around, and a damaged negative one starts again, so an
+// access can always be closed: the portal closes it at the version it has
+// or at the one it is told, whichever is higher.
+func (m *Membership) Bump() {
+	if m.Version < math.MaxInt64 {
+		m.Version = max(m.Version, 0) + 1
+	}
 }
 
 // Mark names one state of the records a face is told about. A portal keeps
@@ -253,10 +263,11 @@ func (d *Data) Member(id string) *Membership {
 	return nil
 }
 
-// Validate checks what holds in every state of the records.
-func (d Data) Validate(now time.Time) error {
-	var errs []error
-	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+// Problems checks what holds in every state of the records and names what
+// breaks it.
+func (d Data) Problems(now time.Time) []string {
+	var out []string
+	fail := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	open := map[string]string{}
 	spaces := map[string]Space{}
 	for _, s := range d.Spaces {
@@ -293,5 +304,5 @@ func (d Data) Validate(now time.Time) error {
 		}
 		people[key] = true
 	}
-	return errors.Join(errs...)
+	return out
 }

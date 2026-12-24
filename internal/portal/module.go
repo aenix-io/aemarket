@@ -279,7 +279,7 @@ func (m *Module) Invite(ctx context.Context, actor string, in Invitation) (porta
 			s.Language = x.Language
 		}
 		made.SpaceID = s.ID
-		return admit(d, made, x, actor, now)
+		return m.admit(d, made, x, actor, now)
 	})
 	if err != nil {
 		return portal.Membership{}, err
@@ -288,19 +288,41 @@ func (m *Module) Invite(ctx context.Context, actor string, in Invitation) (porta
 	return made, nil
 }
 
-// admit adds a membership beside those of its space.
-func admit(d *portal.Data, made portal.Membership, x checked, actor string, now time.Time) error {
+// samePerson compares two people as the CRM knows them now: an access
+// keeps the id of the card it was made for, also after that card was merged
+// into another one.
+func (m *Module) samePerson(a, b string) (bool, error) {
+	if a == b {
+		return true, nil
+	}
+	x, err := m.crm.Person(a)
+	if errors.Is(err, crmapi.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("person: %w", err)
+	}
+	return x.ID == b, nil
+}
+
+// admit adds a membership beside those of its space. made has the id of a
+// person as the CRM knows them now.
+func (m *Module) admit(d *portal.Data, made portal.Membership, x checked, actor string, now time.Time) error {
 	for i := range d.Members {
 		o := &d.Members[i]
 		if o.SpaceID != made.SpaceID || o.State == portal.MemberRevoked {
 			continue
 		}
+		same, err := m.samePerson(o.PersonID, made.PersonID)
+		if err != nil {
+			return err
+		}
 		switch {
-		case o.PersonID == made.PersonID && o.Email == made.Email:
+		case same && o.Email == made.Email:
 			return refuse(http.StatusConflict, "alreadyMember", "%s already has access under this address. Extend it instead.", x.person.Name)
-		case o.PersonID == made.PersonID && !x.Replace:
+		case same && !x.Replace:
 			return refuse(http.StatusConflict, "addressChanged", "%s was invited as %s. A new address needs a new invitation, which closes the access under the old one.", x.person.Name, o.Email)
-		case o.PersonID == made.PersonID:
+		case same:
 			o.Revoke(actor, portal.ReasonReplaced, now)
 		case o.Email == made.Email && o.Live(now):
 			return refuse(http.StatusConflict, "addressTaken", "Another person of this company already signs in as %s.", made.Email)
@@ -354,7 +376,8 @@ func (m *Module) Extend(ctx context.Context, actor, id string, days int) (portal
 		if !until.After(x.Expires()) {
 			return refuse(http.StatusConflict, "notLonger", "This access already lasts longer, until %s.", x.Expires().Format("2 January 2006"))
 		}
-		x.ExpiresAt, x.Version = stamp(until), x.Version+1
+		x.ExpiresAt = stamp(until)
+		x.Bump()
 		out = *x
 		return nil
 	})

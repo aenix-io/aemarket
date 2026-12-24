@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aenix-io/aeman/pkg/gitstore"
 
@@ -25,6 +28,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/salestest"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/platform/access"
+	"github.com/aenix-io/aemarket/pkg/platform/mail"
 	model "github.com/aenix-io/aemarket/pkg/portal"
 	"github.com/aenix-io/aemarket/pkg/sales"
 )
@@ -57,6 +61,8 @@ type fakePortal struct {
 	revoked   map[string]int64
 	joined    map[string]string
 	calls     []string
+	// deaf are the memberships whose closing it answers with this status.
+	deaf map[string]int
 }
 
 func newFakePortal(t *testing.T) *fakePortal {
@@ -123,6 +129,14 @@ func (p *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			p.t.Error(err)
 		}
+		if status, ok := p.deaf[in.Membership]; ok {
+			refuseCall(w, status, "deaf")
+			return
+		}
+		if in.Version < 1 {
+			refuseCall(w, http.StatusUnprocessableEntity, "badRecord")
+			return
+		}
 		p.close(in.Membership, in.Version)
 		reply(map[string]any{})
 	case "POST reconciliations":
@@ -181,6 +195,8 @@ func (p *fakePortal) deliver(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	refused := []map[string]string{}
+	seen := map[string]record{} // what it was offered and did not take
 	for _, x := range in.Remove {
 		if x.Kind == "member" {
 			p.close(x.Key, x.Version)
@@ -188,20 +204,61 @@ func (p *fakePortal) deliver(w http.ResponseWriter, r *http.Request) {
 		delete(p.records, x.Kind+" "+x.Key)
 	}
 	for _, x := range in.Put {
+		if why := p.objects(x); why != "" {
+			refused = append(refused, map[string]string{"kind": x.Kind, "key": x.Key, "reason": why})
+			seen[x.Kind+" "+x.Key] = x
+			continue
+		}
 		p.records[x.Kind+" "+x.Key] = x
 	}
 	for kind, want := range in.Expect {
-		if got := p.digest(kind); got != want {
+		if got := p.digest(kind, seen); got != want {
 			p.t.Errorf("%s: the portal holds %s, the CRM expects %s", kind, got, want)
 		}
 	}
 	p.mark, p.revision, p.completed = in.Mark, in.Revision, time.Now().UTC().Format(time.RFC3339)
-	_ = json.NewEncoder(w).Encode(map[string]string{})
+	_ = json.NewEncoder(w).Encode(map[string]any{"refused": refused})
 }
 
-func (p *fakePortal) digest(kind string) string {
+// objects is why the portal does not take a record: the rules of its parser
+// that a name or an address can break, and the ones of its store.
+func (p *fakePortal) objects(x record) string {
+	var f map[string]string
+	if err := json.Unmarshal(x.Record, &f); err != nil {
+		return "it does not read"
+	}
+	for _, k := range []string{"name", "contact_name", "contact_title"} {
+		if utf8.RuneCountInString(f[k]) > 300 || strings.ContainsFunc(f[k], unicode.IsControl) {
+			return k + " must be one line"
+		}
+	}
+	address := cmp.Or(f["email"], strings.ToLower(f["contact_email"]))
+	if a, ok := mail.Normalize(address); address != "" && (!ok || a != address) {
+		return "not a mail address"
+	}
+	if x.Kind == "member" {
+		if f["email"] == "" {
+			return "no address"
+		}
+		if _, ok := p.records["organization "+x.Organization]; !ok {
+			return "no organization"
+		}
+		if old, ok := p.records["member "+x.Key]; ok && old.Version > x.Version {
+			return "a lower version"
+		}
+	} else if f["name"] == "" {
+		return "no name"
+	}
+	return ""
+}
+
+// digest is of what it holds, with the records it did not take in their
+// places: they are not missing, they are named in the answer.
+func (p *fakePortal) digest(kind string, refused map[string]record) string {
+	all := maps.Clone(p.records)
+	maps.Copy(all, refused)
 	var own []record
-	for _, x := range p.records {
+	for _, x := range all {
 		if x.Kind == kind {
 			own = append(own, x)
 		}

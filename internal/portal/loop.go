@@ -142,7 +142,7 @@ func (m *Module) look(d portal.Data, s portal.Space, now time.Time) (finding, er
 		return f, fmt.Errorf("company: %w", err)
 	}
 	f.company = c
-	if !f.gone && c.ID != s.CompanyID && !s.Closed() && !taken(d, s, c.ID) {
+	if !f.gone && c.ID != s.CompanyID && !s.Closed() && !m.taken(d, s, c.ID) {
 		f.moved = c.ID
 	}
 	for _, x := range d.Members {
@@ -172,11 +172,15 @@ func (m *Module) look(d portal.Data, s portal.Space, now time.Time) (finding, er
 	return f, nil
 }
 
-// taken reports another space of the company that is not closed. The merge
-// guard prevents it; records changed by hand may still have it.
-func taken(d portal.Data, s portal.Space, companyID string) bool {
+// taken reports another space of the company that is not closed, under any
+// of its ids. The merge guard prevents it; records changed by hand may still
+// have it.
+func (m *Module) taken(d portal.Data, s portal.Space, companyID string) bool {
 	for _, o := range d.Spaces {
-		if o.ID != s.ID && o.Face == s.Face && o.CompanyID == companyID && o.State != portal.SpaceClosed {
+		if o.ID == s.ID || o.Face != s.Face || o.State == portal.SpaceClosed {
+			continue
+		}
+		if c, err := m.crm.Company(o.CompanyID); o.CompanyID == companyID || err == nil && c.ID == companyID {
 			return true
 		}
 	}
@@ -268,7 +272,7 @@ func (m *Module) askToExtend(f finding, now time.Time) error {
 		p, err := m.crm.Person(x.PersonID)
 		if err == nil {
 			err = m.crm.PlanTask(crmapi.Task{
-				Owner: f.space.Responsible, Actor: actorModule, CompanyID: f.company.ID, PersonIDs: []string{x.PersonID},
+				Owner: f.space.Responsible, Actor: actorModule, CompanyID: f.company.ID, PersonIDs: []string{p.ID},
 				Subject: fmt.Sprintf("Extend the access of %s to the %s portal", p.Name, f.space.Face),
 				Note:    "The access ends on this day. Extend it on the company's Portal tab, or let it end.",
 				Due:     x.Expires().UTC().Format(time.DateOnly),

@@ -1,12 +1,14 @@
 package portal
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -48,6 +50,18 @@ type LinkState struct {
 	Error string `json:"error,omitempty"`
 	// Difference is what a stopped link waits for a decision about.
 	Difference *Difference `json:"difference,omitempty"`
+	// Refused are the records the portal did not take the last time. The
+	// others are delivered.
+	Refused []Refusal `json:"refused,omitempty"`
+}
+
+// Refusal is a record the portal did not take.
+type Refusal struct {
+	// Kind is organization or member, Name whose record it is.
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	Organization string `json:"organization"`
+	Reason       string `json:"reason"`
 }
 
 // The effects of confirming a difference on one person.
@@ -143,21 +157,20 @@ func (m *Module) reconcile(ctx context.Context, l *link) error {
 	case <-ctx.Done():
 		return fmt.Errorf("the reconciliation did not get its turn: %w", ctx.Err())
 	}
-	var diff *Difference
-	var sum string
+	var x outcome
 	err := errMoved
 	for range 3 {
-		if diff, sum, err = m.compare(ctx, l); !errors.Is(err, errMoved) {
+		if x, err = m.compare(ctx, l); !errors.Is(err, errMoved) {
 			break
 		}
 	}
 	now := m.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.state.Difference, l.state.Error = diff, ""
+	l.state.Difference, l.state.Refused, l.state.Error = x.diff, x.refused, ""
 	switch {
 	case err == nil:
-		l.state.State, l.state.CompletedAt, l.completed, l.delivered = linkOK, stamp(now), now, sum
+		l.state.State, l.state.CompletedAt, l.completed, l.delivered = linkOK, stamp(now), now, x.sum
 	case errors.Is(err, errStopped):
 		l.state.State = linkStopped
 	default:
@@ -166,57 +179,114 @@ func (m *Module) reconcile(ctx context.Context, l *link) error {
 	return err
 }
 
+// outcome is what a reconciliation found and did.
+type outcome struct {
+	diff    *Difference
+	sum     string // the digest of what was delivered
+	refused []Refusal
+}
+
+// maxAhead is how far the portal's version of an access may be ahead of the
+// CRM's. It is ahead after a restore, by the changes made since the backup.
+// A higher number is not one the CRM gave: whoever holds the portal could
+// otherwise push the version to the end of its range, where nothing can
+// close the access any more.
+const maxAhead = 1000
+
+// possible refuses a version the CRM cannot have given.
+func possible(d portal.Data, id string, version int64) error {
+	x := d.Member(id)
+	if version < 1 || x != nil && version-maxAhead > x.Version {
+		return fmt.Errorf("the portal reports version %d of the access %s, which the CRM never gave it; its data is damaged or was tampered with", version, id)
+	}
+	return nil
+}
+
 // compare is one reconciliation: closed accesses first, since they must not
 // wait for anything else, then the whole set.
-func (m *Module) compare(ctx context.Context, l *link) (*Difference, string, error) {
+func (m *Module) compare(ctx context.Context, l *link) (outcome, error) {
 	st, err := l.c.status(ctx)
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	if st.Face != string(l.face) || st.App != "crm" {
-		return nil, "", fmt.Errorf("the address belongs to the %s face for %s, not to the %s face for the CRM", st.Face, st.App, l.face)
+		return outcome{}, fmt.Errorf("the address belongs to the %s face for %s, not to the %s face for the CRM", st.Face, st.App, l.face)
 	}
-	if err := m.closeAtPortal(ctx, l); err != nil {
-		return nil, "", err
+	refusedClosings, err := m.closeAtPortal(ctx, l)
+	if err != nil {
+		return outcome{}, err
 	}
 	d, err := m.repo.load()
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	at, err := l.c.standing(ctx)
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	members, err := l.c.members(ctx)
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
+	}
+	for _, h := range members {
+		if err := possible(d, h.Key, h.Version); err != nil {
+			return outcome{}, err
+		}
 	}
 	if !d.Links[l.face].Knows(at.Mark) {
 		return m.stopped(ctx, l, d, at, members)
 	}
 	want, err := desired(m.crm, d, l.face, m.Now())
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	orgs, err := l.c.organizations(ctx)
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	mark := d.Links[l.face].Current()
 	x := plan(want, orgs, members)
 	x.Base, x.Mark, x.Revision = at.Mark, mark.ID, mark.Revision
-	if err := l.c.deliver(ctx, x); err != nil {
+	answer, err := l.c.deliver(ctx, x)
+	if err != nil {
 		now, lerr := m.repo.load()
 		if lerr == nil && (now.Links[l.face].Current() != mark || refusedWith(err, codeOtherBase)) {
-			return nil, "", errMoved
+			return outcome{}, errMoved
 		}
 		if refusedWith(err, codeRevoked) {
 			return m.stopped(ctx, l, d, at, members)
 		}
-		return nil, "", err
+		return outcome{}, err
 	}
-	sum := digest(want, kindOrganization) + digest(want, kindMember)
-	return nil, sum, m.noteJoined(l.face, members)
+	out := outcome{sum: digest(want, kindOrganization) + digest(want, kindMember), refused: m.refusals(d, answer)}
+	if len(out.refused) > 0 {
+		m.log.Warn("portal: some records were not taken; the others were delivered", "face", l.face, "records", len(out.refused))
+	}
+	// The portal now holds the wanted accesses and no other, so a closing it
+	// did not take as a call has been carried out by the delivery.
+	return out, errors.Join(m.noteClosed(l.face, refusedClosings), m.noteJoined(l.face, members))
+}
+
+// refusals names the records the portal did not take, for employees.
+func (m *Module) refusals(d portal.Data, answer delivered) []Refusal {
+	var out []Refusal
+	for _, r := range answer.Refused {
+		x := Refusal{Kind: r.Kind, Reason: r.Reason}
+		space := r.Key
+		if a := d.Member(r.Key); r.Kind == kindMember && a != nil {
+			space, x.Name = a.SpaceID, a.Email
+			if p, err := m.crm.Person(a.PersonID); err == nil {
+				x.Name = cmp.Or(line(p.Name), a.Email)
+			}
+		}
+		if s := d.Space(space); s != nil {
+			if c, err := m.crm.Company(s.CompanyID); err == nil {
+				x.Organization = line(c.Name)
+			}
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // plan is what must change at the portal to hold exactly want.
@@ -254,24 +324,35 @@ func plan(want []projection, orgs, members []held) delivery {
 
 // closeAtPortal tells the portal of every closed access it has not
 // confirmed yet, and notes the confirmations. It works while a link is
-// stopped too: closing is always safe.
-func (m *Module) closeAtPortal(ctx context.Context, l *link) error {
+// stopped too: closing is always safe. One closing the portal does not take
+// keeps none of the others waiting; the ones it refused are returned.
+func (m *Module) closeAtPortal(ctx context.Context, l *link) ([]string, error) {
 	d, err := m.repo.load()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var done []string
-	var failed error
+	var done, refused []string
+	var failed []error
 	for _, x := range d.Members {
 		if s := d.Space(x.SpaceID); s == nil || s.Face != l.face || x.State != portal.MemberRevoked || x.ConfirmedAt != "" {
 			continue
 		}
-		if failed = l.c.revoke(ctx, revocation{Membership: x.ID, Version: x.Version}); failed != nil {
-			break
+		err := l.c.revoke(ctx, revocation{Membership: x.ID, Version: max(1, x.Version)})
+		if err == nil {
+			done = append(done, x.ID)
+			continue
 		}
-		done = append(done, x.ID)
+		var reply *replyError
+		if errors.As(err, &reply) && reply.Status == http.StatusUnprocessableEntity {
+			refused = append(refused, x.ID)
+			continue
+		}
+		failed = append(failed, err)
+		if reply == nil {
+			break // nobody answers, and the next call would only wait too
+		}
 	}
-	return errors.Join(failed, m.noteClosed(l.face, done))
+	return refused, errors.Join(append(failed, m.noteClosed(l.face, done))...)
 }
 
 // noteClosed records that the portal closed the accesses, and finishes the
@@ -314,7 +395,7 @@ func (m *Module) noteJoined(f portal.Face, members []held) error {
 		for _, h := range members {
 			if x := d.Member(h.Key); x != nil && h.JoinedAt != "" && x.State == portal.MemberInvited {
 				x.JoinedAt, x.State, some = h.JoinedAt, portal.MemberActive, true
-				x.Version++
+				x.Bump()
 			}
 		}
 		return some
@@ -334,10 +415,10 @@ func (m *Module) noteJoined(f portal.Face, members []held) error {
 
 // stopped works out what the two sides disagree about. The portal stays as
 // it is until a person confirms.
-func (m *Module) stopped(ctx context.Context, l *link, d portal.Data, at standing, members []held) (*Difference, string, error) {
+func (m *Module) stopped(ctx context.Context, l *link, d portal.Data, at standing, members []held) (outcome, error) {
 	closed, err := l.c.revocations(ctx)
 	if err != nil {
-		return nil, "", err
+		return outcome{}, err
 	}
 	now := m.Now()
 	diff := &Difference{Items: []DifferenceItem{}, mark: at.Mark, base: d.Links[l.face].Current().ID, revision: at.Revision}
@@ -375,21 +456,24 @@ func (m *Module) stopped(ctx context.Context, l *link, d portal.Data, at standin
 			err = add(h.Key, effectNewTerm, h.Version)
 		}
 		if err != nil {
-			return nil, "", err
+			return outcome{}, err
 		}
 	}
 	for _, r := range closed {
+		if err := possible(d, r.Membership, r.Version); err != nil {
+			return outcome{}, err
+		}
 		if x := d.Member(r.Membership); x != nil && x.Live(now) && r.Version >= x.Version && !seen[x.ID] {
 			seen[x.ID] = true
 			if err := add(x.ID, effectStaysClosed, r.Version); err != nil {
-				return nil, "", err
+				return outcome{}, err
 			}
 		}
 	}
 	for _, x := range d.Members {
 		if s := d.Space(x.SpaceID); s != nil && s.Face == l.face && x.Live(now) && !seen[x.ID] {
 			if err := add(x.ID, effectGetsAccess, x.Version); err != nil {
-				return nil, "", err
+				return outcome{}, err
 			}
 		}
 	}
@@ -398,11 +482,11 @@ func (m *Module) stopped(ctx context.Context, l *link, d portal.Data, at standin
 	})
 	raw, err := json.Marshal([]any{diff.mark, diff.base, diff.Items})
 	if err != nil {
-		return nil, "", fmt.Errorf("difference: %w", err)
+		return outcome{}, fmt.Errorf("difference: %w", err)
 	}
 	sum := sha256.Sum256(raw)
 	diff.ID = hex.EncodeToString(sum[:8])
-	return diff, "", errStopped
+	return outcome{diff: diff}, errStopped
 }
 
 // Confirm applies a person's decision about a difference: whatever is

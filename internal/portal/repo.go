@@ -165,8 +165,11 @@ func (r *repo) update(actor, summary string, now time.Time, fn func(d *portal.Da
 		if err != nil || len(touched) == 0 {
 			return err
 		}
-		if err := d.Validate(now); err != nil {
-			return fmt.Errorf("the change is refused: %w", err)
+		// Only what this change brings in is refused. A record that was
+		// broken before must not keep the others from being closed.
+		before := old.Problems(now)
+		if fresh := slices.DeleteFunc(d.Problems(now), func(p string) bool { return slices.Contains(before, p) }); len(fresh) > 0 {
+			return fmt.Errorf("the change is refused: %s", strings.Join(fresh, "; "))
 		}
 		for _, f := range portal.Faces {
 			if !touched[f] {

@@ -10,8 +10,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aenix-io/aemarket/pkg/crmapi"
+	"github.com/aenix-io/aemarket/pkg/platform/mail"
 	"github.com/aenix-io/aemarket/pkg/portal"
 )
 
@@ -75,6 +78,37 @@ type projection struct {
 	Record       json.RawMessage `json:"record"`
 }
 
+// maxText is the longest name or title the portal takes, in characters.
+const maxText = 300
+
+// line is a text as the portal takes it: one line without control
+// characters, no longer than maxText. The CRM's own records are not that
+// strict, and a name pasted with a line break must not cost the guest the
+// access.
+func line(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "\uFFFD")))
+	if utf8.RuneCountInString(s) > maxText {
+		s = strings.TrimSpace(string([]rune(s)[:maxText]))
+	}
+	return s
+}
+
+// contactAddress is an employee's address if the portal takes it, or none:
+// the guest then sees the name alone.
+func contactAddress(s string) string {
+	s = strings.TrimSpace(s)
+	low := strings.ToLower(s)
+	if a, ok := mail.Normalize(low); !ok || a != low {
+		return ""
+	}
+	return s
+}
+
 func project(kind, key, organization string, version int64, record any) (projection, error) {
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -105,7 +139,7 @@ func desired(crm crmapi.CRM, d portal.Data, f portal.Face, now time.Time) ([]pro
 				return nil, fmt.Errorf("person: %w", err)
 			}
 			x, err := project(kindMember, m.ID, s.ID, m.Version, memberRecord{
-				Name: p.Name, Email: m.Email, Role: m.Role, ExpiresAt: m.ExpiresAt, State: string(m.StateAt(now)),
+				Name: line(p.Name), Email: m.Email, Role: m.Role, ExpiresAt: m.ExpiresAt, State: string(m.StateAt(now)),
 			})
 			if err != nil {
 				return nil, err
@@ -136,7 +170,7 @@ func organizationOf(crm crmapi.CRM, s portal.Space) (projection, error) {
 	if err != nil {
 		return projection{}, err
 	}
-	rec := organizationRecord{Name: c.Name, Phase: phase, Language: s.Language}
+	rec := organizationRecord{Name: cmp.Or(line(c.Name), line(c.Domain)), Phase: phase, Language: s.Language}
 	// An employee who left the company is no contact any more; the guest
 	// then sees that a new one is being named.
 	e, err := crm.Employee(s.Responsible)
@@ -144,7 +178,7 @@ func organizationOf(crm crmapi.CRM, s portal.Space) (projection, error) {
 		return projection{}, fmt.Errorf("employee: %w", err)
 	}
 	if err == nil {
-		rec.ContactName, rec.ContactTitle, rec.ContactEmail = e.Name, s.Title, e.Email
+		rec.ContactName, rec.ContactTitle, rec.ContactEmail = line(e.Name), line(s.Title), contactAddress(e.Email)
 	}
 	return project(kindOrganization, s.ID, s.ID, 0, rec)
 }

@@ -157,7 +157,8 @@ func (m *Module) view(d portal.Data, s portal.Space) (SpaceView, error) {
 		}
 		mv := MemberView{Membership: x, State: x.StateAt(m.Now()), Unconfirmed: x.State == portal.MemberRevoked && x.ConfirmedAt == ""}
 		if p, err := m.crm.Person(x.PersonID); err == nil {
-			mv.Name = p.Name
+			// The card may have been merged into another one since.
+			mv.PersonID, mv.Name = p.ID, p.Name
 			if x.State != portal.MemberRevoked && !sameAddress(p.Email, x.Email) {
 				mv.CardEmail = p.Email
 			}

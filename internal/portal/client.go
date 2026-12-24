@@ -182,8 +182,9 @@ type revocation struct {
 }
 
 // delivery is one reconciliation: the differences, and what the portal must
-// hold once they are applied. The portal applies it as a whole or not at
-// all, and only on top of the mark it was computed for.
+// hold once they are applied. The portal applies it in one transaction and
+// only on top of the mark it was computed for. A record it cannot read is
+// left out and named in the answer; the others are applied.
 type delivery struct {
 	Base     string            `json:"base"`
 	Mark     string            `json:"mark"`
@@ -191,6 +192,16 @@ type delivery struct {
 	Put      []projection      `json:"put"`
 	Remove   []removal         `json:"remove"`
 	Expect   map[string]string `json:"expect"`
+}
+
+// delivered is the portal's answer to a delivery: the records it did not
+// take. It keeps the earlier copy of such a record, if it has one.
+type delivered struct {
+	Refused []struct {
+		Kind   string `json:"kind"`
+		Key    string `json:"key"`
+		Reason string `json:"reason"`
+	} `json:"refused"`
 }
 
 func (c *client) status(ctx context.Context) (out statusReply, err error) {
@@ -217,8 +228,8 @@ func (c *client) member(ctx context.Context, key string) (out memberRecord, err 
 	return out, c.call(ctx, http.MethodGet, "projections/"+kindMember+"/"+url.PathEscape(key), nil, &out)
 }
 
-func (c *client) deliver(ctx context.Context, d delivery) error {
-	return c.call(ctx, http.MethodPost, "reconciliations", d, nil)
+func (c *client) deliver(ctx context.Context, d delivery) (out delivered, err error) {
+	return out, c.call(ctx, http.MethodPost, "reconciliations", d, &out)
 }
 
 func (c *client) revoke(ctx context.Context, r revocation) error {
