@@ -254,6 +254,26 @@ func wholeLoose(dir string, hashes []plumbing.Hash) (whole []plumbing.Hash, dama
 }
 
 func checkLoose(dir string, h plumbing.Hash) error {
+	return readLoose(dir, h, func(r *objfile.Reader, _ plumbing.ObjectType) error {
+		if _, err := io.Copy(io.Discard, r); err != nil {
+			return err
+		}
+		if got := r.Hash(); got != h {
+			return fmt.Errorf("the content is that of %s", got)
+		}
+		return nil
+	})
+}
+
+func looseType(dir string, h plumbing.Hash) (t plumbing.ObjectType, err error) {
+	err = readLoose(dir, h, func(_ *objfile.Reader, is plumbing.ObjectType) error {
+		t = is
+		return nil
+	})
+	return t, err
+}
+
+func readLoose(dir string, h plumbing.Hash, fn func(*objfile.Reader, plumbing.ObjectType) error) error {
 	s := h.String()
 	f, err := os.Open(filepath.Join(dir, "objects", s[:2], s[2:])) //nolint:gosec // a name made of the hash
 	if err != nil {
@@ -265,14 +285,9 @@ func checkLoose(dir string, h plumbing.Hash) error {
 		return err
 	}
 	defer func() { _ = r.Close() }()
-	if _, _, err := r.Header(); err != nil {
+	t, _, err := r.Header()
+	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(io.Discard, r); err != nil {
-		return err
-	}
-	if got := r.Hash(); got != h {
-		return fmt.Errorf("the content is that of %s", got)
-	}
-	return nil
+	return fn(r, t)
 }

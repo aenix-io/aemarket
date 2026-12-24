@@ -174,6 +174,9 @@ func TestARecoveryKeepsTheWritesThatWereNotPushed(t *testing.T) {
 	tear(t, dir, objectOf(t, dir, "HEAD"))
 	again := openDB(t, dir, remote)
 	mustHave(t, again, "mine", "theirs")
+	if r := again.Health().Recovery; r == nil || r.Complete {
+		t.Fatalf("%+v; want the lost write admitted", r)
+	}
 	if again.has("torn") {
 		t.Fatal("a write without its commit came back")
 	}
@@ -198,6 +201,9 @@ func TestAHoleInTheUnpushedHistoryDoesNotStopTheSync(t *testing.T) {
 			mustSync(t, other)
 			tear(t, dir, objectOf(t, dir, rev))
 			again := openDB(t, dir, remote)
+			if r := again.Health().Recovery; r == nil || !r.Complete || r.Head == r.Damaged {
+				t.Fatalf("%+v; want all the current files over the hole", r)
+			}
 			mustSync(t, again)
 			for _, x := range []*testDB{again, openFresh(t, remote)} {
 				mustHave(t, x, "pushed", "b", "c", "d", "theirs")
