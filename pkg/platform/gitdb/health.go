@@ -121,7 +121,8 @@ func (s *DB) noteDamage(ds []Damage) {
 // CheckHistory reads every object the head of the clone needs, back to the
 // first commit, and the same in a data repository on the local disk. The
 // result is in Health. It works on storers of its own, so writes and reads
-// do not wait for it, and rests as long as it works.
+// do not wait for it, and works a quarter of the time, so that it does not
+// slow a small server down.
 func (s *DB) CheckHistory(ctx context.Context) error {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
@@ -177,7 +178,7 @@ type checker struct {
 	damage []Damage
 	// first makes the walk stop at the first damage.
 	first bool
-	// rest makes the walk sleep as long as it works.
+	// rest makes the walk sleep three times as long as it works.
 	rest    bool
 	n       int
 	working time.Time
@@ -201,7 +202,7 @@ func (c *checker) turn() error {
 		select {
 		case <-c.ctx.Done():
 			return c.ctx.Err()
-		case <-time.After(min(time.Since(c.working), time.Second)):
+		case <-time.After(min(3*time.Since(c.working), time.Second)):
 		}
 		c.working = time.Now()
 	}

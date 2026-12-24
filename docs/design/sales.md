@@ -114,7 +114,7 @@ so the next sync replays onto it. When no whole state is found, the server
 refuses to start and nothing changes.
 
 After the start the whole history of the clone, and of a data repository on a
-local path, is read once in the background, with a pause as long as the work;
+local path, is read once in the background, a quarter of the time at work;
 a failed packing asks for it again, at most once an hour. `/api/status` has
 the result in its `repository` line: a repair, until the directory with the
 damaged clone is removed, and objects of the history that do not read, which

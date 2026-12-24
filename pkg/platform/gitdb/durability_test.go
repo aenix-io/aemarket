@@ -160,7 +160,7 @@ func TestNoAcknowledgedWriteIsLostWhenThePowerGoes(t *testing.T) {
 			}
 		})
 	}
-	base, seen := t.TempDir(), map[string]bool{}
+	base, seen := memoryDir(t), map[string]bool{}
 	d := r.start
 	var acked []string
 	for i := 0; i <= len(r.steps); i++ {
@@ -195,6 +195,18 @@ func TestNoAcknowledgedWriteIsLostWhenThePowerGoes(t *testing.T) {
 		t.Fatalf("%d of %d states after a power loss lose data or do not open", failed, len(seen))
 	}
 	t.Logf("%d operations, %d different states after a power loss, %d acknowledged writes", len(r.steps), len(seen), len(acked))
+}
+
+// memoryDir is a temporary directory in memory where there is one: the
+// states are opened by the thousand, and each open syncs.
+func memoryDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/dev/shm", "gitdb-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 // survives opens the store a power loss left and looks for the writes.
