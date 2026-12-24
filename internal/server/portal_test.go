@@ -249,4 +249,8 @@ func TestPortalProposalKeepsAddress(t *testing.T) {
 	if code == http.StatusOK || !strings.Contains(out["detail"].(string), "is mallory@acme.example now") {
 		t.Errorf("applying after the card changed: %d %v", code, out)
 	}
+	// The proposals of the tests share a directory, which outlives them.
+	if code, out := w.browser("vera", market, "POST", "/api/assistant/proposals/"+id+"/discard", `{}`); code != http.StatusOK {
+		t.Errorf("discarding: %d %v", code, out)
+	}
 }
