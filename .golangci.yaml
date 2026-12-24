@@ -28,6 +28,8 @@ linters:
           files:
             - "**/pkg/portal/**"
             - "**/internal/portal/**"
+            # The tests run the module over the real CRM.
+            - "!$test"
           deny:
             - pkg: github.com/aenix-io/aemarket/pkg/sales
               desc: the portal module reaches the CRM only through pkg/crmapi

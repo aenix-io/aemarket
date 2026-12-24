@@ -336,3 +336,38 @@ func TestAssistantAlertOnDealMove(t *testing.T) {
 		t.Fatalf("the alerts: %v", alerts)
 	}
 }
+
+// TestProposedTaskSaysEverything: the deal, the company and the note of a
+// proposed task are in the words the user decides by.
+func TestProposedTaskSaysEverything(t *testing.T) {
+	w := newAssistantWorld(t)
+	co, err := w.f.Svc.CreateCompany("root", service.CompanyInput{Name: salestest.Str("Acme")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := w.f.Svc.CreatePipeline("root", service.PipelineInput{Name: salestest.Str("Sales"), Stages: &[]service.StageInput{{Name: salestest.Str("Open")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := w.f.Svc.CreateDeal("editor", service.DealInput{Title: salestest.Str("Platform"), CompanyID: &co.ID, PipelineID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor := w.claude(t, "editor")
+	in := map[string]any{"subject": "Call them", "due": "2026-12-28", "deal_id": d.ID, "company_id": co.ID, "note": "Ask about the budget."}
+	out, fail := callTool(t, editor, "assistant_propose_create_task", map[string]any{"input": in})
+	if fail != "" {
+		t.Fatal(fail)
+	}
+	list := w.json(t, "editor", "GET", "/api/assistant/proposals?status=pending", nil, 200)["proposals"].([]any)
+	want := "Create the task “Call them” due 2026-12-28 for the deal “Platform” about Acme, with the note: Ask about the budget."
+	if got := list[0].(map[string]any)["summary"]; got != want {
+		t.Errorf("the summary is %q, want %q", got, want)
+	}
+	w.json(t, "editor", "POST", "/api/assistant/proposals/"+out["proposal_id"].(string)+"/discard", map[string]any{}, 200)
+	for field, v := range map[string]any{"deal_id": "ghost", "company_id": "ghost", "owner": "viewer", "Note": "hidden"} {
+		if out, fail := callTool(t, editor, "assistant_propose_create_task", map[string]any{"input": map[string]any{"subject": "x", field: v}}); fail == "" {
+			t.Errorf("%s=%v was accepted: %v", field, v, out)
+		}
+	}
+}

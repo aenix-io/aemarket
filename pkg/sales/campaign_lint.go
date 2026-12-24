@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/aenix-io/aemarket/pkg/platform/mail"
 )
 
 // UnsubscribePlaceholder is where the renderer puts the unsubscribe link;
 // the sender replaces it with each recipient's signed one-click URL.
-const UnsubscribePlaceholder = "{{unsubscribe_url}}"
+const UnsubscribePlaceholder = mail.UnsubscribePlaceholder
 
 // LintSeverity is how serious a content warning is. An error blocks
 // sending; a warning and a note are shown in the checklist.

@@ -84,6 +84,10 @@ resources:
     memory: 256Mi
 
 extraEnv: []
+# Volumes and mounts besides the data, such as the keys and the certificate
+# authority of the client and partner portals (docs/deploy.md).
+extraVolumes: []
+extraVolumeMounts: []
 nodeSelector: {}
 tolerations: []
 affinity: {}

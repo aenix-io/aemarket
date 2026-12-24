@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addIdentity,
+  allRoles,
   emptyPolicy,
   normalizePolicy,
   removeUser,
@@ -9,6 +10,7 @@ import {
   userRoles,
   type Policy,
 } from "./access";
+import { roleHint, roleWords } from "./screens/Access";
 
 describe("access editor", () => {
   it("normalizes an empty server policy without null text", () => {
@@ -70,6 +72,14 @@ describe("access editor", () => {
     const custom = setUserRole(emptyPolicy(), "a", "admin", true);
     expect(custom.admins).toEqual([]);
     expect(custom.bindings).toEqual([{ role: "admin", users: ["a"] }]);
+  });
+  it("keeps a policy's own role named portal apart from the built-in one", () => {
+    expect(allRoles(emptyPolicy())).toEqual(["viewer", "editor", "portal", "reviewer"]);
+    const own = { ...emptyPolicy(), roles: { portal: { verbs: ["view" as const] }, gate: { verbs: ["portal" as const] } } };
+    expect(allRoles(own)).toEqual(["viewer", "editor", "reviewer", "portal", "gate"]);
+    expect(roleWords("portal", own)).toBe("portal");
+    expect(roleHint("portal", own)).toBe("A custom role: view.");
+    expect(roleWords("portal", emptyPolicy())).toBe("Editor and portals");
   });
   it("normalizes identities and does not silently overwrite GitHub", () => {
     const user = addIdentity({}, " GitHub:Alice ");

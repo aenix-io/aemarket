@@ -1,4 +1,4 @@
-package mailsend
+package mail
 
 import (
 	"bufio"
@@ -307,16 +307,16 @@ func TestSMTPRefusals(t *testing.T) {
 
 func TestConfigFromEnv(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	c, err := ConfigFromEnv(env(map[string]string{EnvSMTPHost: "email-smtp.eu-central-1.amazonaws.com", EnvSMTPUser: "u", EnvSMTPPassword: "p"}))
+	c, err := ConfigFromEnv("RELAY_", env(map[string]string{"RELAY_HOST": "email-smtp.eu-central-1.amazonaws.com", "RELAY_USER": "u", "RELAY_PASSWORD": "p"}))
 	if err != nil || c.Port != 587 || c.ImplicitTLS || c.Addr() != "email-smtp.eu-central-1.amazonaws.com:587" {
 		t.Fatalf("%+v %v", c, err)
 	}
-	c, err = ConfigFromEnv(env(map[string]string{EnvSMTPHost: "h", EnvSMTPPort: "465"}))
+	c, err = ConfigFromEnv("RELAY_", env(map[string]string{"RELAY_HOST": "h", "RELAY_PORT": "465"}))
 	if err != nil || !c.ImplicitTLS {
 		t.Fatalf("%+v %v", c, err)
 	}
-	for _, m := range []map[string]string{{}, {EnvSMTPHost: "h", EnvSMTPPort: "x"}, {EnvSMTPHost: "h", EnvSMTPUser: "u"}} {
-		if _, err := ConfigFromEnv(env(m)); err == nil {
+	for _, m := range []map[string]string{{}, {"RELAY_HOST": "h", "RELAY_PORT": "x"}, {"RELAY_HOST": "h", "RELAY_USER": "u"}} {
+		if _, err := ConfigFromEnv("RELAY_", env(m)); err == nil {
 			t.Errorf("%v accepted", m)
 		}
 	}

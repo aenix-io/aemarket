@@ -159,3 +159,92 @@ func TestSeatsAreTheUsersWhoCanWork(t *testing.T) {
 		t.Fatalf("seats: %v", got)
 	}
 }
+
+// TestPortalRight: only the role, a custom role with the verb and the
+// administrator's right decide what guests see.
+func TestPortalRight(t *testing.T) {
+	p := Policy{
+		Users:    map[string]User{"adm": {GitHub: "adm"}, "vera": {GitHub: "Vera"}, "ed": {GitHub: "ed"}, "guard": {Emails: []string{"Guard@x.example"}}, "out": {GitHub: "out"}, "mailonly": {Emails: []string{"m@x.example"}}},
+		Admins:   []string{"adm"},
+		Bindings: []Binding{{Role: "portal", Users: []string{"vera"}}, {Role: "editor", Users: []string{"ed", "mailonly"}}, {Role: "gate", Users: []string{"guard"}}},
+		Roles:    map[string]Role{"gate": {Verbs: []string{"portal"}}},
+	}
+	if err := p.Validate(nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]Grant{
+		"adm": {View: true, Edit: true, Admin: true, Portal: true}, "vera": {View: true, Edit: true, Portal: true},
+		"ed": {View: true, Edit: true}, "guard": {View: true, Portal: true}, "out": {},
+	} {
+		want.User, want.Admitted = id, true
+		// An empty bootstrap principal, as an unset variable gives, is nobody.
+		if g := p.GrantOf(id, []string{""}); g != want {
+			t.Errorf("%s: %+v, want %+v", id, g, want)
+		}
+	}
+	if g := p.GrantOf("mailonly", []string{""}); g.Admin || g.Portal {
+		t.Errorf("a user without a GitHub login became %+v", g)
+	}
+	if g := p.GrantOf("stranger", nil); g != (Grant{}) {
+		t.Errorf("a stranger: %+v", g)
+	}
+	if g := p.GrantOf("boot", []string{"github:boot"}); !g.Portal {
+		t.Errorf("a bootstrap administrator: %+v", g)
+	}
+	p.Roles["portal"] = Role{Verbs: []string{"view"}}
+	if err := p.Validate(nil); err == nil {
+		t.Error("the built-in role was redefined")
+	}
+}
+
+// TestOwnRoleNamedPortal: a policy that had its own role of this name before
+// there was a built-in one keeps what it means, in every way it is read.
+func TestOwnRoleNamedPortal(t *testing.T) {
+	old := Policy{
+		Users:    map[string]User{"adm": {GitHub: "adm"}, "u": {GitHub: "u"}, "v": {GitHub: "v"}},
+		Admins:   []string{"adm"},
+		Roles:    map[string]Role{"portal": {Verbs: []string{"view"}}},
+		Bindings: []Binding{{Role: "portal", Users: []string{"u"}}, {Role: "portal", Groups: []string{"domain:x.example"}}},
+	}
+	want := Grant{User: "u", Admitted: true, View: true}
+	if g := old.GrantOf("u", nil); g != want {
+		t.Errorf("the role grew into %+v", g)
+	}
+	if g := old.Resolve("oidc:a@x.example", []string{"a@x.example"}, nil, nil); !g.View || g.Edit || g.Portal {
+		t.Errorf("the group's role grew into %+v", g)
+	}
+	if s := old.Seats(); !slices.Equal(s, []string{"adm"}) {
+		t.Errorf("seats %v", s)
+	}
+	with := func(change func(*Policy)) Policy {
+		p := old
+		p.Roles = map[string]Role{"portal": old.Roles["portal"]}
+		p.Bindings = slices.Clone(old.Bindings)
+		change(&p)
+		return p
+	}
+	builtIn := Policy{Users: old.Users, Admins: old.Admins}
+	for _, c := range []struct {
+		name string
+		from Policy
+		to   Policy
+		path string // of the refusal, "" for none
+	}{
+		{"nothing changes", old, old, ""},
+		{"the role is changed", old, with(func(p *Policy) { p.Roles["portal"] = Role{Verbs: []string{"view", "admin"}} }), ""},
+		{"an unknown verb", old, with(func(p *Policy) { p.Roles["portal"] = Role{Verbs: []string{"fly"}} }), "roles/portal"},
+		{"the role goes while people have it", old, with(func(p *Policy) { delete(p.Roles, "portal") }), "bindings/0"},
+		{"the role goes while a group has it", old, with(func(p *Policy) { delete(p.Roles, "portal"); p.Bindings = p.Bindings[1:] }), "bindings/0"},
+		{"the role goes with its people", old, with(func(p *Policy) {
+			delete(p.Roles, "portal")
+			p.Bindings = []Binding{{Role: "viewer", Users: []string{"u"}}, {Role: "portal", Users: []string{"v"}}}
+		}), ""},
+		{"a new role of this name", builtIn, old, "roles/portal"},
+	} {
+		err := c.to.ValidateChange(c.from, nil)
+		var p Problem
+		if errors.As(err, &p) != (c.path != "") || p.Path != c.path {
+			t.Errorf("%s: %v at %q, want %q", c.name, err, p.Path, c.path)
+		}
+	}
+}

@@ -1,6 +1,27 @@
-/** review: score the calls for papers that list the visitor among their
+/** portal: decide what guests of the client and partner portals see.
+ *  review: score the calls for papers that list the visitor among their
  *  reviewers, and nothing else (the built-in role "reviewer"). */
-export type Verb = "view" | "edit" | "admin" | "review";
+export type Verb = "view" | "edit" | "admin" | "review" | "portal";
+
+/** builtInRoles: the roles every policy has; the rest are its own. */
+export const builtInRoles = ["viewer", "editor", "portal", "reviewer"];
+
+/** builtIn: whether a role of this policy is a built-in one. A policy that
+ *  had its own role "portal" before there was a built-in one keeps it. */
+export function builtIn(policy: Policy | undefined, role: string): boolean {
+  return (
+    builtInRoles.includes(role) &&
+    !(role === "portal" && policy?.roles.portal !== undefined)
+  );
+}
+
+/** allRoles: every role of a policy, the built-in ones first. */
+export function allRoles(policy: Policy): string[] {
+  return [
+    ...builtInRoles.filter((r) => builtIn(policy, r)),
+    ...Object.keys(policy.roles).filter((r) => !builtIn(policy, r)),
+  ];
+}
 export interface AccessUser {
   /** name: how the interface shows the person; empty shows the sign-in name. */
   name?: string;
@@ -25,6 +46,7 @@ export interface Principal {
   edit: boolean;
   admin: boolean;
   review?: boolean;
+  portal?: boolean;
   bootstrap: boolean;
 }
 export interface Review {

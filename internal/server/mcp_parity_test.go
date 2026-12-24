@@ -98,6 +98,10 @@ var handWritten = map[string][]string{
 	"content_checks":          {"POST /api/content/checks"},
 	"content_video_put":       {"POST /api/content/videos", "PATCH /api/content/videos/{}"},
 
+	"crm_portal_revoke":               {"POST /api/portal/members/{}/close"},
+	"assistant_propose_portal_invite": {"POST /api/portal/companies/{}/invitations"},
+	"assistant_propose_portal_extend": {"POST /api/portal/members/{}/extend"},
+
 	"assistant_my_space":                 {"GET /api/assistant/space"},
 	"assistant_alerts":                   {"GET /api/assistant/alerts"},
 	"assistant_proposals":                {"GET /api/assistant/proposals"},
@@ -154,6 +158,9 @@ var noTool = map[string]string{
 	"GET /confirm":       "a person's own double opt-in: consent only they can give",
 	"POST /confirm":      "a person's own double opt-in: consent only they can give",
 
+	"PATCH /api/portal/spaces/{}":              "whom guests see as their contact and in what language they get letters is a person's decision in the browser",
+	"POST /api/portal/spaces/{}/close":         "crm_portal_revoke closes the accesses one by one; closing a whole space is a person's decision in the browser",
+	"POST /api/portal/links/{}/confirm":        "an administrator's decision after one side came back from a backup: it may open accesses again",
 	"POST /api/crm/exports":                    "the browser notes here that it is about to build a CSV of rows it already has; the server makes no export, and an entry written without one would falsify the audit log",
 	"GET /api/dev/outbox":                      "exists only in a local demo with --dev-fake-connectors",
 	"POST /api/dev/reply":                      "exists only in a local demo with --dev-fake-connectors",
@@ -334,7 +341,7 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 	salestest.Must[service.FormView](t)(f.Svc.CreateForm("root", model.Form{Slug: "x", Title: "X", Fields: []model.FormField{
 		{Key: "email", Label: "Email", Type: model.FieldEmail, MapsTo: "person.email"}}, Target: model.FormTarget{Kind: model.TargetNone}}))
 	w := &mcpWorld{t: t, f: f, tokens: map[string]string{}, listed: map[string]map[string]*mcpTool{}, sealed: sealed}
-	w.s = New(Config{PublicURL: "https://market.test", SessionKey: "PLANTED-session-key", Admins: []string{"github:root"},
+	w.s = New(Config{PublicURL: "https://market.test", SessionKey: "PLANTED-session-key", Admins: []string{"github:root"}, Portal: portalModule(t, f),
 		Now: func() time.Time { return time.Now().Add(w.ahead) }}, f.Svc)
 	for _, login := range []string{"root", "editor", "viewer", "rev"} {
 		w.tokens[login] = w.s.putSession(persistedSession{Principal: "github:" + login, Bearer: true, Created: time.Now()})

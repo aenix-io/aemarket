@@ -158,10 +158,10 @@ func (f *rawFile) decode() {
 		return
 	}
 	switch f.top {
-	case "assistant", "access":
-		// The users' personal spaces (pkg/platform/assistant) and the
-		// access policy are read elsewhere; here it only counts whether
-		// they read.
+	case "assistant", "access", "portal":
+		// The users' personal spaces (pkg/platform/assistant), the access
+		// policy and the portals (internal/portal) are read elsewhere; here
+		// it only counts whether they read.
 		var n yaml.Node
 		f.err = yaml.Unmarshal(f.raw, &n)
 		f.raw = nil

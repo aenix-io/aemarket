@@ -1,4 +1,4 @@
-package mailsend
+package mail
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Config is the SMTP relay campaign mail goes through.
+// Config is the SMTP relay mail goes through.
 type Config struct {
 	Host     string
 	Port     int
@@ -31,36 +31,28 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// The environment variables of the relay.
-const (
-	envSMTP         = "AEMARKET_SMTP_"
-	EnvSMTPHost     = envSMTP + "HOST"
-	EnvSMTPPort     = envSMTP + "PORT"
-	EnvSMTPUser     = envSMTP + "USER"
-	EnvSMTPPassword = envSMTP + "PASSWORD"
-)
-
 // ErrNotConfigured means no relay host is set.
-var ErrNotConfigured = errors.New("no SMTP relay is configured (" + EnvSMTPHost + ")")
+var ErrNotConfigured = errors.New("no SMTP relay is configured")
 
-// ConfigFromEnv reads the relay from AEMARKET_SMTP_HOST, _PORT (587 by
-// default; 465 means implicit TLS), _USER and _PASSWORD.
-func ConfigFromEnv(getenv func(string) string) (Config, error) {
-	c := Config{Host: strings.TrimSpace(getenv(EnvSMTPHost)), Port: 587,
-		User: getenv(EnvSMTPUser), Password: getenv(EnvSMTPPassword)}
+// ConfigFromEnv reads the relay from <prefix>HOST, _PORT (587 by default;
+// 465 means implicit TLS), _USER and _PASSWORD, for example with the prefix
+// "PORTAL_SMTP_".
+func ConfigFromEnv(prefix string, getenv func(string) string) (Config, error) {
+	c := Config{Host: strings.TrimSpace(getenv(prefix + "HOST")), Port: 587,
+		User: getenv(prefix + "USER"), Password: getenv(prefix + "PASSWORD")}
 	if c.Host == "" {
-		return c, ErrNotConfigured
+		return c, fmt.Errorf("%w (%sHOST)", ErrNotConfigured, prefix)
 	}
-	if p := strings.TrimSpace(getenv(EnvSMTPPort)); p != "" {
+	if p := strings.TrimSpace(getenv(prefix + "PORT")); p != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n <= 0 || n > 65535 {
-			return c, fmt.Errorf("%s %q is not a port", EnvSMTPPort, p)
+			return c, fmt.Errorf("%sPORT %q is not a port", prefix, p)
 		}
 		c.Port = n
 	}
 	c.ImplicitTLS = c.Port == 465
 	if (c.User == "") != (c.Password == "") {
-		return c, fmt.Errorf("set both %s and %s, or neither", EnvSMTPUser, EnvSMTPPassword)
+		return c, fmt.Errorf("set both %sUSER and %sPASSWORD, or neither", prefix, prefix)
 	}
 	return c, nil
 }
@@ -236,7 +228,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 	if !cfg.ImplicitTLS {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay %s does not offer STARTTLS; campaign mail is never sent in the clear", cfg.Host)
+			return nil, nil, &UnsuitableError{"the relay " + cfg.Host + " does not offer STARTTLS; mail is never sent in the clear"}
 		}
 		if err := c.StartTLS(cfg.tlsConfig()); err != nil {
 			_ = conn.Close()
@@ -247,7 +239,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 		ok, mechs := c.Extension("AUTH")
 		if !ok {
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay does not offer AUTH")
+			return nil, nil, &UnsuitableError{"the relay does not offer AUTH"}
 		}
 		var auth smtp.Auth
 		switch fields := " " + strings.ToUpper(mechs) + " "; {
@@ -257,7 +249,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, net.Conn, error
 			auth = &loginAuth{user: cfg.User, password: cfg.Password}
 		default:
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("the relay offers neither AUTH PLAIN nor LOGIN (%s)", mechs)
+			return nil, nil, &UnsuitableError{"the relay offers neither AUTH PLAIN nor LOGIN"}
 		}
 		if err := c.Auth(auth); err != nil {
 			_ = conn.Close()

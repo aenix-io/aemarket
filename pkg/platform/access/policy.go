@@ -41,7 +41,9 @@ type Policy struct {
 
 // Grant is the current effective access for a principal. Review is the
 // reviewer role's verb: the CFP review of the forms that name the user as
-// a reviewer, and nothing else of the CRM.
+// a reviewer, and nothing else of the CRM. Portal is the right to decide
+// what guests of the client and partner portals see: to invite them, to
+// publish and to close access. An administrator always has it.
 type Grant struct {
 	User     string `json:"user"`
 	Admitted bool   `json:"admitted"`
@@ -49,6 +51,7 @@ type Grant struct {
 	Edit     bool   `json:"edit"`
 	Admin    bool   `json:"admin"`
 	Review   bool   `json:"review"`
+	Portal   bool   `json:"portal"`
 }
 
 // Role is the name of the strongest access a grant gives: admin, editor,
@@ -68,7 +71,14 @@ func (g Grant) Role() string {
 }
 
 // The verbs a role may hold.
-var verbs = []string{"view", "edit", "admin", "review"}
+var verbs = []string{"view", "edit", "admin", "review", verbPortal}
+
+// verbPortal is the verb of Grant.Portal; whoever decides what a guest sees
+// must see it first, so it includes viewing. The built-in role of the same
+// name is an editor who also has this right.
+const verbPortal = "portal"
+
+var portalVerbs = []string{"view", "edit", verbPortal}
 
 func (p Policy) role(name string) (Role, bool) {
 	switch name {
@@ -80,7 +90,45 @@ func (p Policy) role(name string) (Role, bool) {
 		return Role{[]string{"review"}}, true
 	}
 	r, ok := p.Roles[name]
+	if !ok && name == verbPortal {
+		return Role{portalVerbs}, true
+	}
 	return r, ok
+}
+
+// ownPortal reports a policy with a custom role called portal. The built-in
+// role of that name came later than the policies, so a stored one keeps its
+// meaning: otherwise an update of the program would give everybody who has
+// it the right to edit and to invite guests.
+func (p Policy) ownPortal() bool {
+	r, ok := p.Roles[verbPortal]
+	return ok && !slices.Equal(r.Verbs, portalVerbs)
+}
+
+// ValidateChange checks a policy that replaces old. A policy may go on with
+// a custom role called portal, but may not start one: there the name means
+// the built-in role. And the custom role may not go while somebody has it,
+// because the name would then give them the built-in one.
+func (p Policy) ValidateChange(old Policy, bootstrap []string) error {
+	if !old.ownPortal() {
+		return p.Validate(bootstrap)
+	}
+	if _, stays := p.Roles[verbPortal]; !stays {
+		for i, b := range p.Bindings {
+			had := slices.ContainsFunc(old.Bindings, func(o Binding) bool {
+				return o.Role == verbPortal && (overlap(o.Users, b.Users) || overlap(o.Groups, b.Groups))
+			})
+			if b.Role == verbPortal && had {
+				return problem(fmt.Sprintf("bindings/%d", i), "Give this person or group another role before you remove your own role “portal”: without it the name means an editor who manages the portals.")
+			}
+		}
+		return p.Validate(bootstrap)
+	}
+	return p.validate(bootstrap, true)
+}
+
+func overlap(a, b []string) bool {
+	return slices.ContainsFunc(a, func(x string) bool { return slices.Contains(b, x) })
 }
 func fallback(principal string) string {
 	if strings.HasPrefix(principal, "github:") {
@@ -106,7 +154,7 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 			}
 		}
 	}
-	if slices.Contains(bootstrap, principal) {
+	if principal != "" && slices.Contains(bootstrap, principal) {
 		g.Admitted = true
 		g.Admin = true
 	}
@@ -147,6 +195,9 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 				g.Admin = true
 			case "review":
 				g.Review = true
+			case verbPortal:
+				g.View = true
+				g.Portal = true
 			}
 		}
 	}
@@ -160,7 +211,31 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 		g.View = true
 		g.Edit = true
 	}
+	g.Portal = g.Portal || g.Admin
 	return g
+}
+
+// GrantOf is the access of a user known by id: the policy's user with their
+// GitHub account and addresses, else the GitHub account of that name. The
+// rights someone has only through a GitHub organization cannot be told
+// without their sign-in, so they are missing here.
+func (p Policy) GrantOf(id string, bootstrap []string) Grant {
+	u, ok := p.Users[id]
+	if !ok {
+		return p.Resolve("github:"+strings.ToLower(id), nil, nil, bootstrap)
+	}
+	emails := make([]string, len(u.Emails))
+	for i, e := range u.Emails {
+		emails[i] = strings.ToLower(e)
+	}
+	principal := ""
+	switch {
+	case u.GitHub != "":
+		principal = "github:" + strings.ToLower(u.GitHub)
+	case len(emails) > 0:
+		principal = "oidc:" + emails[0]
+	}
+	return p.Resolve(principal, emails, nil, bootstrap)
 }
 
 // MaxNameLen is the longest display name a user may have, in characters.
@@ -223,7 +298,9 @@ func validName(s string) bool {
 }
 
 // Validate rejects unknown references, ambiguous identities and admin lockout.
-func (p Policy) Validate(bootstrap []string) error {
+func (p Policy) Validate(bootstrap []string) error { return p.validate(bootstrap, false) }
+
+func (p Policy) validate(bootstrap []string, ownPortal bool) error {
 	identities := map[string]bool{}
 	for id, u := range p.Users {
 		if id == "" || strings.ContainsAny(id, " /\\\n\r") {
@@ -263,7 +340,7 @@ func (p Policy) Validate(bootstrap []string) error {
 	for name, r := range p.Roles {
 		for _, v := range r.Verbs {
 			if !slices.Contains(verbs, v) {
-				return problem("roles/"+name, "A role can only allow viewing, editing, administering and reviewing.")
+				return problem("roles/"+name, "A role can only allow viewing, editing, administering, reviewing and managing the portals.")
 			}
 		}
 		if name == "viewer" && !slices.Equal(r.Verbs, []string{"view"}) {
@@ -274,6 +351,9 @@ func (p Policy) Validate(bootstrap []string) error {
 		}
 		if name == "reviewer" && !slices.Equal(r.Verbs, []string{"review"}) {
 			return problem("roles/"+name, "cannot redefine reviewer")
+		}
+		if name == verbPortal && !ownPortal && !slices.Equal(r.Verbs, portalVerbs) {
+			return problem("roles/"+name, "The portal role is built in and cannot be changed.")
 		}
 	}
 	for i, b := range p.Bindings {

@@ -20,6 +20,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/api"
 
 	"github.com/aenix-io/aemarket/internal/mcptools"
+	"github.com/aenix-io/aemarket/internal/portal"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/platform/assistant"
 	"github.com/aenix-io/aemarket/pkg/platform/authn"
@@ -70,6 +71,9 @@ type Config struct {
 	// TrustedProxies are our proxies' networks (AEMARKET_TRUSTED_PROXIES):
 	// only behind them do the forms read X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+	// Portal is the module of the client and partner portals; nil leaves its
+	// routes and tools out.
+	Portal *portal.Module
 	// Assistant is where the personal assistant keeps spaces, proposals and
 	// alerts.
 	Assistant AssistantConfig
@@ -148,6 +152,7 @@ func New(cfg Config, svc *service.Service) *Server {
 	s.registerCampaigns(mux)
 	s.registerFonts(mux)
 	s.registerContentBrowser(mux)
+	s.registerPortal(mux)
 	mux.Handle("/mcp", s.mcpHandler(mux))
 	s.assistant.Register(mux, s.assistantCaller)
 	s.registerUI(mux)
@@ -249,6 +254,9 @@ func (s *Server) mcpServer(r *http.Request, mux http.Handler, schemas *mcp.Schem
 			mux.ServeHTTP(w, call)
 		}
 	}))
+	if s.cfg.Portal != nil {
+		s.cfg.Portal.AddMCP(srv, portalCaller(v))
+	}
 	// The employee's own Claude: their personal space, proposals and
 	// prompts, with their rights.
 	s.assistant.AddMCP(srv, s.callerOf(v))

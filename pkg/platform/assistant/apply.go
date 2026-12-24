@@ -177,8 +177,11 @@ func (a *Assistant) applyKind(ctx context.Context, c Caller, p Proposal) (Change
 		if !ok {
 			return ch, badRequest("this product no longer has the action %s", p.Kind)
 		}
-		if act.NeedsWrite && !c.Write {
-			return ch, forbidden("this account cannot edit, so it cannot apply this")
+		if !act.allowed(c) {
+			return ch, forbidden("this account does not have the right to make this change")
+		}
+		if err := act.checkInput(p.Payload); err != nil {
+			return ch, badRequest("%s", err.Error())
 		}
 		if _, err := act.Summarize(c, p.Payload); err != nil {
 			return ch, badRequest("%s", err.Error())

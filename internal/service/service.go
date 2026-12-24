@@ -110,6 +110,11 @@ type Service struct {
 	// Location is the zone "today" is read in.
 	Location *time.Location
 
+	// MergeGuard, when set, may refuse to merge two companies or people that
+	// a module still keeps apart; its error says what to do first. It runs
+	// under the store's write lock, so it must not write or read the policy.
+	MergeGuard func(kind, keepID, otherID string) error
+
 	// PipedriveReadOnly keeps Pipedrive to reading: the dashboard works, a
 	// hand-over is refused — for a demo or staging server pointed at the
 	// real account.
@@ -1266,6 +1271,8 @@ type Visitor struct {
 	CanWrite bool
 	CanAdmin bool
 	Reviewer bool
+	// CanPortal is the right to invite guests and to publish to them.
+	CanPortal bool
 }
 
 // words writes a stored state such as "handed_off" as words: "handed off".

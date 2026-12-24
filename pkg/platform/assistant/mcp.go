@@ -147,14 +147,6 @@ func (a *Assistant) spaceTools(c Caller) []Tool {
 	}
 }
 
-func widgetTitles(d Dashboard) []string {
-	out := make([]string, 0, len(d.Widgets))
-	for _, w := range d.Widgets {
-		out = append(out, fmt.Sprintf("%s (%s)", w.Title, w.Kind))
-	}
-	return out
-}
-
 func (a *Assistant) dashboardTools(c Caller) []Tool {
 	return []Tool{
 		{
@@ -186,7 +178,7 @@ func (a *Assistant) dashboardTools(c Caller) []Tool {
 				if _, old := s.dashboard(d.ID); old != nil {
 					verb = "Change"
 				}
-				p, err := a.propose(c, "dashboard", fmt.Sprintf("%s the dashboard “%s” with %d widgets", verb, d.Name, len(d.Widgets)), x.Reason, widgetTitles(d), d)
+				p, err := a.propose(c, "dashboard", dashboardWords(verb, d), x.Reason, dashboardDetails(d), d)
 				if err != nil {
 					return nil, err
 				}
@@ -249,7 +241,7 @@ func (a *Assistant) settingsTools(c Caller) []Tool {
 				if sum == "" {
 					sum = "Change your settings"
 				}
-				p, err := a.propose(c, "prefs", sum, x.Reason, nil, x.Patch)
+				p, err := a.propose(c, "prefs", sum, x.Reason, patchDetails(x.Patch, a.cfg.Product.Catalog, s.Dashboards), x.Patch)
 				if err != nil {
 					return nil, err
 				}
@@ -271,10 +263,8 @@ func (a *Assistant) settingsTools(c Caller) []Tool {
 				if probs := ValidateRule(x.Rule, a.cfg.Product.Catalog); len(probs) > 0 {
 					return nil, errors.New(strings.Join(probs, "; "))
 				}
-				var details []string
-				for _, f := range x.Rule.Conditions {
-					details = append(details, fmt.Sprintf("%s %s %v", f.Field, f.Op, f.Value))
-				}
+				details := []string{"When: " + label(eventOptions(a.cfg.Product.Catalog), x.Rule.Event)}
+				details = append(details, filterWords(x.Rule.Conditions)...)
 				p, err := a.propose(c, "rule", fmt.Sprintf("Alert me: %s", x.Rule.Name), x.Reason, details, x.Rule)
 				if err != nil {
 					return nil, err
@@ -317,7 +307,7 @@ func (a *Assistant) settingsTools(c Caller) []Tool {
 func (a *Assistant) actionTools(c Caller) []Tool {
 	var tools []Tool
 	for _, act := range a.cfg.Product.Actions {
-		if act.NeedsWrite && !c.Write {
+		if !act.allowed(c) {
 			continue
 		}
 		act := act
@@ -331,6 +321,9 @@ func (a *Assistant) actionTools(c Caller) []Tool {
 					Reason string          `json:"reason"`
 				}
 				if err := decodeStrict(in, &x); err != nil {
+					return nil, err
+				}
+				if err := act.checkInput(x.Input); err != nil {
 					return nil, err
 				}
 				sum, err := act.Summarize(c, x.Input)

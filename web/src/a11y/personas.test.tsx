@@ -117,10 +117,10 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement | undefi
 }
 
 describe("sven-chair: a new person gets a real role choice", () => {
-  it("offers Viewer, Editor, Reviewer, Administrator and the custom roles, each with what it allows", () => {
+  it("offers the built-in and the custom roles, each with what it allows", () => {
     const policy = { ...emptyPolicy(), roles: { auditor: { verbs: ["view" as const] } } };
     const choices = roleChoices(policy);
-    expect(choices.map((c) => c.label)).toEqual(["Viewer", "Editor", "Reviewer", "Administrator", "auditor"]);
+    expect(choices.map((c) => c.label)).toEqual(["Viewer", "Editor", "Editor and portals", "Reviewer", "Administrator", "auditor"]);
     for (const c of choices) {
       expect(c.hint).toBeTruthy();
     }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +16,7 @@ import (
 	"github.com/aenix-io/aemarket/internal/mcptools"
 	"github.com/aenix-io/aemarket/internal/service"
 	"github.com/aenix-io/aemarket/pkg/platform/assistant"
+	model "github.com/aenix-io/aemarket/pkg/sales"
 )
 
 // AssistantPrefix is where the personal assistant's routes live; a reader
@@ -44,7 +46,7 @@ Links inside aemarket (use them for every record and number):
 
 Facts to know: amount_report is a deal's amount in the report currency; weighted is amount_report times the effective probability; "went cold" or "gone quiet" in the outreach is what sales_today lists as quiet; a company's stage and the people's stages come from sales_find and sales_dossier. A forecast by owner groups the open deals by owner and expected close (crm_deals, crm_dashboard).
 
-Through the assistant the only thing to propose in the data is a task (assistant_propose_create_task); the product's own MCP tools write with the user's rights as usual.`
+Through the assistant you propose a task (assistant_propose_create_task) and, where the installation has portals, an invitation or an extension of a guest's access (assistant_propose_portal_invite, assistant_propose_portal_extend); the product's own MCP tools write with the user's rights as usual.`
 
 // assistantPrompts are aemarket's own prompt templates for the user's
 // Claude, next to the platform's.
@@ -156,7 +158,42 @@ func decodeTask(raw json.RawMessage) (taskInput, error) {
 	return in, nil
 }
 
+// sayTask tells the user everything a proposed task will hold.
+func (s *Server) sayTask(in taskInput) (string, error) {
+	out := fmt.Sprintf("Create the task “%s”", in.Subject)
+	if in.Due != "" {
+		out += " due " + in.Due
+	}
+	if in.DealID != "" {
+		d, err := s.svc.Deal(in.DealID)
+		if err != nil {
+			return "", fmt.Errorf("the deal: %w", err)
+		}
+		out += fmt.Sprintf(" for the deal “%s”", d.Title)
+	}
+	if in.CompanyID != "" {
+		cs := s.svc.View().Companies
+		i := slices.IndexFunc(cs, func(c model.CompanyView) bool { return c.ID == in.CompanyID })
+		if i < 0 {
+			return "", fmt.Errorf("there is no company %q", in.CompanyID)
+		}
+		out += " about " + cs[i].Name
+	}
+	if in.Note != "" {
+		out += ", with the note: " + in.Note
+	}
+	return out, nil
+}
+
 func (s *Server) assistantProduct() assistant.Product {
+	p := s.salesProduct()
+	if s.cfg.Portal != nil {
+		p.Actions = append(p.Actions, s.cfg.Portal.Actions()...)
+	}
+	return p
+}
+
+func (s *Server) salesProduct() assistant.Product {
 	return assistant.Product{
 		Name:    "aemarket",
 		Title:   "aemarket",
@@ -164,7 +201,7 @@ func (s *Server) assistantProduct() assistant.Product {
 		Catalog: assistantCatalog,
 		Prompts: assistantPrompts,
 		Tools: func(ctx context.Context, c assistant.Caller) (assistant.Toolset, error) {
-			v := service.Visitor{Login: c.Login, CanRead: c.Read, CanWrite: c.Write, CanAdmin: c.Admin}
+			v := service.Visitor{Login: c.Login, CanRead: c.Read, CanWrite: c.Write, CanAdmin: c.Admin, CanPortal: c.Portal}
 			srv := mcp.NewServer(&mcp.Implementation{Name: "aemarket", Version: "1"}, nil)
 			mcptools.AddTools(srv, s.svc, func(context.Context) (service.Visitor, error) { return v, nil })
 			return assistant.MCPTools(ctx, srv, assistantReadTools)
@@ -179,11 +216,7 @@ func (s *Server) assistantProduct() assistant.Product {
 				if err != nil {
 					return "", err
 				}
-				out := fmt.Sprintf("Create the task “%s”", in.Subject)
-				if in.Due != "" {
-					out += " due " + in.Due
-				}
-				return out, nil
+				return s.sayTask(in)
 			},
 			Apply: func(_ context.Context, c assistant.Caller, raw json.RawMessage) (json.RawMessage, error) {
 				in, err := decodeTask(raw)
@@ -247,18 +280,7 @@ func (s *Server) canRead(login string) bool {
 	if err != nil {
 		return false
 	}
-	if u, ok := p.Users[login]; ok {
-		var emails []string
-		for _, e := range u.Emails {
-			emails = append(emails, strings.ToLower(e))
-		}
-		principal := ""
-		if u.GitHub != "" {
-			principal = "github:" + strings.ToLower(u.GitHub)
-		}
-		return p.Resolve(principal, emails, nil, s.cfg.Admins).View
-	}
-	return p.Resolve("github:"+strings.ToLower(login), nil, nil, s.cfg.Admins).View
+	return p.GrantOf(login, s.cfg.Admins).View
 }
 
 // newAssistant builds the assistant side of aemarket: the users' spaces,
@@ -302,7 +324,7 @@ func (s *Server) callerOf(v service.Visitor) assistant.Caller {
 			name = n
 		}
 	}
-	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin}
+	return assistant.Caller{Login: v.Login, Name: name, Read: v.CanRead, Write: v.CanWrite, Admin: v.CanAdmin, Portal: v.CanPortal}
 }
 
 // AssistantConfig is the assistant's setup: the users' spaces in the data

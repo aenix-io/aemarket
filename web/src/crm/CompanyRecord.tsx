@@ -18,6 +18,9 @@ import { Select } from "../ui/Select";
 import { useToast } from "../ui/Toast";
 import { Icon } from "../ui/icons";
 import { crmApi } from "./accountsApi";
+import { PortalTab } from "./CompanyPortal";
+import { noPortal, portalApi } from "./portalApi";
+import { useLoad } from "./useLoad";
 import { DuplicatesHint, MergeWithDialog } from "./Merge";
 import { errorText, useCompanyRefs, useCrmConfig } from "./hooks";
 import { cardDefs, companyValues, optionsOf, SEGMENT_OPTIONS, TIER_OPTIONS, unprefix } from "./records";
@@ -161,11 +164,12 @@ function CreateDealDialog({ detail, cfg, onClose }: { detail: AccountDetail; cfg
 
 /** CompanyRecordView: the record as a full page or inside the side panel. */
 export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "page" | "peek"; onChanged?: () => void }) {
-  const { state, today, navigate } = useSales();
+  const { state, today, navigate, route } = useSales();
   const { cfg, error: cfgError } = useCrmConfig();
   const refs = useCompanyRefs();
   const acc = useAccount(id);
-  const [tab, setTab] = useState(mode === "peek" ? "activity" : "activity");
+  const [tab, setTab] = useState(mode === "page" && route.query.tab === "portal" ? "portal" : "activity");
+  const portal = useLoad(() => portalApi.company(id), [id]);
   const [dealOpen, setDealOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const canWrite = state.can_write;
@@ -292,6 +296,12 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
       )}
     </>
   );
+  // The tab is there when the installation has a portal; a failure to load
+  // is told inside it.
+  const hasPortal = portal.data ? portal.data.links.length > 0 : tab === "portal" || (!!portal.error && !noPortal(portal.error));
+  const guests = portal.data?.spaces.flatMap((s) => s.members).filter((m) => m.state === "invited" || m.state === "active").length;
+  const portalTab = hasPortal ? [{ id: "portal", label: "Portal", count: guests }] : [];
+  const portalPanel = <PortalTab company={{ id: c.id, name: c.name, domain: c.domain }} portal={portal} />;
   const alumni = d.alumni.length > 0 && <Committee people={d.alumni} onOpen={(pid) => navigate(crmHref("contacts", pid))} empty="" />;
   const activity = <ActivityPanel target={target} canWrite={canWrite} onChanged={saved} />;
 
@@ -305,6 +315,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
         label: "Deals",
         count: d.deals.length + d.partner_deals.length,
       },
+      ...portalTab,
     ];
     return (
       <div className="crm-peek">
@@ -326,6 +337,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
             </>
           )}
           {tab === "deals" && deals}
+          {tab === "portal" && portalPanel}
         </div>
         {dealOpen && <CreateDealDialog detail={d} cfg={cfg} onClose={() => setDealOpen(false)} />}
         {mergeDialog}
@@ -370,6 +382,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
               { id: "activity", label: "Activity" },
               { id: "people", label: "People", count: d.people.length },
               { id: "deals", label: "Deals", count: d.deals.length },
+              ...portalTab,
             ]}
             value={tab}
             onChange={setTab}
@@ -388,6 +401,7 @@ export function CompanyRecordView({ id, mode, onChanged }: { id: string; mode: "
               </div>
             )}
             {tab === "deals" && <div className="crm-tab-list">{deals}</div>}
+            {tab === "portal" && portalPanel}
           </div>
         </section>
       </div>

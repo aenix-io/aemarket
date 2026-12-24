@@ -23,6 +23,9 @@ const (
 	// NotifyDeliverability: campaign sending was held, or a bounce or
 	// complaint rate passed its warning level.
 	NotifyDeliverability NotificationKind = "deliverability"
+	// NotifyPortal: a guest of a portal lost access, or a portal needs an
+	// employee's decision.
+	NotifyPortal NotificationKind = "portal"
 	// NotifySystem: the server's own operations need an admin (a backup
 	// failed).
 	NotifySystem NotificationKind = "system"

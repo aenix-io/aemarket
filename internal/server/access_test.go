@@ -175,3 +175,43 @@ func TestReviewPrincipalsBootstrapAndGroups(t *testing.T) {
 		}
 	}
 }
+
+// TestPolicyWithOwnPortalRole: an installation whose own role is called
+// portal still saves its policy, and saving widens nobody's access.
+func TestPolicyWithOwnPortalRole(t *testing.T) {
+	f := salestest.New(t)
+	p := access.Policy{Users: map[string]access.User{"root": {GitHub: "root"}, "u": {GitHub: "u"}}, Admins: []string{"root"},
+		Roles: map[string]access.Role{"portal": {Verbs: []string{"view"}}}, Bindings: []access.Binding{{Role: "portal", Users: []string{"u"}}}}
+	if err := f.Store.SetPolicy("root", p); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{PublicURL: "https://market.test"}, f.Svc)
+	root := s.putSession(persistedSession{Principal: "github:root", Created: time.Now()})
+	put := func(p access.Policy) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("PUT", "/api/access/policy", strings.NewReader(string(raw)))
+		r.Header.Set("Origin", "https://market.test")
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: root})
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w
+	}
+	p.Users["new"] = access.User{GitHub: "new"}
+	if w := put(p); w.Code != http.StatusOK {
+		t.Errorf("a new person: %d %s", w.Code, w.Body)
+	}
+	p.Roles = nil
+	if w := put(p); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "another role before") {
+		t.Errorf("the role goes while somebody has it: %d %s", w.Code, w.Body)
+	}
+	now, err := f.Svc.AccessPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := now.GrantOf("u", nil); g.Edit || g.Portal || !g.View {
+		t.Errorf("saving gave %+v", g)
+	}
+}
