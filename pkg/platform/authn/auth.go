@@ -15,6 +15,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 )
 
 // sessionTTL is how long a session or an MCP token lives.
@@ -71,10 +73,7 @@ func (a *authManager) saveLocked() error {
 	if err != nil {
 		return errors.New("session encryption failed")
 	}
-	if err = os.WriteFile(a.cfg.SessionFile+".tmp", []byte(enc), 0600); err != nil {
-		return errors.New("session persistence failed")
-	}
-	if err = os.Rename(a.cfg.SessionFile+".tmp", a.cfg.SessionFile); err != nil {
+	if err = durable.WriteFile(a.cfg.SessionFile, []byte(enc), 0600); err != nil {
 		return errors.New("session persistence failed")
 	}
 	return nil

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 	"github.com/aenix-io/aemarket/pkg/platform/problem"
 )
 
@@ -66,7 +67,7 @@ func (o *oauthServer) saveLocked() error {
 	if err != nil {
 		return errors.New("client persistence failed")
 	}
-	if os.WriteFile(o.path+".tmp", raw, 0600) != nil || os.Rename(o.path+".tmp", o.path) != nil {
+	if durable.WriteFile(o.path, raw, 0600) != nil {
 		return errors.New("client persistence failed")
 	}
 	return nil

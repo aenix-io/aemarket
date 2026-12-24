@@ -22,7 +22,7 @@ import (
 
 // The operations status: what an admin must know without reading logs —
 // whether the clone is pushed, whether campaign sending is paused, files
-// of the data repository that do not decode, form submissions waiting in
+// of the data repository that do not decode, damage to the repository, form submissions waiting in
 // the queue, mailboxes to sign in again, and how old the latest backup is
 // (reported by the backup job through POST /hooks/backup). The UI shows a
 // banner to admins when anything is red. /healthz stays a liveness probe.
@@ -304,6 +304,7 @@ func (s *Service) OpsStatus() Status {
 	for _, it := range s.fileStatus() {
 		add(it)
 	}
+	add(s.repositoryStatus())
 
 	// The forms queue.
 	if n := s.QueuedSubmissions(); n > 0 {
@@ -383,6 +384,21 @@ func (s *Service) fileStatus() []StatusItem {
 				countOf(len(damaged), "file was", "files were"))})
 	}
 	return out
+}
+
+// repositoryStatus is the line about the objects of the git repositories: a
+// clone repaired after damage, and holes in the history.
+func (s *Service) repositoryStatus() StatusItem {
+	const key = "repository"
+	h := s.store.DB().Health()
+	if h.Degraded() {
+		return StatusItem{Key: key, Title: "Data repository damaged", State: StatusRed, Detail: strings.Join(h.Problems(), " ")}
+	}
+	it := StatusItem{Key: key, Title: "Data repository", State: StatusOK, Detail: "The history has not been checked for damage yet since the start."}
+	if !h.CheckedAt.IsZero() {
+		it.Detail, it.At = "The whole history reads.", h.CheckedAt.UTC().Format(time.RFC3339)
+	}
+	return it
 }
 
 // fileNames names a few files of a list.

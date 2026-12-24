@@ -286,7 +286,10 @@ func TestOpenDuringContinuousRepacks(t *testing.T) {
 }
 
 // Objects that are really gone, or a pack without its index, are an error
-// on every read, never an empty repository, and nothing is deleted.
+// on every read, never an empty repository, and nothing is deleted. While
+// the data repository is out of reach a clone without its objects is refused
+// and left as it is; once it answers, the clone is repaired from it. A pack
+// that only lost its index is repaired from itself.
 func TestADamagedCloneIsAnErrorNotAnEmptyOne(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -327,10 +330,6 @@ func TestADamagedCloneIsAnErrorNotAnEmptyOne(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = tryOpen(dir, remote)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), dir) {
-				t.Fatalf("open: %v; want %q naming %s", err, tc.want, dir)
-			}
 			// The same error again from one storer: a failed build of the
 			// index must not leave a part of it behind that answers
 			// "object not found".
@@ -341,6 +340,7 @@ func TestADamagedCloneIsAnErrorNotAnEmptyOne(t *testing.T) {
 					t.Fatalf("read: %v; want %q", err, tc.want)
 				}
 			}
+			gone := gitstore.Remote{URL: filepath.Join(t.TempDir(), "gone.git")}
 			if len(left) > 0 {
 				// Without the branch as well, the clone is refused, not
 				// taken for one that never received a commit.
@@ -350,9 +350,29 @@ func TestADamagedCloneIsAnErrorNotAnEmptyOne(t *testing.T) {
 				if _, err := tryOpen(dir, remote); !errors.Is(err, gitdb.ErrUnrecoverable) {
 					t.Fatalf("open without the branch: %v; want ErrUnrecoverable", err)
 				}
+				if err := os.WriteFile(ref, head, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				remote = gone // the pack has everything
+			} else {
+				_, err := tryOpen(dir, gone)
+				if !errors.Is(err, gitdb.ErrUnrecoverable) || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), dir) {
+					t.Fatalf("open: %v; want ErrUnrecoverable, %q and %s", err, tc.want, dir)
+				}
 			}
 			if now := packFiles(t, dir, ""); len(now) != len(left) {
 				t.Fatalf("the packs changed: %v, were %v", now, left)
+			}
+			again, err := tryOpen(dir, remote)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			r := again.Health().Recovery
+			if again.Head().String() != strings.TrimSpace(string(head)) || again.count() != 10 || r == nil {
+				t.Fatalf("repaired to %s with %d items and %+v; want everything at %s", again.Head(), again.count(), r, head)
+			}
+			if kept := packFiles(t, r.Aside, ""); len(kept) != len(left) {
+				t.Fatalf("the clone set aside holds %v, want %v", kept, left)
 			}
 		})
 	}

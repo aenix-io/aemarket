@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aenix-io/aemarket/pkg/content"
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 )
 
 // SyncState is what both sides looked like at the last sync, per article
@@ -60,12 +61,7 @@ func (st SyncState) Save(p string) error {
 }
 
 func writeAtomic(p string, data []byte, mode os.FileMode) error {
-	p = filepath.Clean(p)
-	tmp := p + ".aemarket-tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return durable.WriteFile(filepath.Clean(p), data, mode)
 }
 
 // Action is one thing the sync did.

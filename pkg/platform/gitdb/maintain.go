@@ -5,13 +5,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/objfile"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+	"github.com/go-git/go-git/v5/plumbing/storer"
+
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 )
 
 // Packing the clone. go-git never packs on its own: every commit leaves
@@ -28,9 +33,12 @@ import (
 // are not rewritten: go-git's RepackObjects walks the whole history and
 // overflows the stack on a real one (aeman's gitstore.Repo.Maintain says
 // so). When the packs themselves pile up past packThreshold and the git
-// program is present, git repack -a -d merges them; that one deletes packs
-// go-git has indexed, so it runs under writeMu and the index is rebuilt
-// before the lock is let go.
+// program is present, git repack merges them; the old packs, which go-git
+// has indexed, are then deleted, so it runs under writeMu and the index is
+// rebuilt before the lock is let go.
+//
+// Nothing is deleted before what replaces it is on disk: the new pack, its
+// index and the directory that names them are synced first.
 
 const (
 	defaultLooseThreshold = 2000
@@ -69,7 +77,63 @@ func (s *DB) maintain(ctx context.Context) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.repo.Maintain(ctx)
+	return s.mergePacks(ctx, dir)
+}
+
+// mergePacks is git repack -a -d in steps, since git syncs the new pack but
+// not the directory that names it before it deletes the old ones: the new
+// pack is written, the directory synced, and only then do the packs and
+// loose objects it replaces go. The caller holds syncMu and writeMu, so
+// nothing else writes to the clone.
+func (s *DB) mergePacks(ctx context.Context, dir string) error {
+	st := s.repo.Storer().(*lockedStorer)
+	defer st.Reindex()
+	packs := filepath.Join(dir, "objects", "pack")
+	old, err := filepath.Glob(filepath.Join(packs, "pack-*.pack"))
+	if err != nil {
+		return err
+	}
+	git := func(args ...string) error {
+		//nolint:gosec // git is a fixed binary and dir is the server's own data path
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-c", "safe.directory=*", "-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if err := git("repack", "-a", "-q"); err != nil {
+		return err
+	}
+	if err := durable.SyncDir(packs); err != nil {
+		return err
+	}
+	now, err := filepath.Glob(filepath.Join(packs, "pack-*.pack"))
+	if err != nil {
+		return err
+	}
+	if len(now) == len(old) {
+		return nil // everything is in one of the old packs already
+	}
+	for _, p := range old {
+		if err := removePack(strings.TrimSuffix(p, ".pack")); err != nil {
+			return err
+		}
+	}
+	return git("prune-packed", "-q")
+}
+
+// removePack deletes a pack and its companions, the index first, as git
+// does; one that a .keep file protects stays.
+func removePack(base string) error {
+	if _, err := os.Stat(base + ".keep"); err == nil {
+		return nil
+	}
+	for _, ext := range []string{".idx", ".pack", ".rev", ".bitmap", ".mtimes"} {
+		if err := durable.Remove(base + ext); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *DB) looseLimit() int {
@@ -130,22 +194,21 @@ func (s *DB) packLoose(hashes []plumbing.Hash) (err error) {
 	if !ok {
 		return errors.New("the clone's storer cannot write packs")
 	}
-	w, err := st.PackfileWriter()
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = w.Close()
+	if err := writePack(st, st, hashes); err != nil {
+		// One damaged file must not keep the others from being packed.
+		var damaged []Damage
+		hashes, damaged = wholeLoose(s.repo.Dir(), hashes)
+		if len(damaged) == 0 {
+			return err
 		}
-	}()
-	if _, err := packfile.NewEncoder(w, st, false).Encode(hashes, 10); err != nil {
-		return fmt.Errorf("pack %d loose objects: %w", len(hashes), err)
-	}
-	closed = true
-	if err := w.Close(); err != nil {
-		return fmt.Errorf("index the new pack: %w", err)
+		s.noteDamage(damaged)
+		s.log.Error(s.name+": loose objects of the clone are damaged; the others are packed without them", "objects", len(damaged), "first", damaged[0].Object, "err", err)
+		if len(hashes) == 0 {
+			return err
+		}
+		if err := writePack(st, st, hashes); err != nil {
+			return err
+		}
 	}
 	// The new pack is in the index now; a reader that misses a loose file
 	// from here on finds the object in it.
@@ -155,5 +218,61 @@ func (s *DB) packLoose(hashes []plumbing.Hash) (err error) {
 		}
 	}
 	s.log.Info(s.name+": packed the clone's loose objects", "objects", len(hashes))
+	return nil
+}
+
+// writePack writes the objects, read from one storer, as one new pack of
+// another; the pack is durable when it returns.
+func writePack(to *lockedStorer, from storer.EncodedObjectStorer, hashes []plumbing.Hash) error {
+	w, err := to.PackfileWriter()
+	if err != nil {
+		return err
+	}
+	if _, err := packfile.NewEncoder(w, from, false).Encode(hashes, 10); err != nil {
+		_ = w.Close() // the pack does not parse, so it gets no name
+		return fmt.Errorf("pack %d objects: %w", len(hashes), err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("index the new pack: %w", err)
+	}
+	return nil
+}
+
+// wholeLoose tells the loose objects whose files read, with the content
+// their names promise, from the damaged ones.
+func wholeLoose(dir string, hashes []plumbing.Hash) (whole []plumbing.Hash, damaged []Damage) {
+	for _, h := range hashes {
+		err := checkLoose(dir, h)
+		switch {
+		case err == nil:
+			whole = append(whole, h)
+		case !errors.Is(err, os.ErrNotExist): // else an outside repack packed it
+			damaged = append(damaged, Damage{Where: InClone, Object: h.String(), Err: err.Error()})
+		}
+	}
+	return whole, damaged
+}
+
+func checkLoose(dir string, h plumbing.Hash) error {
+	s := h.String()
+	f, err := os.Open(filepath.Join(dir, "objects", s[:2], s[2:])) //nolint:gosec // a name made of the hash
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	r, err := objfile.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	if _, _, err := r.Header(); err != nil {
+		return err
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return err
+	}
+	if got := r.Hash(); got != h {
+		return fmt.Errorf("the content is that of %s", got)
+	}
 	return nil
 }

@@ -75,9 +75,52 @@ acknowledgement**. Pushing is the background sync's job (`internal/store`,
   and on start the server pushes whatever an earlier run acknowledged but did
   not push.
 
-So a crash, a kill or a remote outage loses no acknowledged write: it is in
-the clone and goes out on the next start. What is not pushed lives only on the
-volume until then; losing the volume itself loses it.
+So a crash, a kill, a power loss or a remote outage loses no acknowledged
+write: it is in the clone and goes out on the next start. What is not pushed
+lives only on the volume until then; losing the volume itself loses it.
+
+A power loss takes what was not synced, in any order: a file that was renamed
+into place can come back empty. The engine therefore syncs in this order:
+
+- the objects of a commit wait in memory until a ref is written. Then all of
+  them are written to temporary files, the files are synced together, renamed,
+  and their directories are synced together; the ref is replaced after that,
+  through a synced temporary file of its own, and its directory is synced last;
+- a pack and its index are synced before they get their names, and their
+  directory before a ref names what is in them or the loose objects they
+  replace are removed. This is the same for a fetch, a clone, the packing in
+  process and a push received by a data repository on a local path;
+- a replay moves the branch once, when all local commits are on top of the
+  remote's tip: a crash in the middle leaves the branch as it was;
+- both repositories' `config` gets `core.fsync=all` and
+  `receive.unpackLimit=1`, unless set already, so that the system git of a
+  sidecar or a hook syncs what it writes as well. git older than 2.36 does not
+  know `core.fsync`, and no git syncs a directory: after an outside `git repack
+  -d` the order of its new pack and its removals is that of the file system's
+  journal (ext4, XFS and btrfs keep it).
+
+On start the head, and every commit that was not pushed, is read whole. When
+something in them does not read (an earlier version did not sync its objects;
+a disk can fail), the clone is repaired in a copy: objects that read are kept,
+missing ones are taken from the data repository, and the branch goes to the
+damaged head if it is whole again, else to the newest commit whose files all
+read, or to the data repository's branch when that is ahead. If the files of
+the newest commit read but the unpushed history under it has a hole, they go
+on as one commit over the hole. The copy then takes the place of the clone,
+which is kept next to it as `<clone>.damaged-<time>` and never written to or
+deleted. An older state is never pushed over a newer one: pushes are
+fast-forward only, and the clone forgets what it knew of the remote's branch,
+so the next sync replays onto it. When no whole state is found, the server
+refuses to start and nothing changes.
+
+After the start the whole history of the clone, and of a data repository on a
+local path, is read once in the background, with a pause as long as the work;
+a failed packing asks for it again, at most once an hour. `/api/status` has
+the result in its `repository` line: a repair, until the directory with the
+damaged clone is removed, and objects of the history that do not read, which
+would fail a repack, a backup or a new clone. `/readyz` and `/healthz` say
+`"repository": "damaged"` and stay 200. A damaged data repository is reported,
+not repaired.
 
 The clone is never deleted while it holds a commit. go-git rewrites a ref file
 in place, and a crash or a full volume between the truncation and the write
@@ -95,15 +138,14 @@ Every commit leaves a few loose objects, and a push slows down as they pile
 up. After a push, once there are 2 000 of them, the sync packs them in process
 into one new pack (go-git's pack encoder; the image has no git program) and
 then removes them; this runs without the write lock. When packs exceed 50 and
-the git program is present, `git repack -a -d` merges them under the write
-lock.
+the git program is present, `git repack -a` merges them under the write lock,
+and the old packs are removed once the new one is on the disk.
 
 An outside `git repack` or `git gc` may run in the clone and in the data
 repository at any moment, also while the server starts. A read that finds a
 pack gone, or an object missing while the packs on disk have changed, lists
 the packs again and is repeated, up to six times. An object that is really
-missing, or a damaged pack, is an error: the server refuses to start and names
-the clone, rather than load a part of the data. A pack stays open between
+missing, or a damaged pack, is an error, never a smaller set of data. A pack stays open between
 reads and is closed after the load, after every sync round and whenever the
 packs are listed again, so a deleted pack does not hold its disk space for
 long.

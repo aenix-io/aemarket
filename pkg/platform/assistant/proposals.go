@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aenix-io/aemarket/pkg/platform/durable"
 )
 
 // The states of a proposal: Claude makes it pending; the user applies or
@@ -190,12 +192,8 @@ func (f *Files) SetCompanyAudit(ca CompanyAudit) error {
 	f.amu.Lock()
 	defer f.amu.Unlock()
 	dir := filepath.Join(f.Dir, "assistant")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := durable.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".company-audit.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "company-audit.json"))
+	return durable.WriteFile(filepath.Join(dir, "company-audit.json"), raw, 0o600)
 }
