@@ -1,0 +1,20 @@
+id: store-survives
+title:
+  en: "Nothing is lost when the server is lost"
+  ru: "Если сервер потерян, данные не потеряны"
+criterion:
+  en: "Everything the people wrote is in the store. A new server that has only the store shows the same records and complains of none."
+  ru: "Всё, что записали люди, лежит в хранилище. Новый сервер, у которого есть только хранилище, показывает те же записи и ни на одну не жалуется."
+given:
+  - en: "Erik has written a company, a deal and notes, and has commented on an article after passages that start with an indent, a tab and an empty line."
+    ru: "Эрик записал компанию, сделку и заметки и оставил в статье комментарии после мест, которые начинаются с отступа, табуляции и пустой строки."
+when:
+  - en: "A new server starts from the store alone."
+    ru: "Новый сервер запускается с одним хранилищем."
+then:
+  - en: "The store is sound by git's own check."
+    ru: "Собственная проверка git подтверждает, что хранилище цело."
+  - en: "The program reports no record it cannot read."
+    ru: "Программа не сообщает ни об одной нечитаемой записи."
+  - en: "Every note and the passage before every comment read as it was written."
+    ru: "Каждая заметка и место перед каждым комментарием читаются так, как были написаны."

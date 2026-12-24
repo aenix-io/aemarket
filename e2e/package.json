@@ -1,0 +1,16 @@
+{
+  "name": "aemarket-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "yaml": "^2.8.0"
+  }
+}

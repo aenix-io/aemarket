@@ -1,0 +1,24 @@
+id: conference-review
+title:
+  en: "A talk is proposed, reviewed blind and accepted"
+  ru: "Доклад предложен, оценён вслепую и принят"
+criterion:
+  en: "A speaker sends a talk. The reviewer scores it without knowing who the speaker is, and the organiser accepts it."
+  ru: "Докладчик присылает доклад. Рецензент оценивает его, не зная, кто автор, а организатор принимает."
+given:
+  - en: "The call for papers of a conference is open, and Rita is its reviewer."
+    ru: "Приём докладов на конференцию открыт, и Рита — его рецензент."
+when:
+  - en: "A speaker proposes a talk on the page of the call."
+    ru: "Докладчик предлагает доклад на странице приёма."
+  - en: "Rita gives the talk four points."
+    ru: "Рита ставит докладу четыре балла."
+  - en: "Olga closes the review and accepts the talk."
+    ru: "Ольга закрывает рецензирование и принимает доклад."
+then:
+  - en: "Rita reads the talk and does not see the speaker's name."
+    ru: "Рита читает доклад и не видит имени автора."
+  - en: "Olga sees the average score of four."
+    ru: "Ольга видит среднюю оценку четыре."
+  - en: "The conference shows the talk as accepted."
+    ru: "На странице конференции доклад отмечен принятым."

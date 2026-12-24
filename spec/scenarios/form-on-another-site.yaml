@@ -1,0 +1,26 @@
+id: form-on-another-site
+title:
+  en: "A form works on a site with a strict security policy"
+  ru: "Форма работает на сайте со строгой политикой безопасности"
+criterion:
+  en: "A visitor of our site fills in a form of the program and sends it, although the site lets its pages load only what it names."
+  ru: "Посетитель нашего сайта заполняет форму программы и отправляет её, хотя сайт разрешает страницам загружать только то, что он перечислил."
+given:
+  - en: "The form Book a talk is published, and the site is among its allowed sites."
+    ru: "Форма Book a talk опубликована, и сайт есть среди разрешённых."
+  - en: "The site is on another address and its policy names the program only for the script and for sending."
+    ru: "Сайт стоит на другом адресе, и его политика называет программу только для скрипта и для отправки."
+when:
+  - en: "A visitor sends the form with an email that is not an email."
+    ru: "Посетитель отправляет форму с неправильным адресом почты."
+  - en: "The visitor corrects the email and sends the form again."
+    ru: "Посетитель исправляет адрес и отправляет форму снова."
+then:
+  - en: "The visitor is told what to correct, next to the field."
+    ru: "Посетителю рядом с полем сказано, что исправить."
+  - en: "The visitor sees the thank-you text."
+    ru: "Посетитель видит текст с благодарностью."
+  - en: "The site's policy stopped nothing the form needs."
+    ru: "Политика сайта не остановила ничего из нужного форме."
+  - en: "The field that catches robots stays out of sight."
+    ru: "Поле-ловушка для роботов не видно."

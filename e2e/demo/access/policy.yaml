@@ -1,0 +1,30 @@
+users:
+  olga:
+    name: Olga Admin
+    emails:
+      - olga@northwind.test
+  erik:
+    name: Erik Seller
+    emails:
+      - erik@northwind.test
+  vera:
+    name: Vera Viewer
+    emails:
+      - vera@northwind.test
+  rita:
+    name: Rita Reviewer
+    emails:
+      - rita@northwind.test
+admins:
+  - olga
+bindings:
+  - role: editor
+    users:
+      - erik
+  - role: viewer
+    users:
+      - vera
+  - role: reviewer
+    users:
+      - rita
+roles: {}

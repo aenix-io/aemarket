@@ -1,0 +1,20 @@
+id: company-and-person
+title:
+  en: "A company and a person are added and stay"
+  ru: "Компания и человек добавлены и сохранились"
+criterion:
+  en: "A seller adds a company and a person who works there, and finds both later, linked to each other."
+  ru: "Продавец добавляет компанию и человека, который в ней работает, и потом находит обоих связанными друг с другом."
+given:
+  - en: "Erik is a seller."
+    ru: "Эрик — продавец."
+when:
+  - en: "Erik adds a company."
+    ru: "Эрик добавляет компанию."
+  - en: "Erik adds a person of that company."
+    ru: "Эрик добавляет человека из этой компании."
+then:
+  - en: "The company's page shows the person."
+    ru: "На странице компании виден этот человек."
+  - en: "A colleague finds the person by name in the list of people."
+    ru: "Коллега находит человека по имени в списке людей."

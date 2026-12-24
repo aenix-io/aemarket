@@ -1,0 +1,19 @@
+title: Ferry timetable
+company_id: 01MAK0MG8PCK56FJTCNXAPJC8W
+person_ids:
+    - 01MAK0MG93PY39V6B5VQFVKZMW
+primary_person_id: 01MAK0MG93PY39V6B5VQFVKZMW
+pipeline_id: 01MAK0MG88YCHME6D0EH7DF5BP
+stage_id: 01MAK0MG88P3XAJGHJ2Y50901P
+status: open
+owner: olga
+amount: 120000
+currency: EUR
+stage_history:
+    - pipeline_id: 01MAK0MG88YCHME6D0EH7DF5BP
+      stage_id: 01MAK0MG88P3XAJGHJ2Y50901P
+      at: "2026-12-24T03:13:39Z"
+      by: olga
+created_at: "2026-12-24T03:13:39Z"
+created_by: olga
+updated_at: "2026-12-24T03:13:39Z"

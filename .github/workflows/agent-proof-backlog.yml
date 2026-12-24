@@ -1,0 +1,28 @@
+# Keeps the issue "agent-proof backlog": the findings in the code nobody is
+# changing, weekly and on every push to main. Pull requests are judged only on
+# the lines they change; this issue is the queue of the rest.
+name: agent-proof backlog
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: agent-proof-backlog
+  cancel-in-progress: true
+
+jobs:
+  backlog:
+    permissions: {contents: read, issues: write}
+    uses: tym83/agent-proof/.github/workflows/backlog.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+    with:
+      golangci-lint-version: v2.13.2 # as in ci.yml
+      # In v0.5.0 the run stops before it writes the issue when osv-scanner
+      # finds something. Vulnerable lockfiles are reported on pull requests;
+      # turn this on with the first release that has the fix.
+      osv-scanner: false

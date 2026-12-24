@@ -1,0 +1,22 @@
+id: mail-thread
+title:
+  en: "A mail thread reads the same after a restart"
+  ru: "Переписка читается так же и после перезапуска"
+criterion:
+  en: "A seller writes to a client from the program and goes on in the same thread. Whatever the text looks like, nobody loses it when the program restarts."
+  ru: "Продавец пишет клиенту из программы и продолжает ту же переписку. Как бы ни выглядел текст, при перезапуске программы он не теряется."
+given:
+  - en: "Erik has a connected mailbox and a client with an email address."
+    ru: "У Эрика подключён почтовый ящик и есть клиент с адресом почты."
+when:
+  - en: "Erik writes to the client a mail that starts with an indented quotation."
+    ru: "Эрик пишет клиенту письмо, которое начинается с цитаты с отступом."
+  - en: "Erik writes a second mail in the same thread."
+    ru: "Эрик пишет второе письмо в той же переписке."
+  - en: "The program starts again with nothing but its store."
+    ru: "Программа запускается заново, имея только своё хранилище."
+then:
+  - en: "Both mails are in one thread."
+    ru: "Оба письма находятся в одной переписке."
+  - en: "Both mails read as they were written."
+    ru: "Оба письма читаются так, как были написаны."

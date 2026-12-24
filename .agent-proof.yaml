@@ -1,0 +1,21 @@
+# agent-proof policy. CI reads it from the base commit of each pull request,
+# so a change to this file takes effect only after it is merged.
+apiVersion: agent-proof.dev/v1alpha1
+kind: Project
+# Findings are reported as warnings and never fail the verdict. What blocks a
+# merge is decided after the first weeks of figures.
+enforcement: advisory
+languages: [go, typescript]
+approvers: [90071493] # numeric GitHub user IDs
+verify:
+  command: make test
+gateFiles:
+  # The scenarios a person approves and the lists of controls judge the
+  # changes, so a change to them is shown to the approver.
+  - spec/scenarios/**
+  - e2e/**
+exclude:
+  - web/package-lock.json
+  - web/pnpm-lock.yaml
+  - e2e/package-lock.json
+  - e2e/tests/controls/**
