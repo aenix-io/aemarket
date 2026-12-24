@@ -19,7 +19,7 @@ type Staff struct {
 }
 
 // StaffMember finds an employee by login; false for one the access policy
-// does not admit.
+// does not name or gives no right to, as after they left.
 func (s *Service) StaffMember(login string) (Staff, bool) {
 	p, err := s.store.Policy()
 	if err != nil || login == "" {
@@ -30,7 +30,7 @@ func (s *Service) StaffMember(login string) (Staff, bool) {
 		admins = append(admins, strings.ToLower(strings.TrimSpace(a)))
 	}
 	g := p.GrantOf(login, admins)
-	if !g.Admitted {
+	if !g.View && !g.Admin && !g.Review {
 		return Staff{}, false
 	}
 	name := p.DisplayNames()[login]
