@@ -116,25 +116,6 @@ func activityDate(a model.Activity) string {
 	return a.Due
 }
 
-// loadCRM decodes one CRM file; handled is false for a path outside the
-// CRM's layout.
-func loadCRM(d *model.Dataset, paths map[string]string, extra *crmExtra, name, top, id string, raw []byte) (bool, error) {
-	c := &d.CRM
-	if ok, err := loadCampaigns(d, extra, name, top, raw); ok {
-		return true, err
-	}
-	if ok, err := loadCRMConfig(c, extra, name, raw); ok {
-		return true, err
-	}
-	switch top {
-	case crmDir:
-		return true, nil
-	case undoDir:
-		return true, loadUndo(d, paths, name, id, raw)
-	}
-	return loadCRMRecord(c, paths, name, top, id, raw)
-}
-
 // loadCRMConfig decodes one of the CRM's configuration files; handled is
 // false for any other path.
 func loadCRMConfig(c *model.CRMData, extra *crmExtra, name string, raw []byte) (bool, error) {
@@ -173,53 +154,6 @@ func loadCRMConfig(c *model.CRMData, extra *crmExtra, name string, raw []byte) (
 		return true, err
 	}
 	return false, nil
-}
-
-// loadCRMRecord decodes one CRM record file; handled is false for a path
-// outside the record folders.
-func loadCRMRecord(c *model.CRMData, paths map[string]string, name, top, id string, raw []byte) (bool, error) {
-	// dated records are filed by day: the cache keeps their paths.
-	dated := func(err error) error {
-		if err == nil {
-			paths[pathKey(top, id)] = name
-		}
-		return err
-	}
-	switch top {
-	case dealsDir:
-		return true, loadRecord(raw, func(x *model.Deal) { x.ID = id }, &c.Deals)
-	case activitiesDir:
-		return true, dated(loadRecord(raw, func(x *model.Activity) { x.ID = id }, &c.Activities))
-	case notesDir:
-		return true, dated(loadRecord(raw, func(x *model.Note) { x.ID = id }, &c.Notes))
-	case mailDir:
-		return true, dated(loadRecord(raw, func(x *model.MailThread) { x.ID = id }, &c.Mail))
-	case filesDir:
-		return true, dated(loadRecord(raw, func(x *model.File) { x.ID = id }, &c.Files))
-	case formsDir:
-		return true, loadRecord(raw, func(x *model.Form) { x.ID = id }, &c.Forms)
-	case conferencesDir:
-		return true, loadRecord(raw, func(x *model.Conference) { x.ID = id }, &c.Conferences)
-	case notificationsDir:
-		return true, dated(loadRecord(raw, func(x *model.Notification) { x.ID = id }, &c.Notifications))
-	case auditDir:
-		return true, dated(loadRecord(raw, func(x *model.AuditEvent) { x.ID = id }, &c.Audit))
-	case submissionsDir:
-		return true, dated(loadRecord(raw, func(x *model.Submission) { x.ID = id }, &c.Submissions))
-	}
-	return false, nil
-}
-
-// loadRecord decodes a record file, gives the record its id and adds it to
-// its list; a file that does not decode adds nothing.
-func loadRecord[T any](raw []byte, setID func(*T), list *[]T) error {
-	var x T
-	if err := yaml.Unmarshal(raw, &x); err != nil {
-		return err
-	}
-	setID(&x)
-	*list = append(*list, x)
-	return nil
 }
 
 func sortCRM(d *model.Dataset) {

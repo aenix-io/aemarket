@@ -3,8 +3,6 @@ package store
 import (
 	"sort"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aenix-io/aemarket/pkg/platform/yamlsafe"
 	model "github.com/aenix-io/aemarket/pkg/sales"
 
@@ -14,60 +12,6 @@ import (
 // The v3 records: playbooks/<id>.yaml, templates/<id>.md,
 // sequences/<company-id>.yaml, drafts/<id>.yaml, mailboxes/<id>.yaml and
 // credits/<yyyy>/<mm>/<id>.yaml.
-
-func loadV3(d *model.Dataset, paths map[string]string, name, top, id string, raw []byte, isTemplate bool) error {
-	switch {
-	case isTemplate:
-		t, err := decodeTemplate(raw)
-		if err == nil {
-			t.ID = id
-			d.Templates = append(d.Templates, t)
-		}
-		return err
-	case top == playbooksDir:
-		var x model.Playbook
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			d.Playbooks = append(d.Playbooks, x)
-		}
-		return err
-	case top == sequencesDir:
-		var x model.Sequence
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.CompanyID = id
-			d.Sequences = append(d.Sequences, x)
-		}
-		return err
-	case top == draftsDir:
-		var x model.Draft
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			d.Drafts = append(d.Drafts, x)
-		}
-		return err
-	case top == mailboxesDir:
-		var x model.Mailbox
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			d.Mailboxes = append(d.Mailboxes, x)
-		}
-		return err
-	case top == creditsDir:
-		var x model.Credit
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			d.Credits = append(d.Credits, x)
-			paths[id] = name
-		}
-		return err
-	}
-	return nil
-}
 
 func sortV3(d *model.Dataset) {
 	sort.Slice(d.Playbooks, func(i, j int) bool { return d.Playbooks[i].ID < d.Playbooks[j].ID })

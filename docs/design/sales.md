@@ -103,7 +103,19 @@ repository at any moment, also while the server starts. A read that finds a
 pack gone, or an object missing while the packs on disk have changed, lists
 the packs again and is repeated, up to six times. An object that is really
 missing, or a damaged pack, is an error: the server refuses to start and names
-the clone, rather than load a part of the data.
+the clone, rather than load a part of the data. A pack stays open between
+reads and is closed after the load, after every sync round and whenever the
+packs are listed again, so a deleted pack does not hold its disk space for
+long.
+
+A load reads the files one after another in the order of the tree, decodes
+them on all processors, a bounded number at a time, and adds them to the cache
+in the order they were read. A write then changes only the lists of the kinds
+it touches. An exchange rate without a day in `sales.yaml` takes the day the
+file got its content, which the load looks up in the history; what it found is
+kept in `aemarket-settings-day.json` in the clone's directory, so the next
+start reads only the commits made since. That file is a cache: it is not
+committed, and without it the history is read once more.
 
 A file that does not decode is skipped when the clone is loaded, so the rest
 of the data stays usable, but it is not hidden: `/healthz` answers
