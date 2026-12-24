@@ -1,0 +1,24 @@
+id: import-and-undo
+title:
+  en: "An import can be taken back"
+  ru: "Импорт можно отменить"
+criterion:
+  en: "Before importing a file a seller sees what will change. If the file was wrong, one button takes the import back and leaves everything else."
+  ru: "Перед импортом файла продавец видит, что изменится. Если файл был не тот, одна кнопка отменяет импорт и не трогает остального."
+given:
+  - en: "One of the two companies in the file is already on record."
+    ru: "Одна из двух компаний файла уже есть в базе."
+when:
+  - en: "Erik previews the file."
+    ru: "Эрик смотрит, что даст файл."
+  - en: "Erik imports the file."
+    ru: "Эрик импортирует файл."
+  - en: "Erik undoes the import."
+    ru: "Эрик отменяет импорт."
+then:
+  - en: "The preview announces one new company and two new people, and nothing is written yet."
+    ru: "Предпросмотр обещает одну новую компанию и двух новых людей, и пока ничего не записано."
+  - en: "Both people are in the list."
+    ru: "Оба человека есть в списке."
+  - en: "The new company and the people are gone, and the company that was there before stays."
+    ru: "Новой компании и людей больше нет, а прежняя компания осталась."

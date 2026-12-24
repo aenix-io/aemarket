@@ -1,0 +1,24 @@
+id: sign-in
+title:
+  en: "Only the people of the company get in"
+  ru: "Внутрь попадают только люди компании"
+criterion:
+  en: "Whoever is on the access list signs in with the company account and lands in the program. Anybody else is told no and sees no data."
+  ru: "Кто есть в списке доступа, входит под рабочей учётной записью и попадает в программу. Остальным вход закрыт, и данных они не видят."
+given:
+  - en: "Olga is an administrator, and Sam has an account at the same provider but is not on the access list."
+    ru: "Ольга — администратор, а у Сэма есть учётная запись у того же провайдера, но в списке доступа его нет."
+when:
+  - en: "Olga signs in."
+    ru: "Ольга входит."
+  - en: "Sam signs in."
+    ru: "Сэм входит."
+  - en: "Olga signs out."
+    ru: "Ольга выходит."
+then:
+  - en: "Olga sees the program under her own name."
+    ru: "Ольга видит программу под своим именем."
+  - en: "Sam is told that he has no access, and the program gives him no data."
+    ru: "Сэму сообщают, что доступа у него нет, и программа не отдаёт ему данных."
+  - en: "After signing out Olga has to sign in again."
+    ru: "После выхода Ольге нужно войти заново."

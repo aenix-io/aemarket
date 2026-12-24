@@ -1,0 +1,14 @@
+pipelines:
+    - id: 01MAK0MG88YCHME6D0EH7DF5BP
+      name: Sales
+      order: 1
+      stages:
+        - id: 01MAK0MG88MV0CBH5W05VQ310A
+          name: Talk
+          probability: 20
+        - id: 01MAK0MG88P3XAJGHJ2Y50901P
+          name: Proposal
+          probability: 50
+        - id: 01MAK0MG88JC44STKRW2H9TTD8
+          name: Contract
+          probability: 80

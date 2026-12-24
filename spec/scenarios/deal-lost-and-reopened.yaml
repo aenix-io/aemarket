@@ -1,0 +1,20 @@
+id: deal-lost-and-reopened
+title:
+  en: "A lost deal keeps its reason and can be reopened"
+  ru: "Проигранная сделка хранит причину, и её можно открыть снова"
+criterion:
+  en: "When a deal is lost, the seller says why. If the client comes back, the deal goes on from where it was."
+  ru: "Когда сделка проиграна, продавец указывает причину. Если клиент вернулся, сделка продолжается с прежнего места."
+given:
+  - en: "Erik has an open deal."
+    ru: "У Эрика есть открытая сделка."
+when:
+  - en: "Erik marks the deal lost because of the budget."
+    ru: "Эрик отмечает сделку проигранной из-за бюджета."
+  - en: "Erik reopens the deal."
+    ru: "Эрик открывает сделку снова."
+then:
+  - en: "The deal is lost with the reason No budget."
+    ru: "Сделка проиграна с причиной No budget."
+  - en: "The deal is open again in its stage."
+    ru: "Сделка снова открыта на своём этапе."

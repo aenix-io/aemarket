@@ -1,0 +1,34 @@
+# The site check of agent-proof: accessibility, layout at every width, console
+# errors and unfinished content, on the screens people use daily. The program
+# is served by e2e/serve-demo.sh with the fictional data of e2e/demo.
+apiVersion: agent-proof.dev/v1
+kind: WebCheck
+baseURL: http://127.0.0.1:8790
+routes:
+  - {path: /, name: actions}
+  - {path: /crm/deals, name: deals}
+  - {path: /crm/deals/01MAK0MG9BS45MTER5AD6PZ4GX, name: deal}
+  - {path: /crm/accounts/01MAK0MG8GZHPH273NX5S2YV6Y, name: company}
+  - {path: /crm/contacts/01MAK0MG8VKRR3GV4ED7TKMTHY, name: person}
+  - {path: /crm/mail, name: mail}
+  - {path: /forms/01MAK0MGA9CPRFAP3YPAF127KQ, name: form-builder}
+  - {path: /conferences/01MAK0MGAJ48GWZ0G9RCY5657W, name: conference}
+  - {path: /import, name: import}
+  - {path: /f/offer, name: public-form}
+themes:
+  - name: light
+    colorScheme: light
+    localStorage: {aeman.themeMode: light}
+  - name: dark
+    colorScheme: dark
+    localStorage: {aeman.themeMode: dark}
+checks:
+  axe: true
+  layout: true
+  console: true
+  placeholders: true
+  layoutDefects: true
+  # Design conventions never fail and the screens have hundreds of them.
+  conventions: false
+  sweep: {from: 320, to: 1440, step: 160}
+settleMs: 300

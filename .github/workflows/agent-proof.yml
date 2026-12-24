@@ -1,0 +1,64 @@
+# agent-proof: rules for changes that an agent writes, in advisory mode. The
+# findings are warnings and the verdict passes; the ordinary checks of ci.yml
+# stay as they are. The policy is .agent-proof.yaml of the base commit.
+name: agent-proof
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: agent-proof-${{ github.event.pull_request.number }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/go.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+    with:
+      golangci-lint-version: v2.13.2 # as in ci.yml
+      # The browser worker's test starts Chromium with its sandbox, which
+      # needs the unprivileged user namespaces Ubuntu 24.04 restricts.
+      test-command: >-
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >&2;
+        go test -race -shuffle=on -json ./...
+
+  vitest:
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/vitest.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+    with:
+      working-directory: web
+
+  security:
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/security.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+
+  prose:
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/prose.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+
+  site:
+    # The site check opens every screen in both themes and at every width; a
+    # review does not change what it sees.
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/ts-site.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+    with:
+      config: agent-proof-web.yaml
+      base-url: http://127.0.0.1:8790
+      serve-command: bash e2e/serve-demo.sh
+      serve-timeout: 600
+
+  verdict:
+    name: agent-proof
+    needs: [go, vitest]
+    if: ${{ always() }}
+    permissions: {contents: read, pull-requests: read, actions: read}
+    uses: tym83/agent-proof/.github/workflows/acceptance.yml@f6a10d19389b2ca338ff69c639d51d87920f7021 # v0.5.0
+    with:
+      go-tests: agent-proof-go-tests
+      vitest-tests: agent-proof-vitest

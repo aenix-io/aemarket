@@ -1,0 +1,20 @@
+id: deleted-deal-restored
+title:
+  en: "A deleted deal comes back from the trash"
+  ru: "Удалённая сделка возвращается из корзины"
+criterion:
+  en: "Deleting by mistake is not a disaster: the deal goes to the trash with everything in it and comes back whole."
+  ru: "Случайное удаление не беда: сделка со всем содержимым уходит в корзину и возвращается целиком."
+given:
+  - en: "There is a deal with a note."
+    ru: "Есть сделка с заметкой."
+when:
+  - en: "Erik deletes the deal."
+    ru: "Эрик удаляет сделку."
+  - en: "Olga restores it from the trash."
+    ru: "Ольга восстанавливает её из корзины."
+then:
+  - en: "The deal is not in the list of deals."
+    ru: "Сделки нет в списке сделок."
+  - en: "The deal is back with its note."
+    ru: "Сделка вернулась вместе с заметкой."

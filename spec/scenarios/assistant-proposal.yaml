@@ -1,0 +1,24 @@
+id: assistant-proposal
+title:
+  en: "The assistant proposes, only the person applies"
+  ru: "Помощник предлагает, применяет только человек"
+criterion:
+  en: "An assistant can prepare a change, but nothing happens until its person presses Apply. The assistant cannot press it itself."
+  ru: "Помощник может подготовить изменение, но ничего не произойдёт, пока человек не нажмёт Apply. Сам помощник нажать не может."
+given:
+  - en: "Erik's assistant is connected."
+    ru: "Помощник Эрика подключён."
+when:
+  - en: "The assistant proposes a task for Erik."
+    ru: "Помощник предлагает задачу для Эрика."
+  - en: "The assistant tries to apply its own proposal."
+    ru: "Помощник пробует применить своё же предложение."
+  - en: "Erik applies the proposal."
+    ru: "Эрик применяет предложение."
+then:
+  - en: "Erik sees the proposal, and the task does not exist yet."
+    ru: "Эрик видит предложение, а задачи ещё нет."
+  - en: "The assistant is refused, and the task still does not exist."
+    ru: "Помощнику отказано, и задачи по-прежнему нет."
+  - en: "The task is among Erik's tasks."
+    ru: "Задача есть среди задач Эрика."

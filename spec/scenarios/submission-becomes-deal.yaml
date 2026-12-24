@@ -1,0 +1,22 @@
+id: submission-becomes-deal
+title:
+  en: "A form on the site becomes a deal, and the seller hears of it"
+  ru: "Заявка с сайта становится сделкой, и продавец о ней узнаёт"
+criterion:
+  en: "What a visitor sends becomes a person, a company and a deal without retyping, and the person in charge is notified."
+  ru: "То, что прислал посетитель, без перепечатывания становится человеком, компанией и сделкой, а ответственный получает уведомление."
+given:
+  - en: "The form Get an offer makes deals in the stage Talk and notifies Erik."
+    ru: "Форма Get an offer заводит сделки на этапе Talk и уведомляет Эрика."
+when:
+  - en: "A visitor sends the form from its own page."
+    ru: "Посетитель отправляет форму с её собственной страницы."
+  - en: "Erik opens the notification."
+    ru: "Эрик открывает уведомление."
+then:
+  - en: "Erik has a notification of the new submission."
+    ru: "У Эрика есть уведомление о новой заявке."
+  - en: "The notification leads to a deal with the visitor's company and name."
+    ru: "Уведомление ведёт к сделке с компанией и именем посетителя."
+  - en: "The visitor's message can be read among the submissions."
+    ru: "Сообщение посетителя можно прочитать среди заявок."

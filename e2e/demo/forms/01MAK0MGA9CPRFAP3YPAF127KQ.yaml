@@ -1,0 +1,25 @@
+slug: offer
+title: Get an offer
+description: Tell us what you need.
+language: en
+fields:
+    - key: name
+      label: Your name
+      type: text
+      required: true
+      maps_to: person.name
+    - key: email
+      label: Work email
+      type: email
+      required: true
+      maps_to: person.email
+    - key: message
+      label: Message
+      type: textarea
+target:
+    kind: deal
+    pipeline_id: 01MAK0MG88YCHME6D0EH7DF5BP
+    stage_id: 01MAK0MG88MV0CBH5W05VQ310A
+active: true
+created_at: "2026-12-24T03:13:39Z"
+created_by: olga

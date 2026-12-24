@@ -1,0 +1,21 @@
+title: Street lights
+company_id: 01MAK0MG8GZHPH273NX5S2YV6Y
+person_ids:
+    - 01MAK0MG8VKRR3GV4ED7TKMTHY
+primary_person_id: 01MAK0MG8VKRR3GV4ED7TKMTHY
+pipeline_id: 01MAK0MG88YCHME6D0EH7DF5BP
+stage_id: 01MAK0MG88MV0CBH5W05VQ310A
+status: open
+owner: olga
+amount: 48000
+currency: EUR
+expected_close: "2027-06-30"
+next_step: Send the offer
+stage_history:
+    - pipeline_id: 01MAK0MG88YCHME6D0EH7DF5BP
+      stage_id: 01MAK0MG88MV0CBH5W05VQ310A
+      at: "2026-12-24T03:13:39Z"
+      by: olga
+created_at: "2026-12-24T03:13:39Z"
+created_by: olga
+updated_at: "2026-12-24T03:13:39Z"

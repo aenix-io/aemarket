@@ -1,0 +1,28 @@
+id: access-by-role
+title:
+  en: "Everybody sees and changes only what the role allows"
+  ru: "Каждый видит и меняет только то, что разрешает роль"
+criterion:
+  en: "A viewer reads deals and cannot change them. A reviewer sees no deals at all. Hiding a button is not enough: the program itself refuses."
+  ru: "Наблюдатель читает сделки, но изменить их не может. Рецензент сделок вообще не видит. Спрятать кнопку мало: отказывает сама программа."
+given:
+  - en: "There is a deal. Vera is a viewer and Rita is a reviewer."
+    ru: "Есть сделка. Вера — наблюдатель, Рита — рецензент."
+when:
+  - en: "Vera opens the deal."
+    ru: "Вера открывает сделку."
+  - en: "Vera's browser asks to change the deal anyway."
+    ru: "Браузер Веры всё равно просит изменить сделку."
+  - en: "Rita opens the program."
+    ru: "Рита открывает программу."
+  - en: "Olga makes Vera a seller."
+    ru: "Ольга делает Веру продавцом."
+then:
+  - en: "Vera reads the deal and has no button to win or lose it."
+    ru: "Вера читает сделку, но кнопок выигрыша и проигрыша у неё нет."
+  - en: "The program refuses, and the deal is unchanged."
+    ru: "Программа отказывает, и сделка не изменилась."
+  - en: "Rita sees neither the deal nor the way to the CRM."
+    ru: "Рита не видит ни сделки, ни пути в CRM."
+  - en: "Vera can now win the deal."
+    ru: "Теперь Вера может выиграть сделку."

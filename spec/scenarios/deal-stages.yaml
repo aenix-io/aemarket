@@ -1,0 +1,24 @@
+id: deal-stages
+title:
+  en: "A deal goes through its stages to a win"
+  ru: "Сделка проходит этапы до выигрыша"
+criterion:
+  en: "A seller opens a deal, moves it from stage to stage and wins it. Everybody sees where the deal stands."
+  ru: "Продавец заводит сделку, переводит её с этапа на этап и выигрывает. Все видят, на каком она этапе."
+given:
+  - en: "There is a pipeline with the stages Talk, Proposal and Contract, and a company."
+    ru: "Есть воронка с этапами Talk, Proposal и Contract и есть компания."
+when:
+  - en: "Erik creates a deal with the company."
+    ru: "Эрик заводит сделку с компанией."
+  - en: "Erik moves the deal to Proposal."
+    ru: "Эрик переводит сделку на этап Proposal."
+  - en: "Erik marks the deal won."
+    ru: "Эрик отмечает сделку выигранной."
+then:
+  - en: "The new deal stands in Talk."
+    ru: "Новая сделка стоит на этапе Talk."
+  - en: "A colleague sees the deal in Proposal."
+    ru: "Коллега видит сделку на этапе Proposal."
+  - en: "The deal is won for everybody, and its history has the stages it went through."
+    ru: "Сделка выиграна для всех, и в её истории есть пройденные этапы."
