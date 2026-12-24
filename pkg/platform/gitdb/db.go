@@ -106,7 +106,7 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	if err := removeRefTemps(dir); err != nil {
 		return nil, fmt.Errorf("%s: remove the temporary ref files of %s: %w", name, dir, err)
 	}
-	storer := newStorer(dir)
+	storer := newCloneStorer(dir)
 	repo := gitstore.Open(storer, opts)
 	if repo.Head().IsZero() {
 		if _, err := repairHead(storer, dir, repo.Branch(), name, log); err != nil {
@@ -125,7 +125,7 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 		if err := resetDir(dir); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		storer = newStorer(dir)
+		storer = newCloneStorer(dir)
 		cloned, err := clone(ctx, storer, remote, opts, name, log)
 		switch {
 		case err == nil:
@@ -136,7 +136,7 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 			if err := resetDir(dir); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			storer = newStorer(dir)
+			storer = newCloneStorer(dir)
 			repo, err = gitstore.Init(storer, opts)
 			if err != nil {
 				return nil, fmt.Errorf("%s: init %s: %w", name, remote.URL, err)
@@ -163,7 +163,7 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 	d := &DB{repo: repo, remote: remote, log: log, name: name, load: load, kick: make(chan struct{}, 1),
 		backoffBase: o.BackoffBase, backoffMax: o.BackoffMax, looseThreshold: o.LooseThreshold, packThreshold: o.PackThreshold}
 	d.writeMu.Lock()
-	err := d.load(repo)
+	err := d.loadHeld()
 	d.writeMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("%s: load the clone %s at %s: %w", name, dir, repo.Head(), err)
@@ -254,7 +254,20 @@ func (d *DB) commit(actor, summary string, files []gitstore.FileWrite) error {
 func (d *DB) Reload() error {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
-	return d.Reindexed("reload", func() error { return d.load(d.repo) })
+	return d.Reindexed("reload", d.loadHeld)
+}
+
+// loadHeld runs Options.Load; the caller holds the write lock.
+func (d *DB) loadHeld() error {
+	defer d.closePacks()
+	return d.load(d.repo)
+}
+
+// closePacks closes the packs the clone's storer keeps open between reads.
+func (d *DB) closePacks() {
+	if st, ok := d.repo.Storer().(*lockedStorer); ok {
+		st.closePacks()
+	}
 }
 
 // Kick asks the background loop for a sync round soon.

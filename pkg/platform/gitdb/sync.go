@@ -131,6 +131,7 @@ func (s *DB) backoff() (time.Duration, time.Duration) {
 func (s *DB) Sync(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	defer s.closePacks()
 	var pushErr error
 	for range pushAttempts {
 		var tip plumbing.Hash
@@ -172,7 +173,7 @@ func (s *DB) adopt(tip plumbing.Hash, changed bool) (plumbing.Hash, error) {
 		if err := s.Reindexed("replay", func() error { _, err := s.repo.Rebase(tip); return err }); err != nil {
 			return plumbing.ZeroHash, fmt.Errorf("replay onto %s: %w", tip, err)
 		}
-		if err := s.Reindexed("reload", func() error { return s.load(s.repo) }); err != nil {
+		if err := s.Reindexed("reload", s.loadHeld); err != nil {
 			return plumbing.ZeroHash, err
 		}
 	}
