@@ -52,8 +52,8 @@ type refStorer struct {
 	refMu sync.Mutex
 }
 
-func newRefStorer(dir string) *refStorer {
-	return &refStorer{Storage: filesystem.NewStorage(newDirFS(dir), cache.NewObjectLRUDefault()), dir: dir}
+func newRefStorer(dir string, o filesystem.Options) *refStorer {
+	return &refStorer{Storage: filesystem.NewStorageWithOptions(newDirFS(dir), cache.NewObjectLRUDefault(), o), dir: dir}
 }
 
 // SetReference writes r atomically.

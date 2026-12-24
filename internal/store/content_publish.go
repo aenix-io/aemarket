@@ -2,7 +2,6 @@ package store
 
 import (
 	"sort"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -54,52 +53,14 @@ func (c PublishChange) empty() bool {
 	return c.Accounts == nil && len(c.Variants)+len(c.Videos)+len(c.Jobs)+len(c.DeleteVariants)+len(c.DeleteVideos) == 0
 }
 
-// isPublishPath reports a file of the publishing records, which the sales
-// loader must not read as a content piece.
-func isPublishPath(name string) bool {
-	return name == accountsPath || strings.HasPrefix(name, postsDir+"/") || strings.HasPrefix(name, videosDir+"/") ||
-		strings.HasPrefix(name, browserDir+"/")
-}
-
-// loadPublish decodes one publishing file into p; it reports whether the
-// file was one.
-func loadPublish(p *PublishData, paths map[string]string, name, id string, raw []byte) (bool, error) {
-	switch {
-	case name == accountsPath:
-		var f pub.AccountsFile
-		err := yaml.Unmarshal(raw, &f)
-		if err == nil {
-			p.Accounts, p.accountsExtra = f.Accounts, f.Extra
-		}
-		return true, err
-	case strings.HasPrefix(name, postsDir+"/"):
-		var x pub.Variant
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			p.Variants = append(p.Variants, x)
-			paths[pathKey(postsDir, id)] = name
-		}
-		return true, err
-	case strings.HasPrefix(name, videosDir+"/"):
-		var x pub.Video
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			p.Videos = append(p.Videos, x)
-		}
-		return true, err
-	case strings.HasPrefix(name, browserDir+"/"):
-		var x pub.BrowserJob
-		err := yaml.Unmarshal(raw, &x)
-		if err == nil {
-			x.ID = id
-			p.Jobs = append(p.Jobs, x)
-			paths[pathKey(browserDir, id)] = name
-		}
-		return true, err
+// loadAccounts decodes accounts.yaml into p.
+func loadAccounts(p *PublishData, raw []byte) error {
+	var f pub.AccountsFile
+	err := yaml.Unmarshal(raw, &f)
+	if err == nil {
+		p.Accounts, p.accountsExtra = f.Accounts, f.Extra
 	}
-	return false, nil
+	return err
 }
 
 func sortPublish(p *PublishData) {

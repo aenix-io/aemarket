@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/plumbing/storer"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
 
@@ -36,8 +37,28 @@ type lockedStorer struct {
 	deltas deltaGraph
 }
 
+// newStorer opens the pack anew for every object it reads and keeps nothing
+// open.
 func newStorer(dir string) *lockedStorer {
-	return &lockedStorer{refStorer: newRefStorer(dir)}
+	return &lockedStorer{refStorer: newRefStorer(dir, filesystem.Options{})}
+}
+
+// newCloneStorer is the storer of a DB's clone. It keeps a pack open after
+// the first read from it: a load reads every file of the head, and opening
+// the pack for each of them is a good part of its time. An open pack that
+// an outside repack deleted still reads right, but it holds its space on
+// the disk, so whoever read a lot calls closePacks: the load, each sync
+// round, and every rebuild of the pack index.
+func newCloneStorer(dir string) *lockedStorer {
+	return &lockedStorer{refStorer: newRefStorer(dir, filesystem.Options{KeepDescriptors: true})}
+}
+
+// closePacks closes the packs kept open; the next read opens what it needs.
+func (s *lockedStorer) closePacks() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The packs were only read, so a failed close loses nothing.
+	_ = s.Close()
 }
 
 // readAttempts bounds the tries of one read while an outside git replaces
@@ -101,12 +122,14 @@ func (s *lockedStorer) packsChanged() bool {
 	return err != nil || !slices.Equal(now, s.packs)
 }
 
-// reindex drops the pack index, to be built again by the next lookup. The
+// reindex drops the pack index, to be built again by the next lookup, and
+// closes the packs that are open: some of them may be gone by now. The
 // packs are listed before that build, so a repack between the two shows as
 // a change. The caller holds mu.
 func (s *lockedStorer) reindex() {
 	s.packs, _ = s.Storage.ObjectPacks()
 	s.Storage.Reindex()
+	_ = s.Close() // as in closePacks
 }
 
 func (s *lockedStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
