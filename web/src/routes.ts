@@ -26,13 +26,14 @@ export type View =
   | "campaigns"
   | "forms"
   | "conferences"
+  | "strategy"
   | "content"
   | "ui";
 
 /** SectionView: the sections with their own address, /<view>[/<tab>][/<id>]. */
-export type SectionView = "campaigns" | "forms" | "conferences";
+export type SectionView = "campaigns" | "forms" | "conferences" | "strategy";
 
-const isSectionView = (v: string): v is SectionView => v === "campaigns" || v === "forms" || v === "conferences";
+const isSectionView = (v: string): v is SectionView => v === "campaigns" || v === "forms" || v === "conferences" || v === "strategy";
 
 export type Tab = Exclude<View, "company" | "person" | "today" | "crm" | SectionView | "content" | "ui">;
 
@@ -109,6 +110,18 @@ export const FORMS_TABS: readonly { tab: FormsTab; label: string; admin?: boolea
   { tab: "review", label: "CFP review" },
 ];
 
+/** The Strategy section (/strategy/<tab>): the dashboard of the year's
+ *  plan, its text, and for those who may write the strategy the month's
+ *  facts and the plan file. ?year= picks another year. */
+export type StrategyTab = "dashboard" | "document" | "facts" | "plan";
+
+export const STRATEGY_TABS: readonly { tab: StrategyTab; label: string; write?: boolean }[] = [
+  { tab: "dashboard", label: "Dashboard" },
+  { tab: "document", label: "Document" },
+  { tab: "facts", label: "Monthly facts", write: true },
+  { tab: "plan", label: "Plan", write: true },
+];
+
 /** SECTION_TABS: the tabs of the sections with their own address. The
  *  Conferences section has one screen; a conference opens at
  *  /conferences/<id> with tabs of its own. */
@@ -116,6 +129,7 @@ export const SECTION_TABS: Record<SectionView, readonly { tab: string; label: st
   campaigns: CAMPAIGNS_TABS,
   forms: FORMS_TABS,
   conferences: [{ tab: "conferences", label: "Conferences" }],
+  strategy: STRATEGY_TABS,
 };
 
 /** sectionHref: a tab of a section with its own address, or a record in it. */
@@ -149,7 +163,7 @@ export const ADMIN_TABS: ReadonlySet<Tab> = new Set<Tab>(["mailboxes", "import",
 /** The sidebar's sections (owner's decision, crm-ux.md 3.1): "Dream 100" holds
  *  the outreach screens and "CRM" the CRM screens, each with its screens as
  *  horizontal tabs; setup screens and Help are single items at the bottom. */
-export type SectionId = "dream100" | "crm" | "outreach" | "attribution" | "campaigns" | "forms" | "conferences" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
+export type SectionId = "dream100" | "crm" | "outreach" | "attribution" | "campaigns" | "forms" | "conferences" | "strategy" | "content" | "mailboxes" | "import" | "settings" | "access" | "help";
 
 /** The Outreach section: the sequences and the mailboxes they send from
  *  (whoever may edit: each connects their own, admins manage all); their
@@ -314,7 +328,8 @@ export function routeHref(route: Route): string {
       break;
     case "campaigns":
     case "forms":
-    case "conferences": {
+    case "conferences":
+    case "strategy": {
       const first = SECTION_TABS[route.view][0].tab;
       const sub = route.sub && route.sub !== first ? `/${route.sub}` : "";
       path += `/${route.view}${sub}${route.id ? `/${encodeURIComponent(route.id)}` : ""}`;

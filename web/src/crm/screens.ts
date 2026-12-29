@@ -27,9 +27,10 @@ export const CRM_SCREENS: Partial<Record<CrmTab, CrmScreenComponent>> = {
   mail: lazy(() => import("./Mail")),
 };
 
-/** SECTION_SCREENS: the sections with their own address, /campaigns, /forms and /conferences. */
+/** SECTION_SCREENS: the sections with their own address, /campaigns, /forms, /conferences and /strategy. */
 export const SECTION_SCREENS: Record<SectionView, CrmScreenComponent> = {
   campaigns: lazy(() => import("./Campaigns")),
   forms: lazy(() => import("./Forms")),
   conferences: lazy(() => import("./Conferences")),
+  strategy: lazy(() => import("../strategy/Strategy")),
 };

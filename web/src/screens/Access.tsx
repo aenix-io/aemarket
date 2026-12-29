@@ -35,6 +35,8 @@ const verbWords: Record<Verb, string> = {
   admin: "administer",
   review: "review CFP submissions",
   portal: "manage the portals",
+  "strategy:read": "read the strategy",
+  "strategy:write": "write the strategy",
 };
 
 /** canWords: what a person may do, as a phrase: "View and edit". */
@@ -678,7 +680,7 @@ export function AccessScreen() {
             .map(([name, role]) => (
               <div className="access-role" key={name}>
                 <strong>{name}</strong>
-                {(["view", "edit", "admin", "portal"] as Verb[]).map((verb) => (
+                {(["view", "edit", "admin", "portal", "strategy:read", "strategy:write"] as Verb[]).map((verb) => (
                   <label key={verb}>
                     <input
                       type="checkbox"
@@ -801,7 +803,7 @@ export function AccessScreen() {
                 </td>
                 <td>
                   {canWords(
-                    (["view", "edit", "admin", "review", "portal"] as const).filter((v) => row[v]),
+                    (["view", "edit", "admin", "review", "portal", "strategy:read", "strategy:write"] as const).filter((v) => (v === "strategy:read" ? row.strategy_read : v === "strategy:write" ? row.strategy_write : row[v])),
                   )}
                 </td>
               </tr>

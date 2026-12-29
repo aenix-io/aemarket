@@ -23,7 +23,7 @@ export type Load = { kind: "loading" } | { kind: "noaccess" } | { kind: "error";
  *  The sections with their own data do not, unless the Dream 100 side
  *  panel or the feedback layer is open over them. Pure. */
 export function needsFullState(route: Route): boolean {
-  const own = route.view === "crm" || route.view === "campaigns" || route.view === "forms" || route.view === "conferences" || route.view === "content" || route.view === "ui";
+  const own = route.view === "crm" || route.view === "campaigns" || route.view === "forms" || route.view === "conferences" || route.view === "strategy" || route.view === "content" || route.view === "ui";
   return !own || !!route.query.panel || !!route.query.fb;
 }
 
@@ -39,6 +39,8 @@ export function lightState(me: Me, dir: Directory | null): SalesState {
     me: me.me,
     can_write: me.can_write,
     can_admin: me.can_admin,
+    can_strategy_read: me.can_strategy_read,
+    can_strategy_write: me.can_strategy_write,
     aeman_url: me.aeman_url,
     pipedrive: me.pipedrive,
     connectors: me.connectors,

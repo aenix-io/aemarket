@@ -1,7 +1,10 @@
 /** portal: decide what guests of the client and partner portals see.
  *  review: score the calls for papers that list the visitor among their
- *  reviewers, and nothing else (the built-in role "reviewer"). */
-export type Verb = "view" | "edit" | "admin" | "review" | "portal";
+ *  reviewers, and nothing else (the built-in role "reviewer").
+ *  strategy:read and strategy:write: see the company's strategy and its
+ *  dashboard, and enter its facts and change its plan; only a custom role
+ *  or an administrator has them. */
+export type Verb = "view" | "edit" | "admin" | "review" | "portal" | "strategy:read" | "strategy:write";
 
 /** builtInRoles: the roles every policy has; the rest are its own. */
 export const builtInRoles = ["viewer", "editor", "portal", "reviewer"];
@@ -47,6 +50,8 @@ export interface Principal {
   admin: boolean;
   review?: boolean;
   portal?: boolean;
+  strategy_read?: boolean;
+  strategy_write?: boolean;
   bootstrap: boolean;
 }
 export interface Review {

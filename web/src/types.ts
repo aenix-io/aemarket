@@ -531,6 +531,9 @@ export interface SalesState {
   role?: string;
   can_write: boolean;
  can_admin?: boolean;
+  /** can_strategy_read, can_strategy_write: the Strategy section's rights. */
+  can_strategy_read?: boolean;
+  can_strategy_write?: boolean;
  aeman_url?: string;
   pipedrive: { configured: boolean; url?: string; read_only?: boolean }; // url: https://<domain>.pipedrive.com; read_only: the hand-over is refused on this server
   // v3
@@ -562,6 +565,8 @@ export interface Me {
   me: string;
   can_admin: boolean;
   can_write: boolean;
+  can_strategy_read?: boolean;
+  can_strategy_write?: boolean;
   aeman_url?: string;
   /** products: the sibling products (AEMARKET_PRODUCTS) the sidebar may
    *  link to; each is shown only to a visitor its access URL admits. */
