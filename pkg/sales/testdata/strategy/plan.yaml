@@ -13,8 +13,13 @@ crm_rules:
   proposal_stages: [proposal]
   size_buckets: [{id: l, min: 100000}, {id: s, min: 0}]
 
+goal_groups:
+  - {id: money, title: Money}
+  - {id: engineering, title: Engineering, note: A goal of its own for the products.}
+
 goals:
   - id: arr
+    group: money
     title: Recurring revenue from 1 to 3 million
     owner: Owner One
     metric: {id: arr, unit: usd, source: manual, baseline: 1000000, target: 3000000,
@@ -24,10 +29,12 @@ goals:
       - {id: churn, title: Losses, limit: -100000}
       - {id: new, title: New customers, target: 2100000}
   - id: services
+    group: money
     title: Services revenue
     metric: {id: services_cash, unit: usd, source: manual, baseline: 500000, target: 1000000,
              plan: {Q2: 400000, Q4: 1000000}}
   - id: engineering
+    group: engineering
     title: Engineering readiness
     metric: {id: products_ready, unit: count, source: matrix, matrix: engineering, target: 2, plan: {Q2: 1, Q4: 2}}
     criteria:
@@ -56,8 +63,9 @@ directions:
     milestones:
       - {id: renewal-one, title: The first renewal is signed, by: 2027-03-31}
   - id: product
-    goal: arr
+    goal: engineering
     title: Product
+    note: The plan of the product is made with the community.
     readiness_criteria:
       sale: [Our team can install it]
     products:
@@ -65,12 +73,36 @@ directions:
       - {id: beta, title: Beta, kind: sale, by: 2027-06-01}
 
 marketing:
+  goal: arr
   metrics:
     - {id: site-users, group: Site, title: Monthly users, baseline: 100, target: 1000}
   milestones:
     - {id: newsletter, title: The newsletter is launched, by: 2027-02-28}
 
 resources:
+  group: money
   hiring:
     - {id: sales-2, title: A second salesperson, by: 2027-04-30}
     - {id: support, title: Support engineers, target: 3, trigger: one per 500 thousand of new revenue}
+
+lead_map:
+  history_note: The stage history starts in April, so the levels reached are a lower bound.
+  time_to: [2]
+  levels:
+    - {level: 0, title: Lead, stages: [new]}
+    - {level: 1, title: Contact, stages: [contact]}
+    - {level: 2, title: Discovery, stages: [discovery]}
+    - {level: 3, title: Proposal, stages: [proposal]}
+    - {level: 4, title: Contract, stages: [contract]}
+  channels:
+    - {id: events, title: Events, match: {any_cohort: true}}
+    - {id: partners, title: Partners, match: {sources: [partner]}}
+    - {id: outbound, title: Outbound, match: {person_tags: [outbound], pipelines: [cold]}}
+    - {id: unknown, title: Source not marked, match: {fallback: true}}
+  cohorts:
+    - {id: expo-eu, title: Expo Europe, kind: conference, region: Europe, starts: 2026-03-23, ends: 2026-03-26,
+       match: {person_tags: ["Expo EU"], note_patterns: ['expo'], note_exclude_patterns: ['expo\s*usa']}}
+    - {id: expo-us, title: Expo USA, kind: conference, region: USA, starts: 2026-11-11, ends: 2026-11-12,
+       match: {note_patterns: ['expo\s*usa']}}
+    - {id: ws, title: Workshops, kind: workshop, region: Europe, starts: 2026-08-01, ends: 2026-08-31, url: https://example.com/ws,
+       match: {source_detail_patterns: ['workshop registration'], utm_campaign_patterns: ['^ws-'], deal_labels: [ws-2026]}}

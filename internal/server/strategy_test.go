@@ -80,6 +80,9 @@ func TestStrategyRights(t *testing.T) {
 		{"planner", "GET", "/api/strategy", "", 200, ""},
 		{"planner", "GET", "/api/strategy/2027/dashboard?at=2027-03-15", "", 200, ""},
 		{"planner", "GET", "/api/strategy/2027/document", "", 200, "| a | b |"},
+		{"viewer", "GET", "/api/strategy/2027/leadmap", "", 403, "noStrategyAccess"},
+		{"planner", "GET", "/api/strategy/2027/leadmap?unit=companies&cohorts=expo-eu,none&levels=0", "", 200, `"unit":"companies"`},
+		{"planner", "GET", "/api/strategy/2027/leadmap?levels=high", "", 422, "badQuery"},
 		{"planner", "PATCH", "/api/strategy/2027/facts/2027-03", facts, 403, "strategyReadOnly"},
 		{"planner", "PUT", "/api/strategy/2027/plan", jsonBody(t, map[string]string{"yaml": plan}), 403, "strategyReadOnly"},
 		{"author", "PATCH", "/api/strategy/2027/facts/2027-03", facts, 200, ""},
@@ -129,6 +132,10 @@ func TestStrategyRights(t *testing.T) {
 	if out := w.ok("planner", "strategy_dashboard", map[string]any{"what": "dashboard", "year": 2027, "at": "2027-03-15"}); out == nil {
 		t.Error("the planner reads no dashboard over MCP")
 	}
+	if out := w.ok("planner", "strategy_dashboard", map[string]any{"what": "lead_map", "year": 2027, "unit": "companies", "cohorts": []string{"expo-eu"}}); out == nil {
+		t.Error("the planner reads no lead map over MCP")
+	}
+	w.refused("viewer", "strategy_dashboard", map[string]any{"what": "lead_map", "year": 2027}, "noStrategyAccess")
 	w.refused("planner", "strategy_facts_save", map[string]any{"year": 2027, "month": "2027-04", "metrics": map[string]any{"arr": map[string]any{"value": 1}}}, "strategyReadOnly")
 	w.ok("author", "strategy_facts_save", map[string]any{"year": 2027, "month": "2027-04", "metrics": map[string]any{"arr": map[string]any{"value": 1300000}}})
 	w.ok("author", "strategy_milestone_mark", map[string]any{"year": 2027, "milestone": "newsletter", "done": true, "month": "2027-04"})

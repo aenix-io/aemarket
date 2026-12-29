@@ -9,16 +9,28 @@ import "github.com/aenix-io/aemarket/internal/service"
 var restStrategyTools = []restTool{
 	{
 		Name: "strategy_dashboard", Hints: reads,
-		Doc: "The company's annual strategy and how it goes. dashboard is what the Strategy section shows: the goals with their fact, the plan for the day and the target, the ARR bridge, every direction's metrics with status (on_plan, behind, ahead, no_fact, no_plan, not_started) and the deal ids behind the CRM numbers (open them with crm_deals ids), the milestones (done, open, overdue), the products' readiness, a goal's matrix of products and criteria (a cell marked optional does not apply), the funnel by direction and by deal size, marketing, hiring and what is behind. Manual facts carry the month they were entered for and their age in days. Percentages are fractions: 0.9 is 90%. Link the user to /strategy.",
+		Doc: "The company's annual strategy and how it goes. dashboard is what the Strategy section shows: the goals with their fact, the plan for the day and the target, the ARR bridge, every direction's metrics with status (on_plan, behind, ahead, no_fact, no_plan, not_started) and the deal ids behind the CRM numbers (open them with crm_deals ids), the milestones (done, open, overdue), the products' readiness, a goal's matrix of products and criteria (a cell marked optional does not apply), the funnel by direction and by deal size, marketing, hiring and what is behind. Manual facts carry the month they were entered for and their age in days. Percentages are fractions: 0.9 is 90%. The lead_map action is the lead map shown at the bottom of the dashboard. Link the user to /strategy.",
 		By:  "what",
 		Args: struct {
 			Year  int    `json:"year,omitempty" jsonschema:"the plan's year, such as 2027; list gives the years"`
 			At    string `json:"at,omitempty" jsonschema:"dashboard: the day it is as of, YYYY-MM-DD; empty for today"`
 			Month string `json:"month,omitempty" jsonschema:"facts: the month, YYYY-MM; empty for the current one"`
+			From  string `json:"from,omitempty" jsonschema:"lead_map: the first day deals were created, YYYY-MM-DD"`
+			To    string `json:"to,omitempty" jsonschema:"lead_map: the last day deals were created, YYYY-MM-DD"`
+			Unit  string `json:"unit,omitempty" jsonschema:"lead_map: deals (the default) or companies"`
+			// The filters of the lead map; none is the value of a deal in no cohort or without a pipeline.
+			Channels  []string `json:"channels,omitempty" jsonschema:"lead_map: the channel ids to keep"`
+			Cohorts   []string `json:"cohorts,omitempty" jsonschema:"lead_map: the cohort ids to keep; none for deals in no cohort"`
+			Regions   []string `json:"regions,omitempty" jsonschema:"lead_map: the cohorts' regions to keep; none for deals in no cohort"`
+			Kinds     []string `json:"kinds,omitempty" jsonschema:"lead_map: the kinds of event to keep (conference, workshop); none for deals in no cohort"`
+			Pipelines []string `json:"pipelines,omitempty" jsonschema:"lead_map: the pipeline ids to keep; none for leads without a pipeline"`
+			Statuses  []string `json:"statuses,omitempty" jsonschema:"lead_map: the deal statuses to keep: lead, open, won, lost"`
+			Levels    []string `json:"levels,omitempty" jsonschema:"lead_map: the highest levels reached to keep, numbers from 0"`
 		}{},
 		Ops: []op{
 			{Name: "list", Route: "GET /strategy", Doc: "the years that have a strategy, and the current one"},
 			{Name: "dashboard", Route: "GET /strategy/{year}/dashboard", Query: []string{"at"}, Doc: "the dashboard of a year"},
+			{Name: "lead_map", Route: "GET /strategy/{year}/leadmap", Query: []string{"from", "to", "unit", "channels", "cohorts", "regions", "kinds", "pipelines", "statuses", "levels"}, Doc: "where the deals come from and how far they get: every deal's channel, the event cohorts it falls into with the reasons, and the highest level of the plan's ladder it reached; counted by channel, cohort, month, region and kind of event (reach per level, entry and step conversions, won, open, lost, the open amount, the median days to the plan's time_to levels), the flow channel → cohort → level, deals per week by channel, the companies two cohorts share, the deals with no marked source, and the companies the outreach touched with the level their deals reached. unit companies counts companies at the best level of any of their deals. The filters apply to everything"},
 			{Name: "facts", Route: "GET /strategy/{year}/facts", Query: []string{"month"}, Doc: "a month's facts with every manual metric and milestone the month may hold, their earlier values, and what is still missing before the month's retro"},
 			{Name: "plan", Route: "GET /strategy/{year}/plan", Doc: "the plan file as stored (YAML), what it reads as, and its version"},
 			{Name: "document", Route: "GET /strategy/{year}/document", Doc: "the strategy's text, Markdown"},
