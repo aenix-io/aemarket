@@ -86,7 +86,7 @@ type StrategyLeadCohort struct {
 // detail), its UTM campaign, or the text of its notes and its title. The
 // patterns are regular expressions, case-insensitive. An occurrence of a
 // note pattern does not count when one of NoteExcludePatterns matches at
-// the same place: "cloudfest" with the exclusion "cloudfest\s*usa" finds
+// the same place: "expo" with the exclusion "expo\s*usa" finds
 // the European event, and not the American one.
 type StrategyCohortRule struct {
 	PersonTags           []string `yaml:"person_tags,omitempty" json:"person_tags,omitempty"`

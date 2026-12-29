@@ -1,6 +1,6 @@
 // A generic dashboard and month for the Strategy section's tests.
 
-import type { FactsView, MetricView, StrategyDashboard } from "./api";
+import type { FactsView, LeadGroup, LeadMap, MetricView, StrategyDashboard } from "./api";
 
 // cellId keeps the dotted ids of the fixture out of the help marks' scan.
 const cellId = (s: string) => s;
@@ -25,9 +25,16 @@ export function dashboardFixture(): StrategyDashboard {
       metrics: [{ id: "inbound_created", title: "Deals that came in", where: "Inbound", section: "direction", of: "inbound" }],
       milestones: [{ id: "alpha", title: "Alpha", where: "Engineering readiness", section: "matrix", of: "engineering" }],
     },
+    goal_groups: [
+      { id: "money", title: "Money" },
+      { id: "engineering", title: "Engineering", note: "A goal of its own for the products." },
+    ],
+    funnel_goal: "arr",
+    lead_map: true,
     goals: [
       {
         id: "arr",
+        group: "money",
         title: "Recurring revenue from 1 to 3 million",
         owner: "Owner One",
         why: "The value of the company follows it.",
@@ -40,6 +47,7 @@ export function dashboardFixture(): StrategyDashboard {
       },
       {
         id: "engineering",
+        group: "engineering",
         title: "Engineering readiness",
         metric: metric({ id: "products_ready", unit: "count", source: "matrix", matrix: "engineering", target: 2, fact: 0, plan_today: 0.5, status: "behind", progress: 0 }),
         metrics: [metric({ id: "install_days", title: "Days to install", unit: "days", source: "manual", limit: "at_most", fact: 12, fact_month: "2027-04", status: "no_plan" })],
@@ -71,8 +79,9 @@ export function dashboardFixture(): StrategyDashboard {
       },
       {
         id: "product",
-        goal: "arr",
+        goal: "engineering",
         title: "Product",
+        note: "The plan of the product is made with the community.",
         metrics: [],
         milestones: [{ id: "price-list", title: "The price list is published", by: "2027-04-30", state: "overdue" }],
         readiness: {
@@ -94,10 +103,12 @@ export function dashboardFixture(): StrategyDashboard {
       skipped: { amount: 1, source: 0, type: 1, partner: 0, deal_ids: ["d3", "d4"] },
     },
     marketing: {
+      goal: "arr",
       groups: [{ group: "Site", metrics: [metric({ id: "site-users", title: "Monthly users", baseline: 100, target: 1000, fact: 180, fact_month: "2027-04", status: "on_plan", series: [{ month: "2027-03", value: 150 }, { month: "2027-04", value: 180 }] })] }],
       milestones: [{ id: "newsletter", title: "The newsletter is launched", by: "2027-02-28", state: "done", fact: { done: true, date: "2027-02-20" } }],
     },
     resources: {
+      group: "money",
       arr: 1250000,
       new_arr: 270000,
       arr_month: "2027-04",
@@ -127,5 +138,93 @@ export function factsFixture(): FactsView {
     missing: { metrics: ["grr"], milestones: ["engineering.alpha.install"] },
     months: ["2027-02", "2027-03", "2027-04", "2027-05"],
     fact_months: ["2027-04", "2027-05"],
+  };
+}
+
+const cell = (count: number, ids: string[] = []) => ({ count, deal_ids: ids });
+
+const group = (id: string, title: string, reach: number[], over: Partial<LeadGroup> = {}): LeadGroup => ({
+  id,
+  title,
+  reach: reach.map((n, i) => cell(n, ["d1", "d2", "d3"].slice(0, Math.min(3, n)).map((x) => `${x}-${id}-${i}`))),
+  entry: reach.map((n) => (reach[0] ? n / reach[0] : null)),
+  step: reach.map((n, i) => (i === 0 || !reach[i - 1] ? null : n / reach[i - 1])),
+  won: cell(0),
+  open: cell(reach[0] - 1, ["d1"]),
+  lost: cell(1, ["d2"]),
+  open_amount: 20000,
+  deals: reach[0],
+  time_to: [{ level: 2, from: "created", median_days: 5, deals: 1 }],
+  ...over,
+});
+
+export function leadMapFixture(): LeadMap {
+  return {
+    history_note: "The stage history starts in April, so the levels reached are a lower bound.",
+    query: { unit: "deals" },
+    currency: "USD",
+    levels: [
+      { level: 0, title: "Lead" },
+      { level: 1, title: "Contact" },
+      { level: 2, title: "Discovery" },
+    ],
+    channels: [
+      { id: "events", title: "Events" },
+      { id: "partners", title: "Partners" },
+      { id: "unknown", title: "Source not marked", fallback: true },
+    ],
+    cohorts: [
+      { id: "expo-eu", title: "Expo Europe", kind: "conference", region: "Europe", starts: "2026-03-23", ends: "2026-03-26" },
+      { id: "ws", title: "Workshops", kind: "workshop", region: "Europe", starts: "2026-08-01", ends: "2026-08-31", url: "https://example.com/ws" },
+    ],
+    regions: ["Europe"],
+    pipelines: [{ id: "main", name: "Main" }],
+    all_deals: 6,
+    deals: 6,
+    companies: 4,
+    no_company: 1,
+    first: "2026-03-30",
+    last: "2026-12-01",
+    by_channel: [group("events", "Events", [3, 3, 2]), group("partners", "Partners", [1, 1, 1]), group("unknown", "Source not marked", [2, 1, 0])],
+    by_cohort: [
+      group("expo-eu", "Expo Europe", [2, 2, 1], { reasons: { person_tag: 1, note: 1 }, time_to: [{ level: 2, from: "event_end", median_days: 12, deals: 1 }] }),
+      group("ws", "Workshops", [1, 0, 0], { reasons: { form: 1 } }),
+      group("none", "", [3, 2, 1]),
+    ],
+    by_month: [group("2026-03", "2026-03", [1, 1, 0]), group("2026-11", "2026-11", [2, 1, 1])],
+    by_region: [group("Europe", "Europe", [3, 2, 1]), group("none", "none", [3, 2, 1])],
+    by_kind: [group("conference", "conference", [2, 2, 1]), group("workshop", "workshop", [1, 0, 0]), group("none", "none", [3, 2, 1])],
+    flow: [
+      { from_kind: "channel", from: "events", to_kind: "cohort", to: "expo-eu", count: 2, deal_ids: ["a1", "g1"] },
+      { from_kind: "channel", from: "events", to_kind: "cohort", to: "ws", count: 1, deal_ids: ["g1"] },
+      { from_kind: "channel", from: "partners", to_kind: "cohort", to: "none", count: 1, deal_ids: ["a2"] },
+      { from_kind: "channel", from: "unknown", to_kind: "cohort", to: "none", count: 2, deal_ids: ["l1", "l2"] },
+      { from_kind: "cohort", from: "expo-eu", to_kind: "level", to: "2", count: 1, deal_ids: ["g1"] },
+      { from_kind: "cohort", from: "expo-eu", to_kind: "level", to: "1", count: 1, deal_ids: ["a1"] },
+      { from_kind: "cohort", from: "ws", to_kind: "level", to: "2", count: 1, deal_ids: ["g1"] },
+      { from_kind: "cohort", from: "none", to_kind: "level", to: "2", count: 1, deal_ids: ["a2"] },
+      { from_kind: "cohort", from: "none", to_kind: "level", to: "0", count: 2, deal_ids: ["l1", "l2"] },
+    ],
+    at_level: [cell(2, ["l1", "l2"]), cell(1, ["a1"]), cell(2, ["g1", "a2"])],
+    weeks: [
+      { week: "2026-03-30", channels: { events: cell(1, ["a1"]) } },
+      { week: "2026-08-17", channels: { events: cell(1, ["g1"]), partners: cell(1, ["a2"]) } },
+      { week: "2026-11-30", channels: { unknown: cell(2, ["l1", "l2"]) } },
+    ],
+    overlaps: {
+      cohorts: ["expo-eu", "ws"],
+      cells: [
+        [{ count: 2, company_ids: ["acme", "gamma"] }, { count: 1, company_ids: ["gamma"] }],
+        [{ count: 1, company_ids: ["gamma"] }, { count: 1, company_ids: ["gamma"] }],
+      ],
+    },
+    unattributed: { channel: "unknown", count: 2, deal_ids: ["l1", "l2"], share: 0.33 },
+    touches: { companies: { count: 3, company_ids: ["beta", "zeta", "acme"] }, with_deal: { count: 1, company_ids: ["beta"] }, reach: [{ count: 1, company_ids: ["beta"] }, { count: 1, company_ids: ["beta"] }, { count: 0 }] },
+    rows: [
+      { id: "l1", title: "Someone wrote", channel: "unknown", cohorts: [], level: 0, status: "lead", amount: 0, has_amount: false, created: "2026-12-01", source: "other" },
+      { id: "l2", title: "Another lead", company_id: "delta", company: "Delta", channel: "unknown", cohorts: [], level: 0, status: "open", amount: 0, has_amount: false, created: "2026-11-30", pipeline: "Main", stage: "New" },
+      { id: "a1", title: "Acme platform", company_id: "acme", company: "Acme", channel: "events", cohorts: [{ cohort: "expo-eu", reasons: [{ kind: "person_tag", value: "Expo EU" }] }], level: 1, status: "lost", amount: 0, has_amount: false, created: "2026-03-30" },
+    ],
+    notes: [],
   };
 }

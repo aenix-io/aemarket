@@ -117,11 +117,18 @@ export interface MatrixView {
   products: MatrixProduct[];
 }
 
+export interface GoalGroup {
+  id: string;
+  title: string;
+  note?: string;
+}
+
 export interface GoalView {
   id: string;
   title: string;
   owner?: string;
   why?: string;
+  group?: string;
   metric: MetricView;
   bridge?: BridgeStep[];
   metrics?: MetricView[];
@@ -144,6 +151,7 @@ export interface DirectionView {
   goal: string;
   title: string;
   owner?: string;
+  note?: string;
   candidates?: string[];
   metrics: MetricView[];
   milestones: MilestoneView[];
@@ -202,11 +210,14 @@ export interface StrategyDashboard {
   currency: string;
   fact_months: string[];
   behind: { metrics: BehindItem[]; milestones: BehindItem[] };
+  goal_groups: GoalGroup[];
   goals: GoalView[];
   directions: DirectionView[];
   funnel: Funnel;
-  marketing?: { owner?: string; source_doc?: string; groups: { group: string; metrics: MetricView[] }[]; milestones: MilestoneView[] };
-  resources?: { owner?: string; arr?: number; new_arr?: number; arr_month?: string; hiring: Hire[]; milestones: MilestoneView[] };
+  funnel_goal?: string;
+  lead_map: boolean;
+  marketing?: { owner?: string; goal?: string; source_doc?: string; groups: { group: string; metrics: MetricView[] }[]; milestones: MilestoneView[] };
+  resources?: { owner?: string; group?: string; arr?: number; new_arr?: number; arr_month?: string; hiring: Hire[]; milestones: MilestoneView[] };
   notes: string[];
 }
 
@@ -278,7 +289,142 @@ export interface FactsInput {
   replace?: boolean;
 }
 
+// ---- the lead map (pkg/sales/strategy_leadmap_compute.go) ----
+
+export type LeadUnit = "deals" | "companies";
+
+export interface LeadQuery {
+  from?: string;
+  to?: string;
+  channels?: string[];
+  cohorts?: string[];
+  regions?: string[];
+  kinds?: string[];
+  pipelines?: string[];
+  statuses?: string[];
+  levels?: number[];
+  unit: LeadUnit;
+}
+
+export interface LeadCell {
+  count: number;
+  deal_ids?: string[];
+  company_ids?: string[];
+}
+
+export interface LeadTime {
+  level: number;
+  from: "created" | "event_end";
+  median_days?: number;
+  deals: number;
+}
+
+export interface LeadGroup {
+  id: string;
+  title: string;
+  kind?: string;
+  region?: string;
+  reach: LeadCell[];
+  entry: (number | null)[];
+  step: (number | null)[];
+  won: LeadCell;
+  open: LeadCell;
+  lost: LeadCell;
+  open_amount: number;
+  deals: number;
+  reasons?: Record<string, number>;
+  elsewhere?: LeadCell;
+  time_to: LeadTime[];
+}
+
+export interface LeadLink extends LeadCell {
+  from_kind: "channel" | "cohort";
+  from: string;
+  to_kind: "cohort" | "level";
+  to: string;
+}
+
+export interface LeadReason {
+  kind: string;
+  value: string;
+}
+
+export interface LeadRow {
+  id: string;
+  title: string;
+  company_id?: string;
+  company?: string;
+  channel: string;
+  cohorts: { cohort: string; reasons: LeadReason[] }[];
+  level: number;
+  status: string;
+  amount: number;
+  has_amount: boolean;
+  created?: string;
+  pipeline?: string;
+  stage?: string;
+  source?: string;
+  lost_reason?: string;
+}
+
+export interface LeadCohortInfo {
+  id: string;
+  title: string;
+  kind: string;
+  region: string;
+  starts: string;
+  ends: string;
+  url?: string;
+}
+
+export interface LeadMap {
+  history_note?: string;
+  query: LeadQuery;
+  currency: string;
+  levels: { level: number; title: string }[];
+  channels: { id: string; title: string; fallback?: boolean }[];
+  cohorts: LeadCohortInfo[];
+  regions: string[];
+  pipelines: { id: string; name: string }[];
+  all_deals: number;
+  deals: number;
+  companies: number;
+  no_company: number;
+  first?: string;
+  last?: string;
+  by_channel: LeadGroup[];
+  by_cohort: LeadGroup[];
+  by_month: LeadGroup[];
+  by_region: LeadGroup[];
+  by_kind: LeadGroup[];
+  flow: LeadLink[];
+  at_level: LeadCell[];
+  weeks: { week: string; channels: Record<string, LeadCell> }[];
+  overlaps: { cohorts: string[]; cells: LeadCell[][] };
+  unattributed: LeadCell & { channel?: string; share?: number };
+  touches: { companies: LeadCell; with_deal: LeadCell; reach: LeadCell[] };
+  rows?: LeadRow[];
+  redacted?: boolean;
+  notes: string[];
+}
+
+/** leadQueryString: the filters as the route reads them. */
+export function leadQueryString(q: LeadQuery): string {
+  const p = new URLSearchParams();
+  if (q.from) p.set("from", q.from);
+  if (q.to) p.set("to", q.to);
+  if (q.unit !== "deals") p.set("unit", q.unit);
+  for (const k of ["channels", "cohorts", "regions", "kinds", "pipelines", "statuses"] as const) {
+    const v = q[k];
+    if (v && v.length > 0) p.set(k, v.join(","));
+  }
+  if (q.levels && q.levels.length > 0) p.set("levels", q.levels.join(","));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
 export const strategyApi = {
+  leadMap: (year: number, q: LeadQuery) => request<LeadMap>("GET", `/api/strategy/${year}/leadmap${leadQueryString(q)}`),
   years: () => request<{ years: YearInfo[]; current?: number }>("GET", "/api/strategy"),
   dashboard: (year: number, at?: string) => request<StrategyDashboard>("GET", `/api/strategy/${year}/dashboard${at ? `?at=${enc(at)}` : ""}`),
   document: (year: number) => request<{ year: number; text: string }>("GET", `/api/strategy/${year}/document`),

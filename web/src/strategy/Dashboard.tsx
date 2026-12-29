@@ -1,11 +1,13 @@
-// The Strategy dashboard: at the top what is behind; the goal cards and the
-// bridge of the first goal as a waterfall; a goal's matrix of products and
-// criteria; one block per direction with its metrics and milestones; the
-// products' readiness; the funnel by direction and by deal size; marketing;
-// resources. Every number counted from the CRM opens its deals in the
-// side panel the CRM's dashboards use.
+// The Strategy dashboard, top to bottom: what is behind; the blocks of goals
+// in the plan's order (money first), each goal's card with what serves it
+// nested under it in the goal's colour (the bridge as a waterfall, the
+// directions with their metrics, milestones and readiness, the goal's own
+// matrix, the funnel by direction and by deal size, and marketing for the
+// goal it feeds); resources after the block they are the means for; and the
+// lead map at the bottom. Every number counted from the CRM opens its deals
+// in the side panel the CRM's dashboards use.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { Sparkline } from "../charts";
 import { useSales } from "../context";
@@ -16,7 +18,8 @@ import { formatDay, formatMonth, formatPercent } from "../ui/format";
 import { HelpTip } from "../HelpTip";
 import { useLoad } from "../crm/useLoad";
 import { moneyFormat } from "../crm/dashboard";
-import { strategyApi, type BehindItem, type DirectionView, type FunnelRow, type GoalView, type MatrixView, type MetricView, type MilestoneView, type StrategyDashboard } from "./api";
+import { strategyApi, type BehindItem, type DirectionView, type FunnelRow, type GoalGroup, type GoalView, type MatrixView, type MetricView, type MilestoneView, type StrategyDashboard } from "./api";
+import LeadMapBlock from "./LeadMap";
 import { dueText, factWhen, formatValue, MILESTONE_LABEL, MILESTONE_TONE, skippedText, sparkValues, STATUS_LABEL, STATUS_TONE, STEP_LABEL, waterfall } from "./logic";
 import type { TabProps } from "./Strategy";
 
@@ -29,15 +32,20 @@ export default function DashboardTab({ year, route, planError }: TabProps) {
   if (!dash.data) {
     return <Skeleton shape="card" count={6} />;
   }
-  return <StrategyDashboardView dash={dash.data} />;
+  return <StrategyDashboardView dash={dash.data} leadMap={dash.data.lead_map ? <LeadMapBlock year={year} currency={dash.data.currency} today={dash.data.at} /> : undefined} />;
 }
 
-/** StrategyDashboardView draws a dashboard; it holds only the side panel. */
-export function StrategyDashboardView({ dash }: { dash: StrategyDashboard }) {
+/** StrategyDashboardView draws a dashboard; it holds only the side panel.
+ *  The goals stand in their blocks (money, then the rest) in the plan's
+ *  order, each with what serves it nested under its card; resources follow
+ *  the block they are the means for; leadMap, when given, closes the page. */
+export function StrategyDashboardView({ dash, leadMap }: { dash: StrategyDashboard; leadMap?: ReactNode }) {
   const { navigate } = useSales();
   const [drill, setDrill] = useState<Drill | null>(null);
   const fmtDay = (d: string) => formatDay(d, undefined, { year: true });
   const ctx: Ctx = { dash, drill: setDrill, fmtDay };
+  const blocks = goalBlocks(dash);
+  const resourcesAfter = dash.resources?.group && blocks.some((b) => b.group?.id === dash.resources?.group) ? dash.resources.group : undefined;
   return (
     <div className="st-dash">
       <BehindBlock dash={dash} />
@@ -51,41 +59,14 @@ export function StrategyDashboardView({ dash }: { dash: StrategyDashboard }) {
           </ul>
         </section>
       )}
-      <div className="st-goals">
-        {dash.goals.map((g) => (
-          <GoalCard key={g.id} g={g} c={ctx} />
-        ))}
-      </div>
-      {dash.goals
-        .filter((g) => g.bridge && g.bridge.length > 0)
-        .map((g) => (
-          <Block key={`bridge-${g.id}`} title={`Bridge: ${g.title}`} help="strategy.bridge">
-            <Waterfall g={g} />
-          </Block>
-        ))}
-      {dash.goals
-        .filter((g) => g.matrix)
-        .map((g) => (
-          <Block key={`matrix-${g.id}`} title={g.title} sub={g.owner} help="strategy.matrix">
-            <Matrix m={g.matrix as MatrixView} c={ctx} />
-            {g.metrics && g.metrics.length > 0 && <MetricTable metrics={g.metrics} c={ctx} />}
-          </Block>
-        ))}
-      <h2 className="st-h2">Directions</h2>
-      {dash.goals.map((g) => {
-        const dirs = dash.directions.filter((d) => d.goal === g.id);
-        return dirs.length === 0 ? null : (
-          <div key={`dirs-${g.id}`} className="st-dir-group">
-            <h3 className="st-h3">{g.title}</h3>
-            {dirs.map((d) => (
-              <DirectionBlock key={d.id} d={d} c={ctx} />
-            ))}
-          </div>
-        );
-      })}
-      <FunnelBlock c={ctx} />
-      {dash.marketing && <MarketingBlock c={ctx} />}
-      {dash.resources && <ResourcesBlock c={ctx} />}
+      {blocks.map((b) => (
+        <div key={b.group?.id ?? "rest"} className="st-tier">
+          <GoalBlock group={b.group} goals={b.goals} c={ctx} />
+          {dash.resources && resourcesAfter && b.group?.id === resourcesAfter && <ResourcesBlock c={ctx} />}
+        </div>
+      ))}
+      {dash.resources && !resourcesAfter && <ResourcesBlock c={ctx} />}
+      {leadMap}
       {drill && (
         <DrillPanel
           drill={drill}
@@ -102,20 +83,104 @@ export function StrategyDashboardView({ dash }: { dash: StrategyDashboard }) {
   );
 }
 
+/** goalBlocks: the goals by their block in the plan's order, then the
+ *  goals of no block. */
+export function goalBlocks(dash: StrategyDashboard): { group?: GoalGroup; goals: GoalView[] }[] {
+  const groups = dash.goal_groups ?? [];
+  const out: { group?: GoalGroup; goals: GoalView[] }[] = groups.map((g) => ({ group: g, goals: dash.goals.filter((x) => x.group === g.id) }));
+  const rest = dash.goals.filter((x) => !x.group || !groups.some((g) => g.id === x.group));
+  if (rest.length > 0) {
+    out.push({ goals: rest });
+  }
+  return out.filter((b) => b.goals.length > 0);
+}
+
+/** goalTone: a goal's colour, by its place in the plan. */
+function goalTone(dash: StrategyDashboard, id: string): string {
+  const i = Math.max(0, dash.goals.findIndex((g) => g.id === id));
+  return `var(--chart-${(i % 4) + 1})`;
+}
+
+function GoalBlock({ group, goals, c }: { group?: GoalGroup; goals: GoalView[]; c: Ctx }) {
+  return (
+    <section className="st-group" aria-label={group?.title ?? "Other goals"} id={group ? `st-group-${group.id}` : undefined}>
+      {(group || c.dash.goal_groups.length > 0) && (
+        <header className="st-group-head">
+          <h2 className="st-h2">{group?.title ?? "Other goals"}</h2>
+          <HelpTip id="strategy.hierarchy" />
+          {group?.note && <p className="sales-muted st-small st-group-note">{group.note}</p>}
+        </header>
+      )}
+      {goals.map((g) => (
+        <GoalTree key={g.id} g={g} c={c} />
+      ))}
+    </section>
+  );
+}
+
+/** GoalTree: a goal's card and, nested under it with the goal's colour,
+ *  what serves it: the bridge, the directions (those with products first,
+ *  then the goal's own matrix, then the rest), the funnel and marketing. */
+function GoalTree({ g, c }: { g: GoalView; c: Ctx }) {
+  const dirs = c.dash.directions.filter((d) => d.goal === g.id);
+  const withProducts = dirs.filter((d) => d.readiness);
+  const others = dirs.filter((d) => !d.readiness);
+  const tone = goalTone(c.dash, g.id);
+  const serves = <ServesLine title={g.title} />;
+  const funnel = c.dash.funnel_goal === g.id || (!c.dash.funnel_goal && c.dash.goals[0]?.id === g.id);
+  const marketing = c.dash.marketing && (c.dash.marketing.goal === g.id || (!c.dash.marketing.goal && c.dash.goals[0]?.id === g.id));
+  return (
+    <div className="st-goal-tree" style={{ "--st-goal": tone } as CSSProperties}>
+      <GoalCard g={g} c={c} />
+      <div className="st-goal-under">
+        {g.bridge && g.bridge.length > 0 && (
+          <Block title={`Bridge: ${g.title}`} help="strategy.bridge" serves={serves}>
+            <Waterfall g={g} />
+          </Block>
+        )}
+        {withProducts.map((d) => (
+          <DirectionBlock key={d.id} d={d} c={c} serves={serves} />
+        ))}
+        {g.matrix && (
+          <Block title={g.title} sub={g.owner} help="strategy.matrix" serves={serves} id={`st-matrix-${g.id}`}>
+            <Matrix m={g.matrix} c={c} />
+            {g.metrics && g.metrics.length > 0 && <MetricTable metrics={g.metrics} c={c} />}
+          </Block>
+        )}
+        {others.map((d) => (
+          <DirectionBlock key={d.id} d={d} c={c} serves={serves} />
+        ))}
+        {funnel && <FunnelBlock c={c} serves={serves} />}
+        {marketing && <MarketingBlock c={c} serves={<ServesLine title={g.title} verb="Feeds" />} />}
+      </div>
+    </div>
+  );
+}
+
+function ServesLine({ title, verb = "Serves" }: { title: string; verb?: string }) {
+  return (
+    <p className="st-serves">
+      <span className="st-serves-dot" aria-hidden="true" />
+      {verb}: {title}
+    </p>
+  );
+}
+
 interface Ctx {
   dash: StrategyDashboard;
   drill: (d: Drill) => void;
   fmtDay: (d: string) => string;
 }
 
-function Block({ title, sub, help, children }: { title: string; sub?: ReactNode; help?: string; children: ReactNode }) {
+function Block({ title, sub, help, serves, id, children }: { title: string; sub?: ReactNode; help?: string; serves?: ReactNode; id?: string; children: ReactNode }) {
   return (
-    <section className="st-block" aria-label={title}>
+    <section className="st-block" aria-label={title} id={id}>
       <header className="st-block-head">
         <h3 className="st-block-title">{title}</h3>
         {help && <HelpTip id={help} />}
         {sub && <span className="sales-muted st-block-sub">{sub}</span>}
       </header>
+      {serves}
       {children}
     </section>
   );
@@ -374,16 +439,18 @@ function Milestones({ items, c }: { items: MilestoneView[]; c: Ctx }) {
   );
 }
 
-function DirectionBlock({ d, c }: { d: DirectionView; c: Ctx }) {
+function DirectionBlock({ d, c, serves }: { d: DirectionView; c: Ctx; serves?: ReactNode }) {
   return (
     <section className="st-block" id={`st-direction-${d.id}`} aria-label={d.title}>
       <header className="st-block-head">
-        <h4 className="st-block-title">{d.title}</h4>
+        <h3 className="st-block-title">{d.title}</h3>
         {d.owner && <span className="sales-muted st-block-sub">{d.owner}</span>}
       </header>
+      {serves}
+      {d.note && <p className="st-dir-note">{d.note}</p>}
       {d.candidates && d.candidates.length > 0 && <p className="st-small sales-muted">Accounts: {d.candidates.join(", ")}</p>}
-      {d.metrics.length > 0 && <MetricTable metrics={d.metrics} c={c} />}
       {d.readiness && <Readiness r={d.readiness} c={c} />}
+      {d.metrics.length > 0 && <MetricTable metrics={d.metrics} c={c} />}
       {d.milestones.length > 0 && <Milestones items={d.milestones} c={c} />}
     </section>
   );
@@ -498,7 +565,7 @@ function Matrix({ m, c }: { m: MatrixView; c: Ctx }) {
 
 // ---- the funnel ----
 
-function FunnelBlock({ c }: { c: Ctx }) {
+function FunnelBlock({ c, serves }: { c: Ctx; serves?: ReactNode }) {
   const f = c.dash.funnel;
   const m = moneyFormat(c.dash.currency);
   const skipped = skippedText(f.skipped);
@@ -560,7 +627,7 @@ function FunnelBlock({ c }: { c: Ctx }) {
     </div>
   );
   return (
-    <Block title="Funnel" sub={`Since ${c.fmtDay(c.dash.starts)}`} help="strategy.funnel">
+    <Block title="Funnel" sub={`Since ${c.fmtDay(c.dash.starts)}`} help="strategy.funnel" serves={serves}>
       {table(f.rows, false, "By direction: the deals each rule of the plan takes")}
       {f.sizes.length > 0 && table(f.sizes, true, "By deal size, in the report currency")}
       {skipped && (
@@ -581,10 +648,10 @@ function sizeTitle(r: FunnelRow, currency: string): string {
 
 // ---- marketing and resources ----
 
-function MarketingBlock({ c }: { c: Ctx }) {
+function MarketingBlock({ c, serves }: { c: Ctx; serves?: ReactNode }) {
   const mk = c.dash.marketing!;
   return (
-    <Block title="Marketing" sub={mk.owner} help="strategy.marketing">
+    <Block title="Marketing" sub={mk.owner} help="strategy.marketing" serves={serves}>
       <div className="st-matrix-wrap">
         <table className="sales-table sales-table-compact st-metrics">
           <thead>
@@ -642,8 +709,9 @@ function MarketingBlock({ c }: { c: Ctx }) {
 function ResourcesBlock({ c }: { c: Ctx }) {
   const rs = c.dash.resources!;
   const arr = useMemo(() => c.dash.goals[0]?.metric, [c.dash]);
+  const means = c.dash.goals.filter((g) => rs.group && g.group === rs.group).map((g) => g.title);
   return (
-    <Block title="Resources" sub={rs.owner} help="strategy.resources">
+    <Block title="Resources" sub={rs.owner} help="strategy.resources" serves={means.length > 0 ? <ServesLine verb="The means for" title={means.join("; ")} /> : undefined}>
       <p className="st-small">
         {rs.arr !== undefined ? (
           <>

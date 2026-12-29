@@ -673,3 +673,236 @@ caption.st-small {
 .sales-table.st-metrics td {
   white-space: normal;
 }
+
+/* The hierarchy of goals: a block (money, engineering) holds goals; under
+   each goal's card, indented behind a rule in the goal's colour, what
+   serves it. --st-goal is set per goal. */
+.st-tier {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.st-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 2px solid var(--line-strong);
+}
+
+.st-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.st-group-head .st-h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.st-group-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.st-goal-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.st-goal-tree > .st-goal {
+  border-left: 4px solid var(--st-goal, var(--accent));
+}
+
+.st-goal-under {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-left: var(--s-4);
+  padding-left: var(--s-4);
+  border-left: 2px solid color-mix(in srgb, var(--st-goal, var(--accent)) 55%, transparent);
+}
+
+.st-goal-under:empty {
+  display: none;
+}
+
+.st-serves {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.st-serves-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-goal, var(--accent));
+}
+
+.st-dir-note {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-2);
+  background: var(--bg-subtle);
+  font-size: 13px;
+}
+
+/* The lead map. */
+.st-lm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.st-lm-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.st-lm-summary {
+  margin: 0;
+}
+
+.st-lm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+}
+
+.st-lm-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1, 4px);
+}
+
+.st-lm-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+}
+
+.st-lm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.st-lm-flow svg,
+.st-lm-timeline svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.st-lm-band {
+  fill: none;
+  stroke-opacity: 0.38;
+  cursor: pointer;
+}
+
+.st-lm-band:hover,
+.st-lm-band:focus-visible {
+  stroke-opacity: 0.7;
+  outline: none;
+}
+
+.st-lm-node {
+  fill: var(--fg-muted);
+  cursor: pointer;
+}
+
+.st-lm-node:focus-visible,
+.st-lm-bar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.st-lm-label {
+  font-size: 11px;
+  fill: var(--fg);
+  pointer-events: none;
+}
+
+.st-lm-label-n {
+  fill: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-lm-heat td,
+.st-lm-heat th {
+  vertical-align: top;
+}
+
+.st-lm-cell {
+  min-width: 72px;
+}
+
+.st-lm-count {
+  font-weight: 600;
+}
+
+.st-lm-conv {
+  display: block;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.st-lm-rowhead {
+  min-width: 200px;
+}
+
+.st-lm-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.st-lm-span {
+  fill: color-mix(in srgb, var(--accent) 9%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 40%, transparent);
+  stroke-width: 1;
+}
+
+.st-lm-span-label {
+  font-size: 11px;
+  fill: var(--fg-muted);
+}
+
+.st-lm-bar {
+  cursor: pointer;
+}
+
+.st-lm-diag {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+
+.st-lm-rows th {
+  font-weight: 400;
+}

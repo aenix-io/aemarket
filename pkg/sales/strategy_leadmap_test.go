@@ -251,6 +251,9 @@ func TestLeadMapOverlapsAndTouches(t *testing.T) {
 	if band == nil || band.Count != 2 {
 		t.Errorf("the band events → expo-us = %+v", band)
 	}
+	if at := v.AtLevel; at[0].Count != 1 || at[1].Count != 1 || at[2].Count != 2 || at[4].Count != 1 {
+		t.Errorf("at level = %+v", at)
+	}
 }
 
 func TestLeadMapRedact(t *testing.T) {

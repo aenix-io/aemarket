@@ -224,14 +224,16 @@ type StrategyLeadMapView struct {
 	Companies int `json:"companies"`
 	NoCompany int `json:"no_company"`
 	// First and Last are the days of the earliest and the latest deal.
-	First        string           `json:"first,omitempty"`
-	Last         string           `json:"last,omitempty"`
-	ByChannel    []LeadGroup      `json:"by_channel"`
-	ByCohort     []LeadGroup      `json:"by_cohort"`
-	ByMonth      []LeadGroup      `json:"by_month"`
-	ByRegion     []LeadGroup      `json:"by_region"`
-	ByKind       []LeadGroup      `json:"by_kind"`
-	Flow         []LeadLink       `json:"flow"`
+	First     string      `json:"first,omitempty"`
+	Last      string      `json:"last,omitempty"`
+	ByChannel []LeadGroup `json:"by_channel"`
+	ByCohort  []LeadGroup `json:"by_cohort"`
+	ByMonth   []LeadGroup `json:"by_month"`
+	ByRegion  []LeadGroup `json:"by_region"`
+	ByKind    []LeadGroup `json:"by_kind"`
+	Flow      []LeadLink  `json:"flow"`
+	// AtLevel[n] are those whose highest level is n, of the unit counted.
+	AtLevel      []LeadCell       `json:"at_level"`
 	Weeks        []LeadWeek       `json:"weeks"`
 	Overlaps     LeadOverlaps     `json:"overlaps"`
 	Unattributed LeadUnattributed `json:"unattributed"`
@@ -972,7 +974,11 @@ func (b *leadBuilder) flow(items []*leadItem) {
 		}
 		b.add(&b.out.Flow[i].LeadCell, it)
 	}
+	b.out.AtLevel = make([]LeadCell, b.top+1)
 	for _, it := range items {
+		if it.level >= 0 && it.level <= b.top {
+			b.add(&b.out.AtLevel[it.level], it)
+		}
 		var chs, cos []string
 		for _, x := range it.deals {
 			if !contains(chs, x.channel) {
@@ -1181,6 +1187,9 @@ func (v *StrategyLeadMapView) Redact() {
 	}
 	for i := range v.Flow {
 		wipe(&v.Flow[i].LeadCell)
+	}
+	for i := range v.AtLevel {
+		wipe(&v.AtLevel[i])
 	}
 	for i := range v.Weeks {
 		for k, c := range v.Weeks[i].Channels {
