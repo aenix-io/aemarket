@@ -107,7 +107,7 @@ func (t restTool) by() string {
 
 // restTools are the tools declared over REST routes.
 var restTools = sync.OnceValue(func() []restTool {
-	return slices.Concat(restAdminTools, restCRMTools, restConferenceTools, restMailTools, restSalesTools, restContentTools, restPortalTools)
+	return slices.Concat(restAdminTools, restCRMTools, restConferenceTools, restMailTools, restSalesTools, restContentTools, restPortalTools, restStrategyTools)
 })
 
 // RESTOp is an operation of a tool made of REST operations, for the parity

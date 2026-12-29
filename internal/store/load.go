@@ -158,9 +158,10 @@ func (f *rawFile) decode() {
 		return
 	}
 	switch f.top {
-	case "assistant", "access", "portal":
+	case "assistant", "access", "portal", strategyDir:
 		// The users' personal spaces (pkg/platform/assistant), the access
-		// policy and the portals (internal/portal) are read elsewhere; here
+		// policy, the portals (internal/portal) and the strategy
+		// (strategy.go) are read elsewhere; here
 		// it only counts whether they read.
 		var n yaml.Node
 		f.err = yaml.Unmarshal(f.raw, &n)

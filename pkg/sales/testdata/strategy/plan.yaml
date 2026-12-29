@@ -1,0 +1,76 @@
+# A generic plan for the tests: two years' worth of shape in one year.
+year: 2027
+starts: 2027-02-01
+ends: 2028-01-31
+quarters: {Q1: 2027-04-30, Q2: 2027-07-31, Q3: 2027-10-31, Q4: 2028-01-31}
+
+crm_rules:
+  retention: {deal_types: [renewal]}
+  inbound: {deal_types: [new_business], sources: [inbound, event]}
+  partners: {any: [{deal_types: [partner]}, {sources: [partner]}]}
+  outbound: {deal_types: [new_business], sources: [outbound]}
+  services: {deal_types: [services]}
+  proposal_stages: [proposal]
+  size_buckets: [{id: l, min: 100000}, {id: s, min: 0}]
+
+goals:
+  - id: arr
+    title: Recurring revenue from 1 to 3 million
+    owner: Owner One
+    metric: {id: arr, unit: usd, source: manual, baseline: 1000000, target: 3000000,
+             plan: {Q1: 1300000, Q2: 1800000, Q3: 2400000, Q4: 3000000}}
+    bridge:
+      - {id: start, title: At the start, value: 1000000}
+      - {id: churn, title: Losses, limit: -100000}
+      - {id: new, title: New customers, target: 2100000}
+  - id: services
+    title: Services revenue
+    metric: {id: services_cash, unit: usd, source: manual, baseline: 500000, target: 1000000,
+             plan: {Q2: 400000, Q4: 1000000}}
+  - id: engineering
+    title: Engineering readiness
+    metric: {id: products_ready, unit: count, source: matrix, matrix: engineering, target: 2, plan: {Q2: 1, Q4: 2}}
+    criteria:
+      - {id: install, title: Installs by itself}
+      - {id: brand, title: Takes a brand}
+    products:
+      - {id: alpha, by: 2027-05-31}
+      - {id: beta, by: 2027-12-31, optional: [brand]}
+    metrics:
+      - {id: install_days, title: Days to install, unit: days, source: manual, limit: at_most}
+
+directions:
+  - id: inbound
+    goal: arr
+    title: Inbound
+    metrics:
+      - {id: inbound_created, title: Deals that came in, unit: count, source: crm, crm: {rule: inbound, count: created}, target: 12, plan: {Q1: 3, Q2: 6, Q3: 9, Q4: 12}}
+      - {id: inbound_large, title: Large deals, unit: count, source: crm, crm: {rules: [inbound, partners], count: created, min_amount: 100000}}
+      - {id: inbound_won_usd, title: Won amount, unit: usd, source: crm, crm: {rule: inbound, count: won}}
+      - {id: no_next_step, title: Open deals without a next step, unit: count, source: crm, crm: {count: open_without_next_step}, limit: at_most, target: 0}
+  - id: retention
+    goal: arr
+    title: Retention
+    metrics:
+      - {id: grr, title: Kept revenue, unit: percent, source: manual, limit: at_least, target: 0.9}
+    milestones:
+      - {id: renewal-one, title: The first renewal is signed, by: 2027-03-31}
+  - id: product
+    goal: arr
+    title: Product
+    readiness_criteria:
+      sale: [Our team can install it]
+    products:
+      - {id: alpha, title: Alpha, kind: sale, by: 2027-03-01}
+      - {id: beta, title: Beta, kind: sale, by: 2027-06-01}
+
+marketing:
+  metrics:
+    - {id: site-users, group: Site, title: Monthly users, baseline: 100, target: 1000}
+  milestones:
+    - {id: newsletter, title: The newsletter is launched, by: 2027-02-28}
+
+resources:
+  hiring:
+    - {id: sales-2, title: A second salesperson, by: 2027-04-30}
+    - {id: support, title: Support engineers, target: 3, trigger: one per 500 thousand of new revenue}

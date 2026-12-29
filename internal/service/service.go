@@ -1273,6 +1273,9 @@ type Visitor struct {
 	Reviewer bool
 	// CanPortal is the right to invite guests and to publish to them.
 	CanPortal bool
+	// CanStrategyRead is the right to see the strategy and its dashboard,
+	// CanStrategyWrite to enter its facts and replace its plan and text.
+	CanStrategyRead, CanStrategyWrite bool
 }
 
 // words writes a stored state such as "handed_off" as words: "handed off".

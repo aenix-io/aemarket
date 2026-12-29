@@ -44,14 +44,19 @@ type Policy struct {
 // a reviewer, and nothing else of the CRM. Portal is the right to decide
 // what guests of the client and partner portals see: to invite them, to
 // publish and to close access. An administrator always has it.
+// StrategyRead is the right to see the company's strategy and its
+// dashboard, StrategyWrite to enter its monthly facts and replace its plan
+// and text; both include viewing, and an administrator has both.
 type Grant struct {
-	User     string `json:"user"`
-	Admitted bool   `json:"admitted"`
-	View     bool   `json:"view"`
-	Edit     bool   `json:"edit"`
-	Admin    bool   `json:"admin"`
-	Review   bool   `json:"review"`
-	Portal   bool   `json:"portal"`
+	User          string `json:"user"`
+	Admitted      bool   `json:"admitted"`
+	View          bool   `json:"view"`
+	Edit          bool   `json:"edit"`
+	Admin         bool   `json:"admin"`
+	Review        bool   `json:"review"`
+	Portal        bool   `json:"portal"`
+	StrategyRead  bool   `json:"strategy_read"`
+	StrategyWrite bool   `json:"strategy_write"`
 }
 
 // Role is the name of the strongest access a grant gives: admin, editor,
@@ -71,7 +76,15 @@ func (g Grant) Role() string {
 }
 
 // The verbs a role may hold.
-var verbs = []string{"view", "edit", "admin", "review", verbPortal}
+var verbs = []string{"view", "edit", "admin", "review", verbPortal, VerbStrategyRead, VerbStrategyWrite}
+
+// The verbs of the Strategy section: reading the strategy and its
+// dashboard, and writing its facts, plan and text. The strategy holds the
+// company's revenue figures, so no other role reaches it.
+const (
+	VerbStrategyRead  = "strategy:read"
+	VerbStrategyWrite = "strategy:write"
+)
 
 // verbPortal is the verb of Grant.Portal; whoever decides what a guest sees
 // must see it first, so it includes viewing. The built-in role of the same
@@ -198,6 +211,13 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 			case verbPortal:
 				g.View = true
 				g.Portal = true
+			case VerbStrategyRead:
+				g.View = true
+				g.StrategyRead = true
+			case VerbStrategyWrite:
+				g.View = true
+				g.StrategyRead = true
+				g.StrategyWrite = true
 			}
 		}
 	}
@@ -212,6 +232,8 @@ func (p Policy) Resolve(principal string, emails, groups, bootstrap []string) Gr
 		g.Edit = true
 	}
 	g.Portal = g.Portal || g.Admin
+	g.StrategyRead = g.StrategyRead || g.Admin
+	g.StrategyWrite = g.StrategyWrite || g.Admin
 	return g
 }
 
@@ -340,7 +362,7 @@ func (p Policy) validate(bootstrap []string, ownPortal bool) error {
 	for name, r := range p.Roles {
 		for _, v := range r.Verbs {
 			if !slices.Contains(verbs, v) {
-				return problem("roles/"+name, "A role can only allow viewing, editing, administering, reviewing and managing the portals.")
+				return problem("roles/"+name, "A role can only allow viewing, editing, administering, reviewing, managing the portals, and reading or writing the strategy.")
 			}
 		}
 		if name == "viewer" && !slices.Equal(r.Verbs, []string{"view"}) {

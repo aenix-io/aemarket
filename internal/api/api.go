@@ -93,6 +93,10 @@ const internalDetail = "Something went wrong on the server. Try again; if it kee
 func writeJSON(w http.ResponseWriter, status int, v any) { pproblem.JSON(w, status, v) }
 
 func writeErr(w http.ResponseWriter, err error) {
+	if e, ok := model.AsStrategyInvalid(err); ok {
+		writeStrategyInvalid(w, e)
+		return
+	}
 	if c, ok := service.AsConflict(err); ok {
 		writeConflict(w, c)
 		return
@@ -131,11 +135,14 @@ type StateResponse struct {
 	Me string `json:"me"`
 	// Role is the visitor's: admin, editor, viewer or reviewer (who sees
 	// only the CFP review, and an empty state).
-	Role      string        `json:"role"`
-	CanAdmin  bool          `json:"can_admin"`
-	AemanURL  string        `json:"aeman_url,omitempty"`
-	CanWrite  bool          `json:"can_write"`
-	Pipedrive PipedriveInfo `json:"pipedrive"`
+	Role     string `json:"role"`
+	CanAdmin bool   `json:"can_admin"`
+	AemanURL string `json:"aeman_url,omitempty"`
+	CanWrite bool   `json:"can_write"`
+	// CanStrategyRead and CanStrategyWrite are the Strategy section's rights.
+	CanStrategyRead  bool          `json:"can_strategy_read,omitempty"`
+	CanStrategyWrite bool          `json:"can_strategy_write,omitempty"`
+	Pipedrive        PipedriveInfo `json:"pipedrive"`
 	// Locale and TimeZone are what the interface writes dates, times,
 	// numbers and money in: the workspace's settings and the server's
 	// AEMARKET_TZ (empty when the server runs in its system zone).
@@ -202,6 +209,7 @@ func (h *Handler) Register(mux Router) {
 	h.registerAudit(mux)
 	h.registerAttribution(mux)
 	h.registerPersonDeal(mux)
+	h.registerStrategy(mux)
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblemDebug(w, http.StatusNotFound, "unknownRoute", "This address does not lead anywhere. Go back and try again.", "no such route: "+r.Method+" "+r.URL.Path)
 	})
@@ -239,6 +247,9 @@ type Access struct {
 	Write bool   `json:"write"`
 	Login string `json:"login"`
 	Role  string `json:"role"`
+	// StrategyRead and StrategyWrite are the rights of the Strategy section.
+	StrategyRead  bool `json:"strategy_read,omitempty"`
+	StrategyWrite bool `json:"strategy_write,omitempty"`
 }
 
 func (h *Handler) registerReads(mux Router) {
@@ -250,7 +261,8 @@ func (h *Handler) registerReads(mux Router) {
 			WriteProblemDebug(w, http.StatusUnauthorized, "notAuthenticated", notSignedIn, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite, Login: v.Login, Role: v.Role()})
+		writeJSON(w, http.StatusOK, Access{Read: v.CanRead, Write: v.CanRead && v.CanWrite, Login: v.Login, Role: v.Role(),
+			StrategyRead: v.CanStrategyRead, StrategyWrite: v.CanStrategyWrite})
 	})
 
 	h.registerCached(mux)

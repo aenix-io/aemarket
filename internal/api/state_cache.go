@@ -21,13 +21,17 @@ type MeResponse struct {
 	Me string `json:"me"`
 	// Role is the visitor's: admin, editor, viewer or reviewer (who sees
 	// only the CFP review).
-	Role       string                  `json:"role"`
-	CanAdmin   bool                    `json:"can_admin"`
-	CanWrite   bool                    `json:"can_write"`
-	AemanURL   string                  `json:"aeman_url,omitempty"`
-	Products   []Product               `json:"products,omitempty"`
-	Pipedrive  PipedriveInfo           `json:"pipedrive"`
-	Connectors connectors.Capabilities `json:"connectors"`
+	Role     string `json:"role"`
+	CanAdmin bool   `json:"can_admin"`
+	CanWrite bool   `json:"can_write"`
+	// CanStrategyRead and CanStrategyWrite are the Strategy section's
+	// rights: the section is drawn only for the first.
+	CanStrategyRead  bool                    `json:"can_strategy_read,omitempty"`
+	CanStrategyWrite bool                    `json:"can_strategy_write,omitempty"`
+	AemanURL         string                  `json:"aeman_url,omitempty"`
+	Products         []Product               `json:"products,omitempty"`
+	Pipedrive        PipedriveInfo           `json:"pipedrive"`
+	Connectors       connectors.Capabilities `json:"connectors"`
 	// Today is the server's working day.
 	Today string `json:"today"`
 	// Locale, TimeZone, UserNames and Users are as in StateResponse.
@@ -47,7 +51,8 @@ func (h *Handler) me(v Visitor) MeResponse {
 	}
 	ok, url := h.svc.PipedriveInfo()
 	set := h.svc.Settings().Normalized()
-	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite, AemanURL: h.AemanURL, Products: h.Products,
+	return MeResponse{Me: v.Login, Role: v.Role(), CanAdmin: v.CanAdmin, CanWrite: v.CanWrite,
+		CanStrategyRead: v.CanStrategyRead, CanStrategyWrite: v.CanStrategyWrite, AemanURL: h.AemanURL, Products: h.Products,
 		Pipedrive: PipedriveInfo{Configured: ok, URL: url, ReadOnly: h.svc.PipedriveReadOnly}, Connectors: h.svc.Connectors(), Today: h.svc.Today(),
 		Locale: h.svc.Locale(), TimeZone: h.svc.TimeZone(), UserNames: h.svc.UserNames(), Users: h.svc.UserSeats(), Settings: &set}
 }
@@ -204,7 +209,7 @@ func (h *Handler) registerCached(mux Router) {
 		view, key := h.svc.ViewKeyed()
 		h.writeCached(w, r, etagOf("state", key, extra), func() (any, error) {
 			return StateResponse{View: stateView(view), Me: me.Me, Role: me.Role, CanAdmin: me.CanAdmin, AemanURL: me.AemanURL, CanWrite: me.CanWrite, Pipedrive: me.Pipedrive,
-				Connectors: me.Connectors, Locale: me.Locale, TimeZone: me.TimeZone, UserNames: me.UserNames, Users: me.Users}, nil
+				CanStrategyRead: me.CanStrategyRead, CanStrategyWrite: me.CanStrategyWrite, Connectors: me.Connectors, Locale: me.Locale, TimeZone: me.TimeZone, UserNames: me.UserNames, Users: me.Users}, nil
 		})
 	}))
 	mux.HandleFunc("GET "+Prefix+"/directory", read(func(w http.ResponseWriter, r *http.Request, _ Visitor) {

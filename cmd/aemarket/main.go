@@ -51,6 +51,7 @@ Usage:
   aemarket gdpr <command>   rewrite the data history without erased people or visitors' IPs
   aemarket data repair      rewrite the data files an earlier version wrote wrong
   aemarket content <command>  import the articles, sync them with the project folders
+  aemarket strategy <command> check a year's strategy plan, import it with its text
   aemarket version          print the version
 
 Run "aemarket serve -h" for the flags and the environment.
@@ -80,6 +81,8 @@ func run(args []string, env func(string) string, stderr io.Writer) error {
 		return runData(args[1:], stderr)
 	case "content":
 		return runContentCmd(args[1:], env, stderr)
+	case "strategy":
+		return runStrategy(args[1:], stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stderr, version)
 		return nil
