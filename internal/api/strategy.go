@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/aenix-io/aemarket/internal/service"
@@ -36,6 +38,19 @@ func (h *Handler) registerStrategy(mux Router) {
 			out, err := h.svc.StrategyDashboard(v, y, r.URL.Query().Get("at"))
 			reply(w, http.StatusOK, out, err)
 		}
+	}))
+	mux.HandleFunc("GET "+base+"/{year}/leadmap", strategy(func(w http.ResponseWriter, r *http.Request, v Visitor) {
+		y, ok := year(w, r)
+		if !ok {
+			return
+		}
+		q, err := leadMapQuery(r.URL.Query())
+		if err != nil {
+			WriteProblem(w, http.StatusUnprocessableEntity, "badQuery", err.Error())
+			return
+		}
+		out, err := h.svc.StrategyLeadMap(v, y, q)
+		reply(w, http.StatusOK, out, err)
 	}))
 	mux.HandleFunc("GET "+base+"/{year}/plan", strategy(func(w http.ResponseWriter, r *http.Request, v Visitor) {
 		if y, ok := year(w, r); ok {
@@ -97,6 +112,22 @@ func (h *Handler) registerStrategy(mux Router) {
 			reply(w, http.StatusOK, out, err)
 		}
 	}))
+}
+
+// leadMapQuery reads the lead map's filters; a list takes several values
+// or one with commas.
+func leadMapQuery(v url.Values) (model.LeadMapQuery, error) {
+	q := model.LeadMapQuery{From: v.Get("from"), To: v.Get("to"), Unit: v.Get("unit"),
+		Channels: service.SplitList(v["channels"]), Cohorts: service.SplitList(v["cohorts"]), Regions: service.SplitList(v["regions"]),
+		Kinds: service.SplitList(v["kinds"]), Pipelines: service.SplitList(v["pipelines"]), Statuses: service.SplitList(v["statuses"])}
+	for _, l := range service.SplitList(v["levels"]) {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 0 {
+			return q, errors.New("A level is a whole number from 0, not " + strconv.Quote(l) + ".")
+		}
+		q.Levels = append(q.Levels, n)
+	}
+	return q, nil
 }
 
 // writeStrategyInvalid answers a refused plan or facts file: a 422 problem

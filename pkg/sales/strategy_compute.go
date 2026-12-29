@@ -61,13 +61,21 @@ type StrategyDashboard struct {
 	Quarters []StrategyQuarter `json:"quarters"`
 	Currency string            `json:"currency"`
 	// FactMonths are the months that have facts.
-	FactMonths []string                `json:"fact_months"`
-	Behind     StrategyBehind          `json:"behind"`
+	FactMonths []string       `json:"fact_months"`
+	Behind     StrategyBehind `json:"behind"`
+	// GoalGroups are the blocks of goals in the plan's order; a goal of no
+	// block stands in none.
+	GoalGroups []StrategyGoalGroup     `json:"goal_groups"`
 	Goals      []StrategyGoalView      `json:"goals"`
 	Directions []StrategyDirectionView `json:"directions"`
 	Funnel     StrategyFunnel          `json:"funnel"`
-	Marketing  *StrategyMarketingView  `json:"marketing,omitempty"`
-	Resources  *StrategyResourcesView  `json:"resources,omitempty"`
+	// FunnelGoal is the goal the funnel serves: the first whose directions
+	// are named by the rules of crm_rules.
+	FunnelGoal string `json:"funnel_goal,omitempty"`
+	// LeadMap says the plan has a lead map (GET …/leadmap draws it).
+	LeadMap   bool                   `json:"lead_map"`
+	Marketing *StrategyMarketingView `json:"marketing,omitempty"`
+	Resources *StrategyResourcesView `json:"resources,omitempty"`
 	// Notes say what the data lacks for the numbers, in words.
 	Notes []string `json:"notes"`
 }
@@ -160,6 +168,7 @@ type StrategyGoalView struct {
 	Title  string               `json:"title"`
 	Owner  string               `json:"owner,omitempty"`
 	Why    string               `json:"why,omitempty"`
+	Group  string               `json:"group,omitempty"`
 	Metric StrategyMetricView   `json:"metric"`
 	Bridge []StrategyBridgeView `json:"bridge,omitempty"`
 	// Metrics are the goal's own metrics; Matrix its products × criteria.
@@ -212,6 +221,7 @@ type StrategyDirectionView struct {
 	Goal       string                  `json:"goal"`
 	Title      string                  `json:"title"`
 	Owner      string                  `json:"owner,omitempty"`
+	Note       string                  `json:"note,omitempty"`
 	Candidates []string                `json:"candidates,omitempty"`
 	Metrics    []StrategyMetricView    `json:"metrics"`
 	Milestones []StrategyMilestoneView `json:"milestones"`
@@ -275,7 +285,9 @@ type StrategyFunnelCell struct {
 
 // StrategyMarketingView is marketing's metrics by group, and its milestones.
 type StrategyMarketingView struct {
-	Owner      string                  `json:"owner,omitempty"`
+	Owner string `json:"owner,omitempty"`
+	// Goal is the goal marketing feeds.
+	Goal       string                  `json:"goal,omitempty"`
 	SourceDoc  string                  `json:"source_doc,omitempty"`
 	Groups     []StrategyMetricGroup   `json:"groups"`
 	Milestones []StrategyMilestoneView `json:"milestones"`
@@ -291,6 +303,8 @@ type StrategyMetricGroup struct {
 // milestones.
 type StrategyResourcesView struct {
 	Owner string `json:"owner,omitempty"`
+	// Group is the block of goals the resources are the means for.
+	Group string `json:"group,omitempty"`
 	// ARR is the first goal's fact, NewARR what it gained since the start.
 	ARR        *float64                `json:"arr,omitempty"`
 	NewARR     *float64                `json:"new_arr,omitempty"`
@@ -392,6 +406,9 @@ func BuildStrategyDashboard(in StrategyInput) StrategyDashboard {
 		out.Directions = append(out.Directions, b.directionView(d, &out.Behind))
 	}
 	out.Funnel = b.funnel()
+	out.FunnelGoal = b.funnelGoal()
+	out.GoalGroups = append([]StrategyGoalGroup{}, b.p.GoalGroups...)
+	out.LeadMap = b.p.LeadMap != nil
 	if mk := b.p.Marketing; mk != nil {
 		out.Marketing = b.marketingView(mk, &out.Behind)
 	}
@@ -406,10 +423,23 @@ func BuildStrategyDashboard(in StrategyInput) StrategyDashboard {
 	return out
 }
 
+// funnelGoal is the first goal one of whose directions is a rule of the
+// funnel.
+func (b *stratBuilder) funnelGoal() string {
+	for _, g := range b.p.Goals {
+		for _, d := range b.p.Directions {
+			if _, ok := b.p.CRMRules.Rule(d.ID); ok && d.Goal == g.ID {
+				return g.ID
+			}
+		}
+	}
+	return ""
+}
+
 // goalView is a goal with its metrics, matrix and bridge; what is behind
 // goes to bh.
 func (b *stratBuilder) goalView(g StrategyGoal, bh *StrategyBehind) StrategyGoalView {
-	gv := StrategyGoalView{ID: g.ID, Title: g.Title, Owner: g.Owner, Why: g.Why}
+	gv := StrategyGoalView{ID: g.ID, Title: g.Title, Owner: g.Owner, Why: g.Why, Group: g.Group}
 	m := g.Metric
 	if m.Title == "" {
 		m.Title = g.Title
@@ -457,7 +487,7 @@ func (b *stratBuilder) goalView(g StrategyGoal, bh *StrategyBehind) StrategyGoal
 
 // directionView is a direction with its metrics, milestones and products.
 func (b *stratBuilder) directionView(d StrategyDirection, bh *StrategyBehind) StrategyDirectionView {
-	dv := StrategyDirectionView{ID: d.ID, Goal: d.Goal, Title: d.Title, Owner: d.Owner, Candidates: d.Candidates,
+	dv := StrategyDirectionView{ID: d.ID, Goal: d.Goal, Title: d.Title, Owner: d.Owner, Note: d.Note, Candidates: d.Candidates,
 		Metrics: []StrategyMetricView{}, Milestones: []StrategyMilestoneView{}}
 	for _, m := range d.Metrics {
 		mv := b.metric(m)
@@ -499,7 +529,7 @@ func (b *stratBuilder) directionView(d StrategyDirection, bh *StrategyBehind) St
 
 // marketingView is the marketing metrics by group and the milestones.
 func (b *stratBuilder) marketingView(mk *StrategyMarketing, bh *StrategyBehind) *StrategyMarketingView {
-	mv := &StrategyMarketingView{Owner: mk.Owner, SourceDoc: mk.SourceDoc, Groups: []StrategyMetricGroup{}, Milestones: []StrategyMilestoneView{}}
+	mv := &StrategyMarketingView{Owner: mk.Owner, Goal: mk.Goal, SourceDoc: mk.SourceDoc, Groups: []StrategyMetricGroup{}, Milestones: []StrategyMilestoneView{}}
 	at := map[string]int{}
 	for _, m := range mk.Metrics {
 		v := b.metric(m)
@@ -526,7 +556,7 @@ func (b *stratBuilder) marketingView(mk *StrategyMarketing, bh *StrategyBehind) 
 
 // resourcesView is the hiring read against the first goal's metric, arr.
 func (b *stratBuilder) resourcesView(rs *StrategyResources, arr *StrategyMetricView, bh *StrategyBehind) *StrategyResourcesView {
-	rv := &StrategyResourcesView{Owner: rs.Owner, Hiring: []StrategyHireView{}, Milestones: []StrategyMilestoneView{}}
+	rv := &StrategyResourcesView{Owner: rs.Owner, Group: rs.Group, Hiring: []StrategyHireView{}, Milestones: []StrategyMilestoneView{}}
 	if arr != nil && arr.Fact != nil {
 		g := *arr
 		rv.ARR, rv.ARRMonth = g.Fact, g.FactMonth

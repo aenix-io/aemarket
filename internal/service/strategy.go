@@ -174,6 +174,40 @@ func (s *Service) StrategyDashboard(v Visitor, year int, at string) (model.Strat
 	return model.BuildStrategyDashboard(in), nil
 }
 
+// StrategyLeadMap is a year's lead map with the filters asked for. A
+// reader of the strategy who may not read the CRM gets the counts without
+// a deal's or a company's title or id.
+func (s *Service) StrategyLeadMap(v Visitor, year int, q model.LeadMapQuery) (model.StrategyLeadMapView, error) {
+	if err := strategyReader(v); err != nil {
+		return model.StrategyLeadMapView{}, err
+	}
+	_, p, err := s.strategyYear(year)
+	if err != nil {
+		return model.StrategyLeadMapView{}, err
+	}
+	if p.LeadMap == nil {
+		return model.StrategyLeadMapView{}, &Error{Status: http.StatusNotFound, Code: "noLeadMap",
+			Detail: "The plan for " + strconv.Itoa(year) + " has no lead_map section, so there is no lead map to draw."}
+	}
+	for _, d := range []string{q.From, q.To} {
+		if d != "" {
+			if _, err := time.Parse(time.DateOnly, d); err != nil {
+				return model.StrategyLeadMapView{}, invalid("Write the days of the period as YYYY-MM-DD.")
+			}
+		}
+	}
+	switch q.Unit {
+	case "", model.LeadUnitDeals, model.LeadUnitCompanies:
+	default:
+		return model.StrategyLeadMapView{}, invalid("The unit is deals or companies.")
+	}
+	out := model.BuildStrategyLeadMap(model.LeadMapInput{Map: *p.LeadMap, Data: s.store.Data(), Query: q, Now: s.Now(), Location: s.Location})
+	if !v.CanRead && !v.CanAdmin {
+		out.Redact()
+	}
+	return out, nil
+}
+
 func (s *Service) loc() *time.Location {
 	if s.Location == nil {
 		return time.Local

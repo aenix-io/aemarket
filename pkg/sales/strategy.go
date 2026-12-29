@@ -82,12 +82,24 @@ type StrategyPlan struct {
 	Starts string `yaml:"starts" json:"starts"`
 	Ends   string `yaml:"ends" json:"ends"`
 	// Quarters are the plan's quarters by name with their last days.
-	Quarters   map[string]string   `yaml:"quarters" json:"quarters"`
-	CRMRules   StrategyCRMRules    `yaml:"crm_rules,omitempty" json:"crm_rules"`
+	Quarters map[string]string `yaml:"quarters" json:"quarters"`
+	CRMRules StrategyCRMRules  `yaml:"crm_rules,omitempty" json:"crm_rules"`
+	// GoalGroups are the blocks the goals stand in, in the order the
+	// dashboard shows them (money first, say, engineering after); a goal
+	// names its block by Group.
+	GoalGroups []StrategyGoalGroup `yaml:"goal_groups,omitempty" json:"goal_groups,omitempty"`
 	Goals      []StrategyGoal      `yaml:"goals" json:"goals"`
 	Directions []StrategyDirection `yaml:"directions,omitempty" json:"directions"`
 	Marketing  *StrategyMarketing  `yaml:"marketing,omitempty" json:"marketing,omitempty"`
 	Resources  *StrategyResources  `yaml:"resources,omitempty" json:"resources,omitempty"`
+	LeadMap    *StrategyLeadMap    `yaml:"lead_map,omitempty" json:"lead_map,omitempty"`
+}
+
+// StrategyGoalGroup is a block of goals.
+type StrategyGoalGroup struct {
+	ID    string `yaml:"id" json:"id"`
+	Title string `yaml:"title" json:"title"`
+	Note  string `yaml:"note,omitempty" json:"note,omitempty"`
 }
 
 // StrategyCRMRules map deals to directions, and say which stages are a
@@ -204,10 +216,12 @@ func strictNode(n *yaml.Node, v any) error {
 // (each cell a milestone, <goal>.<product>.<criterion>), its metric then
 // counting the products that meet all criteria applying to them.
 type StrategyGoal struct {
-	ID     string           `yaml:"id" json:"id"`
-	Title  string           `yaml:"title" json:"title"`
-	Owner  string           `yaml:"owner,omitempty" json:"owner,omitempty"`
-	Why    string           `yaml:"why,omitempty" json:"why,omitempty"`
+	ID    string `yaml:"id" json:"id"`
+	Title string `yaml:"title" json:"title"`
+	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Why   string `yaml:"why,omitempty" json:"why,omitempty"`
+	// Group is the id of the block of goal_groups the goal stands in.
+	Group  string           `yaml:"group,omitempty" json:"group,omitempty"`
 	Metric StrategyMetric   `yaml:"metric" json:"metric"`
 	Bridge []StrategyBridge `yaml:"bridge,omitempty" json:"bridge,omitempty"`
 	// Criteria and Products make the goal's matrix.
@@ -362,6 +376,8 @@ type StrategyDirection struct {
 	Goal  string `yaml:"goal" json:"goal"`
 	Title string `yaml:"title" json:"title"`
 	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Note is a plain note shown under the direction's title.
+	Note string `yaml:"note,omitempty" json:"note,omitempty"`
 	// Candidates are the accounts the direction works with, as words.
 	Candidates []string            `yaml:"candidates,omitempty" json:"candidates,omitempty"`
 	Metrics    []StrategyMetric    `yaml:"metrics,omitempty" json:"metrics,omitempty"`
@@ -373,7 +389,9 @@ type StrategyDirection struct {
 
 // StrategyMarketing are the marketing metrics, entered once a month.
 type StrategyMarketing struct {
-	Owner      string              `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Goal is the goal marketing feeds, which the dashboard shows it under.
+	Goal       string              `yaml:"goal,omitempty" json:"goal,omitempty"`
 	SourceDoc  string              `yaml:"source_doc,omitempty" json:"source_doc,omitempty"`
 	Metrics    []StrategyMetric    `yaml:"metrics,omitempty" json:"metrics"`
 	Milestones []StrategyMilestone `yaml:"milestones,omitempty" json:"milestones"`
@@ -382,7 +400,9 @@ type StrategyMarketing struct {
 // StrategyResources are the hiring plan and the milestones of the company's
 // own running (finance, duty).
 type StrategyResources struct {
-	Owner      string              `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Group is the block of goals the resources are the means for.
+	Group      string              `yaml:"group,omitempty" json:"group,omitempty"`
 	Hiring     []StrategyHire      `yaml:"hiring,omitempty" json:"hiring"`
 	Milestones []StrategyMilestone `yaml:"milestones,omitempty" json:"milestones"`
 }
@@ -448,9 +468,67 @@ func ParseStrategyPlan(raw []byte) (StrategyPlan, error) {
 		return p, &StrategyInvalid{What: "the plan", Problems: yamlProblems(err)}
 	}
 	if probs := p.Validate(); len(probs) > 0 {
+		var root yaml.Node
+		if yaml.Unmarshal(raw, &root) == nil {
+			for i := range probs {
+				if probs[i].Line == 0 {
+					probs[i].Line = lineAt(&root, probs[i].Path)
+				}
+			}
+		}
 		return p, &StrategyInvalid{What: "the plan", Problems: probs}
 	}
 	return p, nil
+}
+
+var pathStep = regexp.MustCompile(`^([^\[\]]*)((?:\[\d+\])*)$`)
+var pathIndex = regexp.MustCompile(`\[(\d+)\]`)
+
+// lineAt is the line of the file a problem's path points at, such as
+// "directions[2].metrics[0].crm.rule": the line of the deepest part of
+// the path the file has; 0 when it has none.
+func lineAt(root *yaml.Node, path string) int {
+	n := root
+	if n.Kind == yaml.DocumentNode && len(n.Content) > 0 {
+		n = n.Content[0]
+	}
+	line := 0
+	for _, step := range strings.Split(path, ".") {
+		g := pathStep.FindStringSubmatch(step)
+		if g == nil {
+			return line
+		}
+		if g[1] != "" {
+			key, val := mapEntry(n, g[1])
+			if key == nil {
+				return line
+			}
+			line, n = key.Line, val
+		}
+		for _, ix := range pathIndex.FindAllStringSubmatch(g[2], -1) {
+			var i int
+			_, _ = fmt.Sscanf(ix[1], "%d", &i)
+			if n.Kind != yaml.SequenceNode || i >= len(n.Content) {
+				return line
+			}
+			n = n.Content[i]
+			line = n.Line
+		}
+	}
+	return line
+}
+
+// mapEntry finds a key of a mapping node and its value.
+func mapEntry(n *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i], n.Content[i+1]
+		}
+	}
+	return nil, nil
 }
 
 // yamlProblems turns a decoding error into problems, one per line it names.
@@ -544,10 +622,41 @@ func (p StrategyPlan) Validate() []StrategyProblem {
 		}
 	}
 	rules := c.crmRules(p)
+	groups := c.goalGroups(p)
 	goals := c.goals(p, rules)
+	for i, g := range p.Goals {
+		if g.Group != "" && !groups[g.Group] {
+			c.add(fmt.Sprintf("goals[%d].group", i), "goal_groups has no block %q.", g.Group)
+		}
+	}
 	c.directions(p, rules, goals)
 	c.rest(p, rules)
+	if m := p.Marketing; m != nil && m.Goal != "" && !goals[m.Goal] {
+		c.add("marketing.goal", "Marketing feeds a goal of the plan; there is no goal %q.", m.Goal)
+	}
+	if r := p.Resources; r != nil && r.Group != "" && !groups[r.Group] {
+		c.add("resources.group", "goal_groups has no block %q.", r.Group)
+	}
+	c.leadMap(p.LeadMap)
 	return c.probs
+}
+
+// goalGroups checks the blocks of goals; the answer is their ids.
+func (c *planCheck) goalGroups(p StrategyPlan) map[string]bool {
+	out := map[string]bool{}
+	for i, g := range p.GoalGroups {
+		path := fmt.Sprintf("goal_groups[%d]", i)
+		if !strategyID.MatchString(g.ID) {
+			c.add(path+".id", "Give the block an id of small Latin letters, digits, “-” and “_”.")
+		} else if out[g.ID] {
+			c.add(path+".id", "The block %q is listed twice.", g.ID)
+		}
+		out[g.ID] = true
+		if strings.TrimSpace(g.Title) == "" {
+			c.add(path+".title", "Give the block a title.")
+		}
+	}
+	return out
 }
 
 // crmRules checks the rules and the sizes; the answer is the rules' names.
