@@ -173,7 +173,7 @@ func TestPortalRight(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]Grant{
-		"adm": {View: true, Edit: true, Admin: true, Portal: true}, "vera": {View: true, Edit: true, Portal: true},
+		"adm": {View: true, Edit: true, Admin: true, Portal: true, StrategyRead: true, StrategyWrite: true}, "vera": {View: true, Edit: true, Portal: true},
 		"ed": {View: true, Edit: true}, "guard": {View: true, Portal: true}, "out": {},
 	} {
 		want.User, want.Admitted = id, true

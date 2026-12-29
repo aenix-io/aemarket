@@ -221,6 +221,16 @@ export const HELP: Record<string, string> = {
 
   // ---- Conferences, and the forms and pipelines of talk proposals ----
   "nav.conferences": "The company's own conferences. Each one brings its calls for papers, the program committee's scores and decisions, the speakers and the schedule together.",
+  "nav.strategy": "The company's plan for the year and how it goes. The dashboard reads the CRM and the facts entered each month and shows what is on plan and what is behind.",
+  "strategy.at": "Shows the dashboard as it stood on another day: the CRM's deals and the facts entered up to that day count, and the plan is read for that day.",
+  "strategy.bridge": "How the year's target adds up: the starting value, what may be lost, and the gains each direction brings. The bars are the plan; the facts of the steps are entered in Monthly facts.",
+  "strategy.matrix": "Each product against the criteria it has to meet. A product counts as ready when every criterion that applies to it is met; a cell marked n/a does not apply to that product.",
+  "strategy.readiness": "Each product against the criteria of its kind of readiness. The state of every criterion is entered in Monthly facts, with the day it was met and a link that proves it.",
+  "strategy.funnel": "The year's deals by the plan's directions and by deal size: how many came in, how many are open, how many reached a proposal and how many were won. A number opens its deals.",
+  "strategy.marketing": "The marketing metrics of the plan, entered each month. Each one shows its baseline, the last value entered and the target for the year.",
+  "strategy.resources": "The hiring of the plan read against the revenue reached: a role that is due by its trigger and not yet filled is marked here.",
+  "strategy.facts": "The values entered by hand for a month: the metrics the CRM cannot count and the state of every milestone. Saving keeps who entered what and when.",
+  "strategy.plan": "The plan of the year as a YAML file. A new file is checked before it is saved, and every problem shows with its line; nothing is saved while the plan has problems.",
   "conferences.talks": "Every submission of the conference's calls for papers. Click a header to sort, and tick rows to accept, reject or put several talks on the waiting list once the review is closed.\n\nWhile a review is open nobody sees who the speakers are, the admins included, and the average of a talk appears only after you have scored it yourself. Held talks look like a test or a duplicate and wait for an admin.",
   "conferences.progress": "How many talks each reviewer has scored or abstained from. Talks a reviewer has a conflict of interest with are not counted for them.",
   "conferences.confirmed": "Whether the speakers of an accepted talk said that they come. An admin records the answer of each talk; a speaker counts as confirmed when all of their accepted talks are.",

@@ -33,6 +33,7 @@ var assistantReadTools = []string{
 	"crm_deals", "crm_deal", "crm_timeline", "crm_dashboard", "crm_forms", "crm_conferences", "crm_campaigns",
 	"crm_deliverability", "crm_duplicates",
 	"content_articles", "content_variants",
+	"strategy_dashboard",
 }
 
 const assistantAbout = `aemarket is Ænix's sales workspace: the Dream 100 account outreach (companies, people, LinkedIn touches, signals, events, sequences), the CRM (deals in pipelines, companies, people, tasks, mail, dashboards), email campaigns, forms and content.
@@ -43,6 +44,7 @@ Links inside aemarket (use them for every record and number):
 - a Dream 100 company: /companies/<company id>; a person of the outreach: /people/<person id>
 - the outreach screens: / (actions for today), /map, /progress, /companies, /people, /signals, /events, /alumni, /pipeline (the pipeline report), /sequences, /attribution
 - the CRM screens: /crm/tasks, /crm/mail, /crm/dashboards; campaigns: /campaigns; forms: /forms; conferences: /conferences/<conference id>; content: /content/articles
+- the company's annual strategy and its dashboard (for those with the right to read it): /strategy, its text /strategy/document, the month's facts /strategy/facts
 
 Facts to know: amount_report is a deal's amount in the report currency; weighted is amount_report times the effective probability; "went cold" or "gone quiet" in the outreach is what sales_today lists as quiet; a company's stage and the people's stages come from sales_find and sales_dossier. A forecast by owner groups the open deals by owner and expected close (crm_deals, crm_dashboard).
 
@@ -77,6 +79,7 @@ var assistantCatalog = assistant.Catalog{
 		{ID: "forms", Label: "Forms"},
 		{ID: "conferences", Label: "Conferences"},
 		{ID: "content", Label: "Content"},
+		{ID: "strategy", Label: "Strategy"},
 	},
 	Landings: []assistant.Option{
 		{ID: "/", Label: "Dream 100 › Actions"},
@@ -90,6 +93,7 @@ var assistantCatalog = assistant.Catalog{
 		{ID: "/campaigns", Label: "Email campaigns"},
 		{ID: "/conferences", Label: "Conferences"},
 		{ID: "/content/articles", Label: "Content › Articles"},
+		{ID: "/strategy", Label: "Strategy"},
 	},
 	Screens: []assistant.Screen{
 		{

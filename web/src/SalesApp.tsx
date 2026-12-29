@@ -15,7 +15,7 @@ import { CrmBell } from "./crm/Bell";
 import { OpsBanner } from "./crm/Ops";
 import { CRM_SCREENS, SECTION_SCREENS } from "./crm/screens";
 import { CONTENT_SCREENS } from "./content/screens";
-import { BOTTOM_ITEMS, CAMPAIGNS_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
+import { BOTTOM_ITEMS, CAMPAIGNS_TABS, STRATEGY_TABS, companyHref, CONTENT_ADMIN_TABS, CONTENT_TABS, contentHref, CRM_ADMIN_TABS, CRM_TABS, crmHref, DREAM100_TABS,
   OUTREACH_TABS, FORMS_TABS, isLegacyPath, panelValue, parseRoute, SALES_BASE, personHref, routeHref, sectionHref, sectionOf, TABS, tabOf, withQuery, type Route, type SectionView, type Tab } from "./routes";
 import { FeedbackHighlight, FeedbackLayer } from "./feedback";
 import type { SalesState } from "./types";
@@ -449,7 +449,7 @@ function SalesShell() {
   }, [state, route, navigate, setQuery, run, toast, feedbackMode]);
 
   const view = route.view;
-  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "conferences" || view === "content" || view === "ui" ? null : tabOf(view);
+  const active = view === "crm" || view === "campaigns" || view === "forms" || view === "conferences" || view === "strategy" || view === "content" || view === "ui" ? null : tabOf(view);
   const section = sectionOf(route);
   const allowed = (t: Tab) => (t === "help" ? true : t === "import" ? !!me?.can_write : !!me?.can_admin);
   // A reviewer sees the CFP review of the forms naming them and the
@@ -530,6 +530,17 @@ function SalesShell() {
             chord: "e",
             tabs: [],
           },
+          ...(me?.can_strategy_read || me?.can_admin
+            ? [
+                {
+                  id: "strategy",
+                  label: "Strategy",
+                  icon: "flag" as const,
+                  href: sectionHref("strategy"),
+                  tabs: STRATEGY_TABS.filter((t) => !t.write || me?.can_strategy_write || me?.can_admin).map((t) => ({ id: t.tab, label: t.label, href: sectionHref("strategy", t.tab) })),
+                },
+              ]
+            : []),
           {
             id: "content",
             label: "Content",
@@ -549,7 +560,7 @@ function SalesShell() {
             tabs: [],
           })),
         ];
-  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" || view === "conferences" ? (route.sub ?? null) : view === "content" ? (route.content ?? "articles") : active;
+  const activeTab = view === "crm" ? (route.crm ?? "deals") : view === "campaigns" || view === "forms" || view === "conferences" ? (route.sub ?? null) : view === "strategy" ? (route.sub ?? "dashboard") : view === "content" ? (route.content ?? "articles") : active;
   const openPanel = useCallback((kind: "company" | "person", id: string) => setQuery({ panel: panelValue(kind, id) }), [setQuery]);
   const shellSection = sections.find((x) => x.id === section);
   const shellTab = shellSection?.tabs.find((t) => t.id === activeTab);
@@ -646,7 +657,7 @@ function SalesShell() {
                 <CrmScreen route={route} />
               ) : view === "content" ? (
                 <ContentScreen route={route} />
-              ) : view === "campaigns" || view === "forms" || view === "conferences" ? (
+              ) : view === "campaigns" || view === "forms" || view === "conferences" || view === "strategy" ? (
                 <SectionScreen route={route} />
               ) : view === "ui" ? (
                 state.can_admin ? (

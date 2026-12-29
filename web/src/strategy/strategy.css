@@ -1,0 +1,675 @@
+/* The Strategy section. Colours come from the tokens only, so both themes
+   follow them. */
+
+.st-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding-bottom: var(--s-8, 48px);
+}
+
+.st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.st-h1 {
+  margin: 0;
+  font: var(--t-title, 600 20px/1.3 var(--font-sans));
+}
+
+.st-h2 {
+  margin: var(--s-4) 0 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.st-h3 {
+  margin: var(--s-2) 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.st-h4 {
+  margin: 0 0 var(--s-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.st-small {
+  font-size: 12px;
+}
+
+.st-r {
+  text-align: right;
+}
+
+.st-warn {
+  color: var(--warning);
+}
+
+.st-at {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.st-dash {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+/* What is behind */
+.st-behind {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+}
+
+.st-behind-on {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: var(--danger-soft);
+}
+
+.st-behind .st-h2 {
+  margin-top: 0;
+}
+
+.st-behind-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--s-4);
+  margin-top: var(--s-2);
+}
+
+.st-behind-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.st-notes {
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-2);
+  background: var(--warning-soft);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.st-notes ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+/* Goals */
+.st-goals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--s-4);
+}
+
+.st-goal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+}
+
+.st-goal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.st-goal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.st-goal-owner,
+.st-goal-why {
+  margin: 0;
+  font-size: 12px;
+}
+
+.st-goal-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+.st-num {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.st-num-label {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.st-num-value {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.st-num-big {
+  font-size: 24px;
+}
+
+.st-num-open {
+  padding: 0;
+  text-align: left;
+}
+
+.st-num-sub {
+  font-size: 11px;
+}
+
+.st-progress {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  overflow: visible;
+}
+
+.st-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--accent-fill);
+}
+
+.st-progress-plan {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 14px;
+  background: var(--fg);
+}
+
+/* Blocks */
+.st-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+  min-width: 0;
+}
+
+.st-dir-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.st-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.st-block-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.st-block-sub {
+  font-size: 12px;
+}
+
+.st-block-l {
+  display: block;
+}
+
+.st-metrics,
+.st-funnel,
+.st-matrix,
+.st-md-table {
+  width: 100%;
+}
+
+.sales-table .st-metric-name {
+  white-space: normal;
+  font-weight: 400;
+  text-align: left;
+}
+
+.st-metric-name > span {
+  display: block;
+}
+
+.st-group-row th {
+  padding-top: var(--s-3);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.st-matrix-wrap {
+  overflow-x: auto;
+}
+
+.st-matrix th[scope="row"] {
+  text-align: left;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sales-table th.st-crit {
+  min-width: 90px;
+  max-width: 160px;
+  overflow: visible;
+  text-overflow: clip;
+  vertical-align: bottom;
+  font-weight: 500;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.st-cell {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.st-cell-done {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.st-cell-overdue {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.st-cell-open {
+  color: var(--fg-faint);
+}
+
+.st-cell-na {
+  color: var(--fg-faint);
+  font-size: 11px;
+  background: repeating-linear-gradient(135deg, transparent 0 6px, var(--bg-subtle) 6px 8px);
+}
+
+.st-cell-link {
+  margin-left: 4px;
+  color: inherit;
+}
+
+.st-readiness {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.st-milestones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.st-ms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.st-ms-done {
+  color: var(--fg-muted);
+}
+
+.st-ms-overdue > svg {
+  color: var(--danger);
+}
+
+.st-ms-done > svg {
+  color: var(--success);
+}
+
+.st-funnel-money,
+.st-funnel-conv {
+  margin-left: 8px;
+  font-size: 12px;
+}
+
+.sales-table.st-funnel {
+  table-layout: fixed;
+}
+
+.sales-table.st-funnel th:first-child {
+  width: 30%;
+  white-space: normal;
+}
+
+caption.st-small {
+  padding: 0 0 4px;
+  text-align: left;
+}
+
+/* The waterfall */
+.st-waterfall {
+  margin: 0;
+}
+
+.st-waterfall svg {
+  width: 100%;
+  max-width: 760px;
+  height: auto;
+}
+
+.st-axis,
+.st-wf-link {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.st-wf-link {
+  stroke-dasharray: 3 3;
+}
+
+.st-wf-start,
+.st-wf-end {
+  fill: var(--chart-1);
+}
+
+.st-wf-gain {
+  fill: color-mix(in srgb, var(--success) 70%, var(--bg));
+}
+
+.st-wf-loss {
+  fill: color-mix(in srgb, var(--danger) 70%, var(--bg));
+}
+
+.st-wf-fact {
+  stroke: var(--fg);
+  stroke-width: 2.5;
+}
+
+.st-wf-value {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.st-wf-label {
+  fill: var(--fg-muted);
+  font-size: 11px;
+}
+
+.st-wf-label-fact {
+  fill: var(--fg);
+}
+
+/* The document */
+.st-doc-wrap,
+.st-doc-edit,
+.st-plan,
+.st-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.st-doc {
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.st-doc p,
+.st-doc ul,
+.st-doc ol {
+  margin: 0 0 var(--s-3);
+}
+
+.st-md-h {
+  margin: var(--s-5, 20px) 0 var(--s-2);
+  line-height: 1.3;
+}
+
+.st-md-h1 {
+  font-size: 22px;
+}
+
+.st-md-h2 {
+  font-size: 18px;
+}
+
+.st-md-h3 {
+  font-size: 15px;
+}
+
+.st-md-table {
+  margin-bottom: var(--s-3);
+  font-size: 13px;
+}
+
+.sales-table.st-md-table td,
+.sales-table.st-md-table th {
+  vertical-align: top;
+  white-space: normal;
+}
+
+.st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.st-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  tab-size: 2;
+}
+
+.st-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Monthly facts */
+.st-facts-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  background: var(--bg);
+}
+
+.st-missing {
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-2);
+  background: var(--warning-soft);
+}
+
+.st-missing ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.st-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--bg-raised);
+}
+
+.st-fieldset legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.st-field {
+  display: grid;
+  grid-template-columns: minmax(200px, 2fr) minmax(120px, 1fr) minmax(160px, 2fr);
+  align-items: center;
+  gap: 4px var(--s-3);
+  padding: 4px 0;
+  border-top: 1px solid var(--line-soft, var(--line));
+}
+
+.st-field-ms {
+  grid-template-columns: minmax(200px, 2fr) 150px minmax(160px, 1.5fr) minmax(140px, 1.5fr);
+}
+
+.st-field-missing > .st-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  vertical-align: middle;
+}
+
+.st-field-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.st-field-hint,
+.st-field-err {
+  grid-column: 1 / -1;
+}
+
+.st-field-err {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.st-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.st-problems {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-2);
+  background: var(--danger-soft);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.st-problems ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.st-ok {
+  margin: 0;
+  color: var(--success);
+  font-size: 13px;
+}
+
+/* The plan's editor */
+.st-editor {
+  display: flex;
+  border: 1px solid var(--line-control, var(--line));
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+
+.st-gutter {
+  margin: 0;
+  padding: var(--s-2) 6px;
+  background: var(--bg-subtle);
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: right;
+  user-select: none;
+}
+
+.st-gutter-bad {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.st-editor .st-code {
+  flex: 1;
+  min-height: 360px;
+  border: 0;
+  border-radius: 0;
+  white-space: pre;
+}
+
+.st-file {
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .st-field,
+  .st-field-ms {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sales-table .st-r {
+  text-align: right;
+}
+
+/* The metric tables share their column widths, so blocks line up. */
+.sales-table.st-metrics {
+  table-layout: fixed;
+}
+
+.sales-table.st-metrics th:nth-child(n + 2),
+.sales-table.st-metrics td:nth-child(n + 2) {
+  width: 12%;
+}
+
+.sales-table.st-metrics th:first-child {
+  width: auto;
+}
+
+.sales-table.st-metrics td {
+  white-space: normal;
+}

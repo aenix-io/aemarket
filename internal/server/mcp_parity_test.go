@@ -548,7 +548,7 @@ func (w *mcpWorld) callOf(o mcptools.RESTOp) map[string]any {
 	return in
 }
 
-var restDenial = regexp.MustCompile(`readOnly|adminRequired|noAccess|noSalesAccess`)
+var restDenial = regexp.MustCompile(`readOnly|adminRequired|noAccess|noSalesAccess|noStrategyAccess|strategyReadOnly`)
 
 // TestMCPRolesFollowREST runs every operation of the tools made of REST
 // operations as a viewer, an editor and an admin: a viewer changes nothing,
@@ -581,6 +581,11 @@ func TestMCPRolesFollowREST(t *testing.T) {
 			write := !strings.HasPrefix(o.Route, "GET ") && !readOnlyPost("POST", strings.TrimPrefix(o.Route, "POST ")) || slices.Contains(editorReads, o.Route)
 			own := strings.Contains(o.Route, " /api/assistant/")
 			denied := o.Admin && user != "root" || write && !own && user == "viewer"
+			// The strategy has rights of its own, which only the admin of
+			// this world has (TestStrategyRights covers the others).
+			if _, path, _ := strings.Cut(o.Route, " "); strings.HasPrefix(path, "/api/strategy") {
+				denied = user != "root"
+			}
 			if got := failed && restDenial.MatchString(text); got != denied {
 				t.Errorf("%s: denied %v, want %v: %s", name, got, denied, text)
 			}

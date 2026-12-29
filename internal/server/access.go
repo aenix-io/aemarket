@@ -41,7 +41,8 @@ func (s *Server) authConfig() authn.Config {
 
 // visitorOf is the service's view of a signed-in identity.
 func visitorOf(id authn.Identity) service.Visitor {
-	return service.Visitor{Login: id.Login, CanRead: id.View, CanWrite: id.Edit, CanAdmin: id.Admin, Reviewer: id.Review, CanPortal: id.Portal}
+	return service.Visitor{Login: id.Login, CanRead: id.View, CanWrite: id.Edit, CanAdmin: id.Admin, Reviewer: id.Review, CanPortal: id.Portal,
+		CanStrategyRead: id.StrategyRead, CanStrategyWrite: id.StrategyWrite}
 }
 
 // visitor is who calls: on /api/ a script by the bearer token it got from
@@ -108,6 +109,11 @@ func readOnlyPost(method, path string) bool {
 		"/api/crm/mail/draft", "/api/content/checks"}, path)
 }
 
+// strategyPath reports the Strategy section's routes.
+func strategyPath(path string) bool {
+	return path == api.Prefix+"/strategy" || strings.HasPrefix(path, api.Prefix+"/strategy/")
+}
+
 func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 	v, err := s.visitor(r)
 	if err != nil {
@@ -138,6 +144,20 @@ func (s *Server) guardAPI(w http.ResponseWriter, r *http.Request) bool {
 	own := strings.HasPrefix(r.URL.Path, AssistantPrefix)
 	// The portals have a right of their own, which their routes check.
 	own = own || v.CanPortal && strings.HasPrefix(r.URL.Path, portal.Prefix)
+	// So has the strategy: it holds the company's revenue figures, so the
+	// view right alone does not open it, and its writes need its own right
+	// rather than the right to edit the CRM.
+	if strategyPath(r.URL.Path) {
+		if !v.CanStrategyRead {
+			api.WriteProblem(w, 403, "noStrategyAccess", "strategy access required")
+			return false
+		}
+		if write && !v.CanStrategyWrite {
+			api.WriteProblem(w, 403, "strategyReadOnly", "the right to write the strategy is required")
+			return false
+		}
+		return true
+	}
 	if write && !v.CanWrite && !reviewing && !own && !readOnlyPost(r.Method, r.URL.Path) {
 		api.WriteProblem(w, 403, "readOnly", "edit access required")
 		return false

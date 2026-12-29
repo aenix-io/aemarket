@@ -113,6 +113,9 @@ type Store struct {
 	// write lock (access.go).
 	policyHead plumbing.Hash
 	policyRaw  []byte
+	// strategy caches the Strategy section's files at one head; guarded by
+	// the write lock (strategy.go).
+	strategy *strategyCache
 	// broken are the files that did not decode at the last load, damaged
 	// the ones that were repaired in memory (broken.go); guarded by mu.
 	broken  []BrokenFile
