@@ -18,6 +18,7 @@ import {
   itemsTotal,
   itemTotal,
   keyFactsOf,
+  peekFactsOf,
   nextStepOf,
   nextTasks,
   ownersOf,
@@ -196,6 +197,13 @@ describe("the record", () => {
     const known = new Set(["amount", "billing", "expected_close", "probability", "next_step", "owner"]);
     expect(keyFactsOf(pipelines, deals[1], known)).toEqual(["amount", "billing"]);
     expect(keyFactsOf(pipelines, deals[0], known)).toEqual(DEFAULT_KEY_FACTS);
+  });
+
+  it("ends the side panel's facts with the source, once, whatever the stage chose", () => {
+    const known = new Set(["amount", "billing", "source", "source_detail"]);
+    expect(peekFactsOf(["amount", "billing"], known)).toEqual(["amount", "billing", "source", "source_detail"]);
+    expect(peekFactsOf(["source", "amount"], known)).toEqual(["source", "amount", "source_detail"]);
+    expect(peekFactsOf(["amount"], new Set(["amount"]))).toEqual(["amount"]);
   });
 
   it("totals line items with their discounts and previews the recurring revenue", () => {
