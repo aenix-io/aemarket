@@ -691,6 +691,17 @@ export function keyFactsOf(ps: CrmPipeline[], d: Deal, known: ReadonlySet<string
   return keys.filter((k) => known.has(k));
 }
 
+/** ORIGIN_FACTS: where the lead came from: the source and its detail (the
+ *  form, the event or the import behind it). */
+export const ORIGIN_FACTS = ["source", "source_detail"];
+
+/** peekFactsOf: the key facts of the side panel. The panel has no other
+ *  sections, so it always ends with where the lead came from, whatever key
+ *  fields the stage chose. */
+export function peekFactsOf(keyFacts: string[], known: ReadonlySet<string>): string[] {
+  return [...keyFacts, ...ORIGIN_FACTS.filter((k) => known.has(k) && !keyFacts.includes(k))];
+}
+
 export function itemTotal(li: LineItem): number {
   return Math.round(li.quantity * li.unit_price * (1 - (li.discount_pct ?? 0) / 100) * 100) / 100;
 }

@@ -124,6 +124,14 @@ describe("the side panel", () => {
     expect(html).toContain(">Fields<");
     expect(html).toMatch(/1 of 2/);
   });
+
+  it("shows where the lead came from without opening another tab", () => {
+    const data = crmData();
+    data.deals = data.deals.map((d) => (d.id === "d1" ? { ...d, source: "inbound", source_detail: "Send a message" } : d));
+    const html = deals({ deal: "d1" }, undefined, data);
+    expect(html).toContain("Source detail");
+    expect(html).toContain("Send a message");
+  });
 });
 
 describe("the dialogs", () => {

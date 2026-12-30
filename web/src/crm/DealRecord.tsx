@@ -45,6 +45,7 @@ import {
   itemsTotal,
   itemTotal,
   keyFactsOf,
+  peekFactsOf,
   READONLY_HINT,
   recurringPreview,
   ROLE_LABEL,
@@ -606,11 +607,13 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
   const customKeys = useMemo(() => new Set(customDefs.map((f) => f.key)), [customDefs]);
   const values = useMemo(() => dealValues(deal, crm.names, crm.tasks.get(deal.id), customDefs), [deal, crm.names, crm.tasks, customDefs]);
   const keyFacts = withKeyFacts ? keyFactsOf(crm.data.config.pipelines, deal, known) : [];
+  // the chooser edits the stage's own key fields; the side panel adds the source to what it shows
+  const shownFacts = withKeyFacts && !withSections ? peekFactsOf(keyFacts, known) : keyFacts;
   const [localLayout, setLocalLayout] = useState<Layout | null>(null);
   // O, A and E open the owner, the amount or the first empty key fact
   const [edit, setEdit] = useState<{ key: string; n: number } | null>(null);
   const editField = (key: string | undefined) => key && setEdit((e) => ({ key, n: (e?.n ?? 0) + 1 }));
-  const firstEmpty = () => [...keyFacts, ...layout.sections.flatMap((s) => s.fields)].find((k) => known.has(k) && !RECORD_READONLY[k] && (values[k] === null || values[k] === undefined || values[k] === "" || (Array.isArray(values[k]) && (values[k] as unknown[]).length === 0)));
+  const firstEmpty = () => [...shownFacts, ...layout.sections.flatMap((s) => s.fields)].find((k) => known.has(k) && !RECORD_READONLY[k] && (values[k] === null || values[k] === undefined || values[k] === "" || (Array.isArray(values[k]) && (values[k] as unknown[]).length === 0)));
   useShortcut("o", () => editField("owner"), { label: "Change the owner", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
   useShortcut("a", () => editField("amount"), { label: "Change the amount", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
   useShortcut("e", () => editField(firstEmpty()), { label: "Fill in the first empty key field", group: "Record", enabled: crm.canWrite && !!withKeyFacts });
@@ -715,7 +718,7 @@ function DealFields({ deal, withSections, withKeyFacts }: { deal: DealView; with
         onLayoutChange={(l) => void putLayout(l)}
         onAddField={addField}
         onCreateOption={(_k, label) => ({ value: label, label, color: "gray" })}
-        keyFacts={keyFacts}
+        keyFacts={shownFacts}
         keyFactsAction={keyFactsAction}
         readOnly={RECORD_READONLY}
         noSearch={!withSections}
